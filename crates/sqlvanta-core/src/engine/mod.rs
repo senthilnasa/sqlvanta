@@ -265,6 +265,23 @@ impl Session {
         }
     }
 
+    /// The MySQL/MariaDB session, for MySQL-only features (dumps, compare,
+    /// user management).
+    pub fn as_mysql(&self) -> Option<&crate::db::Session> {
+        match &self.backend {
+            Backend::MySql(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The SQLite session, for file-level backup and restore.
+    pub fn as_sqlite(&self) -> Option<&sqlite::LiteSession> {
+        match &self.backend {
+            Backend::Sqlite(s) => Some(s),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> EngineKind {
         self.profile().engine
     }

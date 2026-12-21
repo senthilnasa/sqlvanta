@@ -908,10 +908,9 @@ pub async fn restore_file(
 /// The MySQL session behind an engine-independent session, or
 /// [`Error::Unsupported`] for other engines.
 pub fn mysql_session(session: &crate::engine::Session) -> Result<&Session> {
-    match session {
-        crate::engine::Session::MySql(s) => Ok(s),
-        other => Err(crate::engine::unsupported(other.kind(), "SQL dump backup and restore")),
-    }
+    session
+        .as_mysql()
+        .ok_or_else(|| crate::engine::unsupported(session.kind(), "SQL dump backup and restore"))
 }
 
 #[cfg(test)]
