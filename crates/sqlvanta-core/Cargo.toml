@@ -26,6 +26,8 @@ base64.workspace = true
 zeroize.workspace = true
 csv.workspace = true
 sqlformat.workspace = true
+flate2 = "1.1"
+rust_xlsxwriter = "0.107"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
