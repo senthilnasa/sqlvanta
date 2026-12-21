@@ -15,6 +15,7 @@ pub mod io;
 pub mod profile;
 pub mod sql;
 pub mod store;
+pub mod tunnel;
 pub mod vault;
 
 pub use error::{Error, Result};
