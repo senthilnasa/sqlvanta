@@ -15,6 +15,29 @@ pub struct CompletionItem {
     pub kind: &'static str,
 }
 
+/// Short glyph for a completion kind.
+pub fn kind_icon(kind: &str) -> &'static str {
+    match kind {
+        "keyword" => "K",
+        "database" => "D",
+        "table" => "T",
+        "view" => "V",
+        "column" => "c",
+        "function" => "ƒ",
+        "snippet" => "✂",
+        _ => "·",
+    }
+}
+
+fn kind_color(kind: &str) -> egui::Color32 {
+    match kind {
+        "keyword" => theme::ACCENT,
+        "database" | "table" | "view" => theme::SUCCESS,
+        "column" => theme::WARNING,
+        _ => egui::Color32::GRAY,
+    }
+}
+
 /// Completions for the text before the cursor.
 #[derive(Debug, Clone, Default)]
 pub struct Completions {
@@ -209,8 +232,8 @@ pub fn code_editor(
                         for (i, item) in state.completions.items.iter().enumerate().take(200) {
                             let sel = i == state.popup_selected;
                             let r = ui.horizontal(|ui| {
+                                ui.label(RichText::new(kind_icon(item.kind)).color(kind_color(item.kind)));
                                 let lab = ui.selectable_label(sel, RichText::new(&item.label).monospace());
-                                ui.label(RichText::new(item.kind).small().color(theme::muted(ui)));
                                 if !item.detail.is_empty() {
                                     ui.label(RichText::new(&item.detail).small().color(theme::muted(ui)));
                                 }
@@ -241,5 +264,16 @@ pub fn code_editor(
     EditorOutput {
         response: out.response.response,
         changed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icons() {
+        assert_eq!(kind_icon("table"), "T");
+        assert_eq!(kind_icon("zzz"), "·");
     }
 }

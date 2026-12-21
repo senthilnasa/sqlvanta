@@ -5,6 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, RichText};
+use sqlvanta_core::complete::{complete, SchemaCatalog, SuggestionKind};
+use sqlvanta_core::engine::Dialect;
+use sqlvanta_core::profile::EngineKind;
+use sqlvanta_core::snippets::{self, SnippetStore};
 use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet, StatementOutcome};
 use sqlvanta_core::engine::Connection;
 use sqlvanta_core::sql::{classify, split_statements};
@@ -15,7 +19,7 @@ use uuid::Uuid;
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
-use crate::widgets::editor::{self, Completions, EditorState};
+use crate::widgets::editor::{self, CompletionItem, Completions, EditorState};
 use crate::widgets::grid::{self, GridOptions, GridState};
 
 type SharedConn = Arc<Mutex<Option<Connection>>>;
@@ -60,9 +64,11 @@ pub struct QueryTab {
     confirm: Option<(String, Vec<String>)>,
     history_filter: String,
     split: f32,
-    catalog: Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>,
+    catalog: Arc<std::sync::Mutex<SchemaCatalog>>,
     catalog_task: Task<()>,
-    catalog_db: Option<String>,
+    catalog_loaded: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    catalog_names_added: bool,
+    snippet_entries: Option<Arc<Vec<SnippetEntry>>>,
     last_elapsed: Option<Duration>,
 }
 
@@ -95,7 +101,9 @@ impl QueryTab {
             split: 0.45,
             catalog: Arc::default(),
             catalog_task: Task::idle(),
-            catalog_db: None,
+            catalog_loaded: Arc::default(),
+            catalog_names_added: false,
+            snippet_entries: None,
             last_elapsed: None,
         }
     }
@@ -262,6 +270,7 @@ impl QueryTab {
             o.ok() && matches!(classify(&o.sql).0, sqlvanta_core::sql::StatementKind::Ddl)
         });
         if ddl {
+            self.refresh_catalog();
             ctx.push(Action::Refresh {
                 server: self.server.id,
                 database: self.database.clone(),
@@ -314,29 +323,53 @@ impl QueryTab {
         });
     }
 
+    /// Load the schema of the current database and of any database the SQL
+    /// refers to, one at a time, in the background.
     fn load_catalog(&mut self, egui_ctx: &egui::Context) {
-        let Some(db) = self.database.clone() else { return };
-        if self.catalog_db.as_deref() == Some(db.as_str()) || self.catalog_task.is_running() {
+        if self.catalog_task.is_running() {
             return;
         }
-        self.catalog_db = Some(db.clone());
+        if !self.databases.is_empty() && !self.catalog_names_added {
+            self.catalog_names_added = true;
+            let mut cat = self.catalog.lock().unwrap();
+            for d in &self.databases {
+                cat.add_database(d);
+            }
+        }
+        let mut wanted: Vec<String> = Vec::new();
+        if let Some(d) = &self.database {
+            wanted.push(d.clone());
+        }
+        for d in referenced_databases(&self.sql, &self.databases) {
+            if !wanted.contains(&d) {
+                wanted.push(d);
+            }
+        }
+        let next = {
+            let loaded = self.catalog_loaded.lock().unwrap();
+            wanted.into_iter().find(|d| !loaded.contains(d))
+        };
+        let Some(db) = next else { return };
+        self.catalog_loaded.lock().unwrap().insert(db.clone());
         let session = self.server.session.clone();
         let target = self.catalog.clone();
         self.catalog_task = runtime::spawn(egui_ctx, async move {
             if let Ok(mut c) = session.conn().await {
-                if let Ok(cols) = c.all_columns(&db).await {
-                    let list: Vec<(String, Vec<String>)> = cols
-                        .into_iter()
-                        .map(|(t, cs)| (t, cs.into_iter().map(|c| c.name).collect()))
-                        .collect();
-                    *target.lock().unwrap() = list;
+                let objects = c.list_objects(&db).await;
+                let columns = c.all_columns(&db).await.unwrap_or_default();
+                if let Ok(objects) = objects {
+                    target.lock().unwrap().add_objects(&db, &objects, &columns);
                 }
             }
         });
     }
 
-    fn completions(&self, text: &str, cursor: usize) -> Completions {
-        complete_basic(text, cursor, &self.catalog.lock().unwrap(), self.server.session.dialect())
+    /// Forget the cached schema so it is reloaded (after DDL or on demand).
+    fn refresh_catalog(&mut self) {
+        self.catalog_loaded.lock().unwrap().clear();
+        let mut cat = self.catalog.lock().unwrap();
+        *cat = SchemaCatalog::new();
+        self.catalog_names_added = false;
     }
 
     fn save(&mut self, ctx: &mut AppCtx, save_as: bool) {
@@ -388,89 +421,102 @@ fn error_outcome(sql: &str, err: &str) -> StatementOutcome {
     }
 }
 
-/// Keyword / table / column completion used until a richer catalog is
-/// available. Context: after FROM/JOIN/INTO/UPDATE → tables; after `x.` →
-/// columns of table or alias x; otherwise everything.
-pub fn complete_basic(
-    text: &str,
-    cursor: usize,
-    catalog: &[(String, Vec<String>)],
-    dialect: sqlvanta_core::engine::Dialect,
-) -> Completions {
-    use crate::widgets::editor::CompletionItem;
-    let cursor = cursor.min(text.len());
-    let before = &text[..cursor];
-    let word_start = before
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| c.is_alphanumeric() || *c == '_')
-        .last()
-        .map(|(i, _)| i)
-        .unwrap_or(cursor);
-    let prefix = before[word_start..].to_lowercase();
-    let mut items = Vec::new();
-    let quote = |n: &str| {
-        if n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(true) {
-            n.to_string()
+/// Database names referenced as `db.` qualifiers in `sql` (matched
+/// case-insensitively against `databases`, returned with server casing).
+pub fn referenced_databases(sql: &str, databases: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let bytes: Vec<char> = sql.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_alphanumeric() || c == '_' || c == '`' || c == '"' || c == '[' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_alphanumeric() || bytes[i] == '_' || matches!(bytes[i], '`' | '"' | '[' | ']' | '$')) {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == '.' {
+                let word: String = bytes[start..i].iter().collect();
+                let word = word.trim_matches(|c| matches!(c, '`' | '"' | '[' | ']')).to_string();
+                if let Some(d) = databases.iter().find(|d| d.eq_ignore_ascii_case(&word)) {
+                    if !out.contains(d) {
+                        out.push(d.clone());
+                    }
+                }
+            }
         } else {
-            dialect.quote_ident(n)
+            i += 1;
         }
-    };
-    let pre = before[..word_start].trim_end();
-    if let Some(qual) = pre.strip_suffix('.').map(|p| {
-        p.rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '`' || c == '"'))
-            .next()
-            .unwrap_or("")
-            .trim_matches(|c| c == '`' || c == '"')
-            .to_string()
-    }) {
-        // Resolve alias: "<table> [AS] qual"
-        let lower = text.to_lowercase();
-        let mut table = qual.clone();
-        for (t, _) in catalog {
-            let tl = t.to_lowercase();
-            for pat in [format!("{tl} as {}", qual.to_lowercase()), format!("{tl} {}", qual.to_lowercase())] {
-                if lower.contains(&pat) {
-                    table = t.clone();
+    }
+    out
+}
+
+/// Editor popup tag for a suggestion kind.
+pub fn kind_tag(kind: SuggestionKind) -> &'static str {
+    match kind {
+        SuggestionKind::Keyword => "keyword",
+        SuggestionKind::Database => "database",
+        SuggestionKind::Table => "table",
+        SuggestionKind::View => "view",
+        SuggestionKind::Column => "column",
+        SuggestionKind::Function => "function",
+        SuggestionKind::Snippet => "snippet",
+    }
+}
+
+/// A snippet usable for prefix completion: `(prefix, name, expanded sql)`.
+pub type SnippetEntry = (String, String, String);
+
+/// Snippets (applicable to `engine`) reduced to what completion needs.
+pub fn snippet_entries(store: &SnippetStore, engine: EngineKind) -> Vec<SnippetEntry> {
+    let empty = std::collections::BTreeMap::new();
+    store
+        .all(Some(engine))
+        .into_iter()
+        .filter(|s| !s.prefix.is_empty())
+        .map(|s| (s.prefix.clone(), s.name.clone(), snippets::expand(&s.sql, &empty)))
+        .collect()
+}
+
+/// Schema-aware completion merged with snippet prefixes, mapped to the
+/// editor's types.
+pub fn complete_sql(
+    catalog: &SchemaCatalog,
+    snippets: &[SnippetEntry],
+    sql: &str,
+    cursor: usize,
+    db: Option<&str>,
+    dialect: Dialect,
+) -> Completions {
+    let cursor = cursor.min(sql.len());
+    let mut c = complete(catalog, sql, cursor, db, dialect);
+    let start = c.replace_start.min(cursor);
+    let word = &sql[start..cursor];
+    let after_dot = sql[..start].trim_end().ends_with('.');
+    let mut items: Vec<CompletionItem> = Vec::new();
+    let mut tail: Vec<CompletionItem> = Vec::new();
+    if !word.is_empty() && !after_dot {
+        let w = word.to_lowercase();
+        for (prefix, name, body) in snippets {
+            let p = prefix.to_lowercase();
+            if p.starts_with(&w) {
+                let item = CompletionItem { label: prefix.clone(), insert: body.clone(), detail: name.clone(), kind: "snippet" };
+                if p == w {
+                    items.push(item);
+                } else {
+                    tail.push(item);
                 }
             }
         }
-        if let Some((_, cols)) = catalog.iter().find(|(t, _)| t.eq_ignore_ascii_case(&table)) {
-            for c in cols.iter().filter(|c| c.to_lowercase().starts_with(&prefix)) {
-                items.push(CompletionItem { label: c.clone(), insert: quote(c), detail: table.clone(), kind: "column" });
-            }
-        }
-        return Completions { replace_start: word_start, items };
     }
-    let last_kw = pre
-        .rsplit(|c: char| c.is_whitespace() || c == ',' || c == '(')
-        .find(|w| !w.is_empty())
-        .unwrap_or("")
-        .to_ascii_uppercase();
-    let want_tables = matches!(last_kw.as_str(), "FROM" | "JOIN" | "INTO" | "UPDATE" | "TABLE" | "DESCRIBE" | "DESC");
-    for (t, _) in catalog {
-        if t.to_lowercase().starts_with(&prefix) {
-            items.push(CompletionItem { label: t.clone(), insert: quote(t), detail: String::new(), kind: "table" });
-        }
-    }
-    if !want_tables {
-        let lower = text.to_lowercase();
-        for (t, cols) in catalog {
-            if !lower.contains(&t.to_lowercase()) {
-                continue;
-            }
-            for c in cols.iter().filter(|c| c.to_lowercase().starts_with(&prefix)) {
-                items.push(CompletionItem { label: c.clone(), insert: quote(c), detail: t.clone(), kind: "column" });
-            }
-        }
-        for k in crate::widgets::highlight::KEYWORDS.iter().chain(crate::widgets::highlight::FUNCTIONS) {
-            if k.to_lowercase().starts_with(&prefix) && !prefix.is_empty() {
-                items.push(CompletionItem { label: k.to_string(), insert: k.to_string(), detail: String::new(), kind: "keyword" });
-            }
-        }
-    }
-    items.truncate(200);
-    Completions { replace_start: word_start, items }
+    items.extend(c.items.drain(..).map(|s| CompletionItem {
+        label: s.label,
+        insert: s.insert_text,
+        detail: s.detail,
+        kind: kind_tag(s.kind),
+    }));
+    items.extend(tail);
+    items.truncate(sqlvanta_core::complete::MAX_SUGGESTIONS);
+    Completions { replace_start: start, items }
 }
 
 impl TabView for QueryTab {
@@ -512,6 +558,12 @@ impl TabView for QueryTab {
                     Err(_) => Vec::new(),
                 }
             });
+        }
+        if self.snippet_entries.is_none() {
+            let entries = SnippetStore::load(ctx.data_dir)
+                .map(|st| snippet_entries(&st, self.server.session.kind()))
+                .unwrap_or_default();
+            self.snippet_entries = Some(Arc::new(entries));
         }
         self.load_catalog(&egui_ctx);
 
@@ -597,6 +649,9 @@ impl TabView for QueryTab {
                 self.save(ctx, false);
             }
             ui.separator();
+            if ui.button("↻ schema").on_hover_text("Reload tables and columns used for autocomplete").clicked() {
+                self.refresh_catalog();
+            }
             ui.label("Database:");
             let current = self.database.clone().unwrap_or_else(|| "(none)".into());
             let mut chosen = None;
@@ -612,7 +667,6 @@ impl TabView for QueryTab {
                 });
             if let Some(d) = chosen {
                 self.database = Some(d.clone());
-                self.catalog_db = None;
                 let conn = self.conn.clone();
                 runtime::detach(async move {
                     if let Some(c) = conn.lock().await.as_mut() {
@@ -644,6 +698,8 @@ impl TabView for QueryTab {
         let id = egui::Id::unique(self.id).with("editor");
         let mut sql = std::mem::take(&mut self.sql);
         let catalog = self.catalog.clone();
+        let snippet_list = self.snippet_entries.clone().unwrap_or_default();
+        let current_db = self.database.clone();
         let dialect = self.server.session.dialect();
         ui.allocate_ui(egui::vec2(ui.available_width(), editor_h), |ui| {
             egui::Frame::new()
@@ -651,12 +707,11 @@ impl TabView for QueryTab {
                 .inner_margin(4.0)
                 .show(ui, |ui| {
                     ui.set_min_height(editor_h - 8.0);
-                    let mut provider = |t: &str, c: usize| complete_basic(t, c, &catalog.lock().unwrap(), dialect);
+                    let mut provider = |t: &str, c: usize| complete_sql(&catalog.lock().unwrap(), &snippet_list, t, c, current_db.as_deref(), dialect);
                     editor::code_editor(ui, id, &mut sql, &mut self.editor, font, lines, dark, &mut provider);
                 });
         });
         self.sql = sql;
-        let _ = self.completions("", 0);
 
         // Splitter handle.
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::drag());
@@ -822,5 +877,47 @@ impl TabView for QueryTab {
                 None => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlvanta_core::complete::ColumnSummary;
+
+    fn catalog() -> SchemaCatalog {
+        let mut c = SchemaCatalog::new();
+        c.add_table(
+            "shop",
+            "users",
+            vec![ColumnSummary { name: "id".into(), data_type: "int".into() }, ColumnSummary { name: "email".into(), data_type: "text".into() }],
+        );
+        c
+    }
+
+    #[test]
+    fn referenced_dbs() {
+        let dbs = vec!["shop".to_string(), "Other".to_string()];
+        let r = referenced_databases("select * from `other`.t join SHOP.users u", &dbs);
+        assert_eq!(r, vec!["Other".to_string(), "shop".to_string()]);
+        assert!(referenced_databases("select a.b from t", &dbs).is_empty());
+    }
+
+    #[test]
+    fn maps_columns() {
+        let sql = "select em from users";
+        let c = complete_sql(&catalog(), &[], sql, 9, Some("shop"), Dialect::MySql);
+        assert!(c.items.iter().any(|i| i.label == "email" && i.kind == "column"), "{:?}", c.items);
+        assert_eq!(c.replace_start, 7);
+    }
+
+    #[test]
+    fn merges_snippets() {
+        let snips = vec![("tsize".to_string(), "Table sizes".to_string(), "SELECT 1".to_string())];
+        let c = complete_sql(&catalog(), &snips, "tsize", 5, Some("shop"), Dialect::MySql);
+        assert_eq!(c.items[0].kind, "snippet");
+        assert_eq!(c.items[0].insert, "SELECT 1");
+        let c = complete_sql(&catalog(), &snips, "select * from users u where u.ts", 31, Some("shop"), Dialect::MySql);
+        assert!(c.items.iter().all(|i| i.kind != "snippet"));
     }
 }
