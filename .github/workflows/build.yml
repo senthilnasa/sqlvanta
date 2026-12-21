@@ -3,8 +3,7 @@ name: Build & Release
 on:
   push:
     branches: [main, develop]
-    tags:
-      - 'v*.*.*'
+    tags: ['v*.*.*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,324 +11,153 @@ on:
 permissions:
   contents: write
 
-# Cancel in-progress runs for the same branch/PR
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: '3.41.5'   # Pin Flutter version for reproducible builds
-  JAVA_VERSION: '17'
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# CI — runs on every push and PR
-# ═══════════════════════════════════════════════════════════════════════════════
 jobs:
-  analyze:
-    name: Analyze & Test
+  # ── Lint and unit tests on every OS ────────────────────────────────────────
+  check:
+    name: Lint & unit tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Unit tests
+        run: cargo test --workspace --locked
+
+  # ── Integration tests against real servers ─────────────────────────────────
+  integration:
+    name: Integration tests (MySQL, MariaDB, PostgreSQL, SQL Server, SQLite)
     runs-on: ubuntu-latest
+    needs: check
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Linux desktop dependencies
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Generate throwaway credentials
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y \
-            clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libstdc++-12-dev \
-            libsqlite3-dev libsecret-1-dev libjsoncpp-dev
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Run code generation
-        run: dart run build_runner build --delete-conflicting-outputs
-
-      - name: Cache generated files for build jobs
-        uses: actions/upload-artifact@v4
-        with:
-          name: generated-files
-          path: |
-            lib/**/*.g.dart
-            lib/**/*.freezed.dart
-          retention-days: 1
-
-      - name: Verify formatting
-        run: dart format --set-exit-if-changed lib/
-
-      - name: Analyze code
-        run: flutter analyze --no-pub
-
-      - name: Run tests
-        run: flutter test --coverage || true   # Don't fail if no tests yet
-
-      - name: Upload coverage
+          pw() { openssl rand -hex 16; }
+          cat > .env <<EOF
+          MYSQL_PORT=3316
+          MARIADB_PORT=3317
+          POSTGRES_PORT=5442
+          MSSQL_PORT=14333
+          MYSQL_ROOT_PASSWORD=$(pw)
+          MARIADB_ROOT_PASSWORD=$(pw)
+          POSTGRES_PASSWORD=$(pw)
+          MSSQL_SA_PASSWORD=Sv1!$(pw)
+          SAMPLE_DATABASE=sqlvanta_demo
+          EOF
+      - name: Start database servers
+        run: docker compose up -d --wait mysql mariadb postgres mssql
+      - name: Run integration tests
+        run: |
+          set -a; . ./.env; set +a
+          export SQLVANTA_TEST_MYSQL_URL="mysql://root:${MYSQL_ROOT_PASSWORD}@127.0.0.1:${MYSQL_PORT}"
+          export SQLVANTA_TEST_MARIADB_URL="mysql://root:${MARIADB_ROOT_PASSWORD}@127.0.0.1:${MARIADB_PORT}"
+          export SQLVANTA_TEST_POSTGRES_URL="postgres://postgres:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/sqlvanta_demo"
+          export SQLVANTA_TEST_MSSQL_URL="sqlserver://sa:${MSSQL_SA_PASSWORD}@127.0.0.1:${MSSQL_PORT}/master"
+          cargo test --workspace --locked -- --test-threads=1
+      - name: Server logs
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Stop servers
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage
-          path: coverage/
-          retention-days: 7
+        run: docker compose down -v
 
-  # ═══════════════════════════════════════════════════════════════════════════
-  # Desktop builds — only on tags or manual dispatch
-  # ═══════════════════════════════════════════════════════════════════════════
-
-  # ── Windows ──────────────────────────────────────────────────────────────
-  build-windows:
-    name: 🪟 Windows (x64)
-    needs: analyze
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
+  # ── Docker images ──────────────────────────────────────────────────────────
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    needs: check
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build CLI image
+        run: docker build --target cli -t sqlvanta-cli:ci .
+      - name: Build GUI image
+        run: docker build --target app -t sqlvanta:ci .
+      - name: Smoke test
+        run: docker run --rm sqlvanta-cli:ci --version
 
-      - uses: subosito/flutter-action@v2
+  # ── Release binaries ───────────────────────────────────────────────────────
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Download generated files
-        uses: actions/download-artifact@v4
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
         with:
-          name: generated-files
-          path: .
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build Windows release
-        run: flutter build windows --release
-
-      - name: Package as ZIP
+          key: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p sqlvanta -p sqlvanta-cli
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT";
+          else echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)-dev" >> "$GITHUB_OUTPUT"; fi
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
-          Compress-Archive `
-            -Path "build\windows\x64\runner\Release\*" `
-            -DestinationPath "sqlvanta-windows-x64-$version.zip"
-
+          $dir = "target/${{ matrix.target }}/release"
+          Compress-Archive -Path "$dir/sqlvanta.exe","$dir/sqlvanta-cli.exe","README.md","LICENSE" `
+            -DestinationPath "sqlvanta-${{ matrix.name }}-${{ steps.v.outputs.version }}.zip"
+      - name: Package (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          dir="target/${{ matrix.target }}/release"
+          tar -czf "sqlvanta-${{ matrix.name }}-${{ steps.v.outputs.version }}.tar.gz" \
+            -C "$dir" sqlvanta sqlvanta-cli -C "$GITHUB_WORKSPACE" README.md LICENSE
       - uses: actions/upload-artifact@v4
         with:
-          name: sqlvanta-windows-x64
-          path: sqlvanta-windows-x64-*.zip
+          name: sqlvanta-${{ matrix.name }}
+          path: sqlvanta-${{ matrix.name }}-*.*
 
-  # ── macOS ────────────────────────────────────────────────────────────────
-  build-macos:
-    name: 🍎 macOS (Universal)
-    needs: analyze
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Download generated files
-        uses: actions/download-artifact@v4
-        with:
-          name: generated-files
-          path: .
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build macOS release
-        run: flutter build macos --release
-
-      - name: Package as ZIP
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          cd build/macos/Build/Products/Release
-          zip -r "../../../../../sqlvanta-macos-${VERSION}.zip" sqlvanta.app
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sqlvanta-macos
-          path: sqlvanta-macos-*.zip
-
-  # ── Linux ────────────────────────────────────────────────────────────────
-  build-linux:
-    name: 🐧 Linux (x64)
-    needs: analyze
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux desktop dependencies
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y \
-            clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libstdc++-12-dev \
-            libsqlite3-dev libsecret-1-dev libjsoncpp-dev
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Download generated files
-        uses: actions/download-artifact@v4
-        with:
-          name: generated-files
-          path: .
-
-      - name: Enable Linux desktop
-        run: flutter config --enable-linux-desktop
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build Linux release
-        run: flutter build linux --release
-
-      - name: Package as tar.gz
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          tar -czvf "sqlvanta-linux-x64-${VERSION}.tar.gz" \
-            -C build/linux/x64/release/bundle .
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sqlvanta-linux-x64
-          path: sqlvanta-linux-x64-*.tar.gz
-
-  # ═══════════════════════════════════════════════════════════════════════════
-  # Mobile builds — only on tags or manual dispatch
-  # ═══════════════════════════════════════════════════════════════════════════
-
-  # ── Android ──────────────────────────────────────────────────────────────
-  build-android:
-    name: 🤖 Android (APK)
-    needs: analyze
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: zulu
-          java-version: ${{ env.JAVA_VERSION }}
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Download generated files
-        uses: actions/download-artifact@v4
-        with:
-          name: generated-files
-          path: .
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build APK (fat)
-        run: flutter build apk --release
-
-      - name: Build App Bundle
-        run: flutter build appbundle --release
-
-      - name: Rename artifacts
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          mv build/app/outputs/flutter-apk/app-release.apk \
-             "sqlvanta-android-${VERSION}.apk"
-          mv build/app/outputs/bundle/release/app-release.aab \
-             "sqlvanta-android-${VERSION}.aab"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sqlvanta-android
-          path: |
-            sqlvanta-android-*.apk
-            sqlvanta-android-*.aab
-
-  # ── iOS ──────────────────────────────────────────────────────────────────
-  build-ios:
-    name: 🍏 iOS (no-codesign)
-    needs: analyze
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - name: Download generated files
-        uses: actions/download-artifact@v4
-        with:
-          name: generated-files
-          path: .
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign
-
-      - name: Package IPA directory
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          cd build/ios/iphoneos
-          zip -r "../../../sqlvanta-ios-${VERSION}.zip" Runner.app
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sqlvanta-ios
-          path: sqlvanta-ios-*.zip
-
-  # ═══════════════════════════════════════════════════════════════════════════
-  # GitHub Release — only on version tags
-  # ═══════════════════════════════════════════════════════════════════════════
   release:
-    name: 📦 Publish GitHub Release
-    needs: [build-windows, build-macos, build-linux, build-android, build-ios]
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, integration, docker]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: dist/
-
-      - name: List artifacts
-        run: find dist/ -type f | sort
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
         with:
           name: SQLvanta ${{ github.ref_name }}
-          draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
-          files: |
-            dist/sqlvanta-windows-x64/sqlvanta-windows-x64-*.zip
-            dist/sqlvanta-macos/sqlvanta-macos-*.zip
-            dist/sqlvanta-linux-x64/sqlvanta-linux-x64-*.tar.gz
-            dist/sqlvanta-android/sqlvanta-android-*.apk
-            dist/sqlvanta-android/sqlvanta-android-*.aab
-            dist/sqlvanta-ios/sqlvanta-ios-*.zip
+          files: dist/*

@@ -1,0 +1,16 @@
+# Build output and local state
+target/
+backups/
+.env
+*.log
+
+# Not needed in the image
+.git/
+.github/
+.claude/
+docs/
+res/
+docker/
+README.md
+*.md
+!crates/**/*.md
