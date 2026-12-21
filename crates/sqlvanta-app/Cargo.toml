@@ -1,0 +1,29 @@
+[package]
+name = "sqlvanta"
+description = "SQLvanta - a fast, native MySQL and MariaDB client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "sqlvanta"
+path = "src/main.rs"
+
+[dependencies]
+sqlvanta-core.workspace = true
+tokio.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+rfd.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true

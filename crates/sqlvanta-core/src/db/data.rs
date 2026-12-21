@@ -1,0 +1,464 @@
+//! Table data browsing and editing.
+//!
+//! Filter values and edited cell values are always sent as bound
+//! parameters. Updates and deletes are keyed on the primary key (or a
+//! NOT NULL unique key); for tables without one, all original column values
+//! are matched with the null-safe `<=>` operator and `LIMIT 1`.
+
+use mysql_async::prelude::*;
+use mysql_async::{Conn, Params, Value};
+use serde::{Deserialize, Serialize};
+
+use super::query::{CancelToken, ResultSet};
+use super::value::{Cell, ColumnMeta};
+use crate::sql::{qualified, quote_ident};
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FilterOp {
+    #[default]
+    Contains,
+    Equals,
+    NotEquals,
+    Greater,
+    GreaterEq,
+    Less,
+    LessEq,
+    StartsWith,
+    EndsWith,
+    IsNull,
+    IsNotNull,
+}
+
+impl FilterOp {
+    pub const ALL: [FilterOp; 11] = [
+        FilterOp::Contains,
+        FilterOp::Equals,
+        FilterOp::NotEquals,
+        FilterOp::Greater,
+        FilterOp::GreaterEq,
+        FilterOp::Less,
+        FilterOp::LessEq,
+        FilterOp::StartsWith,
+        FilterOp::EndsWith,
+        FilterOp::IsNull,
+        FilterOp::IsNotNull,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FilterOp::Contains => "contains",
+            FilterOp::Equals => "=",
+            FilterOp::NotEquals => "<>",
+            FilterOp::Greater => ">",
+            FilterOp::GreaterEq => ">=",
+            FilterOp::Less => "<",
+            FilterOp::LessEq => "<=",
+            FilterOp::StartsWith => "starts with",
+            FilterOp::EndsWith => "ends with",
+            FilterOp::IsNull => "is NULL",
+            FilterOp::IsNotNull => "is not NULL",
+        }
+    }
+
+    pub fn needs_value(self) -> bool {
+        !matches!(self, FilterOp::IsNull | FilterOp::IsNotNull)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Filter {
+    pub column: String,
+    pub op: FilterOp,
+    pub value: String,
+}
+
+/// Escape `%`, `_` and `\` for LIKE patterns.
+fn like_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowseRequest {
+    pub db: String,
+    pub table: String,
+    pub filters: Vec<Filter>,
+    /// Free-form WHERE condition typed by the user (their own SQL, like a
+    /// query in the editor). Combined with `filters` using AND.
+    pub raw_where: String,
+    pub order_by: Option<(String, bool)>,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+impl BrowseRequest {
+    /// The WHERE clause (with leading ` WHERE`) and its parameters.
+    pub fn where_clause(&self) -> (String, Vec<Value>) {
+        let mut conds = Vec::new();
+        let mut params = Vec::new();
+        for f in &self.filters {
+            if f.column.is_empty() {
+                continue;
+            }
+            let c = quote_ident(&f.column);
+            let cond = match f.op {
+                FilterOp::Contains => {
+                    params.push(Value::from(format!("%{}%", like_escape(&f.value))));
+                    format!("{c} LIKE ?")
+                }
+                FilterOp::StartsWith => {
+                    params.push(Value::from(format!("{}%", like_escape(&f.value))));
+                    format!("{c} LIKE ?")
+                }
+                FilterOp::EndsWith => {
+                    params.push(Value::from(format!("%{}", like_escape(&f.value))));
+                    format!("{c} LIKE ?")
+                }
+                FilterOp::IsNull => format!("{c} IS NULL"),
+                FilterOp::IsNotNull => format!("{c} IS NOT NULL"),
+                op => {
+                    params.push(Value::from(f.value.clone()));
+                    let sym = match op {
+                        FilterOp::Equals => "=",
+                        FilterOp::NotEquals => "<>",
+                        FilterOp::Greater => ">",
+                        FilterOp::GreaterEq => ">=",
+                        FilterOp::Less => "<",
+                        _ => "<=",
+                    };
+                    format!("{c} {sym} ?")
+                }
+            };
+            conds.push(cond);
+        }
+        if !self.raw_where.trim().is_empty() {
+            conds.push(format!("({})", self.raw_where.trim()));
+        }
+        if conds.is_empty() {
+            (String::new(), params)
+        } else {
+            (format!(" WHERE {}", conds.join(" AND ")), params)
+        }
+    }
+
+    pub fn select_sql(&self) -> (String, Vec<Value>) {
+        let (w, p) = self.where_clause();
+        let mut sql = format!("SELECT * FROM {}{w}", qualified(&self.db, &self.table));
+        if let Some((col, desc)) = &self.order_by {
+            sql.push_str(&format!(" ORDER BY {}{}", quote_ident(col), if *desc { " DESC" } else { "" }));
+        }
+        if self.limit > 0 {
+            sql.push_str(&format!(" LIMIT {} OFFSET {}", self.limit, self.offset));
+        }
+        (sql, p)
+    }
+}
+
+/// One page of table data plus the total row count for the filter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    pub result: ResultSet,
+    pub total: u64,
+    /// Key columns used for editing (empty = whole-row matching).
+    pub key_columns: Vec<String>,
+}
+
+fn params(v: Vec<Value>) -> Params {
+    if v.is_empty() {
+        Params::Empty
+    } else {
+        Params::Positional(v)
+    }
+}
+
+/// Run a statement with bound parameters and collect one result set.
+pub async fn query_with_params(conn: &mut Conn, sql: &str, p: Vec<Value>, row_limit: usize) -> Result<ResultSet> {
+    if p.is_empty() {
+        let (mut sets, ..) = super::query::run_statement(conn, sql, row_limit, &CancelToken::new()).await?;
+        return Ok(sets.pop().unwrap_or_default());
+    }
+    let mut result = conn.exec_iter(sql, params(p)).await?;
+    let cols = result.columns().unwrap_or_else(|| Vec::new().into());
+    let metas: Vec<ColumnMeta> = cols.iter().map(ColumnMeta::from_column).collect();
+    let binary: Vec<bool> = metas.iter().map(|m| m.binary).collect();
+    let mut rs = ResultSet {
+        columns: metas,
+        ..Default::default()
+    };
+    while let Some(row) = result.next().await? {
+        rs.total_rows += 1;
+        if row_limit > 0 && rs.rows.len() >= row_limit {
+            rs.truncated = true;
+            continue;
+        }
+        rs.rows.push(
+            row.unwrap()
+                .into_iter()
+                .zip(binary.iter())
+                .map(|(v, b)| Cell::from_value(v, *b))
+                .collect(),
+        );
+    }
+    drop(result);
+    Ok(rs)
+}
+
+pub async fn browse(conn: &mut Conn, req: &BrowseRequest) -> Result<Page> {
+    let key_columns = super::meta::primary_key(conn, &req.db, &req.table).await?;
+    let (sql, p) = req.select_sql();
+    let result = query_with_params(conn, &sql, p, 0).await?;
+    let (w, p) = req.where_clause();
+    let count_sql = format!("SELECT COUNT(*) FROM {}{w}", qualified(&req.db, &req.table));
+    let total: Option<u64> = if p.is_empty() {
+        conn.query_first(count_sql).await?
+    } else {
+        conn.exec_first(count_sql, params(p)).await?
+    };
+    Ok(Page {
+        result,
+        total: total.unwrap_or(0),
+        key_columns,
+    })
+}
+
+/// A pending change to a table row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum RowChange {
+    Insert {
+        values: Vec<(String, Cell)>,
+    },
+    Update {
+        /// Original values of the key columns (or of all columns when the
+        /// table has no key).
+        key: Vec<(String, Cell)>,
+        set: Vec<(String, Cell)>,
+    },
+    Delete {
+        key: Vec<(String, Cell)>,
+    },
+}
+
+/// Build the SQL and parameters of one change. `whole_row` = key holds every
+/// column (no primary key), which adds `LIMIT 1`.
+pub fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Result<(String, Vec<Value>)> {
+    let t = qualified(db, table);
+    let where_of = |key: &[(String, Cell)], p: &mut Vec<Value>| -> Result<String> {
+        if key.is_empty() {
+            return Err(Error::invalid("Cannot identify the row: no key values"));
+        }
+        let mut parts = Vec::new();
+        for (c, v) in key {
+            // `<=>` is NULL-safe equality and works on both MySQL and MariaDB.
+            parts.push(format!("{} <=> ?", quote_ident(c)));
+            p.push(v.to_value());
+        }
+        Ok(parts.join(" AND "))
+    };
+    let mut p = Vec::new();
+    let sql = match change {
+        RowChange::Insert { values } => {
+            if values.is_empty() {
+                format!("INSERT INTO {t} () VALUES ()")
+            } else {
+                let cols: Vec<String> = values.iter().map(|(c, _)| quote_ident(c)).collect();
+                let marks = vec!["?"; values.len()].join(", ");
+                p.extend(values.iter().map(|(_, v)| v.to_value()));
+                format!("INSERT INTO {t} ({}) VALUES ({marks})", cols.join(", "))
+            }
+        }
+        RowChange::Update { key, set } => {
+            if set.is_empty() {
+                return Err(Error::invalid("Nothing to update"));
+            }
+            let assigns: Vec<String> = set.iter().map(|(c, _)| format!("{} = ?", quote_ident(c))).collect();
+            p.extend(set.iter().map(|(_, v)| v.to_value()));
+            let w = where_of(key, &mut p)?;
+            format!(
+                "UPDATE {t} SET {} WHERE {w}{}",
+                assigns.join(", "),
+                if whole_row { " LIMIT 1" } else { "" }
+            )
+        }
+        RowChange::Delete { key } => {
+            let w = where_of(key, &mut p)?;
+            format!("DELETE FROM {t} WHERE {w}{}", if whole_row { " LIMIT 1" } else { "" })
+        }
+    };
+    Ok((sql, p))
+}
+
+/// Outcome of saving a set of changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyReport {
+    pub inserted: u64,
+    pub updated: u64,
+    pub deleted: u64,
+    /// Auto-increment ids of inserted rows, in order.
+    pub insert_ids: Vec<Option<u64>>,
+}
+
+/// Apply changes atomically. If any UPDATE/DELETE does not match exactly
+/// one row (the row was changed or deleted by someone else), everything is
+/// rolled back.
+pub async fn apply_changes(
+    conn: &mut Conn,
+    db: &str,
+    table: &str,
+    changes: &[RowChange],
+    whole_row: bool,
+) -> Result<ApplyReport> {
+    let mut tx = conn
+        .start_transaction(mysql_async::TxOpts::default())
+        .await?;
+    let mut report = ApplyReport::default();
+    for ch in changes {
+        let (sql, p) = change_sql(db, table, ch, whole_row)?;
+        tx.exec_drop(sql, params(p)).await?;
+        let n = tx.affected_rows();
+        match ch {
+            RowChange::Insert { .. } => {
+                report.inserted += n;
+                report.insert_ids.push(tx.last_insert_id());
+            }
+            RowChange::Update { .. } | RowChange::Delete { .. } => {
+                if n != 1 {
+                    tx.rollback().await?;
+                    return Err(Error::invalid(format!(
+                        "A row to {} matched {n} rows instead of 1 — it was probably changed or deleted by someone else. Nothing was saved; reload the data and try again.",
+                        if matches!(ch, RowChange::Update { .. }) { "update" } else { "delete" }
+                    )));
+                }
+                if matches!(ch, RowChange::Update { .. }) {
+                    report.updated += 1;
+                } else {
+                    report.deleted += 1;
+                }
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(report)
+}
+
+/// Generate the script of a set of changes as text, for preview ("Show SQL").
+/// Values are inlined as literals for readability; execution never uses this.
+pub fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric_cols: &[String]) -> String {
+    let mut out = String::new();
+    for ch in changes {
+        if let Ok((sql, params)) = change_sql(db, table, ch, whole_row) {
+            let names: Vec<&String> = match ch {
+                RowChange::Insert { values } => values.iter().map(|(c, _)| c).collect(),
+                RowChange::Update { key, set } => set.iter().chain(key.iter()).map(|(c, _)| c).collect(),
+                RowChange::Delete { key } => key.iter().map(|(c, _)| c).collect(),
+            };
+            let mut it = params.into_iter().zip(names);
+            let mut s = String::new();
+            for part in sql.split('?') {
+                s.push_str(part);
+                if let Some((v, name)) = it.next() {
+                    let cell = Cell::from_value(v, false);
+                    s.push_str(&cell.to_sql_literal(numeric_cols.contains(name)));
+                }
+            }
+            out.push_str(&s);
+            out.push_str(";\n");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_clause_binds_values() {
+        let req = BrowseRequest {
+            db: "d".into(),
+            table: "t".into(),
+            filters: vec![
+                Filter {
+                    column: "name".into(),
+                    op: FilterOp::Contains,
+                    value: "50%_off'".into(),
+                },
+                Filter {
+                    column: "age".into(),
+                    op: FilterOp::GreaterEq,
+                    value: "18".into(),
+                },
+                Filter {
+                    column: "deleted_at".into(),
+                    op: FilterOp::IsNull,
+                    value: String::new(),
+                },
+            ],
+            order_by: Some(("id".into(), true)),
+            limit: 100,
+            offset: 200,
+            ..Default::default()
+        };
+        let (sql, p) = req.select_sql();
+        assert_eq!(
+            sql,
+            "SELECT * FROM `d`.`t` WHERE `name` LIKE ? AND `age` >= ? AND `deleted_at` IS NULL ORDER BY `id` DESC LIMIT 100 OFFSET 200"
+        );
+        assert_eq!(p[0], Value::from("%50\\%\\_off'%"));
+        assert_eq!(p[1], Value::from("18"));
+    }
+
+    #[test]
+    fn change_statements() {
+        let (sql, p) = change_sql(
+            "d",
+            "t",
+            &RowChange::Update {
+                key: vec![("id".into(), Cell::Int(5))],
+                set: vec![("name".into(), Cell::Text("x".into())), ("n".into(), Cell::Null)],
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(sql, "UPDATE `d`.`t` SET `name` = ?, `n` = ? WHERE `id` <=> ?");
+        assert_eq!(p.len(), 3);
+
+        let (sql, _) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Null)] }, true).unwrap();
+        assert_eq!(sql, "DELETE FROM `d`.`t` WHERE `a` <=> ? LIMIT 1");
+
+        let (sql, p) = change_sql(
+            "d",
+            "t",
+            &RowChange::Insert {
+                values: vec![("a".into(), Cell::Text("1".into())), ("b`".into(), Cell::Null)],
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(sql, "INSERT INTO `d`.`t` (`a`, `b```) VALUES (?, ?)");
+        assert_eq!(p[1], Value::NULL);
+
+        assert!(change_sql("d", "t", &RowChange::Delete { key: vec![] }, false).is_err());
+    }
+
+    #[test]
+    fn preview() {
+        let s = preview_sql(
+            "d",
+            "t",
+            &[RowChange::Update {
+                key: vec![("id".into(), Cell::Text("5".into()))],
+                set: vec![("name".into(), Cell::Text("O'Brien".into()))],
+            }],
+            false,
+            &["id".to_string()],
+        );
+        assert_eq!(s, "UPDATE `d`.`t` SET `name` = 'O''Brien' WHERE `id` <=> 5;\n");
+    }
+}

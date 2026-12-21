@@ -1,0 +1,20 @@
+//! SQLvanta core: everything that talks to MySQL / MariaDB, plus the local
+//! application state (connection profiles, encrypted credential vault, query
+//! history and settings).
+//!
+//! The crate is UI-agnostic. Both the desktop application (`sqlvanta-app`)
+//! and the command line tool (`sqlvanta-cli`) are thin layers over it.
+
+pub mod backup;
+pub mod compare;
+pub mod config;
+pub mod db;
+pub mod engine;
+pub mod error;
+pub mod io;
+pub mod profile;
+pub mod sql;
+pub mod store;
+pub mod vault;
+
+pub use error::{Error, Result};

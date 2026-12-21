@@ -1,0 +1,23 @@
+[package]
+name = "sqlvanta-cli"
+description = "Command line companion for SQLvanta: connection tests, queries, backup, restore and schema comparison"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "sqlvanta-cli"
+path = "src/main.rs"
+
+[dependencies]
+sqlvanta-core.workspace = true
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+rpassword.workspace = true

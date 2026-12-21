@@ -1,0 +1,119 @@
+# SQLvanta development and test infrastructure.
+#
+#   cp .env.example .env          # then edit the passwords
+#   docker compose up -d           # MySQL, MariaDB, PostgreSQL, SQL Server
+#   docker compose --profile cli run --rm cli test mysql://root@mysql:3306
+#
+# All ports bind to 127.0.0.1 only.
+
+name: sqlvanta
+
+x-healthcheck: &hc
+  interval: 5s
+  timeout: 5s
+  retries: 40
+  start_period: 20s
+
+services:
+  mysql:
+    image: mysql:${MYSQL_VERSION:-8.4}
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${SAMPLE_DATABASE:-sqlvanta_demo}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--event-scheduler=ON"]
+    ports: ["127.0.0.1:${MYSQL_PORT:-3316}:3306"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *hc
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+
+  mariadb:
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?set MARIADB_ROOT_PASSWORD in .env}
+      MARIADB_DATABASE: ${SAMPLE_DATABASE:-sqlvanta_demo}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--event-scheduler=ON"]
+    ports: ["127.0.0.1:${MARIADB_PORT:-3317}:3306"]
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./docker/mariadb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+
+  postgres:
+    image: postgres:${POSTGRES_VERSION:-17}
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${SAMPLE_DATABASE:-sqlvanta_demo}
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5442}:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *hc
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:${MSSQL_VERSION:-2022-latest}
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD in .env}
+      MSSQL_PID: Developer
+    ports: ["127.0.0.1:${MSSQL_PORT:-14333}:1433"]
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      <<: *hc
+      start_period: 40s
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+
+  # Command line tool (backup, restore, query, compare). Not started by
+  # default: `docker compose --profile cli run --rm cli --help`
+  cli:
+    profiles: ["cli"]
+    build:
+      context: .
+      target: cli
+    image: sqlvanta-cli:latest
+    environment:
+      SQLVANTA_DATA_DIR: /data
+      RUST_LOG: ${RUST_LOG:-info}
+      SQLVANTA_CONNECTIONS: ${SQLVANTA_CONNECTIONS:-}
+    volumes:
+      - sqlvanta-data:/data
+      - ./backups:/backups
+    depends_on:
+      mysql: { condition: service_healthy }
+      mariadb: { condition: service_healthy }
+
+  # Desktop GUI on Linux hosts with X11: `xhost +local:` then
+  # `docker compose --profile gui up app`
+  app:
+    profiles: ["gui"]
+    build:
+      context: .
+      target: app
+    image: sqlvanta:latest
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      SQLVANTA_DATA_DIR: /data
+      RUST_LOG: ${RUST_LOG:-info}
+      SQLVANTA_CONNECTIONS: ${SQLVANTA_CONNECTIONS:-}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - sqlvanta-data:/data
+    network_mode: host
+
+volumes:
+  mysql-data:
+  mariadb-data:
+  postgres-data:
+  mssql-data:
+  sqlvanta-data:

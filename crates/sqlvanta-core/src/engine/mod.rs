@@ -1,0 +1,580 @@
+//! Engine-independent access to every supported database.
+//!
+//! The UI and CLI only use [`Session`] and [`Connection`]. Each variant
+//! dispatches to the engine's own module:
+//!
+//! | Engine              | Module                 | Driver          |
+//! |---------------------|------------------------|-----------------|
+//! | MySQL / MariaDB     | [`crate::db`]          | `mysql_async`   |
+//! | PostgreSQL          | [`postgres`]           | `tokio-postgres`|
+//! | Microsoft SQL Server| [`mssql`]              | `tiberius`      |
+//! | SQLite              | [`sqlite`]             | `rusqlite`      |
+//!
+//! All engines return the shared types from [`crate::db`] (`ResultSet`,
+//! `StatementOutcome`, `meta::*`, `data::*`, `ddl::*`), so results, the
+//! explorer tree, the grid and the designer look the same everywhere.
+//!
+//! "Database" in this API means the top level of the explorer tree:
+//! a MySQL database, a PostgreSQL *schema* of the connected database, a SQL
+//! Server database, or an SQLite attached database (`main`, ...).
+//!
+//! Operations an engine cannot do return [`Error::Unsupported`] and are
+//! reported by [`Capabilities`] so the UI can disable them.
+
+pub mod mssql;
+pub mod postgres;
+pub mod sqlite;
+
+use crate::db::data::{ApplyReport, BrowseRequest, Page, RowChange};
+use crate::db::ddl::TableDesign;
+use crate::db::meta::{CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexInfo, ObjectKind};
+use crate::db::{CancelToken, ExecOptions, ResultSet, ServerInfo, StatementOutcome, TestReport};
+use crate::profile::{ConnectionProfile, EngineKind};
+use crate::{Error, Result};
+
+/// What an engine supports. Used by the UI to enable or hide features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub multiple_databases: bool,
+    pub create_database: bool,
+    pub procedures: bool,
+    pub functions: bool,
+    pub triggers: bool,
+    pub events: bool,
+    pub users: bool,
+    pub processlist: bool,
+    pub table_designer: bool,
+    pub backup: bool,
+    pub schema_compare: bool,
+    pub explain_json: bool,
+    pub kill_query: bool,
+}
+
+impl Capabilities {
+    pub fn for_engine(kind: EngineKind) -> Self {
+        match kind {
+            EngineKind::MySql => Capabilities {
+                multiple_databases: true,
+                create_database: true,
+                procedures: true,
+                functions: true,
+                triggers: true,
+                events: true,
+                users: true,
+                processlist: true,
+                table_designer: true,
+                backup: true,
+                schema_compare: true,
+                explain_json: true,
+                kill_query: true,
+            },
+            EngineKind::Postgres => Capabilities {
+                multiple_databases: true,
+                create_database: true,
+                procedures: true,
+                functions: true,
+                triggers: true,
+                events: false,
+                users: true,
+                processlist: true,
+                table_designer: true,
+                backup: true,
+                schema_compare: true,
+                explain_json: true,
+                kill_query: true,
+            },
+            EngineKind::SqlServer => Capabilities {
+                multiple_databases: true,
+                create_database: true,
+                procedures: true,
+                functions: true,
+                triggers: true,
+                events: false,
+                users: false,
+                processlist: true,
+                table_designer: true,
+                backup: true,
+                schema_compare: true,
+                explain_json: false,
+                kill_query: true,
+            },
+            EngineKind::Sqlite => Capabilities {
+                multiple_databases: false,
+                create_database: false,
+                procedures: false,
+                functions: false,
+                triggers: true,
+                events: false,
+                users: false,
+                processlist: false,
+                table_designer: true,
+                backup: true,
+                schema_compare: true,
+                explain_json: false,
+                kill_query: false,
+            },
+        }
+    }
+}
+
+/// SQL dialect helpers for code that builds statements (UI templates, data
+/// generator, query builder).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    MySql,
+    Postgres,
+    SqlServer,
+    Sqlite,
+}
+
+impl Dialect {
+    pub fn of(kind: EngineKind) -> Self {
+        match kind {
+            EngineKind::MySql => Dialect::MySql,
+            EngineKind::Postgres => Dialect::Postgres,
+            EngineKind::SqlServer => Dialect::SqlServer,
+            EngineKind::Sqlite => Dialect::Sqlite,
+        }
+    }
+
+    pub fn quote_ident(self, name: &str) -> String {
+        match self {
+            Dialect::MySql => crate::sql::quote_ident(name),
+            Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
+            Dialect::SqlServer => format!("[{}]", name.replace(']', "]]")),
+        }
+    }
+
+    /// `db.table` (MySQL), `schema.table` (PostgreSQL), `db.dbo.table` /
+    /// `db.schema.table` (SQL Server, when `table` is `schema.table`),
+    /// `db.table` (SQLite).
+    pub fn qualified(self, db: &str, table: &str) -> String {
+        match self {
+            Dialect::SqlServer => {
+                let (schema, t) = table.split_once('.').unwrap_or(("dbo", table));
+                format!("{}.{}.{}", self.quote_ident(db), self.quote_ident(schema), self.quote_ident(t))
+            }
+            _ => format!("{}.{}", self.quote_ident(db), self.quote_ident(table)),
+        }
+    }
+
+    pub fn quote_literal(self, value: &str) -> String {
+        match self {
+            Dialect::MySql => crate::sql::quote_literal(value),
+            // Standard SQL: only quotes are doubled.
+            _ => format!("'{}'", value.replace('\'', "''")),
+        }
+    }
+
+    /// `SELECT ... LIMIT n` for a whole table.
+    pub fn select_limit(self, db: &str, table: &str, limit: u64) -> String {
+        match self {
+            Dialect::SqlServer => format!("SELECT TOP ({limit}) * FROM {}", self.qualified(db, table)),
+            _ => format!("SELECT * FROM {} LIMIT {limit}", self.qualified(db, table)),
+        }
+    }
+}
+
+/// An open session (connection pool or factory) to one server.
+pub enum Session {
+    MySql(crate::db::Session),
+    Postgres(postgres::PgSession),
+    SqlServer(mssql::MsSession),
+    Sqlite(sqlite::LiteSession),
+}
+
+/// One live connection: a query tab, a browse view or a background job.
+pub enum Connection {
+    MySql(mysql_async::Conn),
+    Postgres(postgres::PgConn),
+    SqlServer(mssql::MsConn),
+    Sqlite(sqlite::LiteConn),
+}
+
+impl Session {
+    pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        match profile.engine {
+            EngineKind::MySql => crate::db::Session::test(profile, password).await,
+            EngineKind::Postgres => postgres::PgSession::test(profile, password).await,
+            EngineKind::SqlServer => mssql::MsSession::test(profile, password).await,
+            EngineKind::Sqlite => sqlite::LiteSession::test(profile).await,
+        }
+    }
+
+    pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
+        Ok(match profile.engine {
+            EngineKind::MySql => Session::MySql(crate::db::Session::connect(profile, password).await?),
+            EngineKind::Postgres => Session::Postgres(postgres::PgSession::connect(profile, password).await?),
+            EngineKind::SqlServer => Session::SqlServer(mssql::MsSession::connect(profile, password).await?),
+            EngineKind::Sqlite => Session::Sqlite(sqlite::LiteSession::connect(profile).await?),
+        })
+    }
+
+    pub fn profile(&self) -> &ConnectionProfile {
+        match self {
+            Session::MySql(s) => &s.profile,
+            Session::Postgres(s) => &s.profile,
+            Session::SqlServer(s) => &s.profile,
+            Session::Sqlite(s) => &s.profile,
+        }
+    }
+
+    pub fn info(&self) -> &ServerInfo {
+        match self {
+            Session::MySql(s) => &s.info,
+            Session::Postgres(s) => &s.info,
+            Session::SqlServer(s) => &s.info,
+            Session::Sqlite(s) => &s.info,
+        }
+    }
+
+    pub fn kind(&self) -> EngineKind {
+        self.profile().engine
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities::for_engine(self.kind())
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        Dialect::of(self.kind())
+    }
+
+    /// A short-lived connection for metadata and background work.
+    pub async fn conn(&self) -> Result<Connection> {
+        Ok(match self {
+            Session::MySql(s) => Connection::MySql(s.conn().await?),
+            Session::Postgres(s) => Connection::Postgres(s.conn().await?),
+            Session::SqlServer(s) => Connection::SqlServer(s.conn().await?),
+            Session::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+        })
+    }
+
+    /// A dedicated connection for a query tab (own transaction and session
+    /// state). `timeout_secs` > 0 sets a statement timeout where supported.
+    pub async fn dedicated(&self, timeout_secs: u64) -> Result<Connection> {
+        Ok(match self {
+            Session::MySql(s) => {
+                let mut c = s.dedicated().await?;
+                crate::db::session::prepare_tab_conn(&mut c, &s.info, timeout_secs).await?;
+                Connection::MySql(c)
+            }
+            Session::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
+            Session::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
+            Session::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+        })
+    }
+
+    /// Interrupt the statement running on connection `id` (see
+    /// [`Connection::id`]).
+    pub async fn cancel(&self, id: u64) -> Result<()> {
+        match self {
+            Session::MySql(s) => s.kill_query(id as u32).await,
+            Session::Postgres(s) => s.cancel(id).await,
+            Session::SqlServer(s) => s.cancel(id).await,
+            Session::Sqlite(s) => s.cancel(id).await,
+        }
+    }
+
+    pub async fn disconnect(self) {
+        match self {
+            Session::MySql(s) => s.disconnect().await,
+            Session::Postgres(s) => s.disconnect().await,
+            Session::SqlServer(s) => s.disconnect().await,
+            Session::Sqlite(s) => s.disconnect().await,
+        }
+    }
+}
+
+impl Connection {
+    /// Server-side id used for cancellation.
+    pub fn id(&self) -> u64 {
+        match self {
+            Connection::MySql(c) => c.id() as u64,
+            Connection::Postgres(c) => c.id(),
+            Connection::SqlServer(c) => c.id(),
+            Connection::Sqlite(c) => c.id(),
+        }
+    }
+
+    pub fn kind(&self) -> EngineKind {
+        match self {
+            Connection::MySql(_) => EngineKind::MySql,
+            Connection::Postgres(_) => EngineKind::Postgres,
+            Connection::SqlServer(_) => EngineKind::SqlServer,
+            Connection::Sqlite(_) => EngineKind::Sqlite,
+        }
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        Dialect::of(self.kind())
+    }
+
+    pub async fn execute_script(
+        &mut self,
+        script: &str,
+        opts: &ExecOptions,
+        cancel: &CancelToken,
+        on_progress: impl FnMut(usize, usize) + Send,
+    ) -> Vec<StatementOutcome> {
+        match self {
+            Connection::MySql(c) => crate::db::query::execute_script(c, script, opts, cancel, on_progress).await,
+            Connection::Postgres(c) => c.execute_script(script, opts, cancel, on_progress).await,
+            Connection::SqlServer(c) => c.execute_script(script, opts, cancel, on_progress).await,
+            Connection::Sqlite(c) => c.execute_script(script, opts, cancel, on_progress).await,
+        }
+    }
+
+    pub async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::list_databases(c).await,
+            Connection::Postgres(c) => c.list_databases().await,
+            Connection::SqlServer(c) => c.list_databases().await,
+            Connection::Sqlite(c) => c.list_databases().await,
+        }
+    }
+
+    pub async fn list_objects(&mut self, db: &str) -> Result<DbObjects> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::list_objects(c, db).await,
+            Connection::Postgres(c) => c.list_objects(db).await,
+            Connection::SqlServer(c) => c.list_objects(db).await,
+            Connection::Sqlite(c) => c.list_objects(db).await,
+        }
+    }
+
+    pub async fn columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::columns(c, db, table).await,
+            Connection::Postgres(c) => c.columns(db, table).await,
+            Connection::SqlServer(c) => c.columns(db, table).await,
+            Connection::Sqlite(c) => c.columns(db, table).await,
+        }
+    }
+
+    /// Columns of every table/view in `db`, keyed by table (autocomplete,
+    /// ER diagram, query builder).
+    pub async fn all_columns(&mut self, db: &str) -> Result<std::collections::BTreeMap<String, Vec<ColumnInfo>>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::all_columns(c, db).await,
+            Connection::Postgres(c) => c.all_columns(db).await,
+            Connection::SqlServer(c) => c.all_columns(db).await,
+            Connection::Sqlite(c) => c.all_columns(db).await,
+        }
+    }
+
+    pub async fn indexes(&mut self, db: &str, table: &str) -> Result<Vec<IndexInfo>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::indexes(c, db, table).await,
+            Connection::Postgres(c) => c.indexes(db, table).await,
+            Connection::SqlServer(c) => c.indexes(db, table).await,
+            Connection::Sqlite(c) => c.indexes(db, table).await,
+        }
+    }
+
+    pub async fn foreign_keys(&mut self, db: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::foreign_keys(c, db, table).await,
+            Connection::Postgres(c) => c.foreign_keys(db, table).await,
+            Connection::SqlServer(c) => c.foreign_keys(db, table).await,
+            Connection::Sqlite(c) => c.foreign_keys(db, table).await,
+        }
+    }
+
+    pub async fn all_foreign_keys(&mut self, db: &str) -> Result<Vec<ForeignKeyInfo>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::all_foreign_keys(c, db).await,
+            Connection::Postgres(c) => c.all_foreign_keys(db).await,
+            Connection::SqlServer(c) => c.all_foreign_keys(db).await,
+            Connection::Sqlite(c) => c.all_foreign_keys(db).await,
+        }
+    }
+
+    pub async fn check_constraints(&mut self, db: &str, table: &str) -> Result<Vec<CheckInfo>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::check_constraints(c, db, table).await,
+            Connection::Postgres(c) => c.check_constraints(db, table).await,
+            Connection::SqlServer(c) => c.check_constraints(db, table).await,
+            Connection::Sqlite(c) => c.check_constraints(db, table).await,
+        }
+    }
+
+    /// The DDL of an object.
+    pub async fn show_create(&mut self, kind: ObjectKind, db: &str, name: &str) -> Result<String> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::show_create(c, kind, db, name).await,
+            Connection::Postgres(c) => c.show_create(kind, db, name).await,
+            Connection::SqlServer(c) => c.show_create(kind, db, name).await,
+            Connection::Sqlite(c) => c.show_create(kind, db, name).await,
+        }
+    }
+
+    pub async fn primary_key(&mut self, db: &str, table: &str) -> Result<Vec<String>> {
+        match self {
+            Connection::MySql(c) => crate::db::meta::primary_key(c, db, table).await,
+            Connection::Postgres(c) => c.primary_key(db, table).await,
+            Connection::SqlServer(c) => c.primary_key(db, table).await,
+            Connection::Sqlite(c) => c.primary_key(db, table).await,
+        }
+    }
+
+    pub async fn browse(&mut self, req: &BrowseRequest) -> Result<Page> {
+        match self {
+            Connection::MySql(c) => crate::db::data::browse(c, req).await,
+            Connection::Postgres(c) => c.browse(req).await,
+            Connection::SqlServer(c) => c.browse(req).await,
+            Connection::Sqlite(c) => c.browse(req).await,
+        }
+    }
+
+    pub async fn apply_changes(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
+        match self {
+            Connection::MySql(c) => crate::db::data::apply_changes(c, db, table, changes, whole_row).await,
+            Connection::Postgres(c) => c.apply_changes(db, table, changes, whole_row).await,
+            Connection::SqlServer(c) => c.apply_changes(db, table, changes, whole_row).await,
+            Connection::Sqlite(c) => c.apply_changes(db, table, changes, whole_row).await,
+        }
+    }
+
+    /// Preview of the statements `apply_changes` would run.
+    pub fn preview_changes(&self, db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
+        match self {
+            Connection::MySql(_) => crate::db::data::preview_sql(db, table, changes, whole_row, numeric),
+            Connection::Postgres(c) => c.preview_changes(db, table, changes, whole_row, numeric),
+            Connection::SqlServer(c) => c.preview_changes(db, table, changes, whole_row, numeric),
+            Connection::Sqlite(c) => c.preview_changes(db, table, changes, whole_row, numeric),
+        }
+    }
+
+    pub async fn use_database(&mut self, db: &str) -> Result<()> {
+        match self {
+            Connection::MySql(c) => crate::db::query::use_database(c, db).await,
+            Connection::Postgres(c) => c.use_database(db).await,
+            Connection::SqlServer(c) => c.use_database(db).await,
+            Connection::Sqlite(c) => c.use_database(db).await,
+        }
+    }
+
+    pub async fn current_database(&mut self) -> Result<Option<String>> {
+        match self {
+            Connection::MySql(c) => crate::db::query::current_database(c).await,
+            Connection::Postgres(c) => c.current_database().await,
+            Connection::SqlServer(c) => c.current_database().await,
+            Connection::Sqlite(c) => c.current_database().await,
+        }
+    }
+
+    /// Execution plan as a tabular result.
+    pub async fn explain(&mut self, sql: &str) -> Result<ResultSet> {
+        match self {
+            Connection::MySql(c) => crate::db::query::explain(c, sql).await,
+            Connection::Postgres(c) => c.explain(sql).await,
+            Connection::SqlServer(c) => c.explain(sql).await,
+            Connection::Sqlite(c) => c.explain(sql).await,
+        }
+    }
+
+    /// Execution plan as JSON text (`EXPLAIN FORMAT=JSON` / `EXPLAIN (FORMAT JSON)`)
+    /// for the visual plan view.
+    pub async fn explain_json(&mut self, sql: &str) -> Result<String> {
+        match self {
+            Connection::MySql(c) => {
+                let rs = crate::db::query::explain_json(c, sql).await?;
+                Ok(rs)
+            }
+            Connection::Postgres(c) => c.explain_json(sql).await,
+            _ => Err(Error::Unsupported {
+                server: self.kind().label().into(),
+                what: "JSON execution plans".into(),
+            }),
+        }
+    }
+
+    pub async fn processlist(&mut self) -> Result<ResultSet> {
+        match self {
+            Connection::MySql(c) => crate::db::admin::processlist(c).await,
+            Connection::Postgres(c) => c.processlist().await,
+            Connection::SqlServer(c) => c.processlist().await,
+            Connection::Sqlite(_) => Err(unsupported(EngineKind::Sqlite, "process list")),
+        }
+    }
+
+    pub async fn kill(&mut self, id: u64, query_only: bool) -> Result<()> {
+        match self {
+            Connection::MySql(c) => crate::db::admin::kill(c, id, query_only).await,
+            Connection::Postgres(c) => c.kill(id, query_only).await,
+            Connection::SqlServer(c) => c.kill(id, query_only).await,
+            Connection::Sqlite(_) => Err(unsupported(EngineKind::Sqlite, "killing connections")),
+        }
+    }
+
+    /// Server status counters for dashboards, as `(name, value)`.
+    pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
+        match self {
+            Connection::MySql(c) => crate::db::admin::status(c).await,
+            Connection::Postgres(c) => c.status().await,
+            Connection::SqlServer(c) => c.status().await,
+            Connection::Sqlite(c) => c.status().await,
+        }
+    }
+
+    /// Full design of an existing table for the designer.
+    pub async fn table_design(&mut self, db: &str, table: &str) -> Result<TableDesign> {
+        match self {
+            Connection::MySql(c) => crate::db::ddl::load_design(c, db, table).await,
+            Connection::Postgres(c) => c.table_design(db, table).await,
+            Connection::SqlServer(c) => c.table_design(db, table).await,
+            Connection::Sqlite(c) => c.table_design(db, table).await,
+        }
+    }
+
+    /// `CREATE TABLE` (new) or `ALTER TABLE` statements for the designer.
+    pub fn design_sql(&self, db: &str, old: Option<&TableDesign>, new: &TableDesign) -> Result<Vec<String>> {
+        match self {
+            Connection::MySql(_) => match old {
+                None => Ok(vec![crate::db::ddl::create_table_sql(db, new)?]),
+                Some(o) => crate::db::ddl::alter_table_sql(db, o, new),
+            },
+            Connection::Postgres(c) => c.design_sql(db, old, new),
+            Connection::SqlServer(c) => c.design_sql(db, old, new),
+            Connection::Sqlite(c) => c.design_sql(db, old, new),
+        }
+    }
+
+    /// Escape hatch for MySQL-only features (users, events, maintenance).
+    pub fn as_mysql(&mut self) -> Result<&mut mysql_async::Conn> {
+        match self {
+            Connection::MySql(c) => Ok(c),
+            other => Err(unsupported(other.kind(), "this MySQL-specific operation")),
+        }
+    }
+}
+
+pub fn unsupported(kind: EngineKind, what: &str) -> Error {
+    Error::Unsupported {
+        server: kind.label().into(),
+        what: what.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialect_quoting() {
+        assert_eq!(Dialect::MySql.quote_ident("a`b"), "`a``b`");
+        assert_eq!(Dialect::Postgres.quote_ident("a\"b"), "\"a\"\"b\"");
+        assert_eq!(Dialect::SqlServer.quote_ident("a]b"), "[a]]b]");
+        assert_eq!(Dialect::SqlServer.qualified("db", "sales.orders"), "[db].[sales].[orders]");
+        assert_eq!(Dialect::SqlServer.qualified("db", "orders"), "[db].[dbo].[orders]");
+        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "'a\\''b'");
+        assert_eq!(Dialect::SqlServer.select_limit("d", "t", 5), "SELECT TOP (5) * FROM [d].[dbo].[t]");
+    }
+
+    #[test]
+    fn capabilities_differ() {
+        assert!(Capabilities::for_engine(EngineKind::MySql).events);
+        assert!(!Capabilities::for_engine(EngineKind::Sqlite).processlist);
+    }
+}

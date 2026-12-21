@@ -1,0 +1,187 @@
+//! Lightweight statement classification used to decide how to execute a
+//! statement and whether to ask the user for confirmation first.
+
+/// What kind of statement this is, by its leading keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementKind {
+    /// SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, VALUES, TABLE, CALL...
+    /// Statements that may return a result set.
+    Query,
+    /// INSERT, UPDATE, DELETE, REPLACE, LOAD DATA...
+    Dml,
+    /// CREATE, ALTER, DROP, TRUNCATE, RENAME...
+    Ddl,
+    /// BEGIN, START TRANSACTION, COMMIT, ROLLBACK, SAVEPOINT...
+    Transaction,
+    /// USE, SET, GRANT, REVOKE, KILL, FLUSH, anything else.
+    Other,
+}
+
+/// Why a statement is considered dangerous. Shown to the user in the
+/// confirmation dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Danger {
+    pub reason: String,
+}
+
+/// Remove leading whitespace and comments (but keep MySQL executable
+/// comments `/*! ... */`, which are real SQL).
+pub fn strip_leading_comments(sql: &str) -> &str {
+    let mut s = sql;
+    loop {
+        let t = s.trim_start();
+        if t.starts_with("--") {
+            let next = t.as_bytes().get(2);
+            if next.map(|b| b.is_ascii_whitespace()).unwrap_or(true) {
+                s = t.find('\n').map(|p| &t[p + 1..]).unwrap_or("");
+                continue;
+            }
+        }
+        if t.starts_with('#') {
+            s = t.find('\n').map(|p| &t[p + 1..]).unwrap_or("");
+            continue;
+        }
+        if t.starts_with("/*") && !t.starts_with("/*!") {
+            s = t.find("*/").map(|p| &t[p + 2..]).unwrap_or("");
+            continue;
+        }
+        return t;
+    }
+}
+
+/// Upper-cased leading keywords (up to `n`).
+pub fn leading_keywords(sql: &str, n: usize) -> Vec<String> {
+    let body = strip_leading_comments(sql);
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .take(n)
+        .map(|w| w.to_ascii_uppercase())
+        .collect()
+}
+
+/// Classify a single statement and flag dangerous ones.
+pub fn classify(sql: &str) -> (StatementKind, Option<Danger>) {
+    let kws = leading_keywords(sql, 3);
+    let first = kws.first().map(String::as_str).unwrap_or("");
+    let kind = match first {
+        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "TABLE"
+        | "CALL" | "ANALYZE" | "CHECK" | "CHECKSUM" | "OPTIMIZE" | "REPAIR" | "HELP" => {
+            StatementKind::Query
+        }
+        "INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "LOAD" => StatementKind::Dml,
+        "CREATE" | "ALTER" | "DROP" | "TRUNCATE" | "RENAME" => StatementKind::Ddl,
+        "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" | "XA" => {
+            StatementKind::Transaction
+        }
+        _ => StatementKind::Other,
+    };
+
+    let upper = strip_leading_comments(sql).to_ascii_uppercase();
+    let danger = match first {
+        "DROP" => Some(format!(
+            "DROP {} permanently removes the object and its data",
+            kws.get(1).cloned().unwrap_or_default()
+        )),
+        "TRUNCATE" => Some("TRUNCATE removes every row of the table".to_string()),
+        "DELETE" if !has_top_level_keyword(&upper, "WHERE") => {
+            Some("DELETE without a WHERE clause removes every row".to_string())
+        }
+        "UPDATE" if !has_top_level_keyword(&upper, "WHERE") => {
+            Some("UPDATE without a WHERE clause changes every row".to_string())
+        }
+        "ALTER" if has_top_level_keyword(&upper, "DROP") => {
+            Some("ALTER ... DROP removes columns, indexes or partitions".to_string())
+        }
+        _ => None,
+    }
+    .map(|reason| Danger { reason });
+
+    (kind, danger)
+}
+
+/// Whether `kw` appears as a whole word outside quotes and comments.
+fn has_top_level_keyword(upper_sql: &str, kw: &str) -> bool {
+    let b = upper_sql.as_bytes();
+    let k = kw.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            q @ (b'\'' | b'"' | b'`') => {
+                i += 1;
+                while i < b.len() {
+                    if b[i] == b'\\' && q != b'`' {
+                        i += 2;
+                        continue;
+                    }
+                    if b[i] == q {
+                        break;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            _ => {
+                if b[i..].starts_with(k) {
+                    let before_ok = i == 0 || !is_word(b[i - 1]);
+                    let after_ok = b.get(i + k.len()).map(|c| !is_word(*c)).unwrap_or(true);
+                    if before_ok && after_ok {
+                        return true;
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+    false
+}
+
+fn is_word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// True for statements that never modify data or schema. Used by read-only
+/// connections.
+pub fn is_read_only(sql: &str) -> bool {
+    let kws = leading_keywords(sql, 1);
+    matches!(
+        kws.first().map(String::as_str),
+        Some("SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "TABLE" | "HELP" | "USE")
+    ) && !strip_leading_comments(sql)
+        .to_ascii_uppercase()
+        .contains(" INTO OUTFILE")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds() {
+        assert_eq!(classify("select 1").0, StatementKind::Query);
+        assert_eq!(classify("  -- c\n SHOW TABLES").0, StatementKind::Query);
+        assert_eq!(classify("/* x */ insert into t values (1)").0, StatementKind::Dml);
+        assert_eq!(classify("create table t (a int)").0, StatementKind::Ddl);
+        assert_eq!(classify("START TRANSACTION").0, StatementKind::Transaction);
+        assert_eq!(classify("set @a = 1").0, StatementKind::Other);
+    }
+
+    #[test]
+    fn dangers() {
+        assert!(classify("drop table t").1.is_some());
+        assert!(classify("truncate t").1.is_some());
+        assert!(classify("delete from t").1.is_some());
+        assert!(classify("delete from t where id = 1").1.is_none());
+        assert!(classify("update t set a = 'where'").1.is_some());
+        assert!(classify("update t set a = 1 where id = 2").1.is_none());
+        assert!(classify("alter table t drop column c").1.is_some());
+        assert!(classify("alter table t add column c int").1.is_none());
+        assert!(classify("select * from t").1.is_none());
+    }
+
+    #[test]
+    fn read_only() {
+        assert!(is_read_only("select 1"));
+        assert!(!is_read_only("update t set a=1"));
+        assert!(!is_read_only("select * from t into outfile '/tmp/x'"));
+    }
+}
