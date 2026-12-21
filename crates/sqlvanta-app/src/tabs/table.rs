@@ -53,12 +53,7 @@ impl TableTab {
     pub fn new(server: ServerHandle, database: String, table: String, is_view: bool, page_size: usize) -> Self {
         Self {
             id: Uuid::new_v4(),
-            req: BrowseRequest {
-                db: database.clone(),
-                table: table.clone(),
-                limit: page_size as u64,
-                ..Default::default()
-            },
+            req: BrowseRequest { db: database.clone(), table: table.clone(), limit: page_size as u64, ..Default::default() },
             server,
             database,
             table,
@@ -97,29 +92,14 @@ impl TableTab {
             let columns = c.columns(&db, &t).await.map_err(|e| e.to_string())?;
             let indexes = c.indexes(&db, &t).await.unwrap_or_default();
             let fks = c.foreign_keys(&db, &t).await.unwrap_or_default();
-            let referenced_by = c
-                .all_foreign_keys(&db)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|f| f.ref_table == t)
-                .collect();
-            Ok(Structure {
-                columns,
-                indexes,
-                fks,
-                referenced_by,
-            })
+            let referenced_by = c.all_foreign_keys(&db).await.unwrap_or_default().into_iter().filter(|f| f.ref_table == t).collect();
+            Ok(Structure { columns, indexes, fks, referenced_by })
         });
     }
 
     fn load_ddl(&mut self, ctx: &egui::Context) {
         let session = self.server.session.clone();
-        let (db, t, kind) = (
-            self.database.clone(),
-            self.table.clone(),
-            if self.is_view { ObjectKind::View } else { ObjectKind::Table },
-        );
+        let (db, t, kind) = (self.database.clone(), self.table.clone(), if self.is_view { ObjectKind::View } else { ObjectKind::Table });
         self.ddl_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             c.show_create(kind, &db, &t).await.map_err(|e| e.to_string())
@@ -151,13 +131,8 @@ impl TableTab {
             if self.edits.deleted.contains(&r) {
                 continue;
             }
-            let set: Vec<(String, Cell)> = self
-                .edits
-                .changed
-                .iter()
-                .filter(|((rr, _), _)| *rr == r)
-                .map(|((_, c), v)| (names[*c].clone(), v.clone()))
-                .collect();
+            let set: Vec<(String, Cell)> =
+                self.edits.changed.iter().filter(|((rr, _), _)| *rr == r).map(|((_, c), v)| (names[*c].clone(), v.clone())).collect();
             changes.push(RowChange::Update { key: key_of(r), set });
         }
         for &r in &self.edits.deleted {
@@ -201,11 +176,8 @@ impl TableTab {
 
     fn data_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let egui_ctx = ui.ctx().clone();
-        let columns: Vec<String> = self
-            .page
-            .as_ref()
-            .map(|p| p.result.columns.iter().map(|c| c.name.clone()).collect())
-            .unwrap_or_default();
+        let columns: Vec<String> =
+            self.page.as_ref().map(|p| p.result.columns.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
         let editable = !self.is_view && !self.server.session.profile().read_only;
 
         // Toolbar.
@@ -225,7 +197,10 @@ impl TableTab {
                 let n = self.edits.count();
                 let save_label = if n > 0 { format!("💾 Save ({n})") } else { "💾 Save".to_string() };
                 if ui
-                    .add_enabled(n > 0 && !self.save_task.is_running(), egui::Button::new(RichText::new(save_label).color(if n > 0 { theme::SUCCESS } else { ui.visuals().text_color() })))
+                    .add_enabled(
+                        n > 0 && !self.save_task.is_running(),
+                        egui::Button::new(RichText::new(save_label).color(if n > 0 { theme::SUCCESS } else { ui.visuals().text_color() })),
+                    )
                     .on_hover_text("Write all pending changes in one transaction (Ctrl+S)")
                     .clicked()
                     || (n > 0 && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)))
@@ -306,14 +281,11 @@ impl TableTab {
                             ui.selectable_value(&mut f.column, c.clone(), c);
                         }
                     });
-                egui::ComboBox::from_id_salt((self.id, "fop", i))
-                    .selected_text(f.op.label())
-                    .width(90.0)
-                    .show_ui(ui, |ui| {
-                        for op in FilterOp::ALL {
-                            ui.selectable_value(&mut f.op, op, op.label());
-                        }
-                    });
+                egui::ComboBox::from_id_salt((self.id, "fop", i)).selected_text(f.op.label()).width(90.0).show_ui(ui, |ui| {
+                    for op in FilterOp::ALL {
+                        ui.selectable_value(&mut f.op, op, op.label());
+                    }
+                });
                 if f.op.needs_value() {
                     ui.add(egui::TextEdit::singleline(&mut f.value).desired_width(120.0));
                 }
@@ -325,13 +297,12 @@ impl TableTab {
                 self.filter_draft.remove(i);
             }
             if ui.small_button("➕ condition").clicked() {
-                self.filter_draft.push(Filter {
-                    column: columns.first().cloned().unwrap_or_default(),
-                    ..Default::default()
-                });
+                self.filter_draft.push(Filter { column: columns.first().cloned().unwrap_or_default(), ..Default::default() });
             }
             ui.label("WHERE");
-            let w = ui.add(egui::TextEdit::singleline(&mut self.where_draft).hint_text("raw SQL condition, e.g. score > 90").desired_width(220.0));
+            let w = ui.add(
+                egui::TextEdit::singleline(&mut self.where_draft).hint_text("raw SQL condition, e.g. score > 90").desired_width(220.0),
+            );
             let enter = w.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui.button("Apply").clicked() || enter {
                 self.req.filters = self.filter_draft.clone();
@@ -443,7 +414,13 @@ impl TableTab {
                             .collect();
                         ui.label(format!(
                             "{} {} [{}] ({})",
-                            if i.is_primary() { "🔑" } else if i.unique { "♦" } else { "☆" },
+                            if i.is_primary() {
+                                "🔑"
+                            } else if i.unique {
+                                "♦"
+                            } else {
+                                "☆"
+                            },
                             i.name,
                             i.index_type,
                             cols.join(", ")
@@ -583,15 +560,15 @@ impl TabView for TableTab {
                             ui.ctx().copy_text(d.clone());
                         }
                         if ui.button("🖹 Open in editor").clicked() {
-                            ctx.push(Action::OpenQuery {
-                                server: self.server.id,
-                                database: Some(self.database.clone()),
-                                sql: d.clone(),
-                            });
+                            ctx.push(Action::OpenQuery { server: self.server.id, database: Some(self.database.clone()), sql: d.clone() });
                         }
                     });
                     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                        let job = crate::widgets::highlight::layout(&d, egui::FontId::monospace(ctx.settings.font_size), &theme::syntax(ctx.dark));
+                        let job = crate::widgets::highlight::layout(
+                            &d,
+                            egui::FontId::monospace(ctx.settings.font_size),
+                            &theme::syntax(ctx.dark),
+                        );
                         ui.add(egui::Label::new(job).selectable(true));
                     });
                 }

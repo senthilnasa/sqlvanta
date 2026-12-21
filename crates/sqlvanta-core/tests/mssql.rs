@@ -19,9 +19,7 @@ fn target() -> Option<(ConnectionProfile, Option<String>)> {
 }
 
 async fn run(c: &mut Connection, sql: &str) -> Vec<sqlvanta_core::db::StatementOutcome> {
-    let out = c
-        .execute_script(sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {})
-        .await;
+    let out = c.execute_script(sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
     for o in &out {
         assert!(o.ok(), "statement failed: {}\n{}", o.sql, o.error.clone().unwrap_or_default());
     }
@@ -47,7 +45,7 @@ async fn sql_server_end_to_end() {
     assert!(bad.is_err());
 
     let session = Session::connect(profile.clone(), password.as_deref()).await.expect("connect");
-    assert!(matches!(session, Session::SqlServer(_)));
+    assert_eq!(session.kind(), sqlvanta_core::profile::EngineKind::SqlServer);
     let mut c = session.dedicated(0).await.expect("connection");
     assert!(c.id() > 0);
 

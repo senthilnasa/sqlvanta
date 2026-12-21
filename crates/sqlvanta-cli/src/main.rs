@@ -354,7 +354,14 @@ async fn run(cmd: Command) -> Result<ExitCode> {
         Command::SchemaDiff { source, source_db, target, target_db, drops, apply, yes } => {
             let a = connect(&source).await?;
             let b = connect(&target).await?;
-            let diff = compare_schemas(backup::mysql_session(&a)?, &source_db, backup::mysql_session(&b)?, &target_db, &SchemaCompareOptions::default()).await?;
+            let diff = compare_schemas(
+                backup::mysql_session(&a)?,
+                &source_db,
+                backup::mysql_session(&b)?,
+                &target_db,
+                &SchemaCompareOptions::default(),
+            )
+            .await?;
             for w in &diff.warnings {
                 eprintln!("warning: {w}");
             }
@@ -384,7 +391,16 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             let a = connect(&source).await?;
             let b = connect(&target).await?;
             let opts = DataCompareOptions { key_columns: key, ..Default::default() };
-            let d = compare_table(backup::mysql_session(&a)?, &source_db, backup::mysql_session(&b)?, &target_db, &table, &opts, &CancelToken::default()).await?;
+            let d = compare_table(
+                backup::mysql_session(&a)?,
+                &source_db,
+                backup::mysql_session(&b)?,
+                &target_db,
+                &table,
+                &opts,
+                &CancelToken::default(),
+            )
+            .await?;
             eprintln!(
                 "{} source rows, {} target rows: {} to insert, {} to update, {} to delete, {} identical",
                 d.source_rows, d.target_rows, d.inserts, d.updates, d.deletes, d.same

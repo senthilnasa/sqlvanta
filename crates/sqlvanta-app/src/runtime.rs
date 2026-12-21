@@ -83,10 +83,7 @@ where
         let _ = tx.send(v);
         ctx.request_repaint();
     });
-    Task {
-        rx: Some(rx),
-        value: None,
-    }
+    Task { rx: Some(rx), value: None }
 }
 
 /// Fire and forget.

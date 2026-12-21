@@ -48,12 +48,7 @@ pub enum ImportMode {
 }
 
 impl ImportMode {
-    pub const ALL: [ImportMode; 4] = [
-        ImportMode::Insert,
-        ImportMode::InsertIgnore,
-        ImportMode::Replace,
-        ImportMode::Upsert,
-    ];
+    pub const ALL: [ImportMode; 4] = [ImportMode::Insert, ImportMode::InsertIgnore, ImportMode::Replace, ImportMode::Upsert];
     pub fn label(self) -> &'static str {
         match self {
             ImportMode::Insert => "Insert",
@@ -264,10 +259,7 @@ fn open_csv(reader: impl Read + Send + 'static, opts: &ImportOptions) -> Result<
             return Ok(Some(rec));
         }
     };
-    Ok(Records {
-        columns,
-        next: Box::new(next),
-    })
+    Ok(Records { columns, next: Box::new(next) })
 }
 
 fn json_scalar(v: &serde_json::Value) -> Option<String> {
@@ -320,10 +312,7 @@ fn open_json(reader: impl Read + Send + 'static, opts: &ImportOptions) -> Result
             _ => Vec::new(),
         }))
     };
-    Ok(Records {
-        columns,
-        next: Box::new(next),
-    })
+    Ok(Records { columns, next: Box::new(next) })
 }
 
 fn open_records(reader: impl Read + Send + 'static, opts: &ImportOptions) -> Result<Records> {
@@ -344,10 +333,7 @@ pub fn preview(reader: impl Read + Send + 'static, opts: &ImportOptions, max_row
             None => break,
         }
     }
-    Ok(ImportPreview {
-        columns: rec.columns,
-        rows,
-    })
+    Ok(ImportPreview { columns: rec.columns, rows })
 }
 
 // ------------------------------------------------------------- import
@@ -360,11 +346,7 @@ struct Plan {
     mapping: Vec<(String, String)>,
 }
 
-fn build_plan(
-    source_cols: &[String],
-    table_cols: &[meta::ColumnInfo],
-    opts: &ImportOptions,
-) -> Result<Plan> {
+fn build_plan(source_cols: &[String], table_cols: &[meta::ColumnInfo], opts: &ImportOptions) -> Result<Plan> {
     let writable: Vec<&meta::ColumnInfo> = table_cols.iter().filter(|c| !c.is_generated()).collect();
     let find_target = |name: &str| -> Result<String> {
         writable
@@ -405,11 +387,7 @@ fn build_plan(
         }
     } else {
         for (i, s) in source_cols.iter().enumerate() {
-            if let Some(c) = writable
-                .iter()
-                .find(|c| c.name == *s)
-                .or_else(|| writable.iter().find(|c| c.name.eq_ignore_ascii_case(s)))
-            {
+            if let Some(c) = writable.iter().find(|c| c.name == *s).or_else(|| writable.iter().find(|c| c.name.eq_ignore_ascii_case(s))) {
                 if !targets.contains(&c.name) {
                     source_idx.push(i);
                     targets.push(c.name.clone());
@@ -417,9 +395,7 @@ fn build_plan(
             }
         }
         if targets.is_empty() {
-            return Err(Error::invalid(
-                "None of the file's columns match a column of the table; map the columns manually",
-            ));
+            return Err(Error::invalid("None of the file's columns match a column of the table; map the columns manually"));
         }
     }
     if targets.is_empty() {
@@ -431,23 +407,9 @@ fn build_plan(
             return Err(Error::invalid(format!("Target column '{t}' is mapped more than once")));
         }
     }
-    let ignored = source_cols
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !source_idx.contains(i))
-        .map(|(_, c)| c.clone())
-        .collect();
-    let mapping = source_idx
-        .iter()
-        .zip(&targets)
-        .map(|(i, t)| (source_cols[*i].clone(), t.clone()))
-        .collect();
-    Ok(Plan {
-        source_idx,
-        targets,
-        ignored,
-        mapping,
-    })
+    let ignored = source_cols.iter().enumerate().filter(|(i, _)| !source_idx.contains(i)).map(|(_, c)| c.clone()).collect();
+    let mapping = source_idx.iter().zip(&targets).map(|(i, t)| (source_cols[*i].clone(), t.clone())).collect();
+    Ok(Plan { source_idx, targets, ignored, mapping })
 }
 
 fn statement(db: &str, table: &str, cols: &[String], rows: usize, mode: ImportMode) -> String {
@@ -464,11 +426,7 @@ fn statement(db: &str, table: &str, cols: &[String], rows: usize, mode: ImportMo
         vec![row.as_str(); rows].join(",")
     );
     if mode == ImportMode::Upsert {
-        let upd = cols
-            .iter()
-            .map(|c| format!("{0} = VALUES({0})", quote_ident(c)))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let upd = cols.iter().map(|c| format!("{0} = VALUES({0})", quote_ident(c))).collect::<Vec<_>>().join(", ");
         sql.push_str(&format!(" ON DUPLICATE KEY UPDATE {upd}"));
     }
     sql
@@ -516,11 +474,8 @@ impl Ctx<'_> {
                 if self.opts.transaction || self.opts.stop_on_error {
                     // The batch statement is atomic: all of its rows failed.
                     let first = rows.first().map(|r| r.0).unwrap_or(0);
-                    let msg = if rows.len() > 1 {
-                        format!("{e} (batch of {} rows starting at row {first})", rows.len())
-                    } else {
-                        e.to_string()
-                    };
+                    let msg =
+                        if rows.len() > 1 { format!("{e} (batch of {} rows starting at row {first})", rows.len()) } else { e.to_string() };
                     self.report.rows_failed += rows.len().saturating_sub(1) as u64;
                     self.error(first, msg);
                     return Ok(false);
@@ -572,11 +527,7 @@ pub async fn import(
         table,
         targets: &plan.targets,
         opts,
-        report: ImportReport {
-            ignored_columns: plan.ignored.clone(),
-            mapping: plan.mapping.clone(),
-            ..Default::default()
-        },
+        report: ImportReport { ignored_columns: plan.ignored.clone(), mapping: plan.mapping.clone(), ..Default::default() },
     };
     if opts.disable_fk_checks {
         ctx.conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
@@ -725,10 +676,7 @@ mod tests {
     }
 
     fn col(name: &str) -> meta::ColumnInfo {
-        meta::ColumnInfo {
-            name: name.into(),
-            ..Default::default()
-        }
+        meta::ColumnInfo { name: name.into(), ..Default::default() }
     }
 
     #[test]
@@ -761,12 +709,8 @@ mod tests {
     #[test]
     fn statements() {
         let cols = vec!["a".to_string(), "b".to_string()];
-        assert_eq!(
-            statement("d", "t", &cols, 2, ImportMode::InsertIgnore),
-            "INSERT IGNORE INTO `d`.`t` (`a`,`b`) VALUES (?,?),(?,?)"
-        );
-        assert!(statement("d", "t", &cols, 1, ImportMode::Upsert)
-            .ends_with("ON DUPLICATE KEY UPDATE `a` = VALUES(`a`), `b` = VALUES(`b`)"));
+        assert_eq!(statement("d", "t", &cols, 2, ImportMode::InsertIgnore), "INSERT IGNORE INTO `d`.`t` (`a`,`b`) VALUES (?,?),(?,?)");
+        assert!(statement("d", "t", &cols, 1, ImportMode::Upsert).ends_with("ON DUPLICATE KEY UPDATE `a` = VALUES(`a`), `b` = VALUES(`b`)"));
         assert!(statement("d", "t", &cols, 1, ImportMode::Replace).starts_with("REPLACE INTO"));
     }
 

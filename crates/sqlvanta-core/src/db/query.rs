@@ -36,10 +36,7 @@ impl ResultSet {
         if first.org_table.is_empty() || first.schema.is_empty() {
             return None;
         }
-        let same = self
-            .columns
-            .iter()
-            .all(|c| c.org_table == first.org_table && c.schema == first.schema && !c.org_name.is_empty());
+        let same = self.columns.iter().all(|c| c.org_table == first.org_table && c.schema == first.schema && !c.org_name.is_empty());
         same.then(|| (first.schema.clone(), first.org_table.clone()))
     }
 }
@@ -102,11 +99,7 @@ pub struct ExecOptions {
 
 impl Default for ExecOptions {
     fn default() -> Self {
-        Self {
-            row_limit: 5000,
-            stop_on_error: true,
-            read_only: false,
-        }
+        Self { row_limit: 5000, stop_on_error: true, read_only: false }
     }
 }
 
@@ -151,10 +144,7 @@ pub async fn run_statement(
             let cols = columns.unwrap();
             let metas: Vec<ColumnMeta> = cols.iter().map(ColumnMeta::from_column).collect();
             let binary: Vec<bool> = metas.iter().map(|m| m.binary).collect();
-            let mut rs = ResultSet {
-                columns: metas,
-                ..Default::default()
-            };
+            let mut rs = ResultSet { columns: metas, ..Default::default() };
             while let Some(row) = result.next().await? {
                 rs.total_rows += 1;
                 if row_limit > 0 && rs.rows.len() >= row_limit {
@@ -165,13 +155,7 @@ pub async fn run_statement(
                     continue;
                 }
                 let values = row.unwrap();
-                rs.rows.push(
-                    values
-                        .into_iter()
-                        .zip(binary.iter())
-                        .map(|(v, b)| Cell::from_value(v, *b))
-                        .collect(),
-                );
+                rs.rows.push(values.into_iter().zip(binary.iter()).map(|(v, b)| Cell::from_value(v, *b)).collect());
                 if cancel.is_cancelled() {
                     rs.truncated = true;
                     break;
@@ -235,9 +219,7 @@ pub async fn execute_script(
             error_code: None,
         };
         let res = if opts.read_only && !is_read_only(&st.sql) {
-            Err(Error::invalid(
-                "This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed",
-            ))
+            Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"))
         } else {
             run_statement(conn, &st.sql, opts.row_limit, cancel).await
         };

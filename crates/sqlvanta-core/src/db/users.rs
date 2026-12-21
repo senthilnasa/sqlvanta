@@ -77,13 +77,9 @@ impl GrantScope {
 }
 
 pub async fn list_accounts(conn: &mut Conn) -> Result<Vec<Account>> {
-    let rows: Vec<(String, String)> = conn
-        .query("SELECT User, Host FROM mysql.user ORDER BY User, Host")
-        .await
-        .map_err(|e| match Error::from(e) {
-            Error::Server { code: 1142, .. } => Error::invalid(
-                "You need SELECT privilege on mysql.user to manage users",
-            ),
+    let rows: Vec<(String, String)> =
+        conn.query("SELECT User, Host FROM mysql.user ORDER BY User, Host").await.map_err(|e| match Error::from(e) {
+            Error::Server { code: 1142, .. } => Error::invalid("You need SELECT privilege on mysql.user to manage users"),
             other => other,
         })?;
     Ok(rows.into_iter().map(|(user, host)| Account { user, host }).collect())
@@ -131,11 +127,7 @@ pub fn rename_user_sql(a: &Account, to: &Account) -> String {
 pub fn grant_sql(a: &Account, privs: &[String], scope: &GrantScope, with_grant: bool) -> Result<String> {
     check_privs(privs)?;
     let grant_opt = privs.iter().any(|p| p == "GRANT OPTION");
-    let list: Vec<&str> = privs
-        .iter()
-        .filter(|p| p.as_str() != "GRANT OPTION")
-        .map(String::as_str)
-        .collect();
+    let list: Vec<&str> = privs.iter().filter(|p| p.as_str() != "GRANT OPTION").map(String::as_str).collect();
     if list.is_empty() {
         return Err(Error::invalid("Select at least one privilege besides GRANT OPTION"));
     }
@@ -158,18 +150,12 @@ mod tests {
     use super::*;
 
     fn acc() -> Account {
-        Account {
-            user: "app".into(),
-            host: "%".into(),
-        }
+        Account { user: "app".into(), host: "%".into() }
     }
 
     #[test]
     fn user_statements() {
-        assert_eq!(
-            create_user_sql(&acc(), "p'w").unwrap(),
-            "CREATE USER 'app'@'%' IDENTIFIED BY 'p''w'"
-        );
+        assert_eq!(create_user_sql(&acc(), "p'w").unwrap(), "CREATE USER 'app'@'%' IDENTIFIED BY 'p''w'");
         assert_eq!(drop_user_sql(&acc()), "DROP USER 'app'@'%'");
     }
 
@@ -184,10 +170,7 @@ mod tests {
 
     #[test]
     fn injection_in_account_name_is_escaped() {
-        let a = Account {
-            user: "x'@'%' IDENTIFIED BY 'y'; --".into(),
-            host: "%".into(),
-        };
+        let a = Account { user: "x'@'%' IDENTIFIED BY 'y'; --".into(), host: "%".into() };
         let s = drop_user_sql(&a);
         assert_eq!(s, "DROP USER 'x''@''%'' IDENTIFIED BY ''y''; --'@'%'");
     }

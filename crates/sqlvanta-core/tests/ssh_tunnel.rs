@@ -46,21 +46,13 @@ fn profile(e: &Env, key: &str) -> ConnectionProfile {
         port: e.target_port,
         username: "root".into(),
         ssl_mode: sqlvanta_core::profile::SslMode::Disabled,
-        ssh: SshConfig {
-            enabled: true,
-            host: e.host.clone(),
-            port: e.port,
-            username: e.user.clone(),
-            key_path: key.into(),
-        },
+        ssh: SshConfig { enabled: true, host: e.host.clone(), port: e.port, username: e.user.clone(), key_path: key.into() },
         ..Default::default()
     }
 }
 
 async fn select_one(p: &ConnectionProfile, pw: &str) {
-    let report = Session::test(p, Some(pw))
-        .await
-        .expect("MySQL reachable through the tunnel");
+    let report = Session::test(p, Some(pw)).await.expect("MySQL reachable through the tunnel");
     assert!(!report.info.version.is_empty());
 }
 
@@ -74,9 +66,7 @@ async fn password_tunnel_reaches_mysql() {
     let dir = tempfile::tempdir().unwrap();
     std::env::set_var("SQLVANTA_DATA_DIR", dir.path());
     let p = profile(&e, "");
-    let (eff, tunnel) = apply_tunnel(&p, Some(&e.password))
-        .await
-        .expect("tunnel opens");
+    let (eff, tunnel) = apply_tunnel(&p, Some(&e.password)).await.expect("tunnel opens");
     let tunnel = tunnel.expect("tunnel present");
     assert_eq!(eff.host, "127.0.0.1");
     assert_eq!(eff.port, tunnel.local_port());
@@ -84,42 +74,18 @@ async fn password_tunnel_reaches_mysql() {
 
     // Host key was recorded on first use and is accepted again.
     let kh = KnownHosts::default_store().unwrap();
-    assert!(kh
-        .get(&e.host, e.port)
-        .is_some_and(|f| f.starts_with("SHA256:")));
+    assert!(kh.get(&e.host, e.port).is_some_and(|f| f.starts_with("SHA256:")));
     drop(tunnel);
 
     // Wrong password -> clear connect error.
-    let err = Tunnel::open(
-        &p.ssh,
-        Some("definitely-wrong"),
-        &e.target_host,
-        e.target_port,
-        Duration::from_secs(10),
-    )
-    .await
-    .unwrap_err();
-    assert!(
-        matches!(err, Error::Connect { ref reason, .. } if reason.contains("authentication")),
-        "{err}"
-    );
+    let err = Tunnel::open(&p.ssh, Some("definitely-wrong"), &e.target_host, e.target_port, Duration::from_secs(10)).await.unwrap_err();
+    assert!(matches!(err, Error::Connect { ref reason, .. } if reason.contains("authentication")), "{err}");
 
     // Changed host key is rejected.
     kh.forget(&e.host, e.port).unwrap();
     kh.check_or_add(&e.host, e.port, "SHA256:bogus").unwrap();
-    let err = Tunnel::open(
-        &p.ssh,
-        Some(&e.password),
-        &e.target_host,
-        e.target_port,
-        Duration::from_secs(10),
-    )
-    .await
-    .unwrap_err();
-    assert!(
-        matches!(err, Error::Invalid(ref m) if m.contains("changed")),
-        "{err}"
-    );
+    let err = Tunnel::open(&p.ssh, Some(&e.password), &e.target_host, e.target_port, Duration::from_secs(10)).await.unwrap_err();
+    assert!(matches!(err, Error::Invalid(ref m) if m.contains("changed")), "{err}");
 }
 
 #[tokio::test]
@@ -128,24 +94,12 @@ async fn closed_tunnel_stops_listening() {
     let dir = tempfile::tempdir().unwrap();
     let kh = KnownHosts::at(dir.path().join("k.json"));
     let p = profile(&e, "");
-    let t = Tunnel::open_with(
-        &p.ssh,
-        Some(&e.password),
-        &e.target_host,
-        e.target_port,
-        Duration::from_secs(10),
-        kh,
-    )
-    .await
-    .unwrap();
+    let t = Tunnel::open_with(&p.ssh, Some(&e.password), &e.target_host, e.target_port, Duration::from_secs(10), kh).await.unwrap();
     let addr = t.local_addr();
     assert!(tokio::net::TcpStream::connect(addr).await.is_ok());
     t.close();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(
-        tokio::net::TcpStream::connect(addr).await.is_err(),
-        "listener should be gone"
-    );
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err(), "listener should be gone");
 }
 
 #[tokio::test]
@@ -159,16 +113,7 @@ async fn key_tunnel_reaches_mysql() {
     let kh = KnownHosts::at(dir.path().join("k.json"));
     let p = profile(&e, &key);
     let pass = std::env::var("SQLVANTA_TEST_SSH_KEY_PASSPHRASE").ok();
-    let t = Tunnel::open_with(
-        &p.ssh,
-        pass.as_deref(),
-        &e.target_host,
-        e.target_port,
-        Duration::from_secs(10),
-        kh,
-    )
-    .await
-    .expect("key auth");
+    let t = Tunnel::open_with(&p.ssh, pass.as_deref(), &e.target_host, e.target_port, Duration::from_secs(10), kh).await.expect("key auth");
     let mut eff = p.clone();
     eff.host = "127.0.0.1".into();
     eff.port = t.local_port();

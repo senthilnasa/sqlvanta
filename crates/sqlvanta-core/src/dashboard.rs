@@ -518,8 +518,38 @@ mod tests {
 
     #[test]
     fn postgres_rates() {
-        let a = snap(0, &[("xact_commit", "1000"), ("xact_rollback", "10"), ("blks_hit", "9000"), ("blks_read", "1000"), ("numbackends", "7"), ("tup_returned", "500"), ("tup_inserted", "50"), ("tup_updated", "5"), ("tup_deleted", "1"), ("deadlocks", "0"), ("temp_files", "2")]);
-        let b = snap(5, &[("xact_commit", "1100"), ("xact_rollback", "15"), ("blks_hit", "9900"), ("blks_read", "1010"), ("numbackends", "9"), ("tup_returned", "1500"), ("tup_inserted", "100"), ("tup_updated", "5"), ("tup_deleted", "1"), ("deadlocks", "1"), ("temp_files", "2")]);
+        let a = snap(
+            0,
+            &[
+                ("xact_commit", "1000"),
+                ("xact_rollback", "10"),
+                ("blks_hit", "9000"),
+                ("blks_read", "1000"),
+                ("numbackends", "7"),
+                ("tup_returned", "500"),
+                ("tup_inserted", "50"),
+                ("tup_updated", "5"),
+                ("tup_deleted", "1"),
+                ("deadlocks", "0"),
+                ("temp_files", "2"),
+            ],
+        );
+        let b = snap(
+            5,
+            &[
+                ("xact_commit", "1100"),
+                ("xact_rollback", "15"),
+                ("blks_hit", "9900"),
+                ("blks_read", "1010"),
+                ("numbackends", "9"),
+                ("tup_returned", "1500"),
+                ("tup_inserted", "100"),
+                ("tup_updated", "5"),
+                ("tup_deleted", "1"),
+                ("deadlocks", "1"),
+                ("temp_files", "2"),
+            ],
+        );
         let m = rates(&a, &b, 5.0);
         assert_eq!(get(&m, names::COMMITS_PER_SEC), 20.0);
         assert_eq!(get(&m, names::ROLLBACKS_PER_SEC), 1.0);
@@ -535,8 +565,28 @@ mod tests {
 
     #[test]
     fn sql_server_best_effort() {
-        let a = snap(0, &[("Batch Requests/sec", "1000"), ("User Connections", "20"), ("Buffer cache hit ratio", "990"), ("Buffer cache hit ratio base", "1000"), ("Page life expectancy", "3600"), ("Transactions/sec", "300")]);
-        let b = snap(10, &[("Batch Requests/sec", "1500"), ("User Connections", "22"), ("Buffer cache hit ratio", "990"), ("Buffer cache hit ratio base", "1000"), ("Page life expectancy", "3700"), ("Transactions/sec", "400")]);
+        let a = snap(
+            0,
+            &[
+                ("Batch Requests/sec", "1000"),
+                ("User Connections", "20"),
+                ("Buffer cache hit ratio", "990"),
+                ("Buffer cache hit ratio base", "1000"),
+                ("Page life expectancy", "3600"),
+                ("Transactions/sec", "300"),
+            ],
+        );
+        let b = snap(
+            10,
+            &[
+                ("Batch Requests/sec", "1500"),
+                ("User Connections", "22"),
+                ("Buffer cache hit ratio", "990"),
+                ("Buffer cache hit ratio base", "1000"),
+                ("Page life expectancy", "3700"),
+                ("Transactions/sec", "400"),
+            ],
+        );
         let m = rates(&a, &b, 10.0);
         assert_eq!(get(&m, names::QUERIES_PER_SEC), 50.0);
         assert_eq!(get(&m, names::COMMITS_PER_SEC), 10.0);

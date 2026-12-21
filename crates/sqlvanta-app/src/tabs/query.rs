@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, RichText};
 use sqlvanta_core::complete::{complete, SchemaCatalog, SuggestionKind};
+use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet, StatementOutcome};
+use sqlvanta_core::engine::Connection;
 use sqlvanta_core::engine::Dialect;
 use sqlvanta_core::profile::EngineKind;
 use sqlvanta_core::snippets::{self, SnippetStore};
-use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet, StatementOutcome};
-use sqlvanta_core::engine::Connection;
 use sqlvanta_core::sql::{classify, split_statements};
 use sqlvanta_core::store::HistoryEntry;
 use tokio::sync::Mutex;
@@ -211,9 +211,9 @@ impl QueryTab {
             let c = guard.as_mut().unwrap();
             let mut outcomes = c.execute_script(&sql, &opts, &cancel, |_, _| {}).await;
             // Retry once on a dropped connection when nothing ran.
-            let lost = outcomes.first().map(|o| {
-                o.error.as_deref().map(|e| e.contains("connection was lost") || e.contains("Not connected")).unwrap_or(false)
-            });
+            let lost = outcomes
+                .first()
+                .map(|o| o.error.as_deref().map(|e| e.contains("connection was lost") || e.contains("Not connected")).unwrap_or(false));
             if lost == Some(true) {
                 if let Ok(mut fresh) = session.dedicated(timeout).await {
                     if let Some(d) = &db {
@@ -235,12 +235,7 @@ impl QueryTab {
                 Some(c) => c.current_database().await.ok().flatten().or(db),
                 None => db,
             };
-            RunResult {
-                outcomes,
-                database,
-                reconnected,
-                elapsed: t0.elapsed(),
-            }
+            RunResult { outcomes, database, reconnected, elapsed: t0.elapsed() }
         });
     }
 
@@ -266,15 +261,10 @@ impl QueryTab {
                 rows,
             });
         }
-        let ddl = r.outcomes.iter().any(|o| {
-            o.ok() && matches!(classify(&o.sql).0, sqlvanta_core::sql::StatementKind::Ddl)
-        });
+        let ddl = r.outcomes.iter().any(|o| o.ok() && matches!(classify(&o.sql).0, sqlvanta_core::sql::StatementKind::Ddl));
         if ddl {
             self.refresh_catalog();
-            ctx.push(Action::Refresh {
-                server: self.server.id,
-                database: self.database.clone(),
-            });
+            ctx.push(Action::Refresh { server: self.server.id, database: self.database.clone() });
         }
         if let Some(err) = r.outcomes.iter().find(|o| !o.ok()) {
             self.editor.error_range = Some(err.start..err.end);
@@ -560,9 +550,7 @@ impl TabView for QueryTab {
             });
         }
         if self.snippet_entries.is_none() {
-            let entries = SnippetStore::load(ctx.data_dir)
-                .map(|st| snippet_entries(&st, self.server.session.kind()))
-                .unwrap_or_default();
+            let entries = SnippetStore::load(ctx.data_dir).map(|st| snippet_entries(&st, self.server.session.kind())).unwrap_or_default();
             self.snippet_entries = Some(Arc::new(entries));
         }
         self.load_catalog(&egui_ctx);
@@ -655,16 +643,13 @@ impl TabView for QueryTab {
             ui.label("Database:");
             let current = self.database.clone().unwrap_or_else(|| "(none)".into());
             let mut chosen = None;
-            egui::ComboBox::from_id_salt(("db", self.id))
-                .selected_text(current)
-                .width(180.0)
-                .show_ui(ui, |ui| {
-                    for d in &self.databases {
-                        if ui.selectable_label(self.database.as_deref() == Some(d), d).clicked() {
-                            chosen = Some(d.clone());
-                        }
+            egui::ComboBox::from_id_salt(("db", self.id)).selected_text(current).width(180.0).show_ui(ui, |ui| {
+                for d in &self.databases {
+                    if ui.selectable_label(self.database.as_deref() == Some(d), d).clicked() {
+                        chosen = Some(d.clone());
                     }
-                });
+                }
+            });
             if let Some(d) = chosen {
                 self.database = Some(d.clone());
                 let conn = self.conn.clone();
@@ -702,14 +687,12 @@ impl TabView for QueryTab {
         let current_db = self.database.clone();
         let dialect = self.server.session.dialect();
         ui.allocate_ui(egui::vec2(ui.available_width(), editor_h), |ui| {
-            egui::Frame::new()
-                .fill(ui.visuals().extreme_bg_color)
-                .inner_margin(4.0)
-                .show(ui, |ui| {
-                    ui.set_min_height(editor_h - 8.0);
-                    let mut provider = |t: &str, c: usize| complete_sql(&catalog.lock().unwrap(), &snippet_list, t, c, current_db.as_deref(), dialect);
-                    editor::code_editor(ui, id, &mut sql, &mut self.editor, font, lines, dark, &mut provider);
-                });
+            egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(4.0).show(ui, |ui| {
+                ui.set_min_height(editor_h - 8.0);
+                let mut provider =
+                    |t: &str, c: usize| complete_sql(&catalog.lock().unwrap(), &snippet_list, t, c, current_db.as_deref(), dialect);
+                editor::code_editor(ui, id, &mut sql, &mut self.editor, font, lines, dark, &mut provider);
+            });
         });
         self.sql = sql;
 
@@ -736,7 +719,11 @@ impl TabView for QueryTab {
             }
             let errors = self.outcomes.iter().filter(|o| !o.ok()).count();
             let msg = if errors > 0 { format!("Messages ({errors} error)") } else { "Messages".into() };
-            ui.selectable_value(&mut self.bottom, Bottom::Messages, RichText::new(msg).color(if errors > 0 { theme::DANGER } else { ui.visuals().text_color() }));
+            ui.selectable_value(
+                &mut self.bottom,
+                Bottom::Messages,
+                RichText::new(msg).color(if errors > 0 { theme::DANGER } else { ui.visuals().text_color() }),
+            );
             ui.selectable_value(&mut self.bottom, Bottom::Plan, "Plan");
             ui.selectable_value(&mut self.bottom, Bottom::History, "History");
             if let Bottom::Result(i) = self.bottom {
@@ -762,18 +749,17 @@ impl TabView for QueryTab {
                         rs,
                         g,
                         None,
-                        &GridOptions {
-                            editable: false,
-                            font_size: font,
-                            server_sort: None,
-                        },
+                        &GridOptions { editable: false, font_size: font, server_sort: None },
                     );
                 }
             }
             Bottom::Messages => {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if self.outcomes.is_empty() {
-                        ui.label(RichText::new("Run a statement to see results here.  Ctrl+Enter runs the statement under the cursor.").color(theme::muted(ui)));
+                        ui.label(
+                            RichText::new("Run a statement to see results here.  Ctrl+Enter runs the statement under the cursor.")
+                                .color(theme::muted(ui)),
+                        );
                     }
                     let mut jump = None;
                     for o in &self.outcomes {
@@ -804,7 +790,10 @@ impl TabView for QueryTab {
                 }
                 match &self.plan {
                     None => {
-                        ui.label(RichText::new("Press Explain (Ctrl+E) to see how the server will execute the statement at the cursor.").color(theme::muted(ui)));
+                        ui.label(
+                            RichText::new("Press Explain (Ctrl+E) to see how the server will execute the statement at the cursor.")
+                                .color(theme::muted(ui)),
+                        );
                     }
                     Some(Err(e)) => {
                         ui.colored_label(theme::DANGER, e);
@@ -829,9 +818,17 @@ impl TabView for QueryTab {
                     for e in ctx.history.search(&self.history_filter).take(500) {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(if e.ok { "✔" } else { "✖" }).color(if e.ok { theme::SUCCESS } else { theme::DANGER }));
-                            ui.label(RichText::new(e.at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).small().color(theme::muted(ui)));
+                            ui.label(
+                                RichText::new(e.at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
                             ui.label(RichText::new(format!("{} · {} ms", e.connection, e.duration_ms)).small().color(theme::muted(ui)));
-                            if ui.add(egui::Label::new(RichText::new(first_line(&e.sql)).monospace()).sense(egui::Sense::click())).on_hover_text(&e.sql).double_clicked() {
+                            if ui
+                                .add(egui::Label::new(RichText::new(first_line(&e.sql)).monospace()).sense(egui::Sense::click()))
+                                .on_hover_text(&e.sql)
+                                .double_clicked()
+                            {
                                 insert = Some(e.sql.clone());
                             }
                         });
@@ -890,7 +887,10 @@ mod tests {
         c.add_table(
             "shop",
             "users",
-            vec![ColumnSummary { name: "id".into(), data_type: "int".into() }, ColumnSummary { name: "email".into(), data_type: "text".into() }],
+            vec![
+                ColumnSummary { name: "id".into(), data_type: "int".into() },
+                ColumnSummary { name: "email".into(), data_type: "text".into() },
+            ],
         );
         c
     }

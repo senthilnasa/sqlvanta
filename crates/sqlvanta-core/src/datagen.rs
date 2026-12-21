@@ -34,13 +34,29 @@ pub enum Generator {
     Constant(String),
     /// `inner`, but `ratio` (0..=1) of the rows get NULL. Ignored (never
     /// NULL) when the column is not nullable.
-    NullRatio { ratio: f64, inner: Box<Generator> },
+    NullRatio {
+        ratio: f64,
+        inner: Box<Generator>,
+    },
     /// `start + step * row_index`.
-    Sequence { start: i64, step: i64 },
-    RandomInt { min: i64, max: i64 },
+    Sequence {
+        start: i64,
+        step: i64,
+    },
+    RandomInt {
+        min: i64,
+        max: i64,
+    },
     /// Fixed-point number rendered as text with `scale` decimals.
-    Decimal { min: f64, max: f64, scale: u32 },
-    Float { min: f64, max: f64 },
+    Decimal {
+        min: f64,
+        max: f64,
+        scale: u32,
+    },
+    Float {
+        min: f64,
+        max: f64,
+    },
     Boolean,
     /// Random pick from a list of texts.
     FromList(Vec<String>),
@@ -68,12 +84,26 @@ pub enum Generator {
     /// 1-3 words.
     Words,
     /// A paragraph of `min..=max` words.
-    Text { min_words: u32, max_words: u32 },
+    Text {
+        min_words: u32,
+        max_words: u32,
+    },
     /// Random string of letters/digits of `min..=max` characters.
-    RandomString { min: u32, max: u32 },
-    HexString { len: u32 },
-    Date { from: NaiveDate, to: NaiveDate },
-    DateTime { from: NaiveDateTime, to: NaiveDateTime },
+    RandomString {
+        min: u32,
+        max: u32,
+    },
+    HexString {
+        len: u32,
+    },
+    Date {
+        from: NaiveDate,
+        to: NaiveDate,
+    },
+    DateTime {
+        from: NaiveDateTime,
+        to: NaiveDateTime,
+    },
     Time,
     Year,
     Json,
@@ -82,7 +112,9 @@ pub enum Generator {
     /// A non-empty random subset of a `SET`, comma-joined.
     SetMembers(Vec<String>),
     /// Random bytes (`BLOB`, `BINARY`, `bytea`).
-    Bytes { len: u32 },
+    Bytes {
+        len: u32,
+    },
 }
 
 /// Generator for one column plus the facts needed to honour its constraints.
@@ -152,7 +184,12 @@ impl Plan {
             } else {
                 infer_generator(c, &class, unique, opts)
             };
-            if generator != Generator::Skip && c.nullable && !unique && opts.null_ratio > 0.0 && !matches!(generator, Generator::ForeignKey(_)) {
+            if generator != Generator::Skip
+                && c.nullable
+                && !unique
+                && opts.null_ratio > 0.0
+                && !matches!(generator, Generator::ForeignKey(_))
+            {
                 generator = Generator::NullRatio { ratio: opts.null_ratio, inner: Box::new(generator) };
             }
             out.push(ColumnPlan {
@@ -332,18 +369,30 @@ fn classify(c: &ColumnInfo) -> Class {
         }
         "year" => Class::Year,
         "date" => Class::Date,
-        "datetime" | "datetime2" | "smalldatetime" | "datetimeoffset" | "timestamp without time zone" | "timestamp with time zone" | "timestamptz" => {
-            Class::DateTime { mysql_timestamp: false }
-        }
+        "datetime"
+        | "datetime2"
+        | "smalldatetime"
+        | "datetimeoffset"
+        | "timestamp without time zone"
+        | "timestamp with time zone"
+        | "timestamptz" => Class::DateTime { mysql_timestamp: false },
         "timestamp" => Class::DateTime { mysql_timestamp: true },
         "time" | "time without time zone" | "time with time zone" | "timetz" => Class::Time,
         "enum" => {
             let m = parse_members(&c.column_type);
-            if m.is_empty() { Class::Other } else { Class::Enum(m) }
+            if m.is_empty() {
+                Class::Other
+            } else {
+                Class::Enum(m)
+            }
         }
         "set" => {
             let m = parse_members(&c.column_type);
-            if m.is_empty() { Class::Other } else { Class::Set(m) }
+            if m.is_empty() {
+                Class::Other
+            } else {
+                Class::Set(m)
+            }
         }
         "json" | "jsonb" => Class::Json,
         "uuid" | "uniqueidentifier" => Class::Uuid,
@@ -468,7 +517,20 @@ fn infer_text(name: &str, max: Option<usize>) -> Generator {
         return Generator::Username;
     }
     if name == "name"
-        || has_any(name, &["full_name", "fullname", "customer_name", "contact_name", "person", "employee_name", "author", "owner_name", "user_name_full"])
+        || has_any(
+            name,
+            &[
+                "full_name",
+                "fullname",
+                "customer_name",
+                "contact_name",
+                "person",
+                "employee_name",
+                "author",
+                "owner_name",
+                "user_name_full",
+            ],
+        )
     {
         return Generator::FullName;
     }
@@ -508,7 +570,8 @@ fn infer_text(name: &str, max: Option<usize>) -> Generator {
     if has_any(name, &["status", "state"]) {
         return Generator::FromList(vec!["active".into(), "pending".into(), "inactive".into()]);
     }
-    if name.contains("title") || name.ends_with("_name") || name.contains("label") || name.contains("category") || name.contains("product") {
+    if name.contains("title") || name.ends_with("_name") || name.contains("label") || name.contains("category") || name.contains("product")
+    {
         return Generator::Words;
     }
     if max.is_none() {
@@ -523,48 +586,309 @@ fn infer_text(name: &str, max: Option<usize>) -> Generator {
 // ---------------------------------------------------------------------------
 
 const FIRST_NAMES: &[&str] = &[
-    "James", "Mary", "John", "Patricia", "Robert", "Jennifer", "Michael", "Linda", "William", "Elizabeth", "David", "Barbara", "Richard", "Susan",
-    "Joseph", "Jessica", "Thomas", "Sarah", "Charles", "Karen", "Daniel", "Nancy", "Matthew", "Lisa", "Anthony", "Betty", "Mark", "Sandra", "Paul",
-    "Ashley", "Steven", "Emily", "Andrew", "Priya", "Arjun", "Wei", "Mei", "Hiroshi", "Yuki", "Carlos", "Sofia", "Ahmed", "Fatima", "Olga", "Ivan",
-    "Lars", "Ingrid", "Chloe", "Lucas",
+    "James",
+    "Mary",
+    "John",
+    "Patricia",
+    "Robert",
+    "Jennifer",
+    "Michael",
+    "Linda",
+    "William",
+    "Elizabeth",
+    "David",
+    "Barbara",
+    "Richard",
+    "Susan",
+    "Joseph",
+    "Jessica",
+    "Thomas",
+    "Sarah",
+    "Charles",
+    "Karen",
+    "Daniel",
+    "Nancy",
+    "Matthew",
+    "Lisa",
+    "Anthony",
+    "Betty",
+    "Mark",
+    "Sandra",
+    "Paul",
+    "Ashley",
+    "Steven",
+    "Emily",
+    "Andrew",
+    "Priya",
+    "Arjun",
+    "Wei",
+    "Mei",
+    "Hiroshi",
+    "Yuki",
+    "Carlos",
+    "Sofia",
+    "Ahmed",
+    "Fatima",
+    "Olga",
+    "Ivan",
+    "Lars",
+    "Ingrid",
+    "Chloe",
+    "Lucas",
 ];
 const LAST_NAMES: &[&str] = &[
-    "Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller", "Davis", "Rodriguez", "Martinez", "Hernandez", "Lopez", "Gonzalez",
-    "Wilson", "Anderson", "Thomas", "Taylor", "Moore", "Jackson", "Martin", "Lee", "Perez", "Thompson", "White", "Harris", "Sanchez", "Clark",
-    "Ramirez", "Lewis", "Robinson", "Walker", "Young", "Allen", "King", "Wright", "Scott", "Torres", "Nguyen", "Hill", "Kumar", "Singh", "Chen",
-    "Tanaka", "Silva", "Novak", "Kowalski", "Muller", "Rossi", "Dubois", "Ivanov",
+    "Smith",
+    "Johnson",
+    "Williams",
+    "Brown",
+    "Jones",
+    "Garcia",
+    "Miller",
+    "Davis",
+    "Rodriguez",
+    "Martinez",
+    "Hernandez",
+    "Lopez",
+    "Gonzalez",
+    "Wilson",
+    "Anderson",
+    "Thomas",
+    "Taylor",
+    "Moore",
+    "Jackson",
+    "Martin",
+    "Lee",
+    "Perez",
+    "Thompson",
+    "White",
+    "Harris",
+    "Sanchez",
+    "Clark",
+    "Ramirez",
+    "Lewis",
+    "Robinson",
+    "Walker",
+    "Young",
+    "Allen",
+    "King",
+    "Wright",
+    "Scott",
+    "Torres",
+    "Nguyen",
+    "Hill",
+    "Kumar",
+    "Singh",
+    "Chen",
+    "Tanaka",
+    "Silva",
+    "Novak",
+    "Kowalski",
+    "Muller",
+    "Rossi",
+    "Dubois",
+    "Ivanov",
 ];
 const CITIES: &[&str] = &[
-    "New York", "London", "Paris", "Berlin", "Madrid", "Rome", "Tokyo", "Seoul", "Mumbai", "Chennai", "Delhi", "Singapore", "Sydney", "Toronto",
-    "Chicago", "Boston", "Seattle", "Austin", "Denver", "Dublin", "Lisbon", "Vienna", "Prague", "Warsaw", "Oslo", "Helsinki", "Cairo", "Nairobi",
-    "Lagos", "Lima", "Bogota", "Santiago", "Dubai", "Bangkok", "Jakarta", "Manila",
+    "New York",
+    "London",
+    "Paris",
+    "Berlin",
+    "Madrid",
+    "Rome",
+    "Tokyo",
+    "Seoul",
+    "Mumbai",
+    "Chennai",
+    "Delhi",
+    "Singapore",
+    "Sydney",
+    "Toronto",
+    "Chicago",
+    "Boston",
+    "Seattle",
+    "Austin",
+    "Denver",
+    "Dublin",
+    "Lisbon",
+    "Vienna",
+    "Prague",
+    "Warsaw",
+    "Oslo",
+    "Helsinki",
+    "Cairo",
+    "Nairobi",
+    "Lagos",
+    "Lima",
+    "Bogota",
+    "Santiago",
+    "Dubai",
+    "Bangkok",
+    "Jakarta",
+    "Manila",
 ];
 const COUNTRIES: &[&str] = &[
-    "United States", "United Kingdom", "France", "Germany", "Spain", "Italy", "Japan", "South Korea", "India", "Singapore", "Australia", "Canada",
-    "Ireland", "Portugal", "Austria", "Czechia", "Poland", "Norway", "Finland", "Egypt", "Kenya", "Nigeria", "Peru", "Colombia", "Chile",
-    "United Arab Emirates", "Thailand", "Indonesia", "Philippines", "Brazil", "Mexico", "Netherlands", "Sweden", "Switzerland",
+    "United States",
+    "United Kingdom",
+    "France",
+    "Germany",
+    "Spain",
+    "Italy",
+    "Japan",
+    "South Korea",
+    "India",
+    "Singapore",
+    "Australia",
+    "Canada",
+    "Ireland",
+    "Portugal",
+    "Austria",
+    "Czechia",
+    "Poland",
+    "Norway",
+    "Finland",
+    "Egypt",
+    "Kenya",
+    "Nigeria",
+    "Peru",
+    "Colombia",
+    "Chile",
+    "United Arab Emirates",
+    "Thailand",
+    "Indonesia",
+    "Philippines",
+    "Brazil",
+    "Mexico",
+    "Netherlands",
+    "Sweden",
+    "Switzerland",
 ];
 const STATES: &[&str] = &[
-    "California", "Texas", "New York", "Florida", "Illinois", "Ohio", "Washington", "Oregon", "Colorado", "Georgia", "Ontario", "Bavaria",
-    "Tamil Nadu", "Maharashtra", "Karnataka", "Queensland", "Victoria", "Andalusia", "Lombardy", "Normandy",
+    "California",
+    "Texas",
+    "New York",
+    "Florida",
+    "Illinois",
+    "Ohio",
+    "Washington",
+    "Oregon",
+    "Colorado",
+    "Georgia",
+    "Ontario",
+    "Bavaria",
+    "Tamil Nadu",
+    "Maharashtra",
+    "Karnataka",
+    "Queensland",
+    "Victoria",
+    "Andalusia",
+    "Lombardy",
+    "Normandy",
 ];
 const STREETS: &[&str] = &[
-    "Main St", "High St", "Park Ave", "Oak St", "Maple Ave", "Cedar Rd", "Elm St", "Washington Blvd", "Lake View Dr", "Hillside Rd", "Station Rd",
-    "Church Ln", "Mill Rd", "River St", "Sunset Blvd",
+    "Main St",
+    "High St",
+    "Park Ave",
+    "Oak St",
+    "Maple Ave",
+    "Cedar Rd",
+    "Elm St",
+    "Washington Blvd",
+    "Lake View Dr",
+    "Hillside Rd",
+    "Station Rd",
+    "Church Ln",
+    "Mill Rd",
+    "River St",
+    "Sunset Blvd",
 ];
 const COMPANIES: &[&str] = &[
-    "Acme", "Globex", "Initech", "Umbrella", "Hooli", "Stark", "Wayne", "Wonka", "Cyberdyne", "Soylent", "Vandelay", "Pied Piper", "Aperture", "Tyrell",
-    "Massive Dynamic", "Gringotts", "Dunder", "Prestige", "Oscorp", "Nakatomi",
+    "Acme",
+    "Globex",
+    "Initech",
+    "Umbrella",
+    "Hooli",
+    "Stark",
+    "Wayne",
+    "Wonka",
+    "Cyberdyne",
+    "Soylent",
+    "Vandelay",
+    "Pied Piper",
+    "Aperture",
+    "Tyrell",
+    "Massive Dynamic",
+    "Gringotts",
+    "Dunder",
+    "Prestige",
+    "Oscorp",
+    "Nakatomi",
 ];
 const COMPANY_SUFFIX: &[&str] = &["Inc", "LLC", "Ltd", "Corp", "GmbH", "Group", "Labs", "Partners"];
 const DOMAINS: &[&str] = &["example.com", "example.org", "example.net", "test.example", "mail.example"];
 const TLDS: &[&str] = &["com", "org", "net", "io", "dev"];
 const LOREM: &[&str] = &[
-    "lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit", "sed", "do", "eiusmod", "tempor", "incididunt", "ut", "labore",
-    "et", "dolore", "magna", "aliqua", "enim", "ad", "minim", "veniam", "quis", "nostrud", "exercitation", "ullamco", "laboris", "nisi", "aliquip",
-    "ex", "ea", "commodo", "consequat", "duis", "aute", "irure", "in", "reprehenderit", "voluptate", "velit", "esse", "cillum", "fugiat", "nulla",
-    "pariatur", "excepteur", "sint", "occaecat", "cupidatat", "non", "proident", "sunt", "culpa", "qui", "officia", "deserunt", "mollit", "anim",
-    "id", "est", "laborum",
+    "lorem",
+    "ipsum",
+    "dolor",
+    "sit",
+    "amet",
+    "consectetur",
+    "adipiscing",
+    "elit",
+    "sed",
+    "do",
+    "eiusmod",
+    "tempor",
+    "incididunt",
+    "ut",
+    "labore",
+    "et",
+    "dolore",
+    "magna",
+    "aliqua",
+    "enim",
+    "ad",
+    "minim",
+    "veniam",
+    "quis",
+    "nostrud",
+    "exercitation",
+    "ullamco",
+    "laboris",
+    "nisi",
+    "aliquip",
+    "ex",
+    "ea",
+    "commodo",
+    "consequat",
+    "duis",
+    "aute",
+    "irure",
+    "in",
+    "reprehenderit",
+    "voluptate",
+    "velit",
+    "esse",
+    "cillum",
+    "fugiat",
+    "nulla",
+    "pariatur",
+    "excepteur",
+    "sint",
+    "occaecat",
+    "cupidatat",
+    "non",
+    "proident",
+    "sunt",
+    "culpa",
+    "qui",
+    "officia",
+    "deserunt",
+    "mollit",
+    "anim",
+    "id",
+    "est",
+    "laborum",
 ];
 
 fn pick<'a, R: Rng>(rng: &mut R, list: &[&'a str]) -> &'a str {
@@ -713,7 +1037,9 @@ fn eval(g: &Generator, rng: &mut StdRng, ctx: &Ctx) -> Cell {
             let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
             Cell::Text(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
         }
-        Generator::Ip => Cell::Text(format!("{}.{}.{}.{}", rng.gen_range(1..224), rng.gen_range(0..256), rng.gen_range(0..256), rng.gen_range(1..255))),
+        Generator::Ip => {
+            Cell::Text(format!("{}.{}.{}.{}", rng.gen_range(1..224), rng.gen_range(0..256), rng.gen_range(0..256), rng.gen_range(1..255)))
+        }
         Generator::Words => {
             let n = rng.gen_range(1..=3);
             Cell::Text(fit(capitalize(&words(rng, n)), ctx, true))
@@ -838,9 +1164,7 @@ pub fn generate_rows_from(plan: &Plan, start: usize, count: usize) -> Vec<Vec<Ce
 /// Rows as [`RowChange::Insert`] values for the grid's change pipeline.
 pub fn insert_changes(plan: &Plan, rows: &[Vec<Cell>]) -> Vec<RowChange> {
     let names = plan.active_names();
-    rows.iter()
-        .map(|r| RowChange::Insert { values: names.iter().map(|n| n.to_string()).zip(r.iter().cloned()).collect() })
-        .collect()
+    rows.iter().map(|r| RowChange::Insert { values: names.iter().map(|n| n.to_string()).zip(r.iter().cloned()).collect() }).collect()
 }
 
 fn max_params(d: Dialect) -> usize {
@@ -872,7 +1196,14 @@ fn placeholder(d: Dialect, n: usize) -> String {
 /// it is reduced when the engine's parameter limit would be exceeded.
 /// `rows` must hold one value per *active* column (as returned by
 /// [`generate_rows`]). `db` may be empty for an unqualified table name.
-pub fn insert_statements(dialect: Dialect, db: &str, table: &str, plan: &Plan, rows: &[Vec<Cell>], batch: usize) -> Vec<(String, Vec<Cell>)> {
+pub fn insert_statements(
+    dialect: Dialect,
+    db: &str,
+    table: &str,
+    plan: &Plan,
+    rows: &[Vec<Cell>],
+    batch: usize,
+) -> Vec<(String, Vec<Cell>)> {
     let names = plan.active_names();
     if names.is_empty() || rows.is_empty() {
         return Vec::new();
@@ -980,7 +1311,18 @@ mod tests {
     #[test]
     fn respects_varchar_length_for_every_generator() {
         let mut cols = Vec::new();
-        for (n, len) in [("email", 12), ("first_name", 4), ("bio", 20), ("name", 9), ("url", 15), ("title", 6), ("phone", 8), ("city", 5), ("code", 3), ("x", 1)] {
+        for (n, len) in [
+            ("email", 12),
+            ("first_name", 4),
+            ("bio", 20),
+            ("name", 9),
+            ("url", 15),
+            ("title", 6),
+            ("phone", 8),
+            ("city", 5),
+            ("code", 3),
+            ("x", 1),
+        ] {
             cols.push(col(n, &format!("varchar({len})"), false));
         }
         let p = infer(&cols);
@@ -1022,10 +1364,7 @@ mod tests {
 
     #[test]
     fn enum_and_set_members() {
-        let p = infer(&[
-            col("status_e", "enum('new','it''s ok','done')", false),
-            col("flags", "set('a','b','c')", false),
-        ]);
+        let p = infer(&[col("status_e", "enum('new','it''s ok','done')", false), col("flags", "set('a','b','c')", false)]);
         let members: HashSet<&str> = ["new", "it's ok", "done"].into_iter().collect();
         let rows = generate_rows(&p, 200);
         let mut seen = HashSet::new();
@@ -1107,7 +1446,12 @@ mod tests {
             date_to: NaiveDate::from_ymd_opt(2020, 3, 2).unwrap(),
             ..Default::default()
         };
-        let p = Plan::infer(&[col("d", "date", false), col("ts", "datetime", false), col("t", "timestamp", false)], &[], &BTreeMap::new(), &opts);
+        let p = Plan::infer(
+            &[col("d", "date", false), col("ts", "datetime", false), col("t", "timestamp", false)],
+            &[],
+            &BTreeMap::new(),
+            &opts,
+        );
         for r in generate_rows(&p, 300) {
             let d = NaiveDate::parse_from_str(text(&r[0]), "%Y-%m-%d").unwrap();
             assert!(d >= opts.date_from && d <= opts.date_to);
@@ -1119,7 +1463,13 @@ mod tests {
 
     #[test]
     fn overrides() {
-        let mut p = infer(&[col("a", "varchar(30)", false), col("b", "int", false), col("c", "varchar(30)", false), col("d", "varchar(30)", false), col("e", "int", false)]);
+        let mut p = infer(&[
+            col("a", "varchar(30)", false),
+            col("b", "int", false),
+            col("c", "varchar(30)", false),
+            col("d", "varchar(30)", false),
+            col("e", "int", false),
+        ]);
         assert!(p.set("A", Generator::Constant("x".into())));
         assert!(p.set("b", Generator::Sequence { start: 100, step: 5 }));
         assert!(p.set("c", Generator::Pattern("###-AAA-a*".into())));
@@ -1168,7 +1518,14 @@ mod tests {
 
     #[test]
     fn binary_and_misc_types() {
-        let p = infer(&[col("b", "binary(4)", false), col("v", "varbinary(100)", false), col("bl", "blob", false), col("y", "year", false), col("bt", "bit(8)", false), col("z", "geometry", false)]);
+        let p = infer(&[
+            col("b", "binary(4)", false),
+            col("v", "varbinary(100)", false),
+            col("bl", "blob", false),
+            col("y", "year", false),
+            col("bt", "bit(8)", false),
+            col("z", "geometry", false),
+        ]);
         for r in generate_rows(&p, 20) {
             assert!(matches!(&r[0], Cell::Bytes(b) if b.len() == 4));
             assert!(matches!(&r[1], Cell::Bytes(b) if b.len() == 16));

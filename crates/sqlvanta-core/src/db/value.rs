@@ -50,9 +50,7 @@ impl Cell {
                 } else if us == 0 {
                     Cell::Text(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
                 } else {
-                    Cell::Text(format!(
-                        "{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{us:06}"
-                    ))
+                    Cell::Text(format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}.{us:06}"))
                 }
             }
             Value::Time(neg, days, h, m, s, us) => {
@@ -235,8 +233,7 @@ impl ColumnMeta {
                 | ColumnType::MYSQL_TYPE_MEDIUM_BLOB
                 | ColumnType::MYSQL_TYPE_LONG_BLOB
         );
-        let binary = matches!(ty, ColumnType::MYSQL_TYPE_BIT | ColumnType::MYSQL_TYPE_GEOMETRY)
-            || (is_text_like && binary_charset);
+        let binary = matches!(ty, ColumnType::MYSQL_TYPE_BIT | ColumnType::MYSQL_TYPE_GEOMETRY) || (is_text_like && binary_charset);
         ColumnMeta {
             name: c.name_str().into_owned(),
             org_name: c.org_name_str().into_owned(),
@@ -346,18 +343,9 @@ mod tests {
 
     #[test]
     fn date_time_formatting() {
-        assert_eq!(
-            Cell::from_value(Value::Date(2024, 1, 2, 0, 0, 0, 0), false),
-            Cell::Text("2024-01-02".into())
-        );
-        assert_eq!(
-            Cell::from_value(Value::Date(2024, 1, 2, 3, 4, 5, 6), false),
-            Cell::Text("2024-01-02 03:04:05.000006".into())
-        );
-        assert_eq!(
-            Cell::from_value(Value::Time(true, 1, 2, 3, 4, 0), false),
-            Cell::Text("-26:03:04".into())
-        );
+        assert_eq!(Cell::from_value(Value::Date(2024, 1, 2, 0, 0, 0, 0), false), Cell::Text("2024-01-02".into()));
+        assert_eq!(Cell::from_value(Value::Date(2024, 1, 2, 3, 4, 5, 6), false), Cell::Text("2024-01-02 03:04:05.000006".into()));
+        assert_eq!(Cell::from_value(Value::Time(true, 1, 2, 3, 4, 0), false), Cell::Text("-26:03:04".into()));
     }
 
     #[test]
@@ -371,10 +359,7 @@ mod tests {
 
     #[test]
     fn invalid_utf8_becomes_bytes() {
-        assert_eq!(
-            Cell::from_value(Value::Bytes(vec![0xff, 0xfe]), false),
-            Cell::Bytes(vec![0xff, 0xfe])
-        );
+        assert_eq!(Cell::from_value(Value::Bytes(vec![0xff, 0xfe]), false), Cell::Bytes(vec![0xff, 0xfe]));
     }
 
     #[test]
@@ -382,9 +367,6 @@ mod tests {
         assert_eq!(Cell::Text("42".into()).to_json(true), serde_json::json!(42));
         assert_eq!(Cell::Text("42".into()).to_json(false), serde_json::json!("42"));
         // Precision-losing decimals stay strings.
-        assert_eq!(
-            Cell::Text("12345678901234567890.123".into()).to_json(true),
-            serde_json::json!("12345678901234567890.123")
-        );
+        assert_eq!(Cell::Text("12345678901234567890.123".into()).to_json(true), serde_json::json!("12345678901234567890.123"));
     }
 }

@@ -156,7 +156,11 @@ impl DashboardTab {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&self.server.name).strong().size(16.0));
             ui.label(format!("{} {}", info.flavor.name(), info.version));
-            ui.label(if info.tls { RichText::new("🔒 TLS").color(theme::SUCCESS) } else { RichText::new("no TLS").color(theme::muted(ui)) });
+            ui.label(if info.tls {
+                RichText::new("🔒 TLS").color(theme::SUCCESS)
+            } else {
+                RichText::new("no TLS").color(theme::muted(ui))
+            });
             ui.label(RichText::new(format!("user {}", info.current_user)).color(theme::muted(ui)));
         });
     }
@@ -170,14 +174,14 @@ impl DashboardTab {
             }
             ui.separator();
             ui.label("Refresh every");
-            egui::ComboBox::from_id_salt(("dash-interval", self.id))
-                .selected_text(format!("{} s", self.interval))
-                .width(60.0)
-                .show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("dash-interval", self.id)).selected_text(format!("{} s", self.interval)).width(60.0).show_ui(
+                ui,
+                |ui| {
                     for i in INTERVALS {
                         ui.selectable_value(&mut self.interval, i, format!("{i} s"));
                     }
-                });
+                },
+            );
             let label = if self.paused { "▶ Resume" } else { "⏸ Pause" };
             if ui.add_enabled(self.unsupported.is_none(), egui::Button::new(label)).clicked() {
                 self.paused = !self.paused;
@@ -409,9 +413,21 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
     painter.rect_filled(rect, 6.0, ui.visuals().faint_bg_color);
     painter.rect_stroke(rect, 6.0, ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
     let muted = theme::muted(ui);
-    painter.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(12.0), ui.visuals().text_color());
+    painter.text(
+        rect.left_top() + egui::vec2(8.0, 6.0),
+        egui::Align2::LEFT_TOP,
+        name,
+        egui::FontId::proportional(12.0),
+        ui.visuals().text_color(),
+    );
     if let Some(last) = values.last() {
-        painter.text(rect.right_top() + egui::vec2(-8.0, 6.0), egui::Align2::RIGHT_TOP, fmt_axis(*last, unit), egui::FontId::proportional(12.0), muted);
+        painter.text(
+            rect.right_top() + egui::vec2(-8.0, 6.0),
+            egui::Align2::RIGHT_TOP,
+            fmt_axis(*last, unit),
+            egui::FontId::proportional(12.0),
+            muted,
+        );
     }
 
     let (lo, hi) = axis_range(values, unit);
@@ -435,12 +451,8 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
 
     if let Some(pos) = resp.hover_pos() {
         if plot.expand(4.0).contains(pos) && !pts.is_empty() {
-            let idx = pts
-                .iter()
-                .enumerate()
-                .min_by(|a, b| (a.1.x - pos.x).abs().total_cmp(&(b.1.x - pos.x).abs()))
-                .map(|(i, _)| i)
-                .unwrap_or(0);
+            let idx =
+                pts.iter().enumerate().min_by(|a, b| (a.1.x - pos.x).abs().total_cmp(&(b.1.x - pos.x).abs())).map(|(i, _)| i).unwrap_or(0);
             let p = pts[idx];
             painter.vline(p.x, plot.y_range(), egui::Stroke::new(1.0, muted));
             painter.circle_filled(p, 4.0, color);

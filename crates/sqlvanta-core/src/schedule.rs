@@ -569,7 +569,8 @@ mod tests {
         std::fs::create_dir(p.join("nightly-shop_20230101_000000.sql")).unwrap(); // a directory with a matching name
         let deleted = prune_old_backups(p, "Nightly Shop", 3).unwrap();
         assert_eq!(deleted.len(), 4);
-        let mut remaining: Vec<String> = std::fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut remaining: Vec<String> =
+            std::fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         remaining.sort();
         for keep in ["nightly-shop_20240307_020000.sql.gz", "nightly-shop_20240306_020000.sql", "nightly-shop_20240305_020000.sql"] {
             assert!(remaining.contains(&keep.to_string()), "{keep} missing: {remaining:?}");
@@ -577,7 +578,15 @@ mod tests {
         for gone in 1..=4 {
             assert!(!remaining.contains(&format!("nightly-shop_2024030{gone}_020000.sql")));
         }
-        for safe in ["nightly-shop-2_20240101_000000.sql", "other_20240101_000000.sql", "nightly-shop_20240101_000000.txt", "nightly-shop_latest.sql", "nightly-shop.sql", "notes.md", "nightly-shop_20230101_000000.sql"] {
+        for safe in [
+            "nightly-shop-2_20240101_000000.sql",
+            "other_20240101_000000.sql",
+            "nightly-shop_20240101_000000.txt",
+            "nightly-shop_latest.sql",
+            "nightly-shop.sql",
+            "notes.md",
+            "nightly-shop_20230101_000000.sql",
+        ] {
             assert!(remaining.contains(&safe.to_string()), "{safe} was deleted");
         }
     }

@@ -16,10 +16,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("")
-    ));
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
     {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(data)?;
@@ -68,9 +65,7 @@ impl ProfileStore {
     }
 
     pub fn save(&self) -> Result<()> {
-        let file = ProfilesFile {
-            profiles: self.profiles.iter().filter(|p| !p.ephemeral).cloned().collect(),
-        };
+        let file = ProfilesFile { profiles: self.profiles.iter().filter(|p| !p.ephemeral).cloned().collect() };
         write_atomic(&self.path, &serde_json::to_vec_pretty(&file)?)?;
         restrict_permissions(&self.path);
         Ok(())
@@ -149,10 +144,7 @@ impl History {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.path)?;
         let mut line = serde_json::to_string(&entry)?;
         line.push('\n');
         f.write_all(line.as_bytes())?;
@@ -177,10 +169,7 @@ impl History {
     /// substring of the SQL text.
     pub fn search<'a>(&'a self, needle: &'a str) -> impl Iterator<Item = &'a HistoryEntry> + 'a {
         let n = needle.to_lowercase();
-        self.entries
-            .iter()
-            .rev()
-            .filter(move |e| n.is_empty() || e.sql.to_lowercase().contains(&n))
+        self.entries.iter().rev().filter(move |e| n.is_empty() || e.sql.to_lowercase().contains(&n))
     }
 }
 
@@ -189,32 +178,17 @@ mod tests {
     use super::*;
 
     fn entry(sql: &str) -> HistoryEntry {
-        HistoryEntry {
-            at: Utc::now(),
-            connection: "c".into(),
-            database: "d".into(),
-            sql: sql.into(),
-            duration_ms: 1,
-            ok: true,
-            rows: 0,
-        }
+        HistoryEntry { at: Utc::now(), connection: "c".into(), database: "d".into(), sql: sql.into(), duration_ms: 1, ok: true, rows: 0 }
     }
 
     #[test]
     fn profiles_roundtrip_skip_ephemeral() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = ProfileStore::load(dir.path()).unwrap();
-        let p = ConnectionProfile {
-            name: "keep".into(),
-            ..Default::default()
-        };
+        let p = ConnectionProfile { name: "keep".into(), ..Default::default() };
         let id = p.id;
         s.upsert(p);
-        s.upsert(ConnectionProfile {
-            name: "env".into(),
-            ephemeral: true,
-            ..Default::default()
-        });
+        s.upsert(ConnectionProfile { name: "env".into(), ephemeral: true, ..Default::default() });
         s.save().unwrap();
         let s2 = ProfileStore::load(dir.path()).unwrap();
         assert_eq!(s2.profiles.len(), 1);
@@ -238,11 +212,7 @@ mod tests {
     #[test]
     fn history_survives_corrupt_line() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("history.jsonl"),
-            format!("garbage\n{}\n", serde_json::to_string(&entry("ok")).unwrap()),
-        )
-        .unwrap();
+        std::fs::write(dir.path().join("history.jsonl"), format!("garbage\n{}\n", serde_json::to_string(&entry("ok")).unwrap())).unwrap();
         let h = History::load(dir.path(), 10).unwrap();
         assert_eq!(h.entries.len(), 1);
     }

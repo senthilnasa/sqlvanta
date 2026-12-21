@@ -20,9 +20,7 @@ fn profile(path: &std::path::Path) -> ConnectionProfile {
 }
 
 async fn run(c: &mut LiteConn, sql: &str) -> Vec<sqlvanta_core::db::StatementOutcome> {
-    let out = c
-        .execute_script(sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {})
-        .await;
+    let out = c.execute_script(sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
     for o in &out {
         assert!(o.ok(), "{}: {:?}", o.sql, o.error);
     }
@@ -71,10 +69,7 @@ async fn connect_and_test() {
 
     let missing = profile(&dir.path().join("nodir").join("x.db"));
     assert!(matches!(LiteSession::connect(missing).await, Err(Error::Connect { .. })));
-    let mem = ConnectionProfile {
-        host: ":memory:".into(),
-        ..profile(dir.path())
-    };
+    let mem = ConnectionProfile { host: ":memory:".into(), ..profile(dir.path()) };
     assert!(LiteSession::connect(mem).await.is_ok());
 }
 
@@ -95,36 +90,21 @@ async fn script_results_and_errors() {
 
     // stop_on_error vs continue.
     let bad = "SELECT 1; SELECT nope FROM nothing; SELECT 3;";
-    let out = c
-        .execute_script(bad, &ExecOptions::default(), &CancelToken::new(), |_, _| {})
-        .await;
+    let out = c.execute_script(bad, &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
     assert_eq!(out.len(), 2);
     assert!(out[1].error.is_some());
-    let opts = ExecOptions {
-        stop_on_error: false,
-        ..Default::default()
-    };
+    let opts = ExecOptions { stop_on_error: false, ..Default::default() };
     let out = c.execute_script(bad, &opts, &CancelToken::new(), |_, _| {}).await;
     assert_eq!(out.len(), 3);
 
     // Row limit and read-only.
-    let opts = ExecOptions {
-        row_limit: 2,
-        ..Default::default()
-    };
-    let out = c
-        .execute_script("SELECT * FROM books", &opts, &CancelToken::new(), |_, _| {})
-        .await;
+    let opts = ExecOptions { row_limit: 2, ..Default::default() };
+    let out = c.execute_script("SELECT * FROM books", &opts, &CancelToken::new(), |_, _| {}).await;
     assert!(out[0].result_sets[0].truncated);
     assert_eq!(out[0].result_sets[0].rows.len(), 2);
     assert_eq!(out[0].result_sets[0].total_rows, 3);
-    let ro = ExecOptions {
-        read_only: true,
-        ..Default::default()
-    };
-    let out = c
-        .execute_script("DELETE FROM log", &ro, &CancelToken::new(), |_, _| {})
-        .await;
+    let ro = ExecOptions { read_only: true, ..Default::default() };
+    let out = c.execute_script("DELETE FROM log", &ro, &CancelToken::new(), |_, _| {}).await;
     assert!(out[0].error.is_some());
 }
 
@@ -182,10 +162,7 @@ async fn metadata() {
     assert!(sql.starts_with("CREATE TABLE books"));
     assert!(c.show_create(ObjectKind::View, "main", "v_books").await.unwrap().contains("SELECT title"));
     assert!(c.show_create(ObjectKind::Trigger, "main", "trg_books").await.is_ok());
-    assert!(matches!(
-        c.show_create(ObjectKind::Procedure, "main", "p").await,
-        Err(Error::Unsupported { .. })
-    ));
+    assert!(matches!(c.show_create(ObjectKind::Procedure, "main", "p").await, Err(Error::Unsupported { .. })));
 
     assert_eq!(c.primary_key("main", "books").await.unwrap(), ["id"]);
     assert!(c.primary_key("main", "log").await.unwrap().is_empty());
@@ -204,13 +181,8 @@ async fn metadata() {
 #[tokio::test]
 async fn browse_filter_sort_page() {
     let (_d, _s, mut c) = setup().await;
-    let mut req = BrowseRequest {
-        db: "main".into(),
-        table: "books".into(),
-        order_by: Some(("pages".into(), true)),
-        limit: 2,
-        ..Default::default()
-    };
+    let mut req =
+        BrowseRequest { db: "main".into(), table: "books".into(), order_by: Some(("pages".into(), true)), limit: 2, ..Default::default() };
     let p = c.browse(&req).await.unwrap();
     assert_eq!(p.total, 3);
     assert_eq!(p.key_columns, ["id"]);
@@ -224,24 +196,12 @@ async fn browse_filter_sort_page() {
     req.offset = 0;
     req.limit = 0;
     req.filters = vec![
-        Filter {
-            column: "pages".into(),
-            op: FilterOp::GreaterEq,
-            value: "200".into(),
-        },
-        Filter {
-            column: "title".into(),
-            op: FilterOp::Contains,
-            value: "a".into(),
-        },
+        Filter { column: "pages".into(), op: FilterOp::GreaterEq, value: "200".into() },
+        Filter { column: "title".into(), op: FilterOp::Contains, value: "a".into() },
     ];
     let p = c.browse(&req).await.unwrap();
     assert_eq!(p.total, 2);
-    req.filters = vec![Filter {
-        column: "title".into(),
-        op: FilterOp::StartsWith,
-        value: "%".into(),
-    }];
+    req.filters = vec![Filter { column: "title".into(), op: FilterOp::StartsWith, value: "%".into() }];
     assert_eq!(c.browse(&req).await.unwrap().total, 0);
     req.filters.clear();
     req.raw_where = "pages < 250".into();
@@ -257,16 +217,9 @@ async fn apply_changes_with_and_without_key() {
             "main",
             "books",
             &[
-                RowChange::Insert {
-                    values: vec![("author_id".into(), t("2")), ("title".into(), t("Delta")), ("pages".into(), t("50"))],
-                },
-                RowChange::Update {
-                    key: vec![("id".into(), Cell::Int(1))],
-                    set: vec![("pages".into(), t("101"))],
-                },
-                RowChange::Delete {
-                    key: vec![("id".into(), Cell::Int(2))],
-                },
+                RowChange::Insert { values: vec![("author_id".into(), t("2")), ("title".into(), t("Delta")), ("pages".into(), t("50"))] },
+                RowChange::Update { key: vec![("id".into(), Cell::Int(1))], set: vec![("pages".into(), t("101"))] },
+                RowChange::Delete { key: vec![("id".into(), Cell::Int(2))] },
             ],
             false,
         )
@@ -283,13 +236,8 @@ async fn apply_changes_with_and_without_key() {
             "main",
             "books",
             &[
-                RowChange::Update {
-                    key: vec![("id".into(), Cell::Int(1))],
-                    set: vec![("title".into(), t("changed"))],
-                },
-                RowChange::Delete {
-                    key: vec![("id".into(), Cell::Int(999))],
-                },
+                RowChange::Update { key: vec![("id".into(), Cell::Int(1))], set: vec![("title".into(), t("changed"))] },
+                RowChange::Delete { key: vec![("id".into(), Cell::Int(999))] },
             ],
             false,
         )
@@ -299,23 +247,14 @@ async fn apply_changes_with_and_without_key() {
     assert_eq!(out[0].result_sets[0].rows[0][0], t("Alpha"));
 
     // Table without a primary key (whole-row matching, NULL safe).
-    run(
-        &mut c,
-        "INSERT INTO log (msg, n) VALUES ('dup', 1), ('dup', 1), (NULL, 2); DELETE FROM log WHERE msg LIKE 'inserted%';",
-    )
-    .await;
+    run(&mut c, "INSERT INTO log (msg, n) VALUES ('dup', 1), ('dup', 1), (NULL, 2); DELETE FROM log WHERE msg LIKE 'inserted%';").await;
     let r = c
         .apply_changes(
             "main",
             "log",
             &[
-                RowChange::Update {
-                    key: vec![("msg".into(), t("dup")), ("n".into(), Cell::Int(1))],
-                    set: vec![("msg".into(), t("one"))],
-                },
-                RowChange::Delete {
-                    key: vec![("msg".into(), Cell::Null), ("n".into(), Cell::Int(2))],
-                },
+                RowChange::Update { key: vec![("msg".into(), t("dup")), ("n".into(), Cell::Int(1))], set: vec![("msg".into(), t("one"))] },
+                RowChange::Delete { key: vec![("msg".into(), Cell::Null), ("n".into(), Cell::Int(2))] },
             ],
             true,
         )
@@ -329,10 +268,7 @@ async fn apply_changes_with_and_without_key() {
     let preview = c.preview_changes(
         "main",
         "log",
-        &[RowChange::Update {
-            key: vec![("n".into(), t("1"))],
-            set: vec![("msg".into(), t("O'Brien"))],
-        }],
+        &[RowChange::Update { key: vec![("n".into(), t("1"))], set: vec![("msg".into(), t("O'Brien"))] }],
         true,
         &["n".to_string()],
     );
@@ -340,13 +276,7 @@ async fn apply_changes_with_and_without_key() {
 }
 
 fn col(name: &str, ty: &str) -> ColumnDef {
-    ColumnDef {
-        name: name.into(),
-        data_type: ty.into(),
-        nullable: true,
-        original_name: None,
-        ..Default::default()
-    }
+    ColumnDef { name: name.into(), data_type: ty.into(), nullable: true, original_name: None, ..Default::default() }
 }
 
 #[tokio::test]
@@ -367,21 +297,13 @@ async fn design_create_alter_and_rebuild() {
             IndexDef {
                 name: "PRIMARY".into(),
                 kind: IndexKind::Primary,
-                parts: vec![IndexPart {
-                    column: "id".into(),
-                    length: None,
-                    descending: false,
-                }],
+                parts: vec![IndexPart { column: "id".into(), length: None, descending: false }],
                 ..Default::default()
             },
             IndexDef {
                 name: "ix_items_name".into(),
                 kind: IndexKind::Unique,
-                parts: vec![IndexPart {
-                    column: "name".into(),
-                    length: None,
-                    descending: false,
-                }],
+                parts: vec![IndexPart { column: "name".into(), length: None, descending: false }],
                 ..Default::default()
             },
         ],
@@ -414,11 +336,7 @@ async fn design_create_alter_and_rebuild() {
     d.indexes.push(IndexDef {
         name: "ix_items_qty".into(),
         kind: IndexKind::Index,
-        parts: vec![IndexPart {
-            column: "quantity".into(),
-            length: None,
-            descending: false,
-        }],
+        parts: vec![IndexPart { column: "quantity".into(), length: None, descending: false }],
         ..Default::default()
     });
     let stmts = c.design_sql("main", Some(&old), &d).unwrap();
@@ -427,10 +345,7 @@ async fn design_create_alter_and_rebuild() {
     assert!(stmts.iter().any(|s| s.contains("ADD COLUMN")));
     c.apply_ddl(&stmts).await.unwrap();
     let now = c.table_design("main", "items").await.unwrap();
-    assert_eq!(
-        now.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-        ["id", "name", "quantity", "note"]
-    );
+    assert_eq!(now.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "name", "quantity", "note"]);
     let out = run(&mut c, "SELECT quantity, note FROM items ORDER BY id").await;
     assert_eq!(out[0].result_sets[0].rows[1], [Cell::Int(2), Cell::Text("x".into())]);
 
@@ -447,11 +362,7 @@ async fn design_create_alter_and_rebuild() {
     d3.columns[2].data_type = "REAL".into();
     d3.columns[2].nullable = false;
     d3.columns[2].default = DefaultValue::Literal("0".into());
-    d3.checks.push(sqlvanta_core::db::ddl::CheckDef {
-        name: "qty_pos".into(),
-        clause: "quantity >= 0".into(),
-        original_name: None,
-    });
+    d3.checks.push(sqlvanta_core::db::ddl::CheckDef { name: "qty_pos".into(), clause: "quantity >= 0".into(), original_name: None });
     let stmts = c.design_sql("main", Some(&now), &d3).unwrap();
     assert_eq!(stmts[0], "PRAGMA foreign_keys=OFF");
     assert!(stmts.iter().any(|s| s.starts_with("DROP TABLE")));

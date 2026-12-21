@@ -114,10 +114,7 @@ impl Default for ExportOptions {
 
 impl ExportOptions {
     pub fn new(format: ExportFormat) -> Self {
-        Self {
-            format,
-            ..Default::default()
-        }
+        Self { format, ..Default::default() }
     }
 }
 
@@ -154,10 +151,7 @@ fn html_escape(s: &str) -> String {
 }
 
 fn md_escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('|', "\\|")
-        .replace("\r\n", "<br>")
-        .replace(['\n', '\r'], "<br>")
+    s.replace('\\', "\\\\").replace('|', "\\|").replace("\r\n", "<br>").replace(['\n', '\r'], "<br>")
 }
 
 /// Shared byte buffer that the CSV writer fills and the exporter drains.
@@ -207,11 +201,13 @@ impl<'a> Exporter<'a> {
             ExportFormat::Csv => {
                 let buf = SharedBuf::default();
                 State::Csv(
-                    Box::new(csv::WriterBuilder::new()
-                        .delimiter(ascii_byte(opts.csv_delimiter, "delimiter")?)
-                        .quote(ascii_byte(opts.csv_quote, "quote character")?)
-                        .terminator(csv::Terminator::Any(b'\n'))
-                        .from_writer(buf.clone())),
+                    Box::new(
+                        csv::WriterBuilder::new()
+                            .delimiter(ascii_byte(opts.csv_delimiter, "delimiter")?)
+                            .quote(ascii_byte(opts.csv_quote, "quote character")?)
+                            .terminator(csv::Terminator::Any(b'\n'))
+                            .from_writer(buf.clone()),
+                    ),
                     buf,
                 )
             }
@@ -222,21 +218,9 @@ impl<'a> Exporter<'a> {
             Some(s) if !s.is_empty() => qualified(s, &opts.sql_table),
             _ => quote_ident(&opts.sql_table),
         };
-        let insert_head = format!(
-            "INSERT INTO {table} ({}) VALUES\n",
-            cols.iter().map(|c| quote_ident(&c.name)).collect::<Vec<_>>().join(", ")
-        );
-        Ok(Self {
-            opts,
-            out,
-            cols,
-            state,
-            rows: 0,
-            pending_in_stmt: 0,
-            first_json: true,
-            started: false,
-            insert_head,
-        })
+        let insert_head =
+            format!("INSERT INTO {table} ({}) VALUES\n", cols.iter().map(|c| quote_ident(&c.name)).collect::<Vec<_>>().join(", "));
+        Ok(Self { opts, out, cols, state, rows: 0, pending_in_stmt: 0, first_json: true, started: false, insert_head })
     }
 
     fn flush_csv(&mut self) -> Result<()> {
@@ -297,13 +281,7 @@ impl<'a> Exporter<'a> {
             ExportFormat::Xlsx => {
                 if let State::Xlsx(wb) = &mut self.state {
                     let ws = wb.add_worksheet();
-                    let name: String = self
-                        .opts
-                        .title
-                        .chars()
-                        .filter(|c| !"[]:*?/\\".contains(*c))
-                        .take(31)
-                        .collect();
+                    let name: String = self.opts.title.chars().filter(|c| !"[]:*?/\\".contains(*c)).take(31).collect();
                     if !name.is_empty() {
                         ws.set_name(&name).map_err(xlsx_err)?;
                     }
@@ -364,11 +342,7 @@ impl<'a> Exporter<'a> {
                 } else {
                     self.out.write_all(b",\n")?;
                 }
-                let lits: Vec<String> = cells
-                    .iter()
-                    .zip(&self.cols)
-                    .map(|(c, m)| c.to_sql_literal(m.numeric))
-                    .collect();
+                let lits: Vec<String> = cells.iter().zip(&self.cols).map(|(c, m)| c.to_sql_literal(m.numeric)).collect();
                 write!(self.out, "({})", lits.join(", "))?;
                 self.pending_in_stmt += 1;
                 if self.pending_in_stmt >= per {
@@ -393,9 +367,7 @@ impl<'a> Exporter<'a> {
             }
             ExportFormat::Xlsx => {
                 if self.rows >= XLSX_MAX_ROWS {
-                    return Err(Error::invalid(
-                        "Too many rows for an Excel sheet (limit 1,048,575); use CSV instead",
-                    ));
+                    return Err(Error::invalid("Too many rows for an Excel sheet (limit 1,048,575); use CSV instead"));
                 }
                 if let State::Xlsx(wb) = &mut self.state {
                     let ws = wb.worksheet_from_index(0).map_err(xlsx_err)?;
@@ -498,10 +470,7 @@ pub async fn export_query(
     cancel: &CancelToken,
 ) -> Result<u64> {
     let mut res = conn.query_iter(sql).await?;
-    let metas: Vec<ColumnMeta> = res
-        .columns()
-        .map(|c| c.iter().map(ColumnMeta::from_column).collect())
-        .unwrap_or_default();
+    let metas: Vec<ColumnMeta> = res.columns().map(|c| c.iter().map(ColumnMeta::from_column).collect()).unwrap_or_default();
     if metas.is_empty() {
         return Err(Error::invalid("The statement does not return rows"));
     }
@@ -521,12 +490,7 @@ pub async fn export_query(
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let cells: Vec<Cell> = row
-            .unwrap()
-            .into_iter()
-            .zip(&binary)
-            .map(|(v, b)| Cell::from_value(v, *b))
-            .collect();
+        let cells: Vec<Cell> = row.unwrap().into_iter().zip(&binary).map(|(v, b)| Cell::from_value(v, *b)).collect();
         ex.row(&cells)?;
         if ex.rows % 1000 == 0 {
             progress(ex.rows);
@@ -554,15 +518,7 @@ pub async fn export_table(
     if opts.title == "Export" {
         opts.title = table.to_string();
     }
-    export_query(
-        conn,
-        &format!("SELECT * FROM {}", qualified(db, table)),
-        &opts,
-        out,
-        progress,
-        cancel,
-    )
-    .await
+    export_query(conn, &format!("SELECT * FROM {}", qualified(db, table)), &opts, out, progress, cancel).await
 }
 
 #[cfg(test)]
@@ -607,10 +563,7 @@ mod tests {
 
     #[test]
     fn csv() {
-        assert_eq!(
-            run(ExportFormat::Csv),
-            "id,name,data\n1,\"a,\"\"b\"\"\nc\",NULL\n2,it's <ok> | é,0xDEAD\n"
-        );
+        assert_eq!(run(ExportFormat::Csv), "id,name,data\n1,\"a,\"\"b\"\"\nc\",NULL\n2,it's <ok> | é,0xDEAD\n");
         let mut o = ExportOptions::new(ExportFormat::Csv);
         o.csv_delimiter = ';';
         o.header = false;
@@ -636,10 +589,7 @@ mod tests {
 
     #[test]
     fn empty_json_is_valid() {
-        let rs = ResultSet {
-            columns: vec![col("a", false)],
-            ..Default::default()
-        };
+        let rs = ResultSet { columns: vec![col("a", false)], ..Default::default() };
         let mut buf = Vec::new();
         export_result(&rs, &ExportOptions::new(ExportFormat::Json), &mut buf).unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&buf).unwrap(), serde_json::json!([]));

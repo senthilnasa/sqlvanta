@@ -20,12 +20,7 @@ pub enum EngineKind {
 }
 
 impl EngineKind {
-    pub const ALL: [EngineKind; 4] = [
-        EngineKind::MySql,
-        EngineKind::Postgres,
-        EngineKind::SqlServer,
-        EngineKind::Sqlite,
-    ];
+    pub const ALL: [EngineKind; 4] = [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -75,13 +70,7 @@ pub struct SshConfig {
 
 impl Default for SshConfig {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            host: String::new(),
-            port: 22,
-            username: String::new(),
-            key_path: String::new(),
-        }
+        Self { enabled: false, host: String::new(), port: 22, username: String::new(), key_path: String::new() }
     }
 }
 
@@ -101,12 +90,7 @@ pub enum SslMode {
 }
 
 impl SslMode {
-    pub const ALL: [SslMode; 4] = [
-        SslMode::Disabled,
-        SslMode::Preferred,
-        SslMode::VerifyCa,
-        SslMode::VerifyIdentity,
-    ];
+    pub const ALL: [SslMode; 4] = [SslMode::Disabled, SslMode::Preferred, SslMode::VerifyCa, SslMode::VerifyIdentity];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -189,11 +173,7 @@ impl ConnectionProfile {
             return Err(Error::invalid("Connection name is required"));
         }
         if self.host.trim().is_empty() {
-            return Err(Error::invalid(if self.engine == EngineKind::Sqlite {
-                "Database file is required"
-            } else {
-                "Host is required"
-            }));
+            return Err(Error::invalid(if self.engine == EngineKind::Sqlite { "Database file is required" } else { "Host is required" }));
         }
         if self.engine == EngineKind::Sqlite {
             return Ok(());
@@ -211,10 +191,7 @@ impl ConnectionProfile {
             && !self.ssl_ca_path.trim().is_empty()
             && !std::path::Path::new(self.ssl_ca_path.trim()).exists()
         {
-            return Err(Error::invalid(format!(
-                "CA certificate file not found: {}",
-                self.ssl_ca_path
-            )));
+            return Err(Error::invalid(format!("CA certificate file not found: {}", self.ssl_ca_path)));
         }
         Ok(())
     }
@@ -244,9 +221,7 @@ impl ConnectionProfile {
         } else if let Some(r) = url.strip_prefix("sqlserver://").or_else(|| url.strip_prefix("mssql://")) {
             (EngineKind::SqlServer, r)
         } else {
-            return Err(Error::invalid(
-                "URL must start with mysql://, mariadb://, postgres://, sqlserver:// or sqlite://",
-            ));
+            return Err(Error::invalid("URL must start with mysql://, mariadb://, postgres://, sqlserver:// or sqlite://"));
         };
         let (main, query) = match rest.split_once('?') {
             Some((m, q)) => (m, Some(q)),
@@ -262,9 +237,7 @@ impl ConnectionProfile {
         };
         let (host, port) = if let Some(stripped) = hostport.strip_prefix('[') {
             // [ipv6]:port
-            let (h, p) = stripped
-                .split_once(']')
-                .ok_or_else(|| Error::invalid("Invalid IPv6 host"))?;
+            let (h, p) = stripped.split_once(']').ok_or_else(|| Error::invalid("Invalid IPv6 host"))?;
             (h.to_string(), p.strip_prefix(':').unwrap_or(""))
         } else {
             match hostport.rsplit_once(':') {
@@ -275,8 +248,7 @@ impl ConnectionProfile {
         let port = if port.is_empty() {
             engine.default_port()
         } else {
-            port.parse::<u16>()
-                .map_err(|_| Error::invalid(format!("Invalid port '{port}'")))?
+            port.parse::<u16>().map_err(|_| Error::invalid(format!("Invalid port '{port}'")))?
         };
         let (user, password) = match auth {
             Some(a) => match a.split_once(':') {
@@ -305,9 +277,7 @@ impl ConnectionProfile {
                                 "preferred" | "required" | "true" | "1" => SslMode::Preferred,
                                 "verify_ca" => SslMode::VerifyCa,
                                 "verify_identity" => SslMode::VerifyIdentity,
-                                other => {
-                                    return Err(Error::invalid(format!("Unknown ssl mode '{other}'")))
-                                }
+                                other => return Err(Error::invalid(format!("Unknown ssl mode '{other}'"))),
                             }
                         }
                         ("ssl-ca" | "ssl_ca", v) => p.ssl_ca_path = percent_decode(v),
@@ -329,10 +299,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (
-                b.get(i + 1).and_then(|c| (*c as char).to_digit(16)),
-                b.get(i + 2).and_then(|c| (*c as char).to_digit(16)),
-            ) {
+            if let (Some(h), Some(l)) =
+                (b.get(i + 1).and_then(|c| (*c as char).to_digit(16)), b.get(i + 2).and_then(|c| (*c as char).to_digit(16)))
+            {
                 out.push((h * 16 + l) as u8);
                 i += 3;
                 continue;
@@ -378,9 +347,7 @@ mod tests {
 
     #[test]
     fn parse_full_url() {
-        let (p, pw) =
-            ConnectionProfile::from_url("x", "mysql://app:s%40cret@db.example.com:3307/shop?ssl=verify_identity")
-                .unwrap();
+        let (p, pw) = ConnectionProfile::from_url("x", "mysql://app:s%40cret@db.example.com:3307/shop?ssl=verify_identity").unwrap();
         assert_eq!(p.username, "app");
         assert_eq!(pw.as_deref(), Some("s@cret"));
         assert_eq!(p.host, "db.example.com");

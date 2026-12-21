@@ -45,13 +45,10 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use zeroize::Zeroizing;
 
 use super::Dialect;
-use crate::db::ddl::{
-    CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign,
-};
 use crate::db::data::{ApplyReport, BrowseRequest, Filter, FilterOp, Page, RowChange};
+use crate::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign};
 use crate::db::meta::{
-    CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexColumn, IndexInfo, ObjectKind,
-    RoutineInfo, TableInfo, TriggerInfo,
+    CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexColumn, IndexInfo, ObjectKind, RoutineInfo, TableInfo, TriggerInfo,
 };
 use crate::db::value::looks_numeric;
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
@@ -77,11 +74,7 @@ fn code_u16(c: u32) -> u16 {
 
 fn map_err(e: TdsError) -> Error {
     match e {
-        TdsError::Server(t) => Error::Server {
-            code: code_u16(t.code()),
-            state: t.state().to_string(),
-            message: t.message().to_string(),
-        },
+        TdsError::Server(t) => Error::Server { code: code_u16(t.code()), state: t.state().to_string(), message: t.message().to_string() },
         TdsError::Io { message, .. } => Error::ConnectionLost(message),
         TdsError::Tls(m) => Error::Driver(format!("TLS error: {m}")),
         other => Error::Driver(other.to_string()),
@@ -172,10 +165,7 @@ fn open_err(link: &Link, e: OpenErr) -> Error {
         OpenErr::Timeout => Error::Timeout(target),
         OpenErr::Tcp(reason) => Error::Connect { target, reason },
         OpenErr::Tds(TdsError::Server(t)) => map_err(TdsError::Server(t)),
-        OpenErr::Tds(other) => Error::Connect {
-            target,
-            reason: other.to_string(),
-        },
+        OpenErr::Tds(other) => Error::Connect { target, reason: other.to_string() },
     }
 }
 
@@ -187,13 +177,8 @@ async fn open(link: &Link) -> Result<(MsClient, bool)> {
     let first = connect_once(link, enc).await;
     let (mut client, tls) = match first {
         Ok(c) => (c, enc != Enc::Off),
-        Err(OpenErr::Tds(TdsError::Tls(_) | TdsError::Protocol(_)))
-            if link.profile.ssl_mode == SslMode::Preferred =>
-        {
-            tracing::info!(
-                "server {} did not accept TLS, falling back to an unencrypted login",
-                link.profile.display_target()
-            );
+        Err(OpenErr::Tds(TdsError::Tls(_) | TdsError::Protocol(_))) if link.profile.ssl_mode == SslMode::Preferred => {
+            tracing::info!("server {} did not accept TLS, falling back to an unencrypted login", link.profile.display_target());
             match connect_once(link, Enc::Off).await {
                 Ok(c) => (c, false),
                 Err(e) => return Err(open_err(link, e)),
@@ -237,18 +222,7 @@ async fn read_server_info(client: &mut MsClient, tls: bool) -> Result<(ServerInf
     let r = rows.first().cloned().unwrap_or_default();
     let version = s(&r, 0);
     let (_, major, minor, patch) = ServerInfo::parse_version(&version);
-    Ok((
-        ServerInfo {
-            version,
-            flavor: Flavor::SqlServer,
-            major,
-            minor,
-            patch,
-            tls,
-            current_user: s(&r, 1),
-        },
-        u(&r, 2),
-    ))
+    Ok((ServerInfo { version, flavor: Flavor::SqlServer, major, minor, patch, tls, current_user: s(&r, 1) }, u(&r, 2)))
 }
 
 /// A session to one SQL Server instance. Connections are not pooled: every
@@ -269,10 +243,7 @@ impl std::fmt::Debug for MsSession {
 }
 
 fn make_link(profile: &ConnectionProfile, password: Option<&str>) -> Link {
-    Link {
-        profile: profile.clone(),
-        password: Zeroizing::new(password.unwrap_or_default().to_string()),
-    }
+    Link { profile: profile.clone(), password: Zeroizing::new(password.unwrap_or_default().to_string()) }
 }
 
 impl MsSession {
@@ -287,11 +258,7 @@ impl MsSession {
         let ping_time = p.elapsed();
         let (info, _) = read_server_info(&mut client, tls).await?;
         let _ = client.close().await;
-        Ok(TestReport {
-            info,
-            connect_time,
-            ping_time,
-        })
+        Ok(TestReport { info, connect_time, ping_time })
     }
 
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Self> {
@@ -301,11 +268,7 @@ impl MsSession {
         let (info, _) = read_server_info(&mut client, tls).await?;
         let _ = client.close().await;
         tracing::info!("connected to {} ({})", profile.display_target(), info.version);
-        Ok(MsSession {
-            profile,
-            info,
-            link: Arc::new(link),
-        })
+        Ok(MsSession { profile, info, link: Arc::new(link) })
     }
 
     async fn new_conn(&self, timeout_secs: u64) -> Result<MsConn> {
@@ -405,11 +368,7 @@ fn format_numeric(n: tiberius::numeric::Numeric) -> String {
     let body = if scale == 0 {
         digits
     } else {
-        let padded = if digits.len() <= scale {
-            format!("{}{}", "0".repeat(scale + 1 - digits.len()), digits)
-        } else {
-            digits
-        };
+        let padded = if digits.len() <= scale { format!("{}{}", "0".repeat(scale + 1 - digits.len()), digits) } else { digits };
         let (i, f) = padded.split_at(padded.len() - scale);
         format!("{i}.{f}")
     };
@@ -431,24 +390,18 @@ fn col_to_cell(d: ColumnData<'static>) -> Cell {
         ColumnData::I16(v) => v.map(|x| Cell::Int(x as i64)).unwrap_or(Cell::Null),
         ColumnData::I32(v) => v.map(|x| Cell::Int(x as i64)).unwrap_or(Cell::Null),
         ColumnData::I64(v) => v.map(Cell::Int).unwrap_or(Cell::Null),
-        ColumnData::F32(v) => v
-            .map(|x| Cell::Double(x.to_string().parse::<f64>().unwrap_or(x as f64)))
-            .unwrap_or(Cell::Null),
+        ColumnData::F32(v) => v.map(|x| Cell::Double(x.to_string().parse::<f64>().unwrap_or(x as f64))).unwrap_or(Cell::Null),
         ColumnData::F64(v) => v.map(Cell::Double).unwrap_or(Cell::Null),
         ColumnData::Bit(v) => v.map(|b| Cell::Int(b as i64)).unwrap_or(Cell::Null),
         ColumnData::String(v) => v.as_ref().map(|s| Cell::Text(s.to_string())).unwrap_or(Cell::Null),
-        ColumnData::Guid(v) => v
-            .map(|g| Cell::Text(g.to_string().to_ascii_uppercase()))
-            .unwrap_or(Cell::Null),
+        ColumnData::Guid(v) => v.map(|g| Cell::Text(g.to_string().to_ascii_uppercase())).unwrap_or(Cell::Null),
         ColumnData::Binary(v) => v.as_ref().map(|b| Cell::Bytes(b.to_vec())).unwrap_or(Cell::Null),
         ColumnData::Numeric(v) => v.map(|n| Cell::Text(format_numeric(n))).unwrap_or(Cell::Null),
         ColumnData::Xml(v) => v.as_ref().map(|x| Cell::Text(x.to_string())).unwrap_or(Cell::Null),
-        ColumnData::DateTime(_) | ColumnData::SmallDateTime(_) | ColumnData::DateTime2(_) => {
-            match from::<NaiveDateTime>(&d) {
-                Some(v) => Cell::Text(v.format("%Y-%m-%d %H:%M:%S%.f").to_string()),
-                None => Cell::Null,
-            }
-        }
+        ColumnData::DateTime(_) | ColumnData::SmallDateTime(_) | ColumnData::DateTime2(_) => match from::<NaiveDateTime>(&d) {
+            Some(v) => Cell::Text(v.format("%Y-%m-%d %H:%M:%S%.f").to_string()),
+            None => Cell::Null,
+        },
         ColumnData::Date(_) => match from::<NaiveDate>(&d) {
             Some(v) => Cell::Text(v.format("%Y-%m-%d").to_string()),
             None => Cell::Null,
@@ -502,10 +455,7 @@ fn column_meta(c: &tiberius::Column) -> ColumnMeta {
         NText => "NTEXT",
         SSVariant => "SQL_VARIANT",
     };
-    let numeric = matches!(
-        ty,
-        Int1 | Int2 | Int4 | Int8 | Intn | Float4 | Float8 | Floatn | Money | Money4 | Decimaln | Numericn
-    );
+    let numeric = matches!(ty, Int1 | Int2 | Int4 | Int8 | Intn | Float4 | Float8 | Floatn | Money | Money4 | Decimaln | Numericn);
     let binary = matches!(ty, BigVarBin | BigBinary | Image | Udt);
     ColumnMeta {
         name: c.name().to_string(),
@@ -550,11 +500,7 @@ fn flag(r: &[Cell], i: usize) -> bool {
 
 /// Read every result set of a stream. Rows beyond `row_limit` are counted but
 /// dropped. On a mid-stream error the sets read so far are still returned.
-async fn collect_stream(
-    mut stream: QueryStream<'_>,
-    row_limit: usize,
-    cancel: &CancelToken,
-) -> (Vec<ResultSet>, Option<TdsError>) {
+async fn collect_stream(mut stream: QueryStream<'_>, row_limit: usize, cancel: &CancelToken) -> (Vec<ResultSet>, Option<TdsError>) {
     let mut sets: Vec<ResultSet> = Vec::new();
     let mut cur: Option<ResultSet> = None;
     let mut err = None;
@@ -564,10 +510,7 @@ async fn collect_stream(
                 if let Some(rs) = cur.take() {
                     sets.push(rs);
                 }
-                cur = Some(ResultSet {
-                    columns: m.columns().iter().map(column_meta).collect(),
-                    ..Default::default()
-                });
+                cur = Some(ResultSet { columns: m.columns().iter().map(column_meta).collect(), ..Default::default() });
             }
             Ok(Some(QueryItem::Row(row))) => {
                 let rs = cur.get_or_insert_with(ResultSet::default);
@@ -595,12 +538,7 @@ async fn collect_stream(
     (sets, err)
 }
 
-async fn run_batch_inner(
-    client: &mut MsClient,
-    sql: &str,
-    row_limit: usize,
-    cancel: &CancelToken,
-) -> (Vec<ResultSet>, u64, Option<Error>) {
+async fn run_batch_inner(client: &mut MsClient, sql: &str, row_limit: usize, cancel: &CancelToken) -> (Vec<ResultSet>, u64, Option<Error>) {
     let stream = match client.simple_query(sql).await {
         Ok(s) => s,
         Err(e) => return (Vec::new(), 0, Some(map_err(e))),
@@ -687,13 +625,7 @@ pub(crate) fn split_batches(script: &str) -> Vec<Batch> {
         }
         let lead = raw.len() - raw.trim_start().len();
         let lead_lines = raw[..lead].matches('\n').count();
-        out.push(Batch {
-            sql: text.to_string(),
-            start: from + lead,
-            end: from + lead + text.len(),
-            line: first_line + lead_lines,
-            count,
-        });
+        out.push(Batch { sql: text.to_string(), start: from + lead, end: from + lead + text.len(), line: first_line + lead_lines, count });
     };
 
     for raw_line in script.split_inclusive('\n') {
@@ -896,11 +828,7 @@ fn int(r: &[Cell], i: usize) -> i64 {
 }
 
 fn columns_sql(d: &str, by_table: bool) -> String {
-    let filter = if by_table {
-        "WHERE sc.name = @P1 AND o.name = @P2"
-    } else {
-        "WHERE o.is_ms_shipped = 0"
-    };
+    let filter = if by_table { "WHERE sc.name = @P1 AND o.name = @P2" } else { "WHERE o.is_ms_shipped = 0" };
     format!(
         "SELECT sc.name, o.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, \
          cc.definition, cc.is_persisted, dc.definition, c.column_id, c.collation_name, \
@@ -956,11 +884,7 @@ const INDEX_SELECT: &str = "SELECT sc.name, o.name, i.name, i.is_unique, i.type_
      i.is_primary_key, i.is_unique_constraint, ic.key_ordinal, i.index_id";
 
 fn index_sql(d: &str, by_table: bool) -> String {
-    let filter = if by_table {
-        "AND sc.name = @P1 AND o.name = @P2"
-    } else {
-        "AND o.is_ms_shipped = 0"
-    };
+    let filter = if by_table { "AND sc.name = @P1 AND o.name = @P2" } else { "AND o.is_ms_shipped = 0" };
     format!(
         "{INDEX_SELECT} FROM {d}.sys.indexes i \
          JOIN {d}.sys.objects o ON o.object_id = i.object_id AND o.type IN ('U', 'V') \
@@ -982,28 +906,14 @@ fn group_indexes(rows: &[Vec<Cell>]) -> BTreeMap<String, Vec<(IndexInfo, bool, b
         let pk = flag(r, 7);
         let name = if pk { "PRIMARY".to_string() } else { real.clone() };
         let ty = s(r, 4);
-        let col = IndexColumn {
-            name: s(r, 5),
-            sub_part: None,
-            descending: flag(r, 6),
-        };
+        let col = IndexColumn { name: s(r, 5), sub_part: None, descending: flag(r, 6) };
         let list = map.entry(table).or_default();
         if let Some((ix, ..)) = list.iter_mut().find(|(i, ..)| i.name == name) {
             ix.columns.push(col);
         } else {
-            let index_type = if ty.to_ascii_uppercase().contains("SPATIAL") {
-                "SPATIAL".to_string()
-            } else {
-                ty
-            };
+            let index_type = if ty.to_ascii_uppercase().contains("SPATIAL") { "SPATIAL".to_string() } else { ty };
             list.push((
-                IndexInfo {
-                    name,
-                    unique: flag(r, 3),
-                    index_type,
-                    columns: vec![col],
-                    comment: String::new(),
-                },
+                IndexInfo { name, unique: flag(r, 3), index_type, columns: vec![col], comment: String::new() },
                 pk,
                 flag(r, 8),
                 real,
@@ -1017,11 +927,7 @@ fn group_indexes(rows: &[Vec<Cell>]) -> BTreeMap<String, Vec<(IndexInfo, bool, b
 }
 
 fn fk_sql(d: &str, by_table: bool) -> String {
-    let filter = if by_table {
-        "WHERE sc.name = @P1 AND o.name = @P2"
-    } else {
-        "WHERE o.is_ms_shipped = 0"
-    };
+    let filter = if by_table { "WHERE sc.name = @P1 AND o.name = @P2" } else { "WHERE o.is_ms_shipped = 0" };
     format!(
         "SELECT sc.name, o.name, fk.name, pc.name, rs.name, ro.name, rc.name, \
          fk.update_referential_action_desc, fk.delete_referential_action_desc, fkc.constraint_column_id \
@@ -1086,12 +992,9 @@ impl MsConn {
         if self.broken {
             return Err(Error::ConnectionLost("the session was terminated".into()));
         }
-        let stream = if params.is_empty() {
-            self.client.simple_query(sql).await
-        } else {
-            build_query(sql, params).query(&mut self.client).await
-        }
-        .map_err(map_err)?;
+        let stream =
+            if params.is_empty() { self.client.simple_query(sql).await } else { build_query(sql, params).query(&mut self.client).await }
+                .map_err(map_err)?;
         let rows = stream.into_first_result().await.map_err(map_err)?;
         Ok(rows.into_iter().map(row_cells).collect())
     }
@@ -1114,12 +1017,9 @@ impl MsConn {
         if self.broken {
             return Err(Error::ConnectionLost("the session was terminated".into()));
         }
-        let stream = if params.is_empty() {
-            self.client.simple_query(sql).await
-        } else {
-            build_query(sql, params).query(&mut self.client).await
-        }
-        .map_err(map_err)?;
+        let stream =
+            if params.is_empty() { self.client.simple_query(sql).await } else { build_query(sql, params).query(&mut self.client).await }
+                .map_err(map_err)?;
         let (sets, err) = collect_stream(stream, row_limit, &CancelToken::new()).await;
         match err {
             Some(e) => Err(map_err(e)),
@@ -1127,25 +1027,16 @@ impl MsConn {
         }
     }
 
-    async fn run_batch(
-        &mut self,
-        sql: &str,
-        row_limit: usize,
-        cancel: &CancelToken,
-    ) -> (Vec<ResultSet>, u64, Option<Error>) {
+    async fn run_batch(&mut self, sql: &str, row_limit: usize, cancel: &CancelToken) -> (Vec<ResultSet>, u64, Option<Error>) {
         if self.broken {
             return (
                 Vec::new(),
                 0,
-                Some(Error::ConnectionLost(
-                    "the session was terminated (after a timeout or cancel); reconnect to continue".into(),
-                )),
+                Some(Error::ConnectionLost("the session was terminated (after a timeout or cancel); reconnect to continue".into())),
             );
         }
         let res = match self.timeout {
-            Some(d) => tokio::time::timeout(d, run_batch_inner(&mut self.client, sql, row_limit, cancel))
-                .await
-                .ok(),
+            Some(d) => tokio::time::timeout(d, run_batch_inner(&mut self.client, sql, row_limit, cancel)).await.ok(),
             None => Some(run_batch_inner(&mut self.client, sql, row_limit, cancel).await),
         };
         match res {
@@ -1154,13 +1045,7 @@ impl MsConn {
                 let _ = kill_spid(&self.link, self.spid).await;
                 self.broken = true;
                 let secs = self.timeout.map(|d| d.as_secs()).unwrap_or(0);
-                (
-                    Vec::new(),
-                    0,
-                    Some(Error::ConnectionLost(format!(
-                        "statement timed out after {secs} s and the session was terminated"
-                    ))),
-                )
+                (Vec::new(), 0, Some(Error::ConnectionLost(format!("statement timed out after {secs} s and the session was terminated"))))
             }
         }
     }
@@ -1202,9 +1087,7 @@ impl MsConn {
                     (
                         Vec::new(),
                         0,
-                        Some(Error::invalid(
-                            "This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed",
-                        )),
+                        Some(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed")),
                     )
                 } else {
                     self.run_batch(&b.sql, opts.row_limit, cancel).await
@@ -1220,11 +1103,7 @@ impl MsConn {
                     }
                     Some(e) => {
                         outcome.error_code = e.server_code();
-                        outcome.error = Some(if cancel.is_cancelled() {
-                            "Query cancelled by user".to_string()
-                        } else {
-                            e.to_string()
-                        });
+                        outcome.error = Some(if cancel.is_cancelled() { "Query cancelled by user".to_string() } else { e.to_string() });
                         let lost = e.is_connection_lost();
                         out.push(outcome);
                         on_progress(done, total);
@@ -1240,19 +1119,9 @@ impl MsConn {
 
     pub async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {
         let rows = self
-            .fetch(
-                "SELECT name, COALESCE(collation_name, N'') FROM sys.databases WHERE HAS_DBACCESS(name) = 1 ORDER BY name",
-                &[],
-            )
+            .fetch("SELECT name, COALESCE(collation_name, N'') FROM sys.databases WHERE HAS_DBACCESS(name) = 1 ORDER BY name", &[])
             .await?;
-        Ok(rows
-            .iter()
-            .map(|r| DatabaseInfo {
-                name: s(r, 0),
-                charset: String::new(),
-                collation: s(r, 1),
-            })
-            .collect())
+        Ok(rows.iter().map(|r| DatabaseInfo { name: s(r, 0), charset: String::new(), collation: s(r, 1) }).collect())
     }
 
     pub async fn list_objects(&mut self, db: &str) -> Result<DbObjects> {
@@ -1330,11 +1199,7 @@ impl MsConn {
             let ty = ty.trim();
             let info = RoutineInfo {
                 name: display_name(&s(r, 0), &s(r, 1)),
-                returns: if matches!(ty, "IF" | "TF" | "FT") {
-                    "table".to_string()
-                } else {
-                    s(r, 3)
-                },
+                returns: if matches!(ty, "IF" | "TF" | "FT") { "table".to_string() } else { s(r, 3) },
                 definer: String::new(),
                 comment: s(r, 4),
             };
@@ -1379,21 +1244,12 @@ impl MsConn {
             }
         }
 
-        Ok(DbObjects {
-            tables,
-            views,
-            procedures,
-            functions,
-            triggers,
-            events: Vec::new(),
-        })
+        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new() })
     }
 
     pub async fn columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
         let (sch, t) = split_obj(table);
-        let rows = self
-            .fetch(&columns_sql(&qi(db), true), &[Param::Text(sch), Param::Text(t)])
-            .await?;
+        let rows = self.fetch(&columns_sql(&qi(db), true), &[Param::Text(sch), Param::Text(t)]).await?;
         Ok(rows.iter().map(|r| column_from_row(r)).collect())
     }
 
@@ -1408,23 +1264,14 @@ impl MsConn {
 
     pub async fn indexes(&mut self, db: &str, table: &str) -> Result<Vec<IndexInfo>> {
         let (sch, t) = split_obj(table);
-        let rows = self
-            .fetch(&index_sql(&qi(db), true), &[Param::Text(sch), Param::Text(t)])
-            .await?;
+        let rows = self.fetch(&index_sql(&qi(db), true), &[Param::Text(sch), Param::Text(t)]).await?;
         let mut map = group_indexes(&rows);
-        Ok(map
-            .remove(&display_name(&split_obj(table).0, &split_obj(table).1))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(i, ..)| i)
-            .collect())
+        Ok(map.remove(&display_name(&split_obj(table).0, &split_obj(table).1)).unwrap_or_default().into_iter().map(|(i, ..)| i).collect())
     }
 
     pub async fn foreign_keys(&mut self, db: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
         let (sch, t) = split_obj(table);
-        let rows = self
-            .fetch(&fk_sql(&qi(db), true), &[Param::Text(sch), Param::Text(t)])
-            .await?;
+        let rows = self.fetch(&fk_sql(&qi(db), true), &[Param::Text(sch), Param::Text(t)]).await?;
         Ok(group_fks(db, &rows))
     }
 
@@ -1447,13 +1294,7 @@ impl MsConn {
                 &[Param::Text(sch), Param::Text(t)],
             )
             .await?;
-        Ok(rows
-            .iter()
-            .map(|r| CheckInfo {
-                name: s(r, 0),
-                clause: strip_outer_parens(&s(r, 1)),
-            })
-            .collect())
+        Ok(rows.iter().map(|r| CheckInfo { name: s(r, 0), clause: strip_outer_parens(&s(r, 1)) }).collect())
     }
 
     /// The DDL of an object. Tables are reconstructed from the catalog; views,
@@ -1487,15 +1328,7 @@ impl MsConn {
         self.module_definition(&d, filter, &sch, &obj, kind.keyword(), name).await
     }
 
-    async fn module_definition(
-        &mut self,
-        d: &str,
-        types: &str,
-        sch: &str,
-        obj: &str,
-        what: &str,
-        name: &str,
-    ) -> Result<String> {
+    async fn module_definition(&mut self, d: &str, types: &str, sch: &str, obj: &str, what: &str, name: &str) -> Result<String> {
         let rows = self
             .fetch(
                 &format!(
@@ -1507,9 +1340,7 @@ impl MsConn {
                 &[Param::Text(sch.to_string()), Param::Text(obj.to_string())],
             )
             .await?;
-        let r = rows
-            .first()
-            .ok_or_else(|| Error::invalid(format!("{what} {name} not found")))?;
+        let r = rows.first().ok_or_else(|| Error::invalid(format!("{what} {name} not found")))?;
         opt(r, 0).ok_or_else(|| {
             Error::invalid(format!(
                 "The server did not return the definition of {what} {name}: it is encrypted or you lack the privileges to view it"
@@ -1525,9 +1356,7 @@ impl MsConn {
         // First unique index whose columns are all NOT NULL.
         let cols = self.columns(db, table).await?;
         for i in ix.iter().filter(|i| i.unique) {
-            let all_not_null = i.columns.iter().all(|ic| {
-                cols.iter().find(|c| c.name == ic.name).map(|c| !c.nullable).unwrap_or(false)
-            });
+            let all_not_null = i.columns.iter().all(|ic| cols.iter().find(|c| c.name == ic.name).map(|c| !c.nullable).unwrap_or(false));
             if all_not_null && !i.columns.is_empty() {
                 return Ok(i.columns.iter().map(|c| c.name.clone()).collect());
             }
@@ -1557,22 +1386,12 @@ impl MsConn {
             }
         }
         let _ = sch;
-        Ok(Page {
-            result,
-            total,
-            key_columns,
-        })
+        Ok(Page { result, total, key_columns })
     }
 
     /// Apply changes atomically. If any UPDATE/DELETE does not match exactly
     /// one row everything is rolled back.
-    pub async fn apply_changes(
-        &mut self,
-        db: &str,
-        table: &str,
-        changes: &[RowChange],
-        whole_row: bool,
-    ) -> Result<ApplyReport> {
+    pub async fn apply_changes(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
         // Build everything first so that invalid input never opens a transaction.
         let mut built = Vec::with_capacity(changes.len());
         for ch in changes {
@@ -1623,14 +1442,7 @@ impl MsConn {
 
     /// Text of the statements `apply_changes` would run, with values inlined
     /// for readability (never executed).
-    pub fn preview_changes(
-        &self,
-        db: &str,
-        table: &str,
-        changes: &[RowChange],
-        whole_row: bool,
-        numeric: &[String],
-    ) -> String {
+    pub fn preview_changes(&self, db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
         preview_sql(db, table, changes, whole_row, numeric)
     }
 
@@ -1783,11 +1595,7 @@ impl MsConn {
                     auto_increment: c.is_auto_increment(),
                     on_update: String::new(),
                     comment: c.comment.clone(),
-                    collation: if c.collation.is_empty() || c.collation == db_collation {
-                        String::new()
-                    } else {
-                        c.collation.clone()
-                    },
+                    collation: if c.collation.is_empty() || c.collation == db_collation { String::new() } else { c.collation.clone() },
                     generated: if generated { c.generation_expression.clone() } else { String::new() },
                     generated_stored: c.extra.contains("STORED"),
                     original_name: Some(c.name.clone()),
@@ -1811,15 +1619,7 @@ impl MsConn {
                 } else {
                     IndexKind::Index
                 },
-                parts: i
-                    .columns
-                    .iter()
-                    .map(|c| IndexPart {
-                        column: c.name.clone(),
-                        length: None,
-                        descending: c.descending,
-                    })
-                    .collect(),
+                parts: i.columns.iter().map(|c| IndexPart { column: c.name.clone(), length: None, descending: c.descending }).collect(),
                 comment: if uq_constraint { UQ_MARKER.to_string() } else { String::new() },
                 original_name: Some(real),
             })
@@ -1835,11 +1635,7 @@ impl MsConn {
             foreign_keys: fks.iter().map(|f| ForeignKeyDef::from_info(f, db)).collect(),
             checks: checks
                 .iter()
-                .map(|c| CheckDef {
-                    name: c.name.clone(),
-                    clause: c.clause.clone(),
-                    original_name: Some(c.name.clone()),
-                })
+                .map(|c| CheckDef { name: c.name.clone(), clause: c.clause.clone(), original_name: Some(c.name.clone()) })
                 .collect(),
             original_name: Some(table.to_string()),
         })
@@ -1936,12 +1732,7 @@ fn browse_select_sql(req: &BrowseRequest, key_columns: &[String]) -> (String, Ve
         if order.is_empty() {
             order.push("(SELECT NULL)".to_string());
         }
-        sql.push_str(&format!(
-            " ORDER BY {} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
-            order.join(", "),
-            req.offset,
-            req.limit
-        ));
+        sql.push_str(&format!(" ORDER BY {} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY", order.join(", "), req.offset, req.limit));
     } else if !order.is_empty() {
         sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
     }
@@ -1949,12 +1740,7 @@ fn browse_select_sql(req: &BrowseRequest, key_columns: &[String]) -> (String, Ve
 }
 
 /// SQL, parameters and the column name of each parameter (for previews).
-fn change_sql(
-    db: &str,
-    table: &str,
-    change: &RowChange,
-    whole_row: bool,
-) -> Result<(String, Vec<Param>, Vec<String>)> {
+fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Result<(String, Vec<Param>, Vec<String>)> {
     let t = qualified(db, table);
     let mut params: Vec<Param> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -1989,10 +1775,7 @@ fn change_sql(
                 format!("INSERT INTO {t} DEFAULT VALUES")
             } else {
                 let cols: Vec<String> = values.iter().map(|(c, _)| qi(c)).collect();
-                let marks: Vec<String> = values
-                    .iter()
-                    .map(|(c, v)| format!("@P{}", add(&mut params, c, v)))
-                    .collect();
+                let marks: Vec<String> = values.iter().map(|(c, v)| format!("@P{}", add(&mut params, c, v))).collect();
                 format!("INSERT INTO {t} ({}) VALUES ({})", cols.join(", "), marks.join(", "))
             }
         }
@@ -2000,16 +1783,9 @@ fn change_sql(
             if set.is_empty() {
                 return Err(Error::invalid("Nothing to update"));
             }
-            let assigns: Vec<String> = set
-                .iter()
-                .map(|(c, v)| format!("{} = @P{}", qi(c), add(&mut params, c, v)))
-                .collect();
+            let assigns: Vec<String> = set.iter().map(|(c, v)| format!("{} = @P{}", qi(c), add(&mut params, c, v))).collect();
             let w = where_of(key, &mut params, &mut add)?;
-            format!(
-                "UPDATE {}{t} SET {} WHERE {w}",
-                if whole_row { "TOP (1) " } else { "" },
-                assigns.join(", ")
-            )
+            format!("UPDATE {}{t} SET {} WHERE {w}", if whole_row { "TOP (1) " } else { "" }, assigns.join(", "))
         }
         RowChange::Delete { key } => {
             let w = where_of(key, &mut params, &mut add)?;
@@ -2097,11 +1873,7 @@ fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool, nu
     let mut out = String::new();
     for ch in changes {
         if let Ok((sql, params, names)) = change_sql(db, table, ch, whole_row) {
-            let lits: Vec<String> = params
-                .iter()
-                .zip(&names)
-                .map(|(p, n)| ms_literal(p, numeric.contains(n)))
-                .collect();
+            let lits: Vec<String> = params.iter().zip(&names).map(|(p, n)| ms_literal(p, numeric.contains(n))).collect();
             out.push_str(&inline_params(&sql, &lits));
             out.push_str(";\n");
         }
@@ -2137,8 +1909,7 @@ fn validate_design(t: &TableDesign) -> Result<()> {
     for c in &t.columns {
         validate_ident(&c.name).map_err(|e| Error::invalid(format!("Column '{}': {e}", c.name)))?;
         if c.generated.trim().is_empty() {
-            validate_data_type(&c.data_type)
-                .map_err(|e| Error::invalid(format!("Column '{}': {e}", c.name)))?;
+            validate_data_type(&c.data_type).map_err(|e| Error::invalid(format!("Column '{}': {e}", c.name)))?;
         }
         if !seen.insert(c.name.to_lowercase()) {
             return Err(Error::invalid(format!("Duplicate column name '{}'", c.name)));
@@ -2150,10 +1921,7 @@ fn validate_design(t: &TableDesign) -> Result<()> {
     for ix in &t.indexes {
         for p in &ix.parts {
             if p.column.is_empty() || !t.columns.iter().any(|c| c.name == p.column) {
-                return Err(Error::invalid(format!(
-                    "Index '{}' uses unknown column '{}'",
-                    ix.name, p.column
-                )));
+                return Err(Error::invalid(format!("Index '{}' uses unknown column '{}'", ix.name, p.column)));
             }
         }
     }
@@ -2221,12 +1989,7 @@ fn index_parts_sql(ix: &IndexDef) -> Result<String> {
     if ix.parts.is_empty() {
         return Err(Error::invalid(format!("Index '{}' has no columns", ix.name)));
     }
-    Ok(ix
-        .parts
-        .iter()
-        .map(|p| format!("{}{}", qi(&p.column), if p.descending { " DESC" } else { "" }))
-        .collect::<Vec<_>>()
-        .join(", "))
+    Ok(ix.parts.iter().map(|p| format!("{}{}", qi(&p.column), if p.descending { " DESC" } else { "" })).collect::<Vec<_>>().join(", "))
 }
 
 fn is_unique_constraint(ix: &IndexDef) -> bool {
@@ -2275,10 +2038,7 @@ fn fk_action_sql(a: &str) -> Result<Option<&'static str>> {
 
 fn fk_clause(db: &str, f: &ForeignKeyDef) -> Result<String> {
     if f.columns.is_empty() || f.columns.len() != f.ref_columns.len() {
-        return Err(Error::invalid(format!(
-            "Foreign key '{}' must have the same number of local and referenced columns",
-            f.name
-        )));
+        return Err(Error::invalid(format!("Foreign key '{}' must have the same number of local and referenced columns", f.name)));
     }
     if f.ref_table.is_empty() {
         return Err(Error::invalid(format!("Foreign key '{}' needs a referenced table", f.name)));
@@ -2292,12 +2052,7 @@ fn fk_clause(db: &str, f: &ForeignKeyDef) -> Result<String> {
         validate_ident(&f.name).map_err(|e| Error::invalid(format!("Foreign key name: {e}")))?;
         s.push_str(&format!("CONSTRAINT {} ", qi(&f.name)));
     }
-    s.push_str(&format!(
-        "FOREIGN KEY ({}) REFERENCES {} ({})",
-        cols(&f.columns),
-        qualified(db, &f.ref_table),
-        cols(&f.ref_columns)
-    ));
+    s.push_str(&format!("FOREIGN KEY ({}) REFERENCES {} ({})", cols(&f.columns), qualified(db, &f.ref_table), cols(&f.ref_columns)));
     if let Some(a) = fk_action_sql(&f.on_delete)? {
         s.push_str(&format!(" ON DELETE {a}"));
     }
@@ -2340,11 +2095,7 @@ fn create_table_statements(db: &str, t: &TableDesign) -> Result<Vec<String>> {
     for c in &t.checks {
         lines.push(format!("  {}", check_clause(c)?));
     }
-    let mut out = vec![format!(
-        "CREATE TABLE {} (\n{}\n)",
-        qualified(db, &t.name),
-        lines.join(",\n")
-    )];
+    let mut out = vec![format!("CREATE TABLE {} (\n{}\n)", qualified(db, &t.name), lines.join(",\n"))];
     out.extend(extra);
     Ok(out)
 }
@@ -2438,21 +2189,12 @@ fn design_statements(db: &str, old: Option<&TableDesign>, new: &TableDesign) -> 
     let old_table = old.name.clone();
 
     // Match columns by original name.
-    let new_for_old = |o: &ColumnDef| {
-        new.columns
-            .iter()
-            .find(|n| n.original_name.as_deref() == Some(o.name.as_str()))
-    };
+    let new_for_old = |o: &ColumnDef| new.columns.iter().find(|n| n.original_name.as_deref() == Some(o.name.as_str()));
     let dropped: Vec<&ColumnDef> = old.columns.iter().filter(|o| new_for_old(o).is_none()).collect();
     let added: Vec<&ColumnDef> = new
         .columns
         .iter()
-        .filter(|n| {
-            n.original_name
-                .as_ref()
-                .map(|o| !old.columns.iter().any(|c| &c.name == o))
-                .unwrap_or(true)
-        })
+        .filter(|n| n.original_name.as_ref().map(|o| !old.columns.iter().any(|c| &c.name == o)).unwrap_or(true))
         .collect();
 
     // Columns that need their dependents (indexes, defaults, foreign keys)
@@ -2464,9 +2206,7 @@ fn design_statements(db: &str, old: Option<&TableDesign>, new: &TableDesign) -> 
         let Some(n) = new_for_old(o) else { continue };
         let o_gen = !o.generated.trim().is_empty();
         let n_gen = !n.generated.trim().is_empty();
-        if o_gen != n_gen
-            || (o_gen && (norm_expr(&o.generated) != norm_expr(&n.generated) || o.generated_stored != n.generated_stored))
-        {
+        if o_gen != n_gen || (o_gen && (norm_expr(&o.generated) != norm_expr(&n.generated) || o.generated_stored != n.generated_stored)) {
             recreated.push((o, n));
             continue;
         }
@@ -2639,10 +2379,7 @@ fn design_statements(db: &str, old: Option<&TableDesign>, new: &TableDesign) -> 
     // 5. Add columns (including recreated computed ones).
     let to_add: Vec<&ColumnDef> = added.iter().copied().chain(recreated.iter().map(|(_, n)| *n)).collect();
     if !to_add.is_empty() {
-        let defs = to_add
-            .iter()
-            .map(|c| column_clause(&table_name, c))
-            .collect::<Result<Vec<_>>>()?;
+        let defs = to_add.iter().map(|c| column_clause(&table_name, c)).collect::<Result<Vec<_>>>()?;
         stmts.push(format!("{} ADD {}", alter_prefix(db, &table_name), defs.join(", ")));
     }
     // Defaults re-added on existing columns.
@@ -2679,13 +2416,7 @@ mod tests {
     use super::*;
 
     fn col(name: &str, ty: &str) -> ColumnDef {
-        ColumnDef {
-            name: name.into(),
-            data_type: ty.into(),
-            nullable: true,
-            original_name: Some(name.into()),
-            ..Default::default()
-        }
+        ColumnDef { name: name.into(), data_type: ty.into(), nullable: true, original_name: Some(name.into()), ..Default::default() }
     }
 
     #[test]
@@ -2880,8 +2611,18 @@ mod tests {
             name: "sales.items".into(),
             columns: vec![id, name, score, created, total],
             indexes: vec![
-                IndexDef { name: "PRIMARY".into(), kind: IndexKind::Primary, parts: vec![IndexPart { column: "id".into(), length: None, descending: false }], ..Default::default() },
-                IndexDef { name: "ix_name".into(), kind: IndexKind::Unique, parts: vec![IndexPart { column: "name".into(), length: None, descending: true }], ..Default::default() },
+                IndexDef {
+                    name: "PRIMARY".into(),
+                    kind: IndexKind::Primary,
+                    parts: vec![IndexPart { column: "id".into(), length: None, descending: false }],
+                    ..Default::default()
+                },
+                IndexDef {
+                    name: "ix_name".into(),
+                    kind: IndexKind::Unique,
+                    parts: vec![IndexPart { column: "name".into(), length: None, descending: true }],
+                    ..Default::default()
+                },
             ],
             foreign_keys: vec![],
             checks: vec![CheckDef { name: "ck_score".into(), clause: "[score] >= 0".into(), original_name: None }],
@@ -2913,7 +2654,11 @@ mod tests {
         let unknown = TableDesign {
             name: "t".into(),
             columns: vec![col("a", "int")],
-            indexes: vec![IndexDef { name: "i".into(), parts: vec![IndexPart { column: "zz".into(), length: None, descending: false }], ..Default::default() }],
+            indexes: vec![IndexDef {
+                name: "i".into(),
+                parts: vec![IndexPart { column: "zz".into(), length: None, descending: false }],
+                ..Default::default()
+            }],
             ..Default::default()
         };
         assert!(create_table_statements("d", &unknown).is_err());
@@ -3019,10 +2764,7 @@ mod tests {
             on_update: "RESTRICT".into(),
             ..Default::default()
         };
-        assert_eq!(
-            fk_clause("d", &f).unwrap(),
-            "CONSTRAINT [fk_a] FOREIGN KEY ([a]) REFERENCES [d].[s].[p] ([id]) ON DELETE CASCADE"
-        );
+        assert_eq!(fk_clause("d", &f).unwrap(), "CONSTRAINT [fk_a] FOREIGN KEY ([a]) REFERENCES [d].[s].[p] ([id]) ON DELETE CASCADE");
         let other = ForeignKeyDef { ref_schema: "elsewhere".into(), ..f };
         assert!(fk_clause("d", &other).is_err());
     }

@@ -23,11 +23,7 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 fn unique(tag: &str) -> String {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        % 100_000_000;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100_000_000;
     format!("sv_t_{tag}_{t}_{n}_{}", std::process::id() % 1000)
 }
 
@@ -141,9 +137,7 @@ async fn assert_same_data(a: &Session, adb: &str, b: &Session, bdb: &str, tables
 async fn dump_to_vec(s: &Session, opts: &DumpOptions) -> (Vec<u8>, backup::DumpStats) {
     let mut buf = Vec::new();
     let mut last = None;
-    let stats = backup::dump(s, opts, &mut buf, &mut |p| last = Some(p), &CancelToken::new())
-        .await
-        .expect("dump");
+    let stats = backup::dump(s, opts, &mut buf, &mut |p| last = Some(p), &CancelToken::new()).await.expect("dump");
     assert!(last.is_some(), "progress callback called");
     (buf, stats)
 }
@@ -152,11 +146,7 @@ async fn restore_text(s: &Session, text: &str, target: Option<&str>) -> backup::
     backup::restore(
         s,
         Cursor::new(text.as_bytes().to_vec()),
-        RestoreOptions {
-            target_database: target.map(str::to_string),
-            continue_on_error: false,
-            total_bytes: None,
-        },
+        RestoreOptions { target_database: target.map(str::to_string), continue_on_error: false, total_bytes: None },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -201,14 +191,8 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
         assert_eq!(checksum(s, src, t).await, checksum(s, dst, t).await, "{label}: CHECKSUM TABLE {t}");
     }
     // Spot checks: unicode, quotes, NUL, binary, unsigned, JSON, NULLs.
-    assert_eq!(
-        scalar(s, &format!("SELECT name FROM `{dst}`.parent WHERE id = 1")).await,
-        "Ünïcödé 日本語 😀"
-    );
-    assert_eq!(
-        scalar(s, &format!("SELECT name FROM `{dst}`.parent WHERE id = 2")).await,
-        "O'Brien \\ back\\slash \"dq\""
-    );
+    assert_eq!(scalar(s, &format!("SELECT name FROM `{dst}`.parent WHERE id = 1")).await, "Ünïcödé 日本語 😀");
+    assert_eq!(scalar(s, &format!("SELECT name FROM `{dst}`.parent WHERE id = 2")).await, "O'Brien \\ back\\slash \"dq\"");
     assert_eq!(scalar(s, &format!("SELECT HEX(name) LIKE '%00%' FROM `{dst}`.parent WHERE id = 4")).await, "1");
     assert_eq!(scalar(s, &format!("SELECT HEX(blobby) FROM `{dst}`.child WHERE id = 1")).await, "00FF10800A0D27");
     assert_eq!(scalar(s, &format!("SELECT HEX(blobby) FROM `{dst}`.child WHERE id = 3")).await, "");
@@ -239,10 +223,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let rs = backup::restore_file(
         s,
         &path,
-        RestoreOptions {
-            target_database: Some(gz.to_string()),
-            ..Default::default()
-        },
+        RestoreOptions { target_database: Some(gz.to_string()), ..Default::default() },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -264,11 +245,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let r = backup::restore(
         s,
         Cursor::new(script.as_bytes().to_vec()),
-        RestoreOptions {
-            target_database: Some(gz.to_string()),
-            continue_on_error: true,
-            total_bytes: None,
-        },
+        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: true, total_bytes: None },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -280,11 +257,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let r = backup::restore(
         s,
         Cursor::new(script2.as_bytes().to_vec()),
-        RestoreOptions {
-            target_database: Some(gz.to_string()),
-            continue_on_error: false,
-            total_bytes: None,
-        },
+        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: false, total_bytes: None },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -303,9 +276,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     assert!(backup::dump(s, &DumpOptions::for_database("sv_t_nonexistent_zz"), &mut Vec::new(), &mut |_| {}, &CancelToken::new())
         .await
         .is_err());
-    assert!(backup::dump(s, &DumpOptions::default(), &mut Vec::new(), &mut |_| {}, &CancelToken::new())
-        .await
-        .is_err());
+    assert!(backup::dump(s, &DumpOptions::default(), &mut Vec::new(), &mut |_| {}, &CancelToken::new()).await.is_err());
 }
 
 async fn schema_and_data_compare(s: &Session, label: &str) {
@@ -337,27 +308,18 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
     exec(s, &format!("DELETE FROM `{b}`.bulk WHERE id <= 10")).await;
     exec(s, &format!("INSERT INTO `{b}`.bulk (id, v, big) VALUES (900001, 'extra', 1), (900002, NULL, 2)")).await;
     exec(s, &format!("UPDATE `{b}`.child SET blobby = UNHEX('01') WHERE id = 4")).await;
-    let dd = compare_table(s, a, s, b, "bulk", &DataCompareOptions::default(), &CancelToken::new())
-        .await
-        .unwrap();
+    let dd = compare_table(s, a, s, b, "bulk", &DataCompareOptions::default(), &CancelToken::new()).await.unwrap();
     assert_eq!((dd.inserts, dd.updates, dd.deletes), (10, 0, 2), "{label}");
     assert_eq!(dd.source_rows, 1201);
     assert!(dd.script().contains("DELETE FROM"));
-    let dp = compare_table(s, a, s, b, "parent", &DataCompareOptions::default(), &CancelToken::new())
-        .await
-        .unwrap();
+    let dp = compare_table(s, a, s, b, "parent", &DataCompareOptions::default(), &CancelToken::new()).await.unwrap();
     assert_eq!((dp.inserts, dp.updates, dp.deletes), (0, 1, 0));
     assert!(dp.statements[0].sql.starts_with("UPDATE ") && !dp.statements[0].sql.contains("'changed'"));
-    let dc = compare_table(s, a, s, b, "child", &DataCompareOptions::default(), &CancelToken::new())
-        .await
-        .unwrap();
+    let dc = compare_table(s, a, s, b, "child", &DataCompareOptions::default(), &CancelToken::new()).await.unwrap();
     assert_eq!(dc.updates, 1);
 
     // truncated diffs refuse to apply
-    let small = DataCompareOptions {
-        max_statements: 3,
-        ..Default::default()
-    };
+    let small = DataCompareOptions { max_statements: 3, ..Default::default() };
     let dt = compare_table(s, a, s, b, "bulk", &small, &CancelToken::new()).await.unwrap();
     assert!(dt.truncated && dt.statements.len() == 3 && dt.inserts == 10);
     assert!(dt.apply(s, DataApplyOptions::default(), &CancelToken::new()).await.is_err());
@@ -371,9 +333,7 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
     // no primary key -> clear error
     exec(s, &format!("CREATE TABLE `{a}`.nopk (x INT)")).await;
     exec(s, &format!("CREATE TABLE `{b}`.nopk (x INT)")).await;
-    let e = compare_table(s, a, s, b, "nopk", &DataCompareOptions::default(), &CancelToken::new())
-        .await
-        .unwrap_err();
+    let e = compare_table(s, a, s, b, "nopk", &DataCompareOptions::default(), &CancelToken::new()).await.unwrap_err();
     assert!(e.to_string().contains("no primary key"), "{e}");
     // ...unless the user chooses the key
     let ok = compare_table(
@@ -382,10 +342,7 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
         s,
         b,
         "nopk",
-        &DataCompareOptions {
-            key_columns: Some(vec!["x".into()]),
-            ..Default::default()
-        },
+        &DataCompareOptions { key_columns: Some(vec!["x".into()]), ..Default::default() },
         &CancelToken::new(),
     )
     .await
@@ -440,7 +397,12 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
     assert!(r.ok(), "{label}: script failed: {:?}\n{no_drops}", r.failed);
     let d2 = compare_schemas(s, a, s, b, &opts).await.unwrap();
     let c = d2.counts();
-    assert_eq!((c.only_in_source, c.different), (0, 0), "{label}: {:#?}", d2.items.iter().filter(|i| i.status != DiffStatus::Same).collect::<Vec<_>>());
+    assert_eq!(
+        (c.only_in_source, c.different),
+        (0, 0),
+        "{label}: {:#?}",
+        d2.items.iter().filter(|i| i.status != DiffStatus::Same).collect::<Vec<_>>()
+    );
     assert_eq!(c.only_in_target, 2, "extra table and procedure remain");
     // 2) apply the drops with `apply`
     let rep = d2.apply(s, None, SyncOptions { include_drops: true, stop_on_error: true }, &CancelToken::new()).await.unwrap();
@@ -476,41 +438,25 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
     // ---- CSV
     let mut conn = s.dedicated().await.unwrap();
     let mut csv_bytes = Vec::new();
-    let n = export_table(&mut conn, db, "parent", &ExportOptions::new(ExportFormat::Csv), &mut csv_bytes, &mut |_| {}, &cancel)
-        .await
-        .unwrap();
+    let n =
+        export_table(&mut conn, db, "parent", &ExportOptions::new(ExportFormat::Csv), &mut csv_bytes, &mut |_| {}, &cancel).await.unwrap();
     assert_eq!(n, 4);
     let text = String::from_utf8(csv_bytes.clone()).unwrap();
     assert!(text.starts_with("id,name,note,created,price,ratio,flag\n"), "{label}: {text}");
-    let rep = import(
-        &mut conn,
-        db,
-        "parent_csv",
-        Cursor::new(csv_bytes),
-        &ImportOptions::default(),
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let rep = import(&mut conn, db, "parent_csv", Cursor::new(csv_bytes), &ImportOptions::default(), &mut |_| {}, &cancel).await.unwrap();
     assert!(rep.ok(), "{:?}", rep.errors);
     assert_eq!((rep.rows_read, rep.rows_affected), (4, 4));
     assert_same_table(s, db, "parent", "parent_csv").await;
 
     // bulk with small batches (exercises multi-row statements)
     let mut csv_bytes = Vec::new();
-    export_table(&mut conn, db, "bulk", &ExportOptions::new(ExportFormat::Csv), &mut csv_bytes, &mut |_| {}, &cancel)
-        .await
-        .unwrap();
+    export_table(&mut conn, db, "bulk", &ExportOptions::new(ExportFormat::Csv), &mut csv_bytes, &mut |_| {}, &cancel).await.unwrap();
     let rep = import(
         &mut conn,
         db,
         "bulk_csv",
         Cursor::new(csv_bytes),
-        &ImportOptions {
-            batch_size: 77,
-            ..Default::default()
-        },
+        &ImportOptions { batch_size: 77, ..Default::default() },
         &mut |_| {},
         &cancel,
     )
@@ -521,9 +467,7 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
 
     // ---- JSON
     let mut json_bytes = Vec::new();
-    export_table(&mut conn, db, "parent", &ExportOptions::new(ExportFormat::Json), &mut json_bytes, &mut |_| {}, &cancel)
-        .await
-        .unwrap();
+    export_table(&mut conn, db, "parent", &ExportOptions::new(ExportFormat::Json), &mut json_bytes, &mut |_| {}, &cancel).await.unwrap();
     let parsed: serde_json::Value = serde_json::from_slice(&json_bytes).unwrap();
     assert_eq!(parsed[0]["id"], 1);
     assert_eq!(parsed[0]["flag"], 1);
@@ -534,10 +478,7 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
         db,
         "parent_json",
         Cursor::new(json_bytes),
-        &ImportOptions {
-            format: ImportFormat::Json,
-            ..Default::default()
-        },
+        &ImportOptions { format: ImportFormat::Json, ..Default::default() },
         &mut |_| {},
         &cancel,
     )
@@ -565,9 +506,7 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
         assert!(!out.is_empty());
     }
     let mut sql_out = Vec::new();
-    export_table(&mut conn, db, "bulk", &ExportOptions::new(ExportFormat::Sql), &mut sql_out, &mut |_| {}, &cancel)
-        .await
-        .unwrap();
+    export_table(&mut conn, db, "bulk", &ExportOptions::new(ExportFormat::Sql), &mut sql_out, &mut |_| {}, &cancel).await.unwrap();
     exec(s, &format!("CREATE TABLE `{db}`.bulk_sql LIKE `{db}`.bulk")).await;
     let sql_text = String::from_utf8(sql_out).unwrap().replace("INSERT INTO `bulk` ", "INSERT INTO `bulk_sql` ");
     let r = restore_text(s, &sql_text, Some(db)).await;
@@ -583,15 +522,9 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
         ColumnMap { source: SourceRef::Name("nm".into()), target: "name".into() },
         ColumnMap { source: SourceRef::Index(2), target: "qty".into() },
     ];
-    let base = ImportOptions {
-        csv_delimiter: ';',
-        mapping: Some(map),
-        ..Default::default()
-    };
+    let base = ImportOptions { csv_delimiter: ';', mapping: Some(map), ..Default::default() };
     // plain insert hits the duplicate
-    let rep = import(&mut conn, db, "imp", Cursor::new(csv.as_bytes().to_vec()), &base, &mut |_| {}, &cancel)
-        .await
-        .unwrap();
+    let rep = import(&mut conn, db, "imp", Cursor::new(csv.as_bytes().to_vec()), &base, &mut |_| {}, &cancel).await.unwrap();
     assert!(rep.aborted && rep.rows_failed >= 1 && !rep.errors.is_empty(), "{label}: {rep:?}");
     assert!(rep.errors[0].message.to_lowercase().contains("duplicate"), "{}", rep.errors[0].message);
     // continue past errors: row-level isolation
@@ -684,23 +617,12 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
     .unwrap();
     assert_eq!(rep.rows_affected, 2, "{:?}", rep.errors);
     // bad mapping is rejected before touching the table
-    let e = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(b"a,b\n1,2\n".to_vec()),
-        &ImportOptions::default(),
-        &mut |_| {},
-        &cancel,
-    )
-    .await;
+    let e = import(&mut conn, db, "imp", Cursor::new(b"a,b\n1,2\n".to_vec()), &ImportOptions::default(), &mut |_| {}, &cancel).await;
     assert!(e.is_err());
     // cancel
     let c = CancelToken::new();
     c.cancel();
-    let rep = import(&mut conn, db, "imp", Cursor::new(b"id\n77\n".to_vec()), &ImportOptions::default(), &mut |_| {}, &c)
-        .await
-        .unwrap();
+    let rep = import(&mut conn, db, "imp", Cursor::new(b"id\n77\n".to_vec()), &ImportOptions::default(), &mut |_| {}, &c).await.unwrap();
     assert!(rep.cancelled);
     let _ = conn.disconnect().await;
 }
@@ -708,18 +630,10 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
 async fn assert_same_table(s: &Session, db: &str, a: &str, b: &str) {
     let mut c = s.conn().await.unwrap();
     let cols = meta::columns(&mut c, db, a).await.unwrap();
-    let list = cols
-        .iter()
-        .filter(|c| !c.is_generated())
-        .map(|c| format!("`{}`", c.name))
-        .collect::<Vec<_>>()
-        .join(",");
+    let list = cols.iter().filter(|c| !c.is_generated()).map(|c| format!("`{}`", c.name)).collect::<Vec<_>>().join(",");
     for (x, y) in [(a, b), (b, a)] {
-        let n = scalar(
-            s,
-            &format!("SELECT COUNT(*) FROM (SELECT {list} FROM `{db}`.`{x}` EXCEPT SELECT {list} FROM `{db}`.`{y}`) q"),
-        )
-        .await;
+        let n =
+            scalar(s, &format!("SELECT COUNT(*) FROM (SELECT {list} FROM `{db}`.`{x}` EXCEPT SELECT {list} FROM `{db}`.`{y}`) q")).await;
         assert_eq!(n, "0", "{x} has rows missing from {y}");
     }
     assert_eq!(
@@ -768,10 +682,7 @@ async fn cross(from: &Session, to: &Session, label: &str) {
     let res = async {
         assert!(r.ok(), "{label}: {:?}", r.failed);
         assert_eq!(scalar(to, &format!("SELECT COUNT(*) FROM `{dst}`.bulk")).await, "1201");
-        assert_eq!(
-            scalar(to, &format!("SELECT name FROM `{dst}`.parent WHERE id = 1")).await,
-            "Ünïcödé 日本語 😀"
-        );
+        assert_eq!(scalar(to, &format!("SELECT name FROM `{dst}`.parent WHERE id = 1")).await, "Ünïcödé 日本語 😀");
         assert_eq!(stats.rows, 1209);
         assert_same_data(from, &src, to, &dst, &["parent", "bulk"]).await;
     }
@@ -783,8 +694,7 @@ async fn cross(from: &Session, to: &Session, label: &str) {
 
 #[tokio::test]
 async fn cross_server_mysql_to_mariadb_and_back() {
-    let (Some(my), Some(maria)) = (connect("SQLVANTA_TEST_MYSQL_URL").await, connect("SQLVANTA_TEST_MARIADB_URL").await)
-    else {
+    let (Some(my), Some(maria)) = (connect("SQLVANTA_TEST_MYSQL_URL").await, connect("SQLVANTA_TEST_MARIADB_URL").await) else {
         return;
     };
     cross(&my, &maria, "mysql->mariadb").await;

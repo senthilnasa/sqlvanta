@@ -64,10 +64,7 @@ pub struct Vault {
 
 impl std::fmt::Debug for Vault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Vault")
-            .field("path", &self.path)
-            .field("entries", &self.file.entries.len())
-            .finish_non_exhaustive()
+        f.debug_struct("Vault").field("path", &self.path).field("entries", &self.file.entries.len()).finish_non_exhaustive()
     }
 }
 
@@ -82,11 +79,7 @@ pub struct Cost {
 impl Default for Cost {
     fn default() -> Self {
         // OWASP recommended Argon2id baseline (64 MiB, 3 iterations).
-        Cost {
-            m_cost_kib: 64 * 1024,
-            t_cost: 3,
-            p_cost: 1,
-        }
+        Cost { m_cost_kib: 64 * 1024, t_cost: 3, p_cost: 1 }
     }
 }
 
@@ -100,16 +93,11 @@ pub fn exists(dir: &Path) -> bool {
 }
 
 fn derive_key(password: &str, kdf: &KdfParams) -> Result<Zeroizing<[u8; 32]>> {
-    let salt = B64
-        .decode(&kdf.salt)
-        .map_err(|e| Error::Vault(format!("bad salt: {e}")))?;
-    let params = Params::new(kdf.m_cost, kdf.t_cost, kdf.p_cost, Some(32))
-        .map_err(|e| Error::Vault(e.to_string()))?;
+    let salt = B64.decode(&kdf.salt).map_err(|e| Error::Vault(format!("bad salt: {e}")))?;
+    let params = Params::new(kdf.m_cost, kdf.t_cost, kdf.p_cost, Some(32)).map_err(|e| Error::Vault(e.to_string()))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = Zeroizing::new([0u8; 32]);
-    argon
-        .hash_password_into(password.as_bytes(), &salt, key.as_mut())
-        .map_err(|e| Error::Vault(e.to_string()))?;
+    argon.hash_password_into(password.as_bytes(), &salt, key.as_mut()).map_err(|e| Error::Vault(e.to_string()))?;
     Ok(key)
 }
 
@@ -120,36 +108,24 @@ fn seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<Sealed> {
     let data = cipher
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad })
         .map_err(|_| Error::Vault("encryption failed".into()))?;
-    Ok(Sealed {
-        nonce: B64.encode(nonce),
-        data: B64.encode(data),
-    })
+    Ok(Sealed { nonce: B64.encode(nonce), data: B64.encode(data) })
 }
 
 fn open(key: &[u8; 32], aad: &[u8], sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>> {
     let cipher = XChaCha20Poly1305::new(key.into());
-    let nonce = B64
-        .decode(&sealed.nonce)
-        .map_err(|e| Error::Vault(format!("bad nonce: {e}")))?;
+    let nonce = B64.decode(&sealed.nonce).map_err(|e| Error::Vault(format!("bad nonce: {e}")))?;
     if nonce.len() != 24 {
         return Err(Error::Vault("bad nonce length".into()));
     }
-    let data = B64
-        .decode(&sealed.data)
-        .map_err(|e| Error::Vault(format!("bad ciphertext: {e}")))?;
-    cipher
-        .decrypt(XNonce::from_slice(&nonce), Payload { msg: &data, aad })
-        .map(Zeroizing::new)
-        .map_err(|_| Error::WrongMasterPassword)
+    let data = B64.decode(&sealed.data).map_err(|e| Error::Vault(format!("bad ciphertext: {e}")))?;
+    cipher.decrypt(XNonce::from_slice(&nonce), Payload { msg: &data, aad }).map(Zeroizing::new).map_err(|_| Error::WrongMasterPassword)
 }
 
 impl Vault {
     /// Create a new, empty vault protected by `master`. Fails if one exists.
     pub fn create(dir: &Path, master: &str, cost: Cost) -> Result<Self> {
         if master.chars().count() < 8 {
-            return Err(Error::invalid(
-                "The master password must be at least 8 characters long",
-            ));
+            return Err(Error::invalid("The master password must be at least 8 characters long"));
         }
         let path = vault_path(dir);
         if path.exists() {
@@ -158,24 +134,10 @@ impl Vault {
         std::fs::create_dir_all(dir)?;
         let mut salt = [0u8; 16];
         rand::rngs::OsRng.fill_bytes(&mut salt);
-        let kdf = KdfParams {
-            salt: B64.encode(salt),
-            m_cost: cost.m_cost_kib,
-            t_cost: cost.t_cost,
-            p_cost: cost.p_cost,
-        };
+        let kdf = KdfParams { salt: B64.encode(salt), m_cost: cost.m_cost_kib, t_cost: cost.t_cost, p_cost: cost.p_cost };
         let key = derive_key(master, &kdf)?;
         let verifier = seal(&key, VERIFIER_AAD, VERIFIER_PLAINTEXT)?;
-        let vault = Vault {
-            path,
-            key,
-            file: VaultFile {
-                version: 1,
-                kdf,
-                verifier,
-                entries: BTreeMap::new(),
-            },
-        };
+        let vault = Vault { path, key, file: VaultFile { version: 1, kdf, verifier, entries: BTreeMap::new() } };
         vault.persist()?;
         Ok(vault)
     }
@@ -185,13 +147,9 @@ impl Vault {
     pub fn unlock(dir: &Path, master: &str) -> Result<Self> {
         let path = vault_path(dir);
         let text = std::fs::read_to_string(&path)?;
-        let file: VaultFile = serde_json::from_str(&text)
-            .map_err(|e| Error::Vault(format!("vault file is corrupted: {e}")))?;
+        let file: VaultFile = serde_json::from_str(&text).map_err(|e| Error::Vault(format!("vault file is corrupted: {e}")))?;
         if file.version != 1 {
-            return Err(Error::Vault(format!(
-                "unsupported vault version {}",
-                file.version
-            )));
+            return Err(Error::Vault(format!("unsupported vault version {}", file.version)));
         }
         let key = derive_key(master, &file.kdf)?;
         let plain = open(&key, VERIFIER_AAD, &file.verifier)?;
@@ -228,10 +186,8 @@ impl Vault {
         match self.file.entries.get(name) {
             None => Ok(None),
             Some(s) => {
-                let bytes = open(&self.key, name.as_bytes(), s)
-                    .map_err(|_| Error::Vault(format!("entry '{name}' is corrupted")))?;
-                let text = String::from_utf8(bytes.to_vec())
-                    .map_err(|_| Error::Vault("entry is not valid UTF-8".into()))?;
+                let bytes = open(&self.key, name.as_bytes(), s).map_err(|_| Error::Vault(format!("entry '{name}' is corrupted")))?;
+                let text = String::from_utf8(bytes.to_vec()).map_err(|_| Error::Vault("entry is not valid UTF-8".into()))?;
                 Ok(Some(Zeroizing::new(text)))
             }
         }
@@ -251,9 +207,7 @@ impl Vault {
     /// Re-encrypt every entry under a new master password.
     pub fn change_master(&mut self, new_master: &str, cost: Cost) -> Result<()> {
         if new_master.chars().count() < 8 {
-            return Err(Error::invalid(
-                "The master password must be at least 8 characters long",
-            ));
+            return Err(Error::invalid("The master password must be at least 8 characters long"));
         }
         let mut plain: Vec<(String, Zeroizing<String>)> = Vec::new();
         for name in self.file.entries.keys() {
@@ -263,12 +217,7 @@ impl Vault {
         }
         let mut salt = [0u8; 16];
         rand::rngs::OsRng.fill_bytes(&mut salt);
-        let kdf = KdfParams {
-            salt: B64.encode(salt),
-            m_cost: cost.m_cost_kib,
-            t_cost: cost.t_cost,
-            p_cost: cost.p_cost,
-        };
+        let kdf = KdfParams { salt: B64.encode(salt), m_cost: cost.m_cost_kib, t_cost: cost.t_cost, p_cost: cost.p_cost };
         let key = derive_key(new_master, &kdf)?;
         let verifier = seal(&key, VERIFIER_AAD, VERIFIER_PLAINTEXT)?;
         let mut entries = BTreeMap::new();
@@ -293,11 +242,7 @@ impl Drop for Vault {
 mod tests {
     use super::*;
 
-    const CHEAP: Cost = Cost {
-        m_cost_kib: 256,
-        t_cost: 1,
-        p_cost: 1,
-    };
+    const CHEAP: Cost = Cost { m_cost_kib: 256, t_cost: 1, p_cost: 1 };
 
     #[test]
     fn create_unlock_roundtrip() {
@@ -316,10 +261,7 @@ mod tests {
     fn wrong_password() {
         let dir = tempfile::tempdir().unwrap();
         Vault::create(dir.path(), "correct horse", CHEAP).unwrap();
-        assert!(matches!(
-            Vault::unlock(dir.path(), "wrong password"),
-            Err(Error::WrongMasterPassword)
-        ));
+        assert!(matches!(Vault::unlock(dir.path(), "wrong password"), Err(Error::WrongMasterPassword)));
     }
 
     #[test]

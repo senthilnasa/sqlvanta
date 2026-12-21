@@ -383,11 +383,7 @@ pub fn generate(spec: &QuerySpec) -> String {
     for i in 1..spec.tables.len() {
         let t = &spec.tables[i];
         // Joins that attach table i to tables placed before it.
-        let mine: Vec<&JoinSpec> = spec
-            .joins
-            .iter()
-            .filter(|j| j.a != j.b && j.a.max(j.b) == i && j.a.min(j.b) < i)
-            .collect();
+        let mine: Vec<&JoinSpec> = spec.joins.iter().filter(|j| j.a != j.b && j.a.max(j.b) == i && j.a.min(j.b) < i).collect();
         match mine.first() {
             None => {
                 sql.push_str(&format!("\nCROSS JOIN {}", table_sql(spec, t)));
@@ -407,11 +403,8 @@ pub fn generate(spec: &QuerySpec) -> String {
     }
 
     // WHERE
-    let conds: Vec<(String, bool)> = spec
-        .wheres
-        .iter()
-        .map(|c| (compare(d, &col_ref(spec, c.table, &c.column), c.op, &c.value), c.or))
-        .collect();
+    let conds: Vec<(String, bool)> =
+        spec.wheres.iter().map(|c| (compare(d, &col_ref(spec, c.table, &c.column), c.op, &c.value), c.or)).collect();
     if !conds.is_empty() {
         sql.push_str(&format!("\nWHERE {}", join_conditions(conds)));
     }
@@ -432,11 +425,8 @@ pub fn generate(spec: &QuerySpec) -> String {
     }
 
     // HAVING
-    let having: Vec<(String, bool)> = spec
-        .havings
-        .iter()
-        .map(|h| (compare(d, &agg_expr(spec, h.agg, h.table, &h.column), h.op, &h.value), h.or))
-        .collect();
+    let having: Vec<(String, bool)> =
+        spec.havings.iter().map(|h| (compare(d, &agg_expr(spec, h.agg, h.table, &h.column), h.op, &h.value), h.or)).collect();
     if !having.is_empty() {
         sql.push_str(&format!("\nHAVING {}", join_conditions(having)));
     }
@@ -500,34 +490,17 @@ mod tests {
     use super::*;
 
     fn t(db: &str, table: &str, alias: &str) -> TableRef {
-        TableRef {
-            db: db.into(),
-            table: table.into(),
-            alias: alias.into(),
-        }
+        TableRef { db: db.into(), table: table.into(), alias: alias.into() }
     }
 
     fn sel(table: usize, column: &str) -> SelectItem {
-        SelectItem {
-            table,
-            column: column.into(),
-            alias: String::new(),
-            agg: Agg::None,
-            sort: SortDir::None,
-            sort_order: 0,
-            group: false,
-        }
+        SelectItem { table, column: column.into(), alias: String::new(), agg: Agg::None, sort: SortDir::None, sort_order: 0, group: false }
     }
 
     fn base(d: Dialect) -> QuerySpec {
         let mut s = QuerySpec::new(d);
         s.tables = vec![t("shop", "users", "u"), t("shop", "teams", "t")];
-        s.joins = vec![JoinSpec {
-            a: 0,
-            b: 1,
-            kind: JoinKind::Inner,
-            pairs: vec![("team_id".into(), "id".into())],
-        }];
+        s.joins = vec![JoinSpec { a: 0, b: 1, kind: JoinKind::Inner, pairs: vec![("team_id".into(), "id".into())] }];
         s.select = vec![sel(0, "name"), sel(1, "name")];
         s.select[1].alias = "team".into();
         s
@@ -589,12 +562,7 @@ mod tests {
         s.joins[0].kind = JoinKind::Left;
         assert!(generate(&s).contains("\nLEFT JOIN"));
         // The join is defined from the later table: LEFT becomes RIGHT.
-        s.joins[0] = JoinSpec {
-            a: 1,
-            b: 0,
-            kind: JoinKind::Left,
-            pairs: vec![("id".into(), "team_id".into())],
-        };
+        s.joins[0] = JoinSpec { a: 1, b: 0, kind: JoinKind::Left, pairs: vec![("id".into(), "team_id".into())] };
         let sql = generate(&s);
         assert!(sql.contains("\nRIGHT JOIN \"shop\".\"teams\" AS \"t\" ON \"t\".\"id\" = \"u\".\"team_id\""), "{sql}");
         s.joins[0].kind = JoinKind::Full;
@@ -619,12 +587,7 @@ mod tests {
         let mut s = base(Dialect::MySql);
         s.joins.clear();
         assert!(generate(&s).contains("\nCROSS JOIN `shop`.`teams` AS `t`"));
-        s.joins.push(JoinSpec {
-            a: 0,
-            b: 1,
-            kind: JoinKind::Inner,
-            pairs: vec![("a".into(), "b".into()), ("c".into(), "d".into())],
-        });
+        s.joins.push(JoinSpec { a: 0, b: 1, kind: JoinKind::Inner, pairs: vec![("a".into(), "b".into()), ("c".into(), "d".into())] });
         assert!(generate(&s).contains("ON `u`.`a` = `t`.`b` AND `u`.`c` = `t`.`d`"));
         s.joins[0].pairs.clear();
         assert!(generate(&s).contains("ON 1 = 1"));

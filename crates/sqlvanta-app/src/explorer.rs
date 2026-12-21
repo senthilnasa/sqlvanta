@@ -13,6 +13,11 @@ use crate::runtime::{self, Task};
 use crate::tabs::{self, Action, ServerHandle};
 use crate::theme;
 
+/// Builds the action for a prompt from (input, current database).
+type MakeAction = Box<dyn Fn(&str, &str) -> Result<Action, String>>;
+/// Loads a definition: (server, database, SQL).
+type EditTask = Task<Result<(Uuid, String, String), String>>;
+
 #[derive(Default)]
 struct ServerTree {
     dbs: Option<Result<Vec<DatabaseInfo>, String>>,
@@ -30,7 +35,7 @@ struct Prompt {
     value: String,
     extra_label: Option<String>,
     extra: String,
-    make: Box<dyn Fn(&str, &str) -> Result<Action, String>>,
+    make: MakeAction,
     error: Option<String>,
 }
 
@@ -40,7 +45,7 @@ pub struct Explorer {
     pub show_system: bool,
     trees: HashMap<Uuid, ServerTree>,
     prompt: Option<Prompt>,
-    edit_tasks: Vec<Task<Result<(Uuid, String, String), String>>>,
+    edit_tasks: Vec<EditTask>,
 }
 
 fn matches(filter: &str, name: &str) -> bool {
@@ -103,7 +108,13 @@ impl Explorer {
         self.trees.retain(|id, _| servers.contains_key(id));
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, servers: &HashMap<Uuid, ServerHandle>, actions: &mut Vec<Action>, toasts: &mut crate::toast::Toasts) {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        servers: &HashMap<Uuid, ServerHandle>,
+        actions: &mut Vec<Action>,
+        toasts: &mut crate::toast::Toasts,
+    ) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx, servers);
         let mut i = 0;
@@ -154,118 +165,137 @@ impl Explorer {
         if let Some(c) = s.color {
             title = title.color(theme::rgb(c));
         }
-        let header = CollapsingHeader::new(title)
-            .id_salt(("srv", s.id))
-            .default_open(true)
-            .show(ui, |ui| {
-                let filter = self.filter.clone();
-                let show_system = self.show_system;
-                let tree = self.trees.entry(s.id).or_default();
-                match &tree.dbs {
-                    None => {
-                        ui.spinner();
-                    }
-                    Some(Err(e)) => {
-                        ui.colored_label(theme::DANGER, e);
-                    }
-                    Some(Ok(dbs)) => {
-                        let visible: Vec<String> = dbs
-                            .iter()
-                            .filter(|d| show_system || !meta::is_system_schema(&d.name))
-                            .filter(|d| {
-                                // Show a database if its name or any loaded object matches.
-                                matches(&filter, &d.name)
-                                    || tree
-                                        .objects
-                                        .get(&d.name)
-                                        .and_then(|o| o.as_ref().ok())
-                                        .map(|o| o.tables.iter().any(|t| matches(&filter, &t.name)) || o.views.iter().any(|v| matches(&filter, v)))
-                                        .unwrap_or(false)
-                            })
-                            .map(|d| d.name.clone())
-                            .collect();
-                        for name in visible {
-                            self.database_ui(ui, s, &name, dialect, caps, actions);
-                        }
+        let header = CollapsingHeader::new(title).id_salt(("srv", s.id)).default_open(true).show(ui, |ui| {
+            let filter = self.filter.clone();
+            let show_system = self.show_system;
+            let tree = self.trees.entry(s.id).or_default();
+            match &tree.dbs {
+                None => {
+                    ui.spinner();
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(theme::DANGER, e);
+                }
+                Some(Ok(dbs)) => {
+                    let visible: Vec<String> = dbs
+                        .iter()
+                        .filter(|d| show_system || !meta::is_system_schema(&d.name))
+                        .filter(|d| {
+                            // Show a database if its name or any loaded object matches.
+                            matches(&filter, &d.name)
+                                || tree
+                                    .objects
+                                    .get(&d.name)
+                                    .and_then(|o| o.as_ref().ok())
+                                    .map(|o| {
+                                        o.tables.iter().any(|t| matches(&filter, &t.name)) || o.views.iter().any(|v| matches(&filter, v))
+                                    })
+                                    .unwrap_or(false)
+                        })
+                        .map(|d| d.name.clone())
+                        .collect();
+                    for name in visible {
+                        self.database_ui(ui, s, &name, dialect, caps, actions);
                     }
                 }
-            });
-        header.header_response.on_hover_text(format!(
-            "{}\n{}\n{}{}",
-            s.session.profile().display_target(),
-            info.version,
-            if info.tls { "TLS encrypted" } else { "Not encrypted" },
-            if s.session.profile().ssh.enabled { " · via SSH tunnel" } else { "" }
-        )).context_menu(|ui| {
-            if ui.button("🖹 New query").clicked() {
-                actions.push(Action::OpenQuery { server: s.id, database: None, sql: String::new() });
-                ui.close();
-            }
-            if ui.button("⟳ Refresh").clicked() {
-                actions.push(Action::Refresh { server: s.id, database: None });
-                ui.close();
-            }
-            if caps.create_database && ui.button("➕ Create database…").clicked() {
-                let mysql = matches!(dialect, Dialect::MySql);
-                self.prompt = Some(Prompt {
-                    title: "Create database".into(),
-                    label: "Name".into(),
-                    value: String::new(),
-                    extra_label: mysql.then(|| "Collation (optional)".to_string()),
-                    extra: String::new(),
-                    make: {
-                        let sid = s.id;
-                        Box::new(move |name, coll| {
-                            let sql = if mysql {
-                                admin::create_database_sql(name, "", coll).map_err(|e| e.to_string())?
-                            } else {
-                                sqlvanta_core::sql::ident::validate_ident(name)?;
-                                format!("CREATE {} {}", if matches!(dialect, Dialect::Postgres) { "SCHEMA" } else { "DATABASE" }, dialect.quote_ident(name))
-                            };
-                            Ok(Action::RunSql { server: sid, database: None, statements: vec![sql], success: format!("Created {name}"), refresh: true })
-                        })
-                    },
-                    error: None,
-                });
-                ui.close();
-            }
-            ui.separator();
-            if caps.users && ui.button("👥 Users & privileges").clicked() {
-                actions.push(Action::OpenTab(Box::new(tabs::users::UsersTab::new(s.clone()))));
-                ui.close();
-            }
-            if caps.processlist && ui.button("⚙ Process list").clicked() {
-                actions.push(Action::OpenTab(Box::new(tabs::processes::ProcessTab::new(s.clone()))));
-                ui.close();
-            }
-            if ui.button("📈 Server dashboard").clicked() {
-                actions.push(Action::OpenTab(Box::new(tabs::dashboard::DashboardTab::new(s.clone()))));
-                ui.close();
-            }
-            ui.separator();
-            if caps.backup && ui.button("💾 Backup…").clicked() {
-                actions.push(Action::OpenTab(Box::new(tabs::backup::BackupTab::new(s.clone(), None))));
-                ui.close();
-            }
-            if caps.schema_compare && ui.button("⬌ Schema / data compare").clicked() {
-                actions.push(Action::OpenTab(Box::new(tabs::compare::CompareTab::new(s.clone(), None))));
-                ui.close();
-            }
-            ui.separator();
-            if ui.button(RichText::new("⏏ Disconnect").color(theme::DANGER)).clicked() {
-                actions.push(Action::Disconnect(s.id));
-                ui.close();
             }
         });
+        header
+            .header_response
+            .on_hover_text(format!(
+                "{}\n{}\n{}{}",
+                s.session.profile().display_target(),
+                info.version,
+                if info.tls { "TLS encrypted" } else { "Not encrypted" },
+                if s.session.profile().ssh.enabled { " · via SSH tunnel" } else { "" }
+            ))
+            .context_menu(|ui| {
+                if ui.button("🖹 New query").clicked() {
+                    actions.push(Action::OpenQuery { server: s.id, database: None, sql: String::new() });
+                    ui.close();
+                }
+                if ui.button("⟳ Refresh").clicked() {
+                    actions.push(Action::Refresh { server: s.id, database: None });
+                    ui.close();
+                }
+                if caps.create_database && ui.button("➕ Create database…").clicked() {
+                    let mysql = matches!(dialect, Dialect::MySql);
+                    self.prompt = Some(Prompt {
+                        title: "Create database".into(),
+                        label: "Name".into(),
+                        value: String::new(),
+                        extra_label: mysql.then(|| "Collation (optional)".to_string()),
+                        extra: String::new(),
+                        make: {
+                            let sid = s.id;
+                            Box::new(move |name, coll| {
+                                let sql = if mysql {
+                                    admin::create_database_sql(name, "", coll).map_err(|e| e.to_string())?
+                                } else {
+                                    sqlvanta_core::sql::ident::validate_ident(name)?;
+                                    format!(
+                                        "CREATE {} {}",
+                                        if matches!(dialect, Dialect::Postgres) { "SCHEMA" } else { "DATABASE" },
+                                        dialect.quote_ident(name)
+                                    )
+                                };
+                                Ok(Action::RunSql {
+                                    server: sid,
+                                    database: None,
+                                    statements: vec![sql],
+                                    success: format!("Created {name}"),
+                                    refresh: true,
+                                })
+                            })
+                        },
+                        error: None,
+                    });
+                    ui.close();
+                }
+                ui.separator();
+                if caps.users && ui.button("👥 Users & privileges").clicked() {
+                    actions.push(Action::OpenTab(Box::new(tabs::users::UsersTab::new(s.clone()))));
+                    ui.close();
+                }
+                if caps.processlist && ui.button("⚙ Process list").clicked() {
+                    actions.push(Action::OpenTab(Box::new(tabs::processes::ProcessTab::new(s.clone()))));
+                    ui.close();
+                }
+                if ui.button("📈 Server dashboard").clicked() {
+                    actions.push(Action::OpenTab(Box::new(tabs::dashboard::DashboardTab::new(s.clone()))));
+                    ui.close();
+                }
+                ui.separator();
+                if caps.backup && ui.button("💾 Backup…").clicked() {
+                    actions.push(Action::OpenTab(Box::new(tabs::backup::BackupTab::new(s.clone(), None))));
+                    ui.close();
+                }
+                if caps.schema_compare && ui.button("⬌ Schema / data compare").clicked() {
+                    actions.push(Action::OpenTab(Box::new(tabs::compare::CompareTab::new(s.clone(), None))));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(RichText::new("⏏ Disconnect").color(theme::DANGER)).clicked() {
+                    actions.push(Action::Disconnect(s.id));
+                    ui.close();
+                }
+            });
     }
 
-    fn database_ui(&mut self, ui: &mut egui::Ui, s: &ServerHandle, db: &str, dialect: Dialect, caps: sqlvanta_core::engine::Capabilities, actions: &mut Vec<Action>) {
+    fn database_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &ServerHandle,
+        db: &str,
+        dialect: Dialect,
+        caps: sqlvanta_core::engine::Capabilities,
+        actions: &mut Vec<Action>,
+    ) {
         let ctx = ui.ctx().clone();
         let filter = self.filter.clone();
-        let resp = CollapsingHeader::new(RichText::new(format!("🗄 {db}")))
-            .id_salt(("db", s.id, db))
-            .default_open(!filter.is_empty())
-            .show(ui, |ui| {
+        let resp = CollapsingHeader::new(RichText::new(format!("🗄 {db}"))).id_salt(("db", s.id, db)).default_open(!filter.is_empty()).show(
+            ui,
+            |ui| {
                 let tree = self.trees.entry(s.id).or_default();
                 if !tree.objects.contains_key(db) && !tree.obj_tasks.contains_key(db) {
                     let session = s.session.clone();
@@ -289,7 +319,8 @@ impl Explorer {
                         self.objects_ui(ui, s, db, &o, dialect, caps, actions);
                     }
                 }
-            });
+            },
+        );
         let sid = s.id;
         resp.header_response.context_menu(|ui| {
             if ui.button("🖹 New query").clicked() {
@@ -406,60 +437,75 @@ impl Explorer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn objects_ui(&mut self, ui: &mut egui::Ui, s: &ServerHandle, db: &str, o: &DbObjects, dialect: Dialect, caps: sqlvanta_core::engine::Capabilities, actions: &mut Vec<Action>) {
+    fn objects_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &ServerHandle,
+        db: &str,
+        o: &DbObjects,
+        dialect: Dialect,
+        caps: sqlvanta_core::engine::Capabilities,
+        actions: &mut Vec<Action>,
+    ) {
         let filter = self.filter.clone();
         let ctx = ui.ctx().clone();
         let sid = s.id;
 
         let tables: Vec<_> = o.tables.iter().filter(|t| matches(&filter, &t.name)).collect();
-        CollapsingHeader::new(format!("Tables ({})", tables.len()))
-            .id_salt(("tables", sid, db))
-            .default_open(true)
-            .show(ui, |ui| {
-                for t in tables {
-                    let label = RichText::new(format!("⊞ {}", t.name));
-                    let r = CollapsingHeader::new(label).id_salt(("t", sid, db, &t.name)).show(ui, |ui| {
-                        let tree = self.trees.entry(sid).or_default();
-                        let key = (db.to_string(), t.name.clone());
-                        if !tree.columns.contains_key(&key) && !tree.col_tasks.contains_key(&key) {
-                            let session = s.session.clone();
-                            let (d, n) = key.clone();
-                            tree.col_tasks.insert(
-                                key.clone(),
-                                runtime::spawn(&ctx, async move {
-                                    match session.conn().await {
-                                        Ok(mut c) => c.columns(&d, &n).await.unwrap_or_default(),
-                                        Err(_) => Vec::new(),
-                                    }
-                                }),
-                            );
-                        }
-                        match tree.columns.get(&key) {
-                            None => {
-                                ui.spinner();
-                            }
-                            Some(cols) => {
-                                for c in cols {
-                                    let icon = if c.key == "PRI" { "🔑" } else if c.key == "MUL" || c.key == "UNI" { "♦" } else { "·" };
-                                    ui.label(RichText::new(format!("{icon} {}  {}", c.name, c.column_type)).small())
-                                        .on_hover_text(format!("{}{}", if c.nullable { "NULL" } else { "NOT NULL" }, if c.comment.is_empty() { String::new() } else { format!("\n{}", c.comment) }));
+        CollapsingHeader::new(format!("Tables ({})", tables.len())).id_salt(("tables", sid, db)).default_open(true).show(ui, |ui| {
+            for t in tables {
+                let label = RichText::new(format!("⊞ {}", t.name));
+                let r = CollapsingHeader::new(label).id_salt(("t", sid, db, &t.name)).show(ui, |ui| {
+                    let tree = self.trees.entry(sid).or_default();
+                    let key = (db.to_string(), t.name.clone());
+                    if !tree.columns.contains_key(&key) && !tree.col_tasks.contains_key(&key) {
+                        let session = s.session.clone();
+                        let (d, n) = key.clone();
+                        tree.col_tasks.insert(
+                            key.clone(),
+                            runtime::spawn(&ctx, async move {
+                                match session.conn().await {
+                                    Ok(mut c) => c.columns(&d, &n).await.unwrap_or_default(),
+                                    Err(_) => Vec::new(),
                                 }
+                            }),
+                        );
+                    }
+                    match tree.columns.get(&key) {
+                        None => {
+                            ui.spinner();
+                        }
+                        Some(cols) => {
+                            for c in cols {
+                                let icon = if c.key == "PRI" {
+                                    "🔑"
+                                } else if c.key == "MUL" || c.key == "UNI" {
+                                    "♦"
+                                } else {
+                                    "·"
+                                };
+                                ui.label(RichText::new(format!("{icon} {}  {}", c.name, c.column_type)).small()).on_hover_text(format!(
+                                    "{}{}",
+                                    if c.nullable { "NULL" } else { "NOT NULL" },
+                                    if c.comment.is_empty() { String::new() } else { format!("\n{}", c.comment) }
+                                ));
                             }
                         }
-                    });
-                    let resp = r.header_response.on_hover_text(format!(
-                        "{} · ~{} rows · {}",
-                        t.engine,
-                        t.rows,
-                        human_bytes(t.data_length + t.index_length)
-                    ));
-                    if resp.double_clicked() {
-                        actions.push(Action::OpenTable { server: sid, database: db.into(), table: t.name.clone(), is_view: false });
                     }
-                    let name = t.name.clone();
-                    resp.context_menu(|ui| self.table_menu(ui, s, db, &name, dialect, caps, actions));
+                });
+                let resp = r.header_response.on_hover_text(format!(
+                    "{} · ~{} rows · {}",
+                    t.engine,
+                    t.rows,
+                    human_bytes(t.data_length + t.index_length)
+                ));
+                if resp.double_clicked() {
+                    actions.push(Action::OpenTable { server: sid, database: db.into(), table: t.name.clone(), is_view: false });
                 }
-            });
+                let name = t.name.clone();
+                resp.context_menu(|ui| self.table_menu(ui, s, db, &name, dialect, caps, actions));
+            }
+        });
 
         let views: Vec<_> = o.views.iter().filter(|v| matches(&filter, v)).collect();
         if !views.is_empty() || filter.is_empty() {
@@ -499,32 +545,39 @@ impl Explorer {
             if names.is_empty() && !filter.is_empty() {
                 continue;
             }
-            CollapsingHeader::new(format!("{} ({})", kind.plural(), names.len()))
-                .id_salt((kind.keyword(), sid, db))
-                .show(ui, |ui| {
-                    for n in names {
-                        let r = ui.add(egui::Label::new(format!("{icon} {n}")).sense(egui::Sense::click()));
-                        if r.double_clicked() {
-                            self.open_definition(&ctx, s, db, &n, kind);
-                        }
-                        r.context_menu(|ui| {
-                            if ui.button("✏ Edit").clicked() {
-                                self.open_definition(&ctx, s, db, &n, kind);
-                                ui.close();
-                            }
-                            if ui.button("📋 Copy name").clicked() {
-                                ui.ctx().copy_text(n.clone());
-                                ui.close();
-                            }
-                            drop_item(ui, sid, db, &n, kind, dialect, actions);
-                        });
+            CollapsingHeader::new(format!("{} ({})", kind.plural(), names.len())).id_salt((kind.keyword(), sid, db)).show(ui, |ui| {
+                for n in names {
+                    let r = ui.add(egui::Label::new(format!("{icon} {n}")).sense(egui::Sense::click()));
+                    if r.double_clicked() {
+                        self.open_definition(&ctx, s, db, &n, kind);
                     }
-                });
+                    r.context_menu(|ui| {
+                        if ui.button("✏ Edit").clicked() {
+                            self.open_definition(&ctx, s, db, &n, kind);
+                            ui.close();
+                        }
+                        if ui.button("📋 Copy name").clicked() {
+                            ui.ctx().copy_text(n.clone());
+                            ui.close();
+                        }
+                        drop_item(ui, sid, db, &n, kind, dialect, actions);
+                    });
+                }
+            });
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn table_menu(&mut self, ui: &mut egui::Ui, s: &ServerHandle, db: &str, table: &str, dialect: Dialect, caps: sqlvanta_core::engine::Capabilities, actions: &mut Vec<Action>) {
+    fn table_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &ServerHandle,
+        db: &str,
+        table: &str,
+        dialect: Dialect,
+        caps: sqlvanta_core::engine::Capabilities,
+        actions: &mut Vec<Action>,
+    ) {
         let sid = s.id;
         let ctx = ui.ctx().clone();
         if ui.button("⊞ Open data").clicked() {
@@ -536,7 +589,11 @@ impl Explorer {
             ui.close();
         }
         if ui.button("🖹 SELECT in new query").clicked() {
-            actions.push(Action::OpenQuery { server: sid, database: Some(db.into()), sql: format!("{};\n", dialect.select_limit(db, table, 1000)) });
+            actions.push(Action::OpenQuery {
+                server: sid,
+                database: Some(db.into()),
+                sql: format!("{};\n", dialect.select_limit(db, table, 1000)),
+            });
             ui.close();
         }
         if ui.button("📜 Show CREATE statement").clicked() {
@@ -571,10 +628,21 @@ impl Explorer {
                     sqlvanta_core::sql::ident::validate_ident(to)?;
                     let sql = match dialect {
                         Dialect::MySql => admin::rename_table_sql(&d, &t, to).map_err(|e| e.to_string())?,
-                        Dialect::SqlServer => format!("EXEC {}.sys.sp_rename {}, {}", dialect.quote_ident(&d), dialect.quote_literal(&format!("{}", t)), dialect.quote_literal(to)),
+                        Dialect::SqlServer => format!(
+                            "EXEC {}.sys.sp_rename {}, {}",
+                            dialect.quote_ident(&d),
+                            dialect.quote_literal(&t.to_string()),
+                            dialect.quote_literal(to)
+                        ),
                         _ => format!("ALTER TABLE {} RENAME TO {}", dialect.qualified(&d, &t), dialect.quote_ident(to)),
                     };
-                    Ok(Action::RunSql { server: sid, database: Some(d.clone()), statements: vec![sql], success: "Table renamed".into(), refresh: true })
+                    Ok(Action::RunSql {
+                        server: sid,
+                        database: Some(d.clone()),
+                        statements: vec![sql],
+                        success: "Table renamed".into(),
+                        refresh: true,
+                    })
                 }),
                 error: None,
             });
@@ -590,8 +658,15 @@ impl Explorer {
                     extra_label: Some("Copy data? (yes/no)".into()),
                     extra: "yes".into(),
                     make: Box::new(move |to, data| {
-                        let stmts = admin::duplicate_table_sql(&d, &t, to, data.trim().eq_ignore_ascii_case("yes")).map_err(|e| e.to_string())?;
-                        Ok(Action::RunSql { server: sid, database: Some(d.clone()), statements: stmts, success: "Table duplicated".into(), refresh: true })
+                        let stmts =
+                            admin::duplicate_table_sql(&d, &t, to, data.trim().eq_ignore_ascii_case("yes")).map_err(|e| e.to_string())?;
+                        Ok(Action::RunSql {
+                            server: sid,
+                            database: Some(d.clone()),
+                            statements: stmts,
+                            success: "Table duplicated".into(),
+                            refresh: true,
+                        })
                     }),
                     error: None,
                 });
@@ -627,7 +702,13 @@ impl Explorer {
                 message: format!("Delete ALL rows of “{db}.{table}”?\n\nThis cannot be undone."),
                 confirm_label: "Empty table".into(),
                 danger: true,
-                then: Box::new(Action::RunSql { server: sid, database: Some(db.into()), statements: vec![sql], success: format!("{table} emptied"), refresh: true }),
+                then: Box::new(Action::RunSql {
+                    server: sid,
+                    database: Some(db.into()),
+                    statements: vec![sql],
+                    success: format!("{table} emptied"),
+                    refresh: true,
+                }),
             });
             ui.close();
         }
@@ -698,7 +779,13 @@ fn drop_item(ui: &mut egui::Ui, sid: Uuid, db: &str, name: &str, kind: ObjectKin
             message: format!("Permanently drop {} “{db}.{name}”?\n\nThis cannot be undone.", kind.keyword().to_lowercase()),
             confirm_label: "Drop".into(),
             danger: true,
-            then: Box::new(Action::RunSql { server: sid, database: Some(db.into()), statements: vec![sql], success: format!("Dropped {name}"), refresh: true }),
+            then: Box::new(Action::RunSql {
+                server: sid,
+                database: Some(db.into()),
+                statements: vec![sql],
+                success: format!("Dropped {name}"),
+                refresh: true,
+            }),
         });
         ui.close();
     }

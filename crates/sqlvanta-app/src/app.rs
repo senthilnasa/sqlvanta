@@ -22,6 +22,10 @@ use crate::tabs::{query::QueryTab, table::TableTab, Action, AppCtx, ServerHandle
 use crate::theme;
 use crate::toast::Toasts;
 
+type ConnectTask = Task<Result<(ConnectionProfile, Session), String>>;
+/// Result message, outcome, and the explorer node to refresh.
+type SqlTask = Task<(String, Result<String, String>, Option<(Uuid, Option<String>)>)>;
+
 struct PendingConfirm {
     title: String,
     message: String,
@@ -40,7 +44,7 @@ pub struct SqlVantaApp {
     env_passwords: HashMap<Uuid, Zeroizing<String>>,
     history: History,
     servers: HashMap<Uuid, ServerHandle>,
-    connecting: Vec<(String, Task<Result<(ConnectionProfile, Session), String>>)>,
+    connecting: Vec<(String, ConnectTask)>,
     explorer: Explorer,
     tabs: Vec<Box<dyn TabView>>,
     active: usize,
@@ -50,7 +54,7 @@ pub struct SqlVantaApp {
     toasts: Toasts,
     scheduler: crate::tabs::schedules::Scheduler,
     confirm: Option<PendingConfirm>,
-    sql_tasks: Vec<Task<(String, Result<String, String>, Option<(Uuid, Option<String>)>)>>,
+    sql_tasks: Vec<SqlTask>,
     close_request: Option<usize>,
     last_activity: Instant,
     applied_theme: Option<(Theme, u32)>,
@@ -86,7 +90,8 @@ impl SqlVantaApp {
                 Vault::create(&data_dir, &pw, sqlvanta_core::vault::Cost::default()).ok()
             };
         }
-        let history = History::load(&data_dir, settings.history_limit).unwrap_or_else(|_| History::load(&std::env::temp_dir(), 10).expect("history"));
+        let history =
+            History::load(&data_dir, settings.history_limit).unwrap_or_else(|_| History::load(&std::env::temp_dir(), 10).expect("history"));
         Self {
             data_dir,
             settings,
@@ -119,23 +124,23 @@ impl SqlVantaApp {
         }
     }
 
-    fn connect(&mut self, ctx: &egui::Context, profile: ConnectionProfile, password: Option<Zeroizing<String>>, ssh: Option<Zeroizing<String>>) {
+    fn connect(
+        &mut self,
+        ctx: &egui::Context,
+        profile: ConnectionProfile,
+        password: Option<Zeroizing<String>>,
+        ssh: Option<Zeroizing<String>>,
+    ) {
         if self.servers.contains_key(&profile.id) {
             self.toasts.info(format!("{} is already connected", profile.name));
             return;
         }
         // Resolve secrets from the vault or environment when not supplied.
         let password = password.or_else(|| self.env_passwords.get(&profile.id).cloned()).or_else(|| {
-            self.vault
-                .as_ref()
-                .and_then(|v| v.get(&profile.id.to_string()).ok().flatten())
-                .map(|s| Zeroizing::new(s.to_string()))
+            self.vault.as_ref().and_then(|v| v.get(&profile.id.to_string()).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
         });
         let ssh = ssh.or_else(|| {
-            self.vault
-                .as_ref()
-                .and_then(|v| v.get(&format!("{}:ssh", profile.id)).ok().flatten())
-                .map(|s| Zeroizing::new(s.to_string()))
+            self.vault.as_ref().and_then(|v| v.get(&format!("{}:ssh", profile.id)).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
         });
         if password.is_none() && !profile.save_password && profile.engine.is_networked() {
             self.pw_prompt.profile = Some(profile);
@@ -145,9 +150,10 @@ impl SqlVantaApp {
         self.connecting.push((
             name,
             runtime::spawn(ctx, async move {
-                let s = Session::connect_with_ssh(profile.clone(), password.as_deref().map(|s| s.as_str()), ssh.as_deref().map(|s| s.as_str()))
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let s =
+                    Session::connect_with_ssh(profile.clone(), password.as_deref().map(|s| s.as_str()), ssh.as_deref().map(|s| s.as_str()))
+                        .await
+                        .map_err(|e| e.to_string())?;
                 Ok((profile, s))
             }),
         ));
@@ -197,9 +203,7 @@ impl SqlVantaApp {
                                 let _ = c.use_database(d).await;
                             }
                             for st in &statements {
-                                let out = c
-                                    .execute_script(st, &Default::default(), &Default::default(), |_, _| {})
-                                    .await;
+                                let out = c.execute_script(st, &Default::default(), &Default::default(), |_, _| {}).await;
                                 if let Some(err) = out.iter().find_map(|o| o.error.clone()) {
                                     return Err(err);
                                 }
@@ -237,15 +241,8 @@ impl SqlVantaApp {
                     Ok((profile, session)) => {
                         let info = session.info().label();
                         let id = profile.id;
-                        self.servers.insert(
-                            id,
-                            ServerHandle {
-                                id,
-                                name: profile.name.clone(),
-                                session: Arc::new(session),
-                                color: profile.color,
-                            },
-                        );
+                        self.servers
+                            .insert(id, ServerHandle { id, name: profile.name.clone(), session: Arc::new(session), color: profile.color });
                         self.toasts.success(format!("Connected to {name} ({info})"));
                         if self.tabs.is_empty() {
                             self.open_query(id, None, String::new());
@@ -394,10 +391,7 @@ impl SqlVantaApp {
     }
 
     fn active_server(&self) -> Option<Uuid> {
-        self.tabs
-            .get(self.active)
-            .and_then(|t| t.server())
-            .or_else(|| self.servers.keys().next().copied())
+        self.tabs.get(self.active).and_then(|t| t.server()).or_else(|| self.servers.keys().next().copied())
     }
 
     fn lock(&mut self) {
@@ -426,20 +420,23 @@ impl SqlVantaApp {
                     .corner_radius(egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 })
                     .fill(if selected { ui.visuals().extreme_bg_color } else { ui.visuals().faint_bg_color });
                 let shown = frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if let Some(c) = color {
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
-                                ui.painter().rect_filled(rect, 1.0, theme::rgb(c));
-                            }
-                            let l = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
-                            let x = ui.add(egui::Button::new(RichText::new("✖").small()).frame(false));
-                            (l, x)
-                        })
-                        .inner
-                    });
+                    ui.horizontal(|ui| {
+                        if let Some(c) = color {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 1.0, theme::rgb(c));
+                        }
+                        let l = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+                        let x = ui.add(egui::Button::new(RichText::new("✖").small()).frame(false));
+                        (l, x)
+                    })
+                    .inner
+                });
                 if selected {
                     let rect = shown.response.rect;
-                    ui.painter().line_segment([rect.left_top() + egui::vec2(4.0, 0.0), rect.right_top() - egui::vec2(4.0, 0.0)], egui::Stroke::new(2.0, theme::ACCENT));
+                    ui.painter().line_segment(
+                        [rect.left_top() + egui::vec2(4.0, 0.0), rect.right_top() - egui::vec2(4.0, 0.0)],
+                        egui::Stroke::new(2.0, theme::ACCENT),
+                    );
                 }
                 let r = shown.inner;
                 if r.0.clicked() {
@@ -525,13 +522,17 @@ impl SqlVantaApp {
                 changed |= ui.add(egui::Slider::new(&mut s.font_size, 9.0..=24.0)).changed();
                 ui.end_row();
                 ui.label("Result row limit");
-                changed |= ui.add(egui::DragValue::new(&mut s.result_row_limit).range(0..=10_000_000)).on_hover_text("0 = unlimited").changed();
+                changed |=
+                    ui.add(egui::DragValue::new(&mut s.result_row_limit).range(0..=10_000_000)).on_hover_text("0 = unlimited").changed();
                 ui.end_row();
                 ui.label("Rows per page");
                 changed |= ui.add(egui::DragValue::new(&mut s.page_size).range(10..=100_000)).changed();
                 ui.end_row();
                 ui.label("Statement timeout (s)");
-                changed |= ui.add(egui::DragValue::new(&mut s.query_timeout_secs).range(0..=86_400)).on_hover_text("0 = none. Applies to new query tabs.").changed();
+                changed |= ui
+                    .add(egui::DragValue::new(&mut s.query_timeout_secs).range(0..=86_400))
+                    .on_hover_text("0 = none. Applies to new query tabs.")
+                    .changed();
                 ui.end_row();
                 ui.label("Safety");
                 changed |= ui.checkbox(&mut s.confirm_destructive, "Confirm DROP / TRUNCATE / DELETE or UPDATE without WHERE").changed();
@@ -543,7 +544,10 @@ impl SqlVantaApp {
                 changed |= ui.checkbox(&mut s.show_line_numbers, "Line numbers").changed();
                 ui.end_row();
                 ui.label("Auto-lock (min)");
-                changed |= ui.add(egui::DragValue::new(&mut s.auto_lock_minutes).range(0..=1440)).on_hover_text("Lock the vault and disconnect after this much inactivity. 0 = never.").changed();
+                changed |= ui
+                    .add(egui::DragValue::new(&mut s.auto_lock_minutes).range(0..=1440))
+                    .on_hover_text("Lock the vault and disconnect after this much inactivity. 0 = never.")
+                    .changed();
                 ui.end_row();
                 ui.label("History entries");
                 changed |= ui.add(egui::DragValue::new(&mut s.history_limit).range(10..=100_000)).changed();
@@ -571,7 +575,11 @@ impl SqlVantaApp {
                 ui.label(&c.message);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let b = egui::Button::new(if c.danger { RichText::new(&c.confirm_label).color(theme::DANGER) } else { RichText::new(&c.confirm_label) });
+                    let b = egui::Button::new(if c.danger {
+                        RichText::new(&c.confirm_label).color(theme::DANGER)
+                    } else {
+                        RichText::new(&c.confirm_label)
+                    });
                     if ui.add(b).clicked() {
                         decision = Some(true);
                     }
@@ -770,7 +778,10 @@ impl eframe::App for SqlVantaApp {
                     let profiles = self.profiles.profiles.clone();
                     for p in profiles {
                         let connected = self.servers.contains_key(&p.id);
-                        if ui.add_enabled(!connected, egui::Button::new(format!("{} {}", crate::connections::engine_icon(p.engine), p.name))).clicked() {
+                        if ui
+                            .add_enabled(!connected, egui::Button::new(format!("{} {}", crate::connections::engine_icon(p.engine), p.name)))
+                            .clicked()
+                        {
                             self.connect(&ctx, p, None, None);
                             ui.close();
                         }
@@ -784,17 +795,25 @@ impl eframe::App for SqlVantaApp {
             });
         });
         egui::Panel::bottom("status").frame(theme::chrome_frame(&ctx)).show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("explorer").frame(theme::chrome_frame(&ctx).inner_margin(egui::Margin::symmetric(8, 6))).resizable(true).default_size(280.0).min_size(180.0).show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.label(RichText::new("EXPLORER").small().strong().color(theme::muted(ui)));
-            self.explorer.ui(ui, &self.servers, &mut actions, &mut self.toasts);
-        });
+        egui::Panel::left("explorer")
+            .frame(theme::chrome_frame(&ctx).inner_margin(egui::Margin::symmetric(8, 6)))
+            .resizable(true)
+            .default_size(280.0)
+            .min_size(180.0)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new("EXPLORER").small().strong().color(theme::muted(ui)));
+                self.explorer.ui(ui, &self.servers, &mut actions, &mut self.toasts);
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.3);
                     ui.label(RichText::new("SQLvanta").size(28.0).strong().color(theme::ACCENT));
-                    ui.label(RichText::new("Connect to a server (Ctrl+N), then double-click a table or open a query tab (Ctrl+T).").color(theme::muted(ui)));
+                    ui.label(
+                        RichText::new("Connect to a server (Ctrl+N), then double-click a table or open a query tab (Ctrl+T).")
+                            .color(theme::muted(ui)),
+                    );
                 });
                 return;
             }

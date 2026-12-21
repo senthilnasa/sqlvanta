@@ -155,11 +155,7 @@ pub fn render(scene: &Scene) -> String {
             }
         }
         let dash = if e.dashed { r#" stroke-dasharray="6 4""# } else { "" };
-        let _ = writeln!(
-            o,
-            r#"<path class="edge" d="{}" fill="none" stroke="{line}" stroke-width="1.5"{dash}/>"#,
-            d.trim_end()
-        );
+        let _ = writeln!(o, r#"<path class="edge" d="{}" fill="none" stroke="{line}" stroke-width="1.5"{dash}/>"#, d.trim_end());
         let arrow = scene.end_style == EndStyle::Arrow;
         let mut marks = end_marks(r.start(), r.a_dir, true, arrow);
         marks.extend(end_marks(r.end(), r.b_dir, false, arrow));
@@ -178,14 +174,8 @@ pub fn render(scene: &Scene) -> String {
         let (x, y) = (x + ox, y + oy);
         let col = hex(n.color);
         let _ = writeln!(o, r#"<g class="table">"#);
-        let _ = writeln!(
-            o,
-            r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" fill="{body}" stroke="{border}"/>"#,
-            f(x),
-            f(y),
-            f(nw),
-            f(nh)
-        );
+        let _ =
+            writeln!(o, r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" fill="{body}" stroke="{border}"/>"#, f(x), f(y), f(nw), f(nh));
         // Header with rounded top corners.
         let r = 6.0;
         let _ = writeln!(
@@ -233,21 +223,10 @@ pub fn render(scene: &Scene) -> String {
                 None
             };
             if let Some(b) = badge {
-                let _ = writeln!(
-                    o,
-                    r#"<text x="{}" y="{}" font-size="9" font-weight="bold" fill="{key}">{b}</text>"#,
-                    f(x + 8.0),
-                    f(base)
-                );
+                let _ = writeln!(o, r#"<text x="{}" y="{}" font-size="9" font-weight="bold" fill="{key}">{b}</text>"#, f(x + 8.0), f(base));
             }
             let weight = if row.pk { r#" font-weight="bold""# } else { "" };
-            let _ = writeln!(
-                o,
-                r#"<text x="{}" y="{}" fill="{text}"{weight}>{}</text>"#,
-                f(x + 30.0),
-                f(base),
-                esc(&row.name)
-            );
+            let _ = writeln!(o, r#"<text x="{}" y="{}" fill="{text}"{weight}>{}</text>"#, f(x + 30.0), f(base), esc(&row.name));
             if let Some(t) = &row.ty {
                 let _ = writeln!(
                     o,

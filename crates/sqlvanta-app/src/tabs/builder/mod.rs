@@ -229,13 +229,7 @@ impl QueryBuilderTab {
             .cols
             .get(table)
             .map(|v| {
-                v.iter()
-                    .map(|c| QbCol {
-                        name: c.name.clone(),
-                        ty: c.column_type.clone(),
-                        pk: c.key.eq_ignore_ascii_case("PRI"),
-                    })
-                    .collect()
+                v.iter().map(|c| QbCol { name: c.name.clone(), ty: c.column_type.clone(), pk: c.key.eq_ignore_ascii_case("PRI") }).collect()
             })
             .unwrap_or_default();
         let n = self.nodes.len();
@@ -271,13 +265,7 @@ impl QueryBuilderTab {
                 }
             }
         }
-        self.nodes.push(QbNode {
-            id,
-            table: table.to_string(),
-            alias,
-            pos,
-            cols,
-        });
+        self.nodes.push(QbNode { id, table: table.to_string(), alias, pos, cols });
         for s in suggestions {
             let exists = self.joins.iter().any(|j| (j.a == s.a && j.b == s.b) || (j.a == s.b && j.b == s.a));
             if !exists {
@@ -322,38 +310,16 @@ impl QueryBuilderTab {
             }
             return;
         }
-        self.joins.push(QbJoin {
-            a: a.0,
-            b: b.0,
-            kind: JoinKind::Inner,
-            pairs: vec![(a.1, b.1)],
-        });
+        self.joins.push(QbJoin { a: a.0, b: b.0, kind: JoinKind::Inner, pairs: vec![(a.1, b.1)] });
     }
 
     fn spec(&self) -> QuerySpec {
         let idx = |id: u32| self.node_index(id);
         let mut s = QuerySpec::new(self.dialect());
-        s.tables = self
-            .nodes
-            .iter()
-            .map(|n| TableRef {
-                db: self.database.clone(),
-                table: n.table.clone(),
-                alias: n.alias.clone(),
-            })
-            .collect();
-        s.joins = self
-            .joins
-            .iter()
-            .filter_map(|j| {
-                Some(JoinSpec {
-                    a: idx(j.a)?,
-                    b: idx(j.b)?,
-                    kind: j.kind,
-                    pairs: j.pairs.clone(),
-                })
-            })
-            .collect();
+        s.tables =
+            self.nodes.iter().map(|n| TableRef { db: self.database.clone(), table: n.table.clone(), alias: n.alias.clone() }).collect();
+        s.joins =
+            self.joins.iter().filter_map(|j| Some(JoinSpec { a: idx(j.a)?, b: idx(j.b)?, kind: j.kind, pairs: j.pairs.clone() })).collect();
         s.select = self
             .select
             .iter()
@@ -372,28 +338,13 @@ impl QueryBuilderTab {
         s.wheres = self
             .wheres
             .iter()
-            .filter_map(|r| {
-                Some(Cond {
-                    table: idx(r.node)?,
-                    column: r.column.clone(),
-                    op: r.op,
-                    value: r.value.clone(),
-                    or: r.or,
-                })
-            })
+            .filter_map(|r| Some(Cond { table: idx(r.node)?, column: r.column.clone(), op: r.op, value: r.value.clone(), or: r.or }))
             .collect();
         s.havings = self
             .havings
             .iter()
             .filter_map(|r| {
-                Some(HavingCond {
-                    table: idx(r.node)?,
-                    column: r.column.clone(),
-                    agg: r.agg,
-                    op: r.op,
-                    value: r.value.clone(),
-                    or: r.or,
-                })
+                Some(HavingCond { table: idx(r.node)?, column: r.column.clone(), agg: r.agg, op: r.op, value: r.value.clone(), or: r.or })
             })
             .collect();
         s.distinct = self.distinct;
@@ -409,11 +360,7 @@ impl QueryBuilderTab {
             let t0 = Instant::now();
             let result = async {
                 let mut conn = session.conn().await.map_err(|e| e.to_string())?;
-                let opts = ExecOptions {
-                    row_limit: 5000,
-                    stop_on_error: true,
-                    read_only: true,
-                };
+                let opts = ExecOptions { row_limit: 5000, stop_on_error: true, read_only: true };
                 let out = conn.execute_script(&sql, &opts, &CancelToken::new(), |_, _| {}).await;
                 let first = out.into_iter().next().ok_or_else(|| "The server returned nothing".to_string())?;
                 if let Some(e) = first.error {
@@ -422,10 +369,7 @@ impl QueryBuilderTab {
                 first.result_sets.into_iter().next().ok_or_else(|| "The statement returned no result set".to_string())
             }
             .await;
-            RunOut {
-                result,
-                elapsed: t0.elapsed(),
-            }
+            RunOut { result, elapsed: t0.elapsed() }
         });
     }
 
@@ -441,11 +385,7 @@ impl QueryBuilderTab {
                 self.run_sql(&egui_ctx, sql.to_string());
             }
             if ui.add_enabled(can, egui::Button::new("Open in query tab")).clicked() {
-                ctx.push(Action::OpenQuery {
-                    server: self.server.id,
-                    database: Some(self.database.clone()),
-                    sql: sql.to_string(),
-                });
+                ctx.push(Action::OpenQuery { server: self.server.id, database: Some(self.database.clone()), sql: sql.to_string() });
             }
             if ui.add_enabled(can, egui::Button::new("Copy SQL")).clicked() {
                 ui.ctx().copy_text(sql.to_string());
@@ -620,7 +560,10 @@ impl QueryBuilderTab {
             let active = self.edit_join == Some(ji);
             let stroke = Stroke::new(if active { 2.8 } else { 1.8 }, if active { theme::ACCENT } else { line });
             let pairs: Vec<(String, String)> = if j.pairs.is_empty() {
-                vec![(a.cols.first().map(|c| c.name.clone()).unwrap_or_default(), b.cols.first().map(|c| c.name.clone()).unwrap_or_default())]
+                vec![(
+                    a.cols.first().map(|c| c.name.clone()).unwrap_or_default(),
+                    b.cols.first().map(|c| c.name.clone()).unwrap_or_default(),
+                )]
             } else {
                 j.pairs.clone()
             };
@@ -634,7 +577,12 @@ impl QueryBuilderTab {
                 let mid = sp[sp.len() / 2];
                 let label = j.kind.label();
                 let lr = painter.text(mid, Align2::CENTER_CENTER, label, FontId::proportional(10.0), stroke.color);
-                painter.rect_stroke(lr.expand(2.0), CornerRadius::same(3), Stroke::new(1.0, stroke.color.gamma_multiply(0.6)), StrokeKind::Outside);
+                painter.rect_stroke(
+                    lr.expand(2.0),
+                    CornerRadius::same(3),
+                    Stroke::new(1.0, stroke.color.gamma_multiply(0.6)),
+                    StrokeKind::Outside,
+                );
                 hits.push((ji, pts.iter().map(|p| [p[0] + origin.x, p[1] + origin.y]).collect()));
             }
         }
@@ -664,7 +612,13 @@ impl QueryBuilderTab {
             let title = if n.alias == n.table { n.alias.clone() } else { format!("{}  ({})", n.alias, n.table) };
             let clip = painter.with_clip_rect(r.intersect(rect));
             clip.text(hdr.min + Vec2::new(10.0, QB_HEADER / 2.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), Color32::WHITE);
-            clip.text(Pos2::new(hdr.max.x - 12.0, hdr.center().y), Align2::CENTER_CENTER, "✖", FontId::proportional(11.0), Color32::from_white_alpha(210));
+            clip.text(
+                Pos2::new(hdr.max.x - 12.0, hdr.center().y),
+                Align2::CENTER_CENTER,
+                "✖",
+                FontId::proportional(11.0),
+                Color32::from_white_alpha(210),
+            );
             for (ri, c) in n.cols.iter().enumerate() {
                 let y = r.min.y + QB_HEADER + ri as f32 * ROW_H;
                 let cy = y + ROW_H / 2.0;
@@ -675,7 +629,13 @@ impl QueryBuilderTab {
                     clip.rect_filled(bx.shrink(2.0), CornerRadius::same(1), theme::ACCENT);
                 }
                 let name_col = if c.pk { Color32::from_rgb(0xe0, 0xb8, 0x4a) } else { text_col };
-                clip.text(Pos2::new(r.min.x + 28.0, cy), Align2::LEFT_CENTER, if c.pk { format!("🔑 {}", c.name) } else { c.name.clone() }, font.clone(), name_col);
+                clip.text(
+                    Pos2::new(r.min.x + 28.0, cy),
+                    Align2::LEFT_CENTER,
+                    if c.pk { format!("🔑 {}", c.name) } else { c.name.clone() },
+                    font.clone(),
+                    name_col,
+                );
                 clip.text(Pos2::new(r.max.x - 8.0, cy), Align2::RIGHT_CENTER, &c.ty, FontId::proportional(11.0), muted);
             }
         }
@@ -756,17 +716,23 @@ impl QueryBuilderTab {
                         let mut remove = None;
                         for (pi, (ca, cb)) in j.pairs.iter_mut().enumerate() {
                             ui.horizontal(|ui| {
-                                egui::ComboBox::from_id_salt(("qb_pa", pi)).selected_text(format!("{}.{}", alias(aid), ca)).show_ui(ui, |ui| {
-                                    for c in &a_cols {
-                                        ui.selectable_value(ca, c.clone(), c);
-                                    }
-                                });
+                                egui::ComboBox::from_id_salt(("qb_pa", pi)).selected_text(format!("{}.{}", alias(aid), ca)).show_ui(
+                                    ui,
+                                    |ui| {
+                                        for c in &a_cols {
+                                            ui.selectable_value(ca, c.clone(), c);
+                                        }
+                                    },
+                                );
                                 ui.label("=");
-                                egui::ComboBox::from_id_salt(("qb_pb", pi)).selected_text(format!("{}.{}", alias(bid), cb)).show_ui(ui, |ui| {
-                                    for c in &b_cols {
-                                        ui.selectable_value(cb, c.clone(), c);
-                                    }
-                                });
+                                egui::ComboBox::from_id_salt(("qb_pb", pi)).selected_text(format!("{}.{}", alias(bid), cb)).show_ui(
+                                    ui,
+                                    |ui| {
+                                        for c in &b_cols {
+                                            ui.selectable_value(cb, c.clone(), c);
+                                        }
+                                    },
+                                );
                                 if ui.small_button("✖").clicked() {
                                     remove = Some(pi);
                                 }
@@ -795,11 +761,9 @@ impl QueryBuilderTab {
         if let Some((id, mut text)) = self.edit_alias.take() {
             let mut keep = true;
             let mut apply = false;
-            egui::Window::new("Table alias")
-                .id(egui::Id::unique(self.id).with("alias_win"))
-                .collapsible(false)
-                .resizable(false)
-                .show(egui_ctx, |ui| {
+            egui::Window::new("Table alias").id(egui::Id::unique(self.id).with("alias_win")).collapsible(false).resizable(false).show(
+                egui_ctx,
+                |ui| {
                     let r = ui.text_edit_singleline(&mut text);
                     r.request_focus();
                     ui.horizontal(|ui| {
@@ -811,7 +775,8 @@ impl QueryBuilderTab {
                             keep = false;
                         }
                     });
-                });
+                },
+            );
             if apply {
                 let t = text.trim().to_string();
                 if !t.is_empty() {
@@ -955,10 +920,13 @@ impl QueryBuilderTab {
                     if i == 0 {
                         ui.label("WHERE");
                     } else {
-                        egui::ComboBox::from_id_salt(("qb_wor", i)).selected_text(if w.or { "OR" } else { "AND" }).width(60.0).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut w.or, false, "AND");
-                            ui.selectable_value(&mut w.or, true, "OR");
-                        });
+                        egui::ComboBox::from_id_salt(("qb_wor", i)).selected_text(if w.or { "OR" } else { "AND" }).width(60.0).show_ui(
+                            ui,
+                            |ui| {
+                                ui.selectable_value(&mut w.or, false, "AND");
+                                ui.selectable_value(&mut w.or, true, "OR");
+                            },
+                        );
                     }
                     column_combo(ui, ("qb_wc", i), nodes, &mut w.node, &mut w.column, false);
                     egui::ComboBox::from_id_salt(("qb_wo", i)).selected_text(w.op.label()).width(90.0).show_ui(ui, |ui| {
@@ -966,11 +934,14 @@ impl QueryBuilderTab {
                             ui.selectable_value(&mut w.op, o, o.label());
                         }
                     });
-                    ui.add_enabled(w.op.needs_value(), egui::TextEdit::singleline(&mut w.value).desired_width(180.0).hint_text(match w.op {
-                        CmpOp::In | CmpOp::NotIn => "a, b, c",
-                        CmpOp::Between => "low, high",
-                        _ => "value",
-                    }));
+                    ui.add_enabled(
+                        w.op.needs_value(),
+                        egui::TextEdit::singleline(&mut w.value).desired_width(180.0).hint_text(match w.op {
+                            CmpOp::In | CmpOp::NotIn => "a, b, c",
+                            CmpOp::Between => "low, high",
+                            _ => "value",
+                        }),
+                    );
                     if ui.small_button("✖").clicked() {
                         remove = Some(i);
                     }
@@ -1003,10 +974,13 @@ impl QueryBuilderTab {
                     if i == 0 {
                         ui.label("HAVING");
                     } else {
-                        egui::ComboBox::from_id_salt(("qb_hor", i)).selected_text(if w.or { "OR" } else { "AND" }).width(60.0).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut w.or, false, "AND");
-                            ui.selectable_value(&mut w.or, true, "OR");
-                        });
+                        egui::ComboBox::from_id_salt(("qb_hor", i)).selected_text(if w.or { "OR" } else { "AND" }).width(60.0).show_ui(
+                            ui,
+                            |ui| {
+                                ui.selectable_value(&mut w.or, false, "AND");
+                                ui.selectable_value(&mut w.or, true, "OR");
+                            },
+                        );
                     }
                     egui::ComboBox::from_id_salt(("qb_hagg", i)).selected_text(w.agg.label()).width(80.0).show_ui(ui, |ui| {
                         for a in Agg::ALL {
@@ -1074,11 +1048,7 @@ impl QueryBuilderTab {
                     rs,
                     &mut self.grid,
                     None,
-                    &GridOptions {
-                        editable: false,
-                        font_size: ctx.settings.font_size,
-                        server_sort: None,
-                    },
+                    &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None },
                 );
             }
         }
@@ -1086,7 +1056,14 @@ impl QueryBuilderTab {
 }
 
 /// Combo box choosing "alias.column" among all nodes (and `*` when allowed).
-fn column_combo(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, nodes: &[QbNode], node: &mut u32, col: &mut String, allow_star: bool) {
+fn column_combo(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    nodes: &[QbNode],
+    node: &mut u32,
+    col: &mut String,
+    allow_star: bool,
+) {
     let alias = nodes.iter().find(|n| n.id == *node).map(|n| n.alias.clone()).unwrap_or_else(|| "?".into());
     let label = if col == "*" { "*".to_string() } else { format!("{alias}.{col}") };
     egui::ComboBox::from_id_salt(salt).selected_text(label).width(170.0).show_ui(ui, |ui| {

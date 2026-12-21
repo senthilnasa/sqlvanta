@@ -51,25 +51,12 @@ pub struct ServerInfo {
 
 impl ServerInfo {
     pub fn parse_version(version: &str) -> (Flavor, u16, u16, u16) {
-        let flavor = if version.to_ascii_lowercase().contains("mariadb") {
-            Flavor::MariaDb
-        } else {
-            Flavor::MySql
-        };
+        let flavor = if version.to_ascii_lowercase().contains("mariadb") { Flavor::MariaDb } else { Flavor::MySql };
         // MariaDB 10.x used to report "5.5.5-10.x.y-MariaDB" over the wire.
         let v = version.strip_prefix("5.5.5-").unwrap_or(version);
-        let nums: Vec<u16> = v
-            .split(|c: char| !c.is_ascii_digit())
-            .filter(|s| !s.is_empty())
-            .take(3)
-            .map(|s| s.parse().unwrap_or(0))
-            .collect();
-        (
-            flavor,
-            nums.first().copied().unwrap_or(0),
-            nums.get(1).copied().unwrap_or(0),
-            nums.get(2).copied().unwrap_or(0),
-        )
+        let nums: Vec<u16> =
+            v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).take(3).map(|s| s.parse().unwrap_or(0)).collect();
+        (flavor, nums.first().copied().unwrap_or(0), nums.get(1).copied().unwrap_or(0), nums.get(2).copied().unwrap_or(0))
     }
 
     /// `version >= (major, minor, patch)`
@@ -104,12 +91,8 @@ impl ServerInfo {
     pub fn timeout_statement(&self, secs: u64) -> Option<String> {
         match self.flavor {
             // Applies to read-only SELECT statements only.
-            Flavor::MySql if self.at_least(5, 7, 8) => {
-                Some(format!("SET SESSION max_execution_time = {}", secs * 1000))
-            }
-            Flavor::MariaDb if self.at_least(10, 1, 1) => {
-                Some(format!("SET SESSION max_statement_time = {secs}"))
-            }
+            Flavor::MySql if self.at_least(5, 7, 8) => Some(format!("SET SESSION max_execution_time = {}", secs * 1000)),
+            Flavor::MariaDb if self.at_least(10, 1, 1) => Some(format!("SET SESSION max_statement_time = {secs}")),
             _ => None,
         }
     }
@@ -155,16 +138,8 @@ fn ssl_opts(profile: &ConnectionProfile) -> Option<SslOpts> {
     };
     match profile.ssl_mode {
         SslMode::Disabled => None,
-        SslMode::Preferred => Some(
-            SslOpts::default()
-                .with_danger_accept_invalid_certs(true)
-                .with_danger_skip_domain_validation(true),
-        ),
-        SslMode::VerifyCa => Some(
-            SslOpts::default()
-                .with_root_certs(ca())
-                .with_danger_skip_domain_validation(true),
-        ),
+        SslMode::Preferred => Some(SslOpts::default().with_danger_accept_invalid_certs(true).with_danger_skip_domain_validation(true)),
+        SslMode::VerifyCa => Some(SslOpts::default().with_root_certs(ca()).with_danger_skip_domain_validation(true)),
         SslMode::VerifyIdentity => Some(SslOpts::default().with_root_certs(ca())),
     }
 }
@@ -193,9 +168,7 @@ fn build_opts(profile: &ConnectionProfile, password: Option<&str>, with_tls: boo
         .stmt_cache_size(32)
         .pool_opts(
             PoolOpts::default()
-                .with_constraints(
-                    PoolConstraints::new(0, profile.pool_max.max(1)).expect("valid constraints"),
-                )
+                .with_constraints(PoolConstraints::new(0, profile.pool_max.max(1)).expect("valid constraints"))
                 .with_inactive_connection_ttl(Duration::from_secs(300))
                 .with_ttl_check_interval(Duration::from_secs(60)),
         )
@@ -214,24 +187,15 @@ async fn open_conn(profile: &ConnectionProfile, opts: Opts) -> Result<Conn> {
         Ok(Ok(c)) => Ok(c),
         Ok(Err(e)) => Err(match e {
             mysql_async::Error::Server(_) => Error::from(e),
-            mysql_async::Error::Io(io) => Error::Connect {
-                target,
-                reason: io.to_string(),
-            },
-            other => Error::Connect {
-                target,
-                reason: other.to_string(),
-            },
+            mysql_async::Error::Io(io) => Error::Connect { target, reason: io.to_string() },
+            other => Error::Connect { target, reason: other.to_string() },
         }),
     }
 }
 
 /// Connect once, applying the TLS fallback for `Preferred` mode. Returns the
 /// connection and the options that worked.
-async fn connect_with_fallback(
-    profile: &ConnectionProfile,
-    password: Option<&str>,
-) -> Result<(Conn, Opts, bool)> {
+async fn connect_with_fallback(profile: &ConnectionProfile, password: Option<&str>) -> Result<(Conn, Opts, bool)> {
     let opts = build_opts(profile, password, true);
     let tls = opts.ssl_opts().is_some();
     match open_conn(profile, opts.clone()).await {
@@ -242,10 +206,7 @@ async fn connect_with_fallback(
                     || reason.to_ascii_lowercase().contains("ssl")
                     || reason.to_ascii_lowercase().contains("tls")) =>
         {
-            tracing::info!(
-                "server {} does not support TLS, falling back to plain TCP",
-                profile.display_target()
-            );
+            tracing::info!("server {} does not support TLS, falling back to plain TCP", profile.display_target());
             let plain = build_opts(profile, password, false);
             let c = open_conn(profile, plain.clone()).await?;
             Ok((c, plain, false))
@@ -258,15 +219,7 @@ async fn read_server_info(conn: &mut Conn, tls: bool) -> Result<ServerInfo> {
     let row: Option<(String, String)> = conn.query_first("SELECT @@version, CURRENT_USER()").await?;
     let (version, current_user) = row.unwrap_or_default();
     let (flavor, major, minor, patch) = ServerInfo::parse_version(&version);
-    Ok(ServerInfo {
-        version,
-        flavor,
-        major,
-        minor,
-        patch,
-        tls,
-        current_user,
-    })
+    Ok(ServerInfo { version, flavor, major, minor, patch, tls, current_user })
 }
 
 impl Session {
@@ -281,11 +234,7 @@ impl Session {
         let ping_time = p.elapsed();
         let info = read_server_info(&mut conn, tls).await?;
         let _ = conn.disconnect().await;
-        Ok(TestReport {
-            info,
-            connect_time,
-            ping_time,
-        })
+        Ok(TestReport { info, connect_time, ping_time })
     }
 
     /// Open a session. The first connection is made eagerly so that errors
@@ -297,12 +246,7 @@ impl Session {
         let _ = conn.disconnect().await;
         let pool = Pool::new(opts.clone());
         tracing::info!("connected to {} ({})", profile.display_target(), info.version);
-        Ok(Session {
-            profile,
-            info,
-            opts,
-            pool,
-        })
+        Ok(Session { profile, info, opts, pool })
     }
 
     /// A pooled connection for short metadata / background operations.
@@ -357,14 +301,8 @@ mod tests {
     #[test]
     fn version_parsing() {
         assert_eq!(ServerInfo::parse_version("8.4.3"), (Flavor::MySql, 8, 4, 3));
-        assert_eq!(
-            ServerInfo::parse_version("11.4.4-MariaDB-ubu2404"),
-            (Flavor::MariaDb, 11, 4, 4)
-        );
-        assert_eq!(
-            ServerInfo::parse_version("5.5.5-10.6.12-MariaDB-log"),
-            (Flavor::MariaDb, 10, 6, 12)
-        );
+        assert_eq!(ServerInfo::parse_version("11.4.4-MariaDB-ubu2404"), (Flavor::MariaDb, 11, 4, 4));
+        assert_eq!(ServerInfo::parse_version("5.5.5-10.6.12-MariaDB-log"), (Flavor::MariaDb, 10, 6, 12));
         assert_eq!(ServerInfo::parse_version("8.0.36-0ubuntu0.22.04.1"), (Flavor::MySql, 8, 0, 36));
     }
 
@@ -381,11 +319,7 @@ mod tests {
 
     #[test]
     fn read_only_profiles_set_session_read_only() {
-        let p = ConnectionProfile {
-            read_only: true,
-            init_sql: "SET time_zone = '+00:00'; SET @x = 1".into(),
-            ..Default::default()
-        };
+        let p = ConnectionProfile { read_only: true, init_sql: "SET time_zone = '+00:00'; SET @x = 1".into(), ..Default::default() };
         let o = build_opts(&p, None, false);
         assert!(o.init().iter().any(|s| s.contains("READ ONLY")));
         assert_eq!(o.init().len(), 4);

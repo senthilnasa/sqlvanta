@@ -57,13 +57,7 @@ pub enum IndexKind {
 }
 
 impl IndexKind {
-    pub const ALL: [IndexKind; 5] = [
-        IndexKind::Primary,
-        IndexKind::Unique,
-        IndexKind::Index,
-        IndexKind::Fulltext,
-        IndexKind::Spatial,
-    ];
+    pub const ALL: [IndexKind; 5] = [IndexKind::Primary, IndexKind::Unique, IndexKind::Index, IndexKind::Fulltext, IndexKind::Spatial];
     pub fn label(self) -> &'static str {
         match self {
             IndexKind::Primary => "PRIMARY",
@@ -153,8 +147,7 @@ pub fn parse_default(flavor: Flavor, c: &ColumnInfo) -> DefaultValue {
             Some(d) => {
                 let upper = d.to_ascii_uppercase();
                 if extra.contains("DEFAULT_GENERATED")
-                    || (matches!(c.data_type.as_str(), "timestamp" | "datetime")
-                        && upper.starts_with("CURRENT_TIMESTAMP"))
+                    || (matches!(c.data_type.as_str(), "timestamp" | "datetime") && upper.starts_with("CURRENT_TIMESTAMP"))
                 {
                     DefaultValue::Expression(d.clone())
                 } else {
@@ -192,24 +185,13 @@ fn unquote_mariadb(s: &str) -> String {
 impl ColumnDef {
     pub fn from_info(flavor: Flavor, c: &ColumnInfo) -> Self {
         let extra_l = c.extra.to_ascii_lowercase();
-        let on_update = extra_l
-            .find("on update ")
-            .map(|p| c.extra[p + "on update ".len()..].trim().to_string())
-            .unwrap_or_default();
-        let generated = if c.is_generated() {
-            c.generation_expression.clone()
-        } else {
-            String::new()
-        };
+        let on_update = extra_l.find("on update ").map(|p| c.extra[p + "on update ".len()..].trim().to_string()).unwrap_or_default();
+        let generated = if c.is_generated() { c.generation_expression.clone() } else { String::new() };
         ColumnDef {
             name: c.name.clone(),
             data_type: c.column_type.clone(),
             nullable: c.nullable,
-            default: if c.is_generated() {
-                DefaultValue::None
-            } else {
-                parse_default(flavor, c)
-            },
+            default: if c.is_generated() { DefaultValue::None } else { parse_default(flavor, c) },
             auto_increment: c.is_auto_increment(),
             on_update,
             comment: c.comment.clone(),
@@ -224,14 +206,10 @@ impl ColumnDef {
     /// `varchar(20) NOT NULL DEFAULT 'x' COMMENT 'y'`.
     pub fn definition(&self, table_collation: &str) -> Result<String> {
         validate_ident(&self.name).map_err(|e| Error::invalid(format!("Column '{}': {e}", self.name)))?;
-        validate_data_type(&self.data_type)
-            .map_err(|e| Error::invalid(format!("Column '{}': {e}", self.name)))?;
+        validate_data_type(&self.data_type).map_err(|e| Error::invalid(format!("Column '{}': {e}", self.name)))?;
         let mut s = self.data_type.trim().to_string();
         let ty_lower = s.to_ascii_lowercase();
-        let textual = ["char", "text", "enum", "set"]
-            .iter()
-            .any(|t| ty_lower.contains(t))
-            && !ty_lower.contains("binary");
+        let textual = ["char", "text", "enum", "set"].iter().any(|t| ty_lower.contains(t)) && !ty_lower.contains("binary");
         if textual && !self.collation.is_empty() && self.collation != table_collation {
             check_word(&self.collation, "collation")?;
             s.push_str(" COLLATE ");
@@ -266,10 +244,7 @@ impl ColumnDef {
             if !self.on_update.trim().is_empty() {
                 let ou = self.on_update.trim();
                 if !ou.to_ascii_uppercase().starts_with("CURRENT_TIMESTAMP") {
-                    return Err(Error::invalid(format!(
-                        "Column '{}': ON UPDATE only supports CURRENT_TIMESTAMP",
-                        self.name
-                    )));
+                    return Err(Error::invalid(format!("Column '{}': ON UPDATE only supports CURRENT_TIMESTAMP", self.name)));
                 }
                 s.push_str(" ON UPDATE ");
                 s.push_str(ou);
@@ -315,7 +290,9 @@ pub fn normalize_type(t: &str) -> String {
         if let Some(rest) = t.strip_prefix(int) {
             if let Some(after) = rest.strip_prefix('(') {
                 if let Some(close) = after.find(')') {
-                    if after[..close].chars().all(|c| c.is_ascii_digit()) && int != "tinyint" || (int == "tinyint" && &after[..close] != "1") {
+                    if after[..close].chars().all(|c| c.is_ascii_digit()) && int != "tinyint"
+                        || (int == "tinyint" && &after[..close] != "1")
+                    {
                         return format!("{int}{}", &after[close + 1..]);
                     }
                 }
@@ -379,15 +356,7 @@ impl IndexDef {
         IndexDef {
             name: i.name.clone(),
             kind,
-            parts: i
-                .columns
-                .iter()
-                .map(|c| IndexPart {
-                    column: c.name.clone(),
-                    length: c.sub_part,
-                    descending: c.descending,
-                })
-                .collect(),
+            parts: i.columns.iter().map(|c| IndexPart { column: c.name.clone(), length: c.sub_part, descending: c.descending }).collect(),
             comment: i.comment.clone(),
             original_name: Some(i.name.clone()),
         }
@@ -400,10 +369,7 @@ impl IndexDef {
         let mut v = Vec::new();
         for p in &self.parts {
             if p.column.is_empty() {
-                return Err(Error::invalid(format!(
-                    "Index '{}' uses an expression and cannot be edited here",
-                    self.name
-                )));
+                return Err(Error::invalid(format!("Index '{}' uses an expression and cannot be edited here", self.name)));
             }
             let mut s = quote_ident(&p.column);
             if let Some(l) = p.length {
@@ -423,8 +389,7 @@ impl IndexDef {
         let mut s = match self.kind {
             IndexKind::Primary => format!("PRIMARY KEY ({parts})"),
             other => {
-                validate_ident(&self.name)
-                    .map_err(|e| Error::invalid(format!("Index name: {e}")))?;
+                validate_ident(&self.name).map_err(|e| Error::invalid(format!("Index name: {e}")))?;
                 let kw = match other {
                     IndexKind::Unique => "UNIQUE KEY",
                     IndexKind::Fulltext => "FULLTEXT KEY",
@@ -454,11 +419,7 @@ impl ForeignKeyDef {
         ForeignKeyDef {
             name: f.name.clone(),
             columns: f.columns.clone(),
-            ref_schema: if f.ref_schema == own_schema {
-                String::new()
-            } else {
-                f.ref_schema.clone()
-            },
+            ref_schema: if f.ref_schema == own_schema { String::new() } else { f.ref_schema.clone() },
             ref_table: f.ref_table.clone(),
             ref_columns: f.ref_columns.clone(),
             on_delete: f.on_delete.clone(),
@@ -469,34 +430,19 @@ impl ForeignKeyDef {
 
     pub fn clause(&self) -> Result<String> {
         if self.columns.is_empty() || self.columns.len() != self.ref_columns.len() {
-            return Err(Error::invalid(format!(
-                "Foreign key '{}' must have the same number of local and referenced columns",
-                self.name
-            )));
+            return Err(Error::invalid(format!("Foreign key '{}' must have the same number of local and referenced columns", self.name)));
         }
         if self.ref_table.is_empty() {
-            return Err(Error::invalid(format!(
-                "Foreign key '{}' needs a referenced table",
-                self.name
-            )));
+            return Err(Error::invalid(format!("Foreign key '{}' needs a referenced table", self.name)));
         }
         let cols = |v: &[String]| v.iter().map(|c| quote_ident(c)).collect::<Vec<_>>().join(", ");
-        let target = if self.ref_schema.is_empty() {
-            quote_ident(&self.ref_table)
-        } else {
-            qualified(&self.ref_schema, &self.ref_table)
-        };
+        let target = if self.ref_schema.is_empty() { quote_ident(&self.ref_table) } else { qualified(&self.ref_schema, &self.ref_table) };
         let mut s = String::new();
         if !self.name.is_empty() {
             validate_ident(&self.name).map_err(|e| Error::invalid(format!("Foreign key name: {e}")))?;
             s.push_str(&format!("CONSTRAINT {} ", quote_ident(&self.name)));
         }
-        s.push_str(&format!(
-            "FOREIGN KEY ({}) REFERENCES {} ({})",
-            cols(&self.columns),
-            target,
-            cols(&self.ref_columns)
-        ));
+        s.push_str(&format!("FOREIGN KEY ({}) REFERENCES {} ({})", cols(&self.columns), target, cols(&self.ref_columns)));
         let del = check_fk_action(&self.on_delete)?;
         if !del.is_empty() && del != "RESTRICT" && del != "NO ACTION" {
             s.push_str(&format!(" ON DELETE {del}"));
@@ -562,16 +508,8 @@ impl TableDesign {
             foreign_keys: fks.iter().map(|f| ForeignKeyDef::from_info(f, schema)).collect(),
             checks: checks
                 .iter()
-                .filter(|c| {
-                    !(flavor == Flavor::MariaDb
-                        && json_checks.contains(&c.name.as_str())
-                        && c.clause.contains("json_valid"))
-                })
-                .map(|c| CheckDef {
-                    name: c.name.clone(),
-                    clause: c.clause.clone(),
-                    original_name: Some(c.name.clone()),
-                })
+                .filter(|c| !(flavor == Flavor::MariaDb && json_checks.contains(&c.name.as_str()) && c.clause.contains("json_valid")))
+                .map(|c| CheckDef { name: c.name.clone(), clause: c.clause.clone(), original_name: Some(c.name.clone()) })
                 .collect(),
             original_name: Some(info.name.clone()),
         }
@@ -594,18 +532,12 @@ impl TableDesign {
         for ix in &self.indexes {
             for p in &ix.parts {
                 if !p.column.is_empty() && !self.columns.iter().any(|c| c.name == p.column) {
-                    return Err(Error::invalid(format!(
-                        "Index '{}' uses unknown column '{}'",
-                        ix.name, p.column
-                    )));
+                    return Err(Error::invalid(format!("Index '{}' uses unknown column '{}'", ix.name, p.column)));
                 }
             }
         }
         if let Some(c) = self.columns.iter().find(|c| c.auto_increment) {
-            let indexed = self
-                .indexes
-                .iter()
-                .any(|i| i.parts.first().map(|p| p.column == c.name).unwrap_or(false));
+            let indexed = self.indexes.iter().any(|i| i.parts.first().map(|p| p.column == c.name).unwrap_or(false));
             if !indexed {
                 return Err(Error::invalid(format!(
                     "AUTO_INCREMENT column '{}' must be the first column of an index (usually the primary key)",
@@ -653,12 +585,7 @@ pub fn create_table_sql(db: &str, t: &TableDesign) -> Result<String> {
     for c in &t.checks {
         lines.push(format!("  {}", c.clause()?));
     }
-    Ok(format!(
-        "CREATE TABLE {} (\n{}\n){}",
-        qualified(db, &t.name),
-        lines.join(",\n"),
-        t.table_options()
-    ))
+    Ok(format!("CREATE TABLE {} (\n{}\n){}", qualified(db, &t.name), lines.join(",\n"), t.table_options()))
 }
 
 /// Statements turning `old` into `new`. Returns an empty list when nothing
@@ -676,10 +603,7 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
     let mut drop_fk = Vec::new();
     let mut add_fk = Vec::new();
     for ofk in &old.foreign_keys {
-        let kept = new
-            .foreign_keys
-            .iter()
-            .find(|n| n.original_name.as_deref() == Some(ofk.name.as_str()));
+        let kept = new.foreign_keys.iter().find(|n| n.original_name.as_deref() == Some(ofk.name.as_str()));
         match kept {
             Some(n) if n.same(ofk) => {}
             Some(n) => {
@@ -689,12 +613,9 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
             None => drop_fk.push(format!("DROP FOREIGN KEY {}", quote_ident(&ofk.name))),
         }
     }
-    for nfk in new.foreign_keys.iter().filter(|n| {
-        n.original_name
-            .as_ref()
-            .map(|o| !old.foreign_keys.iter().any(|f| &f.name == o))
-            .unwrap_or(true)
-    }) {
+    for nfk in
+        new.foreign_keys.iter().filter(|n| n.original_name.as_ref().map(|o| !old.foreign_keys.iter().any(|f| &f.name == o)).unwrap_or(true))
+    {
         add_fk.push(format!("ADD {}", nfk.clause()?));
     }
     if !drop_fk.is_empty() {
@@ -703,11 +624,7 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
 
     if new.name != old.name {
         validate_ident(&new.name).map_err(|e| Error::invalid(format!("Table name: {e}")))?;
-        stmts.push(format!(
-            "RENAME TABLE {} TO {}",
-            qualified(db, &old.name),
-            qualified(db, &new.name)
-        ));
+        stmts.push(format!("RENAME TABLE {} TO {}", qualified(db, &old.name), qualified(db, &new.name)));
         table_name = new.name.clone();
     }
 
@@ -736,22 +653,14 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
             None => clauses.push(drop(oix)),
         }
     }
-    for nix in new.indexes.iter().filter(|n| {
-        n.original_name
-            .as_ref()
-            .map(|o| !old.indexes.iter().any(|i| &i.name == o))
-            .unwrap_or(true)
-    }) {
+    for nix in new.indexes.iter().filter(|n| n.original_name.as_ref().map(|o| !old.indexes.iter().any(|i| &i.name == o)).unwrap_or(true)) {
         add_ix.push(format!("ADD {}", nix.clause()?));
     }
 
     // Checks.
     let mut add_ck = Vec::new();
     for ock in &old.checks {
-        let kept = new
-            .checks
-            .iter()
-            .find(|n| n.original_name.as_deref() == Some(ock.name.as_str()));
+        let kept = new.checks.iter().find(|n| n.original_name.as_deref() == Some(ock.name.as_str()));
         match kept {
             Some(n) if n.clause.trim() == ock.clause.trim() && n.name == ock.name => {}
             Some(n) => {
@@ -767,11 +676,7 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
 
     // Columns: dropped ones.
     for oc in &old.columns {
-        if !new
-            .columns
-            .iter()
-            .any(|n| n.original_name.as_deref() == Some(oc.name.as_str()))
-        {
+        if !new.columns.iter().any(|n| n.original_name.as_deref() == Some(oc.name.as_str())) {
             clauses.push(format!("DROP COLUMN {}", quote_ident(&oc.name)));
         }
     }
@@ -780,47 +685,28 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
     let surviving_old: Vec<&str> = old
         .columns
         .iter()
-        .filter(|oc| {
-            new.columns
-                .iter()
-                .any(|n| n.original_name.as_deref() == Some(oc.name.as_str()))
-        })
+        .filter(|oc| new.columns.iter().any(|n| n.original_name.as_deref() == Some(oc.name.as_str())))
         .map(|c| c.name.as_str())
         .collect();
     let mut expected_order: Vec<String> = surviving_old.iter().map(|s| s.to_string()).collect();
     for (pos, nc) in new.columns.iter().enumerate() {
-        let position = if pos == 0 {
-            " FIRST".to_string()
-        } else {
-            format!(" AFTER {}", quote_ident(&new.columns[pos - 1].name))
-        };
-        match nc
-            .original_name
-            .as_ref()
-            .and_then(|o| old.columns.iter().find(|c| &c.name == o))
-        {
+        let position = if pos == 0 { " FIRST".to_string() } else { format!(" AFTER {}", quote_ident(&new.columns[pos - 1].name)) };
+        match nc.original_name.as_ref().and_then(|o| old.columns.iter().find(|c| &c.name == o)) {
             None => {
-                clauses.push(format!(
-                    "ADD COLUMN {} {}{}",
-                    quote_ident(&nc.name),
-                    nc.definition(&new.collation)?,
-                    position
-                ));
+                clauses.push(format!("ADD COLUMN {} {}{}", quote_ident(&nc.name), nc.definition(&new.collation)?, position));
             }
             Some(oc) => {
                 let old_pos = expected_order.iter().position(|n| n == &oc.name);
-                let moved = old_pos != Some(pos.min(expected_order.len().saturating_sub(1)))
-                    && old_pos.is_some()
-                    && {
-                        // Position relative to the previous column in the new
-                        // order.
-                        let prev_new = pos.checked_sub(1).map(|p| {
-                            let c = &new.columns[p];
-                            c.original_name.clone().unwrap_or_else(|| c.name.clone())
-                        });
-                        let prev_old = old_pos.and_then(|p| p.checked_sub(1)).map(|p| expected_order[p].clone());
-                        prev_new != prev_old
-                    };
+                let moved = old_pos != Some(pos.min(expected_order.len().saturating_sub(1))) && old_pos.is_some() && {
+                    // Position relative to the previous column in the new
+                    // order.
+                    let prev_new = pos.checked_sub(1).map(|p| {
+                        let c = &new.columns[p];
+                        c.original_name.clone().unwrap_or_else(|| c.name.clone())
+                    });
+                    let prev_old = old_pos.and_then(|p| p.checked_sub(1)).map(|p| expected_order[p].clone());
+                    prev_new != prev_old
+                };
                 let renamed = nc.name != oc.name;
                 if renamed || moved || !nc.same_definition(oc) {
                     clauses.push(format!(
@@ -857,11 +743,7 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
     clauses.extend(opts);
 
     if !clauses.is_empty() {
-        stmts.push(format!(
-            "ALTER TABLE {}\n  {}",
-            qualified(db, &table_name),
-            clauses.join(",\n  ")
-        ));
+        stmts.push(format!("ALTER TABLE {}\n  {}", qualified(db, &table_name), clauses.join(",\n  ")));
     }
     if !add_fk.is_empty() {
         stmts.push(format!("ALTER TABLE {} {}", qualified(db, &table_name), add_fk.join(", ")));
@@ -919,10 +801,7 @@ mod tests {
             indexes: vec![IndexDef {
                 name: "PRIMARY".into(),
                 kind: IndexKind::Primary,
-                parts: vec![IndexPart {
-                    column: "id".into(),
-                    ..Default::default()
-                }],
+                parts: vec![IndexPart { column: "id".into(), ..Default::default() }],
                 original_name: Some("PRIMARY".into()),
                 ..Default::default()
             }],
@@ -973,10 +852,7 @@ mod tests {
         old.indexes.push(IndexDef {
             name: "ix_email".into(),
             kind: IndexKind::Unique,
-            parts: vec![IndexPart {
-                column: "email".into(),
-                ..Default::default()
-            }],
+            parts: vec![IndexPart { column: "email".into(), ..Default::default() }],
             original_name: Some("ix_email".into()),
             ..Default::default()
         });
@@ -1001,19 +877,11 @@ mod tests {
     fn foreign_keys_ordering() {
         let old = base();
         let mut new = base();
-        new.columns.push(ColumnDef {
-            name: "team_id".into(),
-            data_type: "int unsigned".into(),
-            nullable: true,
-            ..Default::default()
-        });
+        new.columns.push(ColumnDef { name: "team_id".into(), data_type: "int unsigned".into(), nullable: true, ..Default::default() });
         new.indexes.push(IndexDef {
             name: "ix_team".into(),
             kind: IndexKind::Index,
-            parts: vec![IndexPart {
-                column: "team_id".into(),
-                ..Default::default()
-            }],
+            parts: vec![IndexPart { column: "team_id".into(), ..Default::default() }],
             ..Default::default()
         });
         new.foreign_keys.push(ForeignKeyDef {
@@ -1028,9 +896,8 @@ mod tests {
         let sql = alter_table_sql("app", &old, &new).unwrap();
         assert_eq!(sql.len(), 2);
         assert!(sql[0].contains("ADD KEY `ix_team` (`team_id`)"));
-        assert!(sql[1].contains(
-            "ADD CONSTRAINT `fk_team` FOREIGN KEY (`team_id`) REFERENCES `teams` (`id`) ON DELETE SET NULL ON UPDATE CASCADE"
-        ));
+        assert!(sql[1]
+            .contains("ADD CONSTRAINT `fk_team` FOREIGN KEY (`team_id`) REFERENCES `teams` (`id`) ON DELETE SET NULL ON UPDATE CASCADE"));
     }
 
     #[test]
@@ -1068,10 +935,7 @@ mod tests {
         let mut c = col("ts", "timestamp");
         c.default = DefaultValue::Expression("CURRENT_TIMESTAMP".into());
         c.on_update = "CURRENT_TIMESTAMP".into();
-        assert_eq!(
-            c.definition("").unwrap(),
-            "timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
-        );
+        assert_eq!(c.definition("").unwrap(), "timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
         let mut c = col("u", "char(36)");
         c.default = DefaultValue::Expression("uuid()".into());
         assert_eq!(c.definition("").unwrap(), "char(36) NULL DEFAULT (uuid())");
@@ -1093,11 +957,17 @@ mod tests {
         };
         assert_eq!(parse_default(Flavor::MariaDb, &info(Some("'abc'"), "", "varchar(5)")), DefaultValue::Literal("abc".into()));
         assert_eq!(parse_default(Flavor::MariaDb, &info(Some("NULL"), "", "int")), DefaultValue::Null);
-        assert_eq!(parse_default(Flavor::MariaDb, &info(Some("current_timestamp()"), "", "timestamp")), DefaultValue::Expression("current_timestamp()".into()));
+        assert_eq!(
+            parse_default(Flavor::MariaDb, &info(Some("current_timestamp()"), "", "timestamp")),
+            DefaultValue::Expression("current_timestamp()".into())
+        );
         assert_eq!(parse_default(Flavor::MariaDb, &info(Some("5"), "", "int")), DefaultValue::Literal("5".into()));
         assert_eq!(parse_default(Flavor::MySql, &info(Some("abc"), "", "varchar(5)")), DefaultValue::Literal("abc".into()));
         assert_eq!(parse_default(Flavor::MySql, &info(None, "", "int")), DefaultValue::Null);
-        assert_eq!(parse_default(Flavor::MySql, &info(Some("CURRENT_TIMESTAMP"), "DEFAULT_GENERATED", "timestamp")), DefaultValue::Expression("CURRENT_TIMESTAMP".into()));
+        assert_eq!(
+            parse_default(Flavor::MySql, &info(Some("CURRENT_TIMESTAMP"), "DEFAULT_GENERATED", "timestamp")),
+            DefaultValue::Expression("CURRENT_TIMESTAMP".into())
+        );
     }
 
     #[test]

@@ -29,11 +29,7 @@ fn main() -> eframe::Result {
 
     // Log to stderr and to <data dir>/sqlvanta.log. Passwords are never
     // logged: only `user@host:port` targets appear in messages.
-    let log_file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(data_dir.join("sqlvanta.log"))
-        .ok();
+    let log_file = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("sqlvanta.log")).ok();
     let filter = EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new("info,wgpu=warn,eframe=warn,egui_glow=warn"));
     let builder = tracing_subscriber::fmt().with_env_filter(filter).with_target(false);
     match log_file {
@@ -51,9 +47,5 @@ fn main() -> eframe::Result {
             .with_min_inner_size([900.0, 560.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "SQLvanta",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::SqlVantaApp::new(cc, data_dir)))),
-    )
+    eframe::run_native("SQLvanta", options, Box::new(move |cc| Ok(Box::new(app::SqlVantaApp::new(cc, data_dir)))))
 }

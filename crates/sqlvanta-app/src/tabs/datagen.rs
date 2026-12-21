@@ -42,7 +42,26 @@ pub fn is_numeric_type(column_type: &str) -> bool {
     let base = t.split(['(', ' ']).next().unwrap_or("");
     matches!(
         base,
-        "int" | "integer" | "tinyint" | "smallint" | "mediumint" | "bigint" | "decimal" | "numeric" | "float" | "double" | "real" | "serial" | "bigserial" | "smallserial" | "money" | "int2" | "int4" | "int8" | "float4" | "float8"
+        "int"
+            | "integer"
+            | "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "bigint"
+            | "decimal"
+            | "numeric"
+            | "float"
+            | "double"
+            | "real"
+            | "serial"
+            | "bigserial"
+            | "smallserial"
+            | "money"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "float4"
+            | "float8"
     ) || t.starts_with("double")
 }
 
@@ -466,7 +485,9 @@ impl DataGenTab {
 
     fn save_script(&mut self, egui_ctx: &egui::Context) {
         let Some(plan) = self.plan.clone() else { return };
-        let Some(path) = rfd::FileDialog::new().add_filter("SQL", &["sql"]).set_file_name(format!("{}_testdata.sql", self.table)).save_file() else {
+        let Some(path) =
+            rfd::FileDialog::new().add_filter("SQL", &["sql"]).set_file_name(format!("{}_testdata.sql", self.table)).save_file()
+        else {
             return;
         };
         let dialect = self.server.session.dialect();
@@ -492,7 +513,14 @@ impl DataGenTab {
 }
 
 /// Edit a text list through a buffer so partially typed separators survive.
-fn buffered(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), String>, col: &str, key: &'static str, current: String, width: f32) -> Option<String> {
+fn buffered(
+    ui: &mut egui::Ui,
+    bufs: &mut HashMap<(String, &'static str), String>,
+    col: &str,
+    key: &'static str,
+    current: String,
+    width: f32,
+) -> Option<String> {
     let buf = bufs.entry((col.to_string(), key)).or_insert(current);
     let r = ui.add(egui::TextEdit::singleline(buf).desired_width(width));
     r.changed().then(|| buf.clone())
@@ -548,10 +576,17 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
             }
         }
         Generator::Pattern(p) => {
-            ch |= ui.add(egui::TextEdit::singleline(p).desired_width(160.0)).on_hover_text("# digit, A upper, a lower, * letter/digit, \\x literal").changed();
+            ch |= ui
+                .add(egui::TextEdit::singleline(p).desired_width(160.0))
+                .on_hover_text("# digit, A upper, a lower, * letter/digit, \\x literal")
+                .changed();
         }
         Generator::ForeignKey(v) => {
-            ui.label(RichText::new(format!("{} parent values", v.len())).color(if v.is_empty() { theme::WARNING } else { theme::muted(ui) }));
+            ui.label(RichText::new(format!("{} parent values", v.len())).color(if v.is_empty() {
+                theme::WARNING
+            } else {
+                theme::muted(ui)
+            }));
         }
         Generator::Text { min_words, max_words } => {
             ui.label("words");
@@ -605,7 +640,13 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
     ch
 }
 
-fn plan_table(ui: &mut egui::Ui, id: Uuid, plan: &mut Plan, fk_values: &BTreeMap<String, Vec<Cell>>, bufs: &mut HashMap<(String, &'static str), String>) -> bool {
+fn plan_table(
+    ui: &mut egui::Ui,
+    id: Uuid,
+    plan: &mut Plan,
+    fk_values: &BTreeMap<String, Vec<Cell>>,
+    bufs: &mut HashMap<(String, &'static str), String>,
+) -> bool {
     let mut changed = false;
     egui::ScrollArea::both().id_salt(("dg-plan", id)).max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new(("dg-grid", id)).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
@@ -615,7 +656,11 @@ fn plan_table(ui: &mut egui::Ui, id: Uuid, plan: &mut Plan, fk_values: &BTreeMap
             ui.end_row();
             for c in plan.columns.iter_mut() {
                 ui.label(RichText::new(&c.name).monospace());
-                ui.label(RichText::new(format!("{}{}", c.column_type, if c.nullable { "" } else { " NOT NULL" })).small().color(theme::muted(ui)));
+                ui.label(
+                    RichText::new(format!("{}{}", c.column_type, if c.nullable { "" } else { " NOT NULL" }))
+                        .small()
+                        .color(theme::muted(ui)),
+                );
                 let (mut ratio, mut inner) = split_null(&c.generator);
                 let mut kind = kind_of(&inner);
                 let mut col_changed = false;
@@ -743,7 +788,10 @@ impl TabView for DataGenTab {
             ui.separator();
             ui.label("NULL share");
             ui.add_enabled(!inserting, egui::DragValue::new(&mut self.null_ratio).range(0.0..=0.9).speed(0.01));
-            regenerate = ui.add_enabled(!inserting, egui::Button::new("↺ Re-infer generators")).on_hover_text("Discard changes and choose generators from column names and types").clicked();
+            regenerate = ui
+                .add_enabled(!inserting, egui::Button::new("↺ Re-infer generators"))
+                .on_hover_text("Discard changes and choose generators from column names and types")
+                .clicked();
         });
         if regenerate {
             self.infer();
@@ -763,7 +811,10 @@ impl TabView for DataGenTab {
             ui.label(RichText::new(format!("⚠ {w}")).color(theme::WARNING));
         }
         if self.loaded.as_ref().map(|l| l.fks.iter().any(|f| f.columns.len() > 1)).unwrap_or(false) {
-            ui.label(RichText::new("⚠ Composite foreign keys are filled per column; combinations may not exist in the parent table.").color(theme::WARNING));
+            ui.label(
+                RichText::new("⚠ Composite foreign keys are filled per column; combinations may not exist in the parent table.")
+                    .color(theme::WARNING),
+            );
         }
         if plan.active().next().is_none() {
             ui.label(RichText::new("Every column is skipped; nothing would be inserted.").color(theme::WARNING));
@@ -776,14 +827,19 @@ impl TabView for DataGenTab {
         let mut save = false;
         ui.horizontal(|ui| {
             let can_insert = !read_only && !inserting && has_active;
-            let btn = ui.add_enabled(can_insert, egui::Button::new(RichText::new(format!("▶ Insert {} rows", self.rows)).color(theme::SUCCESS)));
+            let btn =
+                ui.add_enabled(can_insert, egui::Button::new(RichText::new(format!("▶ Insert {} rows", self.rows)).color(theme::SUCCESS)));
             if read_only {
                 btn.on_disabled_hover_text("This connection is read-only");
                 ui.label(RichText::new("READ-ONLY connection: inserting is disabled").color(theme::WARNING));
             } else if btn.clicked() {
                 self.confirm = true;
             }
-            if ui.add_enabled(has_active, egui::Button::new("📋 Copy as SQL")).on_hover_text(format!("Literal INSERT statements (up to {COPY_LIMIT} rows)")).clicked() {
+            if ui
+                .add_enabled(has_active, egui::Button::new("📋 Copy as SQL"))
+                .on_hover_text(format!("Literal INSERT statements (up to {COPY_LIMIT} rows)"))
+                .clicked()
+            {
                 if self.rows > COPY_LIMIT {
                     ctx.toasts.warn(format!("Too many rows to copy ({}); use Save SQL", self.rows));
                 } else {
@@ -825,7 +881,14 @@ impl TabView for DataGenTab {
             self.preview_dirty = false;
         }
         if let Some(rs) = &self.preview {
-            grid::result_grid(ui, egui::Id::unique(self.id).with("dg-preview"), rs, &mut self.grid, None, &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None });
+            grid::result_grid(
+                ui,
+                egui::Id::unique(self.id).with("dg-preview"),
+                rs,
+                &mut self.grid,
+                None,
+                &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None },
+            );
         }
 
         if self.confirm {
@@ -834,7 +897,11 @@ impl TabView for DataGenTab {
             egui::Modal::new(egui::Id::unique(self.id).with("dg-confirm")).show(&egui_ctx, |ui| {
                 ui.heading("Insert test data");
                 ui.label(format!("Insert {} generated rows into {}.{} on {}?", self.rows, self.database, self.table, self.server.name));
-                ui.label(RichText::new("Rows are inserted in batches; batches already committed are not rolled back on cancel or error.").small().color(theme::muted(ui)));
+                ui.label(
+                    RichText::new("Rows are inserted in batches; batches already committed are not rolled back on cancel or error.")
+                        .small()
+                        .color(theme::muted(ui)),
+                );
                 ui.horizontal(|ui| {
                     go = ui.button(RichText::new("Insert").color(theme::SUCCESS)).clicked();
                     cancel = ui.button("Cancel").clicked();

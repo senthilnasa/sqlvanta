@@ -153,7 +153,14 @@ impl SnippetsTab {
         let Some(store) = &self.store else { return Vec::new() };
         let list = if self.only_engine { store.search(&self.search, engine) } else { store.search(&self.search, None) };
         list.into_iter()
-            .map(|s| ListRow { id: s.id, name: s.name.clone(), builtin: s.builtin, engine: s.engine, prefix: s.prefix.clone(), description: s.description.clone() })
+            .map(|s| ListRow {
+                id: s.id,
+                name: s.name.clone(),
+                builtin: s.builtin,
+                engine: s.engine,
+                prefix: s.prefix.clone(),
+                description: s.description.clone(),
+            })
             .collect()
     }
 
@@ -278,12 +285,16 @@ impl SnippetsTab {
             });
             ui.end_row();
             ui.label("Prefix");
-            ui.add_enabled(!builtin, egui::TextEdit::singleline(&mut draft.prefix).hint_text("autocomplete shortcut, e.g. tsize").desired_width(200.0));
+            ui.add_enabled(
+                !builtin,
+                egui::TextEdit::singleline(&mut draft.prefix).hint_text("autocomplete shortcut, e.g. tsize").desired_width(200.0),
+            );
             ui.end_row();
         });
         let vars = snippets::variables(&draft.sql);
         if !vars.is_empty() {
-            let names: Vec<String> = vars.iter().map(|(n, d)| if d.is_empty() { format!("${{{n}}}") } else { format!("${{{n}:{d}}}") }).collect();
+            let names: Vec<String> =
+                vars.iter().map(|(n, d)| if d.is_empty() { format!("${{{n}}}") } else { format!("${{{n}:{d}}}") }).collect();
             ui.label(RichText::new(format!("Variables: {}", names.join("  "))).small().color(theme::muted(ui)));
         }
         ui.add_space(4.0);

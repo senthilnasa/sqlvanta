@@ -7,7 +7,9 @@ use egui::RichText;
 use sqlvanta_core::backup;
 use sqlvanta_core::compare::data::{DataApplyOptions, DataApplyReport};
 use sqlvanta_core::compare::schema::{ApplyReport, SyncOptions};
-use sqlvanta_core::compare::{compare_schemas, compare_table, DataCompareOptions, DataDiff, DiffItem, DiffStatus, SchemaCompareOptions, SchemaDiff};
+use sqlvanta_core::compare::{
+    compare_schemas, compare_table, DataCompareOptions, DataDiff, DiffItem, DiffStatus, SchemaCompareOptions, SchemaDiff,
+};
 use sqlvanta_core::db::CancelToken;
 use uuid::Uuid;
 
@@ -78,10 +80,7 @@ pub struct CompareTab {
 
 impl CompareTab {
     pub fn new(server: ServerHandle, database: Option<String>) -> Self {
-        let ep = Endpoint {
-            server: server.id,
-            db: database.clone().unwrap_or_default(),
-        };
+        let ep = Endpoint { server: server.id, db: database.clone().unwrap_or_default() };
         Self {
             server,
             database,
@@ -237,7 +236,9 @@ impl CompareTab {
     }
 
     fn can_run(&self) -> bool {
-        !self.source.db.is_empty() && !self.target.db.is_empty() && !(self.source.server == self.target.server && self.source.db == self.target.db)
+        !self.source.db.is_empty()
+            && !self.target.db.is_empty()
+            && !(self.source.server == self.target.server && self.source.db == self.target.db)
     }
 
     // ---------------------------------------------------------------- schema
@@ -390,7 +391,13 @@ impl CompareTab {
                 let colour = if r.failures.is_empty() { theme::SUCCESS } else { theme::WARNING };
                 ui.colored_label(
                     colour,
-                    format!("Applied {} objects, {} statements, {} failed{}", r.items_applied, r.statements_executed, r.failures.len(), if r.cancelled { " (cancelled)" } else { "" }),
+                    format!(
+                        "Applied {} objects, {} statements, {} failed{}",
+                        r.items_applied,
+                        r.statements_executed,
+                        r.failures.len(),
+                        if r.cancelled { " (cancelled)" } else { "" }
+                    ),
                 );
                 for f in &r.failures {
                     ui.colored_label(theme::DANGER, format!("{} — {}", f.sql, f.error));
@@ -685,7 +692,9 @@ impl CompareTab {
                         let diffs: Vec<(String, DataDiff)> = self
                             .data_results
                             .iter()
-                            .filter_map(|(n, r)| r.as_ref().ok().filter(|d| !d.is_identical() && !d.truncated).map(|d| (n.clone(), d.clone())))
+                            .filter_map(|(n, r)| {
+                                r.as_ref().ok().filter(|d| !d.is_identical() && !d.truncated).map(|d| (n.clone(), d.clone()))
+                            })
                             .collect();
                         let opts = self.data_apply_opts;
                         self.data_apply_out.clear();

@@ -36,11 +36,7 @@ pub struct DataCompareOptions {
 
 impl Default for DataCompareOptions {
     fn default() -> Self {
-        Self {
-            key_columns: None,
-            columns: None,
-            max_statements: 100_000,
-        }
+        Self { key_columns: None, columns: None, max_statements: 100_000 }
     }
 }
 
@@ -112,11 +108,7 @@ pub struct DataApplyOptions {
 
 impl Default for DataApplyOptions {
     fn default() -> Self {
-        Self {
-            transaction: true,
-            include_deletes: true,
-            stop_on_error: true,
-        }
+        Self { transaction: true, include_deletes: true, stop_on_error: true }
     }
 }
 
@@ -162,11 +154,7 @@ fn hash_row(cells: &[Cell]) -> u64 {
 }
 
 fn key_condition(keys: &[String], literals: &[&str]) -> String {
-    keys.iter()
-        .zip(literals)
-        .map(|(k, l)| format!("{} = {l}", quote_ident(k)))
-        .collect::<Vec<_>>()
-        .join(" AND ")
+    keys.iter().zip(literals).map(|(k, l)| format!("{} = {l}", quote_ident(k))).collect::<Vec<_>>().join(" AND ")
 }
 
 fn usable(c: &ColumnInfo) -> bool {
@@ -222,15 +210,10 @@ pub async fn compare_table(
     }
     for k in &keys {
         if !columns.contains(k) {
-            return Err(Error::invalid(format!(
-                "Key column '{k}' does not exist on both sides of the comparison"
-            )));
+            return Err(Error::invalid(format!("Key column '{k}' does not exist on both sides of the comparison")));
         }
     }
-    let key_idx: Vec<usize> = keys
-        .iter()
-        .map(|k| columns.iter().position(|c| c == k).unwrap())
-        .collect();
+    let key_idx: Vec<usize> = keys.iter().map(|k| columns.iter().position(|c| c == k).unwrap()).collect();
     let value_idx: Vec<usize> = (0..columns.len()).filter(|i| !key_idx.contains(i)).collect();
     let col_list = columns.iter().map(|c| quote_ident(c)).collect::<Vec<_>>().join(", ");
 
@@ -246,30 +229,16 @@ pub async fn compare_table(
     // 1. target: key -> row hash
     let mut target: HashMap<String, u64> = HashMap::new();
     {
-        let mut res = dconn
-            .query_iter(format!("SELECT {col_list} FROM {}", qualified(dst_db, table)))
-            .await?;
-        let metas: Vec<ColumnMeta> = res
-            .columns()
-            .map(|c| c.iter().map(ColumnMeta::from_column).collect())
-            .unwrap_or_default();
+        let mut res = dconn.query_iter(format!("SELECT {col_list} FROM {}", qualified(dst_db, table))).await?;
+        let metas: Vec<ColumnMeta> = res.columns().map(|c| c.iter().map(ColumnMeta::from_column).collect()).unwrap_or_default();
         let mut n = 0u64;
         while let Some(row) = res.next().await? {
             n += 1;
             if n % 2048 == 0 && cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let cells: Vec<Cell> = row
-                .unwrap()
-                .into_iter()
-                .zip(&metas)
-                .map(|(v, m)| Cell::from_value(v, m.binary))
-                .collect();
-            let key = key_idx
-                .iter()
-                .map(|&i| cells[i].to_sql_literal(metas[i].numeric))
-                .collect::<Vec<_>>()
-                .join(&KEY_SEP.to_string());
+            let cells: Vec<Cell> = row.unwrap().into_iter().zip(&metas).map(|(v, m)| Cell::from_value(v, m.binary)).collect();
+            let key = key_idx.iter().map(|&i| cells[i].to_sql_literal(metas[i].numeric)).collect::<Vec<_>>().join(&KEY_SEP.to_string());
             target.insert(key, hash_row(&cells));
         }
         diff.target_rows = n;
@@ -279,30 +248,16 @@ pub async fn compare_table(
     let qtable = qualified(dst_db, table);
     let insert_head = format!("INSERT INTO {qtable} ({col_list}) VALUES ");
     {
-        let mut res = sconn
-            .query_iter(format!("SELECT {col_list} FROM {}", qualified(src_db, table)))
-            .await?;
-        let metas: Vec<ColumnMeta> = res
-            .columns()
-            .map(|c| c.iter().map(ColumnMeta::from_column).collect())
-            .unwrap_or_default();
+        let mut res = sconn.query_iter(format!("SELECT {col_list} FROM {}", qualified(src_db, table))).await?;
+        let metas: Vec<ColumnMeta> = res.columns().map(|c| c.iter().map(ColumnMeta::from_column).collect()).unwrap_or_default();
         let mut n = 0u64;
         while let Some(row) = res.next().await? {
             n += 1;
             if n % 2048 == 0 && cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let cells: Vec<Cell> = row
-                .unwrap()
-                .into_iter()
-                .zip(&metas)
-                .map(|(v, m)| Cell::from_value(v, m.binary))
-                .collect();
-            let lits: Vec<String> = cells
-                .iter()
-                .zip(&metas)
-                .map(|(c, m)| c.to_sql_literal(m.numeric))
-                .collect();
+            let cells: Vec<Cell> = row.unwrap().into_iter().zip(&metas).map(|(v, m)| Cell::from_value(v, m.binary)).collect();
+            let lits: Vec<String> = cells.iter().zip(&metas).map(|(c, m)| c.to_sql_literal(m.numeric)).collect();
             let key = key_idx.iter().map(|&i| lits[i].as_str()).collect::<Vec<_>>().join(&KEY_SEP.to_string());
             match target.remove(&key) {
                 None => {
@@ -313,11 +268,8 @@ pub async fn compare_table(
                 Some(_) => {
                     diff.updates += 1;
                     push(&mut diff, opts, DataOp::Update, || {
-                        let set = value_idx
-                            .iter()
-                            .map(|&i| format!("{} = {}", quote_ident(&columns[i]), lits[i]))
-                            .collect::<Vec<_>>()
-                            .join(", ");
+                        let set =
+                            value_idx.iter().map(|&i| format!("{} = {}", quote_ident(&columns[i]), lits[i])).collect::<Vec<_>>().join(", ");
                         let key_lits: Vec<&str> = key_idx.iter().map(|&i| lits[i].as_str()).collect();
                         format!("UPDATE {qtable} SET {set} WHERE {}", key_condition(&keys, &key_lits))
                     });
@@ -355,15 +307,9 @@ impl DataDiff {
     /// the target would only be partially synchronised.
     pub async fn apply(&self, target: &Session, opts: DataApplyOptions, cancel: &CancelToken) -> Result<DataApplyReport> {
         if self.truncated {
-            return Err(Error::invalid(
-                "The comparison produced more statements than were kept; raise the statement limit to apply it",
-            ));
+            return Err(Error::invalid("The comparison produced more statements than were kept; raise the statement limit to apply it"));
         }
-        let mut stmts: Vec<&DataStatement> = self
-            .statements
-            .iter()
-            .filter(|s| opts.include_deletes || s.op != DataOp::Delete)
-            .collect();
+        let mut stmts: Vec<&DataStatement> = self.statements.iter().filter(|s| opts.include_deletes || s.op != DataOp::Delete).collect();
         stmts.sort_by_key(|s| s.op);
         let mut report = DataApplyReport::default();
         let mut conn = target.dedicated().await?;

@@ -135,9 +135,7 @@ impl UsersTab {
         self.run_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             for s in &stmts {
-                let out = c
-                    .execute_script(s.as_str(), &ExecOptions::default(), &CancelToken::new(), |_, _| {})
-                    .await;
+                let out = c.execute_script(s.as_str(), &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
                 if let Some(e) = out.iter().find_map(|o| o.error.clone()) {
                     return Err(e);
                 }
@@ -160,16 +158,9 @@ impl UsersTab {
     fn prepare_grant(&mut self, grant: bool) {
         let Some(a) = self.selected.clone() else { return };
         let privs: Vec<String> = PRIVILEGES.iter().filter(|p| self.privs.contains(*p)).map(|p| p.to_string()).collect();
-        let sql = self
-            .scope_value()
-            .and_then(|s| {
-                if grant {
-                    users::grant_sql(&a, &privs, &s, false)
-                } else {
-                    users::revoke_sql(&a, &privs, &s)
-                }
-                .map_err(|e| e.to_string())
-            });
+        let sql = self.scope_value().and_then(|s| {
+            if grant { users::grant_sql(&a, &privs, &s, false) } else { users::revoke_sql(&a, &privs, &s) }.map_err(|e| e.to_string())
+        });
         match sql {
             Ok(sql) => {
                 self.pending = Some(Pending {
@@ -242,23 +233,20 @@ impl UsersTab {
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!ro, |ui| {
                 if ui.button("🔑 Change password…").clicked() {
-                    self.dialog = Some(Dialog::Password {
-                        pw: Zeroizing::new(String::new()),
-                        pw2: Zeroizing::new(String::new()),
-                    });
+                    self.dialog = Some(Dialog::Password { pw: Zeroizing::new(String::new()), pw2: Zeroizing::new(String::new()) });
                     self.dialog_error = None;
                 }
                 if ui.button("✏ Rename…").clicked() {
-                    self.dialog = Some(Dialog::Rename {
-                        user: acc.user.clone(),
-                        host: acc.host.clone(),
-                    });
+                    self.dialog = Some(Dialog::Rename { user: acc.user.clone(), host: acc.host.clone() });
                     self.dialog_error = None;
                 }
                 if ui.add(egui::Button::new(RichText::new("🗑 Drop").color(theme::DANGER))).clicked() {
                     ctx.push(Action::Confirm {
                         title: "Drop user".into(),
-                        message: format!("Drop account {}?\n\nThe account and its privileges are removed. This cannot be undone.", acc.label()),
+                        message: format!(
+                            "Drop account {}?\n\nThe account and its privileges are removed. This cannot be undone.",
+                            acc.label()
+                        ),
                         confirm_label: "Drop user".into(),
                         danger: true,
                         then: Box::new(Action::RunSql {
@@ -499,10 +487,7 @@ impl UsersTab {
                 if **pw != **pw2 {
                     return Err("The passwords do not match".into());
                 }
-                let a = Account {
-                    user: user.trim().to_string(),
-                    host: host.trim().to_string(),
-                };
+                let a = Account { user: user.trim().to_string(), host: host.trim().to_string() };
                 let sql = users::create_user_sql(&a, pw).map_err(|e| e.to_string())?;
                 let preview = users::create_user_sql(&a, "********").map_err(|e| e.to_string())?;
                 Ok(Pending {
@@ -526,10 +511,7 @@ impl UsersTab {
             }
             Dialog::Rename { user, host } => {
                 let a = self.selected.clone().ok_or("No account selected")?;
-                let to = Account {
-                    user: user.trim().to_string(),
-                    host: host.trim().to_string(),
-                };
+                let to = Account { user: user.trim().to_string(), host: host.trim().to_string() };
                 if to.host.is_empty() {
                     return Err("Host is required (use % for any host)".into());
                 }
@@ -639,10 +621,7 @@ impl TabView for UsersTab {
             }
         }
 
-        egui::Panel::left(self.uid.to_string() + "list")
-            .resizable(true)
-            .default_size(260.0)
-            .show(ui, |ui| self.account_list(ui));
+        egui::Panel::left(self.uid.to_string() + "list").resizable(true).default_size(260.0).show(ui, |ui| self.account_list(ui));
         egui::CentralPanel::default().show(ui, |ui| self.details(ui, ctx));
         self.dialogs(&egui_ctx);
     }

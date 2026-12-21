@@ -105,9 +105,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let dir = tempfile::tempdir().unwrap();
-        let mut s = Settings::default();
-        s.theme = Theme::Light;
-        s.page_size = 50;
+        let s = Settings { theme: Theme::Light, page_size: 50, ..Default::default() };
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), s);
     }

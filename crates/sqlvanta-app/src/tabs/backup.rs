@@ -263,11 +263,7 @@ impl BackupTab {
             RestoreTarget::Existing(d) => Some(d.clone()),
             RestoreTarget::New => Some(self.new_db.trim().to_string()),
         };
-        let opts = RestoreOptions {
-            target_database: target,
-            continue_on_error: self.continue_on_error,
-            total_bytes: None,
-        };
+        let opts = RestoreOptions { target_database: target, continue_on_error: self.continue_on_error, total_bytes: None };
         let path = PathBuf::from(self.restore_file.trim());
         let sess = self.server.session.clone();
         let progress = Arc::new(Mutex::new(None));
@@ -417,9 +413,7 @@ impl BackupTab {
                     let frac = if p.objects_total > 0 { p.objects_done as f32 / p.objects_total as f32 } else { 0.0 };
                     ui.add(egui::ProgressBar::new(frac).show_percentage());
                     ui.label(format!("{}: {:?} {}", p.database, p.phase, p.object));
-                    ui.label(
-                        RichText::new(format!("{} rows · {}", p.rows, human_bytes(p.bytes))).color(theme::muted(ui)),
-                    );
+                    ui.label(RichText::new(format!("{} rows · {}", p.rows, human_bytes(p.bytes))).color(theme::muted(ui)));
                 }
                 None => {
                     ui.add(egui::ProgressBar::new(0.0).animate(true));
@@ -552,12 +546,7 @@ impl BackupTab {
                 Some(p) => {
                     let frac = p.total_bytes.filter(|t| *t > 0).map(|t| (p.bytes_read as f32 / t as f32).min(1.0)).unwrap_or(0.0);
                     ui.add(egui::ProgressBar::new(frac).show_percentage());
-                    ui.label(format!(
-                        "{} statements · {} errors · {} read",
-                        p.statements,
-                        p.errors,
-                        human_bytes(p.bytes_read)
-                    ));
+                    ui.label(format!("{} statements · {} errors · {} read", p.statements, p.errors, human_bytes(p.bytes_read)));
                 }
                 None => {
                     ui.add(egui::ProgressBar::new(0.0).animate(true));
@@ -665,7 +654,8 @@ impl BackupTab {
                     });
                 }
             }
-            if ui.add_enabled(!busy && !read_only, egui::Button::new(RichText::new("♻ Restore from file…").color(theme::DANGER))).clicked() {
+            if ui.add_enabled(!busy && !read_only, egui::Button::new(RichText::new("♻ Restore from file…").color(theme::DANGER))).clicked()
+            {
                 if let Some(p) = rfd::FileDialog::new().add_filter("SQLite", &["sqlite", "sqlite3", "db", "bak"]).pick_file() {
                     self.confirm_lite_restore = Some(p);
                 }

@@ -34,16 +34,11 @@ use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::db::data::{ApplyReport, BrowseRequest, FilterOp, Page, RowChange};
-use crate::db::ddl::{
-    CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS,
-};
+use crate::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS};
 use crate::db::meta::{
-    CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexColumn, IndexInfo, ObjectKind, TableInfo,
-    TriggerInfo,
+    CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexColumn, IndexInfo, ObjectKind, TableInfo, TriggerInfo,
 };
-use crate::db::{
-    CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport,
-};
+use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
 use crate::profile::{ConnectionProfile, EngineKind};
 use crate::sql::classify::{is_read_only, leading_keywords};
 use crate::sql::ident::{validate_data_type, validate_ident};
@@ -122,10 +117,7 @@ fn dir_exists_for(path: &Path) -> bool {
 fn open_connection(profile: &ConnectionProfile) -> Result<Connection> {
     let path = profile.host.trim();
     let target = if path.is_empty() { "(no file)" } else { path };
-    let fail = |reason: String| Error::Connect {
-        target: target.to_string(),
-        reason,
-    };
+    let fail = |reason: String| Error::Connect { target: target.to_string(), reason };
     if path.is_empty() {
         return Err(fail("no database file path given".into()));
     }
@@ -146,23 +138,14 @@ fn open_connection(profile: &ConnectionProfile) -> Result<Connection> {
         Connection::open_with_flags(p, flags).map_err(|e| fail(e.to_string()))?
     };
     conn.busy_timeout(Duration::from_secs(5)).map_err(|e| fail(e.to_string()))?;
-    conn.pragma_update(None, "foreign_keys", true)
-        .map_err(|e| fail(e.to_string()))?;
+    conn.pragma_update(None, "foreign_keys", true).map_err(|e| fail(e.to_string()))?;
     Ok(conn)
 }
 
 fn server_info(conn: &Connection) -> Result<ServerInfo> {
     let version: String = conn.query_row("SELECT sqlite_version()", [], |r| r.get(0))?;
     let (_, major, minor, patch) = ServerInfo::parse_version(&version);
-    Ok(ServerInfo {
-        version,
-        flavor: Flavor::Sqlite,
-        major,
-        minor,
-        patch,
-        tls: false,
-        current_user: String::new(),
-    })
+    Ok(ServerInfo { version, flavor: Flavor::Sqlite, major, minor, patch, tls: false, current_user: String::new() })
 }
 
 /// An open SQLite database.
@@ -183,10 +166,7 @@ impl LiteSession {
             // but testing must not create it.
             let conn = if path != ":memory:" && !path.is_empty() && !Path::new(&path).exists() {
                 if !dir_exists_for(Path::new(&path)) {
-                    return Err(Error::Connect {
-                        target: path,
-                        reason: "the directory of the database file does not exist".into(),
-                    });
+                    return Err(Error::Connect { target: path, reason: "the directory of the database file does not exist".into() });
                 }
                 Connection::open_in_memory()?
             } else {
@@ -195,11 +175,7 @@ impl LiteSession {
             let connect_time = started.elapsed();
             let ping = Instant::now();
             let info = server_info(&conn)?;
-            Ok(TestReport {
-                info,
-                connect_time,
-                ping_time: ping.elapsed(),
-            })
+            Ok(TestReport { info, connect_time, ping_time: ping.elapsed() })
         })
         .await
         .map_err(join_err)?
@@ -218,21 +194,12 @@ impl LiteSession {
         .await
         .map_err(join_err)??;
         let interrupt = conn.get_interrupt_handle();
-        Ok(LiteSession {
-            profile,
-            info,
-            db: Arc::new(Mutex::new(conn)),
-            interrupt,
-        })
+        Ok(LiteSession { profile, info, db: Arc::new(Mutex::new(conn)), interrupt })
     }
 
     /// A handle to the session's connection (all handles share it).
     pub async fn conn(&self) -> Result<LiteConn> {
-        Ok(LiteConn {
-            db: self.db.clone(),
-            current: "main".into(),
-            version: (self.info.major, self.info.minor, self.info.patch),
-        })
+        Ok(LiteConn { db: self.db.clone(), current: "main".into(), version: (self.info.major, self.info.minor, self.info.patch) })
     }
 
     /// Interrupt the running statement. `id` is ignored: there is one
@@ -361,20 +328,10 @@ fn tokenize(s: &str) -> Vec<Token> {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$' || b[i] >= 0x80) {
                 i += 1;
             }
-            out.push(Token {
-                kind: Tk::Word,
-                text: s[start..i].to_string(),
-                start,
-                end: i,
-            });
+            out.push(Token { kind: Tk::Word, text: s[start..i].to_string(), start, end: i });
         } else {
             i += 1;
-            out.push(Token {
-                kind: Tk::Sym,
-                text: (c as char).to_string(),
-                start,
-                end: i,
-            });
+            out.push(Token { kind: Tk::Sym, text: (c as char).to_string(), start, end: i });
         }
     }
     out
@@ -419,12 +376,12 @@ fn parse_table(sql: &str) -> Option<ParsedTable> {
     let mut defs = Vec::new();
     let mut depth = 0i32;
     let mut s = open + 1;
-    for i in open + 1..close {
-        if is_sym(&tokens[i], '(') {
+    for (i, tok) in tokens.iter().enumerate().take(close).skip(open + 1) {
+        if is_sym(tok, '(') {
             depth += 1;
-        } else if is_sym(&tokens[i], ')') {
+        } else if is_sym(tok, ')') {
             depth -= 1;
-        } else if depth == 0 && is_sym(&tokens[i], ',') {
+        } else if depth == 0 && is_sym(tok, ',') {
             defs.push(s..i);
             s = i + 1;
         }
@@ -432,11 +389,7 @@ fn parse_table(sql: &str) -> Option<ParsedTable> {
     if s < close {
         defs.push(s..close);
     }
-    Some(ParsedTable {
-        tokens,
-        defs,
-        after: close + 1,
-    })
+    Some(ParsedTable { tokens, defs, after: close + 1 })
 }
 
 /// `(without_rowid, strict)`
@@ -522,11 +475,7 @@ fn parse_trigger(sql: &str) -> (String, String) {
             i += 1;
         }
     }
-    let event = tokens
-        .get(i)
-        .filter(|t| t.kind == Tk::Word)
-        .map(|t| t.text.to_ascii_uppercase())
-        .unwrap_or_default();
+    let event = tokens.get(i).filter(|t| t.kind == Tk::Word).map(|t| t.text.to_ascii_uppercase()).unwrap_or_default();
     (timing, event)
 }
 
@@ -542,10 +491,7 @@ fn schema_names(c: &Connection) -> Result<Vec<String>> {
 
 /// Validate `db` against `PRAGMA database_list`; returns the canonical name.
 fn check_schema(c: &Connection, db: &str) -> Result<String> {
-    schema_names(c)?
-        .into_iter()
-        .find(|n| n.eq_ignore_ascii_case(db))
-        .ok_or_else(|| Error::invalid(format!("Unknown database '{db}'")))
+    schema_names(c)?.into_iter().find(|n| n.eq_ignore_ascii_case(db)).ok_or_else(|| Error::invalid(format!("Unknown database '{db}'")))
 }
 
 fn master(db: &str) -> String {
@@ -562,9 +508,7 @@ struct RawCol {
 }
 
 fn raw_columns(c: &Connection, db: &str, table: &str) -> Result<Vec<RawCol>> {
-    let mut st = c.prepare(
-        "SELECT name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(?1, ?2)",
-    )?;
+    let mut st = c.prepare("SELECT name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(?1, ?2)")?;
     let rows = st.query_map(rusqlite::params![table, db], |r| {
         Ok(RawCol {
             name: r.get(0)?,
@@ -579,19 +523,13 @@ fn raw_columns(c: &Connection, db: &str, table: &str) -> Result<Vec<RawCol>> {
 }
 
 fn create_sql(c: &Connection, db: &str, table: &str) -> Result<Option<String>> {
-    let sql = format!(
-        "SELECT sql FROM {} WHERE type IN ('table','view') AND name = ?1 COLLATE NOCASE",
-        master(db)
-    );
+    let sql = format!("SELECT sql FROM {} WHERE type IN ('table','view') AND name = ?1 COLLATE NOCASE", master(db));
     let v: Option<Option<String>> = c.query_row(&sql, [table], |r| r.get(0)).optional()?;
     Ok(v.flatten())
 }
 
 fn is_rowid_alias(raw: &[RawCol], col: &RawCol, without_rowid: bool) -> bool {
-    !without_rowid
-        && col.pk == 1
-        && col.ty.eq_ignore_ascii_case("integer")
-        && raw.iter().filter(|r| r.pk > 0).count() == 1
+    !without_rowid && col.pk == 1 && col.ty.eq_ignore_ascii_case("integer") && raw.iter().filter(|r| r.pk > 0).count() == 1
 }
 
 fn columns_impl(c: &Connection, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
@@ -641,10 +579,7 @@ fn columns_impl(c: &Connection, db: &str, table: &str) -> Result<Vec<ColumnInfo>
 }
 
 fn object_names(c: &Connection, db: &str, kinds: &str) -> Result<Vec<String>> {
-    let sql = format!(
-        "SELECT name FROM {} WHERE type IN ({kinds}) AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
-        master(db)
-    );
+    let sql = format!("SELECT name FROM {} WHERE type IN ({kinds}) AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name", master(db));
     let mut st = c.prepare(&sql)?;
     let rows = st.query_map([], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -655,11 +590,7 @@ fn list_objects_impl(c: &Connection, db: &str) -> Result<DbObjects> {
     let m = master(&db);
     // Row estimates from ANALYZE, when it has been run.
     let mut estimates: HashMap<String, u64> = HashMap::new();
-    let has_stat: bool = c.query_row(
-        &format!("SELECT count(*) FROM {m} WHERE name = 'sqlite_stat1'"),
-        [],
-        |r| r.get::<_, i64>(0),
-    )? > 0;
+    let has_stat: bool = c.query_row(&format!("SELECT count(*) FROM {m} WHERE name = 'sqlite_stat1'"), [], |r| r.get::<_, i64>(0))? > 0;
     if has_stat {
         let mut st = c.prepare(&format!("SELECT tbl, stat FROM {}.sqlite_stat1", q(&db)))?;
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -675,14 +606,8 @@ fn list_objects_impl(c: &Connection, db: &str) -> Result<DbObjects> {
         "SELECT type, name, tbl_name, COALESCE(sql, '') FROM {m} \
          WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
     ))?;
-    let rows = st.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    })?;
+    let rows =
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
     for row in rows {
         let (kind, name, tbl, sql) = row?;
         match kind.as_str() {
@@ -696,12 +621,7 @@ fn list_objects_impl(c: &Connection, db: &str) -> Result<DbObjects> {
             "view" => out.views.push(name),
             _ => {
                 let (timing, event) = parse_trigger(&sql);
-                out.triggers.push(TriggerInfo {
-                    name,
-                    table: tbl,
-                    timing,
-                    event,
-                });
+                out.triggers.push(TriggerInfo { name, table: tbl, timing, event });
             }
         }
     }
@@ -719,22 +639,13 @@ fn indexes_impl(c: &Connection, db: &str, table: &str) -> Result<Vec<IndexInfo>>
             name: "PRIMARY".into(),
             unique: true,
             index_type: "BTREE".into(),
-            columns: pk
-                .iter()
-                .map(|r| IndexColumn {
-                    name: r.name.clone(),
-                    sub_part: None,
-                    descending: false,
-                })
-                .collect(),
+            columns: pk.iter().map(|r| IndexColumn { name: r.name.clone(), sub_part: None, descending: false }).collect(),
             comment: String::new(),
         });
     }
     let mut st = c.prepare("SELECT name, \"unique\", origin, partial FROM pragma_index_list(?1, ?2) ORDER BY name")?;
     let lists: Vec<(String, bool, String, bool)> = st
-        .query_map(rusqlite::params![table, db], |r| {
-            Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?, r.get::<_, i64>(3)? != 0))
-        })?
+        .query_map(rusqlite::params![table, db], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?, r.get::<_, i64>(3)? != 0)))?
         .collect::<std::result::Result<_, _>>()?;
     let mut cols = c.prepare("SELECT name, \"desc\" FROM pragma_index_xinfo(?1, ?2) WHERE key = 1 ORDER BY seqno")?;
     for (name, unique, origin, partial) in lists {
@@ -769,9 +680,7 @@ fn foreign_keys_impl(c: &Connection, db: &str, table: &str) -> Result<Vec<Foreig
     )?;
     type Row = (i64, String, String, Option<String>, String, String);
     let rows: Vec<Row> = st
-        .query_map(rusqlite::params![table, db], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-        })?
+        .query_map(rusqlite::params![table, db], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<std::result::Result<_, _>>()?;
     let mut out: Vec<ForeignKeyInfo> = Vec::new();
     let mut last_id = None;
@@ -817,9 +726,8 @@ fn primary_key_impl(c: &Connection, db: &str, table: &str) -> Result<Vec<String>
         return Ok(pk.into_iter().map(|r| r.name.clone()).collect());
     }
     for ix in indexes_impl(c, &db, table)?.iter().filter(|i| i.unique && i.comment.is_empty()) {
-        let all_not_null = ix.columns.iter().all(|ic| {
-            !ic.name.is_empty() && raw.iter().find(|r| r.name == ic.name).map(|r| r.notnull).unwrap_or(false)
-        });
+        let all_not_null =
+            ix.columns.iter().all(|ic| !ic.name.is_empty() && raw.iter().find(|r| r.name == ic.name).map(|r| r.notnull).unwrap_or(false));
         if all_not_null {
             return Ok(ix.columns.iter().map(|c| c.name.clone()).collect());
         }
@@ -837,8 +745,7 @@ fn show_create_impl(c: &Connection, kind: ObjectKind, db: &str, name: &str) -> R
     let db = check_schema(c, db)?;
     let sql = format!("SELECT sql FROM {} WHERE type = ?1 AND name = ?2", master(&db));
     let v: Option<Option<String>> = c.query_row(&sql, rusqlite::params![ty, name], |r| r.get(0)).optional()?;
-    v.flatten()
-        .ok_or_else(|| Error::invalid(format!("{} '{name}' not found", kind.keyword().to_ascii_lowercase())))
+    v.flatten().ok_or_else(|| Error::invalid(format!("{} '{name}' not found", kind.keyword().to_ascii_lowercase())))
 }
 
 // ---------------------------------------------------------------------------
@@ -886,14 +793,11 @@ fn value_to_string(v: SqlValue) -> String {
 /// SQLite type affinity rules (section 3.1 of the datatype documentation).
 fn numeric_affinity(decl_upper: &str) -> bool {
     if decl_upper.contains("INT") {
-        true
-    } else if decl_upper.contains("CHAR") || decl_upper.contains("CLOB") || decl_upper.contains("TEXT") {
-        false
-    } else if decl_upper.contains("BLOB") || decl_upper.is_empty() {
-        false
-    } else {
-        true
+        return true;
     }
+    let text = decl_upper.contains("CHAR") || decl_upper.contains("CLOB") || decl_upper.contains("TEXT");
+    let blob = decl_upper.contains("BLOB") || decl_upper.is_empty();
+    !(text || blob)
 }
 
 fn metas_of(stmt: &rusqlite::Statement<'_>) -> Vec<ColumnMeta> {
@@ -929,9 +833,7 @@ fn fill_flags(c: &Connection, metas: &mut [ColumnMeta]) {
             continue;
         }
         let key = (m.schema.clone(), m.org_table.clone());
-        let raw = cache
-            .entry(key)
-            .or_insert_with(|| raw_columns(c, &m.schema, &m.org_table).unwrap_or_default());
+        let raw = cache.entry(key).or_insert_with(|| raw_columns(c, &m.schema, &m.org_table).unwrap_or_default());
         if let Some(r) = raw.iter().find(|r| r.name.eq_ignore_ascii_case(&m.org_name)) {
             m.primary_key = r.pk > 0;
             m.not_null = r.notnull || is_rowid_alias(raw, r, false);
@@ -950,10 +852,7 @@ fn query_rs(
     let mut metas = metas_of(stmt);
     fill_flags(c, &mut metas);
     let ncols = metas.len();
-    let mut rs = ResultSet {
-        columns: metas,
-        ..Default::default()
-    };
+    let mut rs = ResultSet { columns: metas, ..Default::default() };
     let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
     while let Some(row) = rows.next()? {
         rs.total_rows += 1;
@@ -986,18 +885,12 @@ struct Ran {
 fn run_one(c: &Connection, sql: &str, row_limit: usize, cancel: &CancelToken, read_only: bool) -> Result<Ran> {
     let mut stmt = c.prepare(sql)?;
     if read_only && !stmt.readonly() {
-        return Err(Error::invalid(
-            "This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed",
-        ));
+        return Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"));
     }
     let kw = leading_keywords(sql, 1).into_iter().next().unwrap_or_default();
     let dml = matches!(kw.as_str(), "INSERT" | "UPDATE" | "DELETE" | "REPLACE");
     let before = c.total_changes();
-    let mut ran = Ran {
-        sets: Vec::new(),
-        affected: 0,
-        last_id: None,
-    };
+    let mut ran = Ran { sets: Vec::new(), affected: 0, last_id: None };
     if stmt.column_count() > 0 {
         ran.sets.push(query_rs(c, &mut stmt, &[], row_limit, cancel)?);
         if dml {
@@ -1047,12 +940,7 @@ fn split_sqlite(script: &str) -> Vec<Statement> {
         let st_end = s + sql.len();
         line += script[line_pos..s].bytes().filter(|&c| c == b'\n').count();
         line_pos = s;
-        let st = Statement {
-            sql: sql.to_string(),
-            start: s,
-            end: st_end,
-            line,
-        };
+        let st = Statement { sql: sql.to_string(), start: s, end: st_end, line };
         if !st.is_comment_only() {
             out.push(st);
         }
@@ -1204,16 +1092,8 @@ fn browse_impl(c: &Connection, req: &BrowseRequest) -> Result<Page> {
     }
     let mut stmt = c.prepare(&sql)?;
     let result = query_rs(c, &mut stmt, &params, 0, &CancelToken::new())?;
-    let total: i64 = c.query_row(
-        &format!("SELECT COUNT(*) FROM {t}{w}"),
-        rusqlite::params_from_iter(params.iter()),
-        |r| r.get(0),
-    )?;
-    Ok(Page {
-        result,
-        total: total.max(0) as u64,
-        key_columns,
-    })
+    let total: i64 = c.query_row(&format!("SELECT COUNT(*) FROM {t}{w}"), rusqlite::params_from_iter(params.iter()), |r| r.get(0))?;
+    Ok(Page { result, total: total.max(0) as u64, key_columns })
 }
 
 type Placeholder<'a> = &'a mut dyn FnMut(&str, &Cell) -> String;
@@ -1230,11 +1110,7 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
             parts.push(format!("{} IS {}", q(c), ph(c, v)));
         }
         let cond = parts.join(" AND ");
-        Ok(if whole_row {
-            format!("rowid IN (SELECT rowid FROM {t} WHERE {cond} LIMIT 1)")
-        } else {
-            cond
-        })
+        Ok(if whole_row { format!("rowid IN (SELECT rowid FROM {t} WHERE {cond} LIMIT 1)") } else { cond })
     }
     Ok(match ch {
         RowChange::Insert { values } => {
@@ -1261,13 +1137,7 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
     })
 }
 
-fn apply_changes_impl(
-    c: &mut Connection,
-    db: &str,
-    table: &str,
-    changes: &[RowChange],
-    whole_row: bool,
-) -> Result<ApplyReport> {
+fn apply_changes_impl(c: &mut Connection, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
     let db = check_schema(c, db)?;
     let mut sp = c.savepoint()?;
     let mut report = ApplyReport::default();
@@ -1325,9 +1195,7 @@ fn parse_sqlite_default(d: &Option<String>) -> DefaultValue {
     match d {
         None => DefaultValue::None,
         Some(d) if d.eq_ignore_ascii_case("NULL") => DefaultValue::Null,
-        Some(d) if d.len() >= 2 && d.starts_with('\'') && d.ends_with('\'') => {
-            DefaultValue::Literal(d[1..d.len() - 1].replace("''", "'"))
-        }
+        Some(d) if d.len() >= 2 && d.starts_with('\'') && d.ends_with('\'') => DefaultValue::Literal(d[1..d.len() - 1].replace("''", "'")),
         Some(d) if is_plain_number(d) => DefaultValue::Literal(d.clone()),
         Some(d) => DefaultValue::Expression(d.clone()),
     }
@@ -1347,10 +1215,8 @@ fn default_clause(d: &DefaultValue) -> String {
         DefaultValue::Expression(e) => {
             let t = e.trim();
             let up = t.to_ascii_uppercase();
-            let bare = matches!(
-                up.as_str(),
-                "CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME" | "TRUE" | "FALSE" | "NULL"
-            ) || (t.starts_with('(') && t.ends_with(')'))
+            let bare = matches!(up.as_str(), "CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME" | "TRUE" | "FALSE" | "NULL")
+                || (t.starts_with('(') && t.ends_with(')'))
                 || (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
                 || is_plain_number(t);
             if bare {
@@ -1375,10 +1241,7 @@ fn column_sql(col: &ColumnDef, inline_pk: bool) -> Result<String> {
     }
     let gen = col.generated.trim();
     if !gen.is_empty() {
-        s.push_str(&format!(
-            " GENERATED ALWAYS AS ({gen}) {}",
-            if col.generated_stored { "STORED" } else { "VIRTUAL" }
-        ));
+        s.push_str(&format!(" GENERATED ALWAYS AS ({gen}) {}", if col.generated_stored { "STORED" } else { "VIRTUAL" }));
         if !col.nullable {
             s.push_str(" NOT NULL");
         }
@@ -1404,10 +1267,7 @@ fn parts_sql(ix: &IndexDef) -> Result<String> {
     let mut v = Vec::new();
     for p in &ix.parts {
         if p.column.is_empty() {
-            return Err(Error::invalid(format!(
-                "Index '{}' uses an expression and cannot be edited here",
-                ix.name
-            )));
+            return Err(Error::invalid(format!("Index '{}' uses an expression and cannot be edited here", ix.name)));
         }
         v.push(format!("{}{}", q(&p.column), if p.descending { " DESC" } else { "" }));
     }
@@ -1428,18 +1288,13 @@ fn check_fk_action(a: &str) -> Result<String> {
 
 fn fk_clause(db: &str, f: &ForeignKeyDef) -> Result<String> {
     if f.columns.is_empty() || f.columns.len() != f.ref_columns.len() {
-        return Err(Error::invalid(format!(
-            "Foreign key '{}' must have the same number of local and referenced columns",
-            f.name
-        )));
+        return Err(Error::invalid(format!("Foreign key '{}' must have the same number of local and referenced columns", f.name)));
     }
     if f.ref_table.is_empty() {
         return Err(Error::invalid(format!("Foreign key '{}' needs a referenced table", f.name)));
     }
     if !f.ref_schema.is_empty() && !f.ref_schema.eq_ignore_ascii_case(db) {
-        return Err(Error::invalid(
-            "SQLite foreign keys cannot reference a table in another database",
-        ));
+        return Err(Error::invalid("SQLite foreign keys cannot reference a table in another database"));
     }
     let cols = |v: &[String]| v.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ");
     let mut s = String::new();
@@ -1447,12 +1302,7 @@ fn fk_clause(db: &str, f: &ForeignKeyDef) -> Result<String> {
         validate_ident(&f.name).map_err(|e| Error::invalid(format!("Foreign key name: {e}")))?;
         s.push_str(&format!("CONSTRAINT {} ", q(&f.name)));
     }
-    s.push_str(&format!(
-        "FOREIGN KEY ({}) REFERENCES {} ({})",
-        cols(&f.columns),
-        q(&f.ref_table),
-        cols(&f.ref_columns)
-    ));
+    s.push_str(&format!("FOREIGN KEY ({}) REFERENCES {} ({})", cols(&f.columns), q(&f.ref_table), cols(&f.ref_columns)));
     let del = check_fk_action(&f.on_delete)?;
     if !del.is_empty() && del != "NO ACTION" {
         s.push_str(&format!(" ON DELETE {del}"));
@@ -1508,27 +1358,15 @@ fn validate_design(d: &TableDesign) -> Result<()> {
     }
     for ix in &d.indexes {
         if matches!(ix.kind, IndexKind::Fulltext | IndexKind::Spatial) {
-            return Err(Error::invalid(format!(
-                "SQLite does not support {} indexes (index '{}')",
-                ix.kind.label(),
-                ix.name
-            )));
+            return Err(Error::invalid(format!("SQLite does not support {} indexes (index '{}')", ix.kind.label(), ix.name)));
         }
         for p in &ix.parts {
             if !p.column.is_empty() && !d.columns.iter().any(|c| c.name == p.column) {
-                return Err(Error::invalid(format!(
-                    "Index '{}' uses unknown column '{}'",
-                    ix.name, p.column
-                )));
+                return Err(Error::invalid(format!("Index '{}' uses unknown column '{}'", ix.name, p.column)));
             }
         }
     }
-    let pk: Vec<&IndexPart> = d
-        .indexes
-        .iter()
-        .find(|i| i.kind == IndexKind::Primary)
-        .map(|i| i.parts.iter().collect())
-        .unwrap_or_default();
+    let pk: Vec<&IndexPart> = d.indexes.iter().find(|i| i.kind == IndexKind::Primary).map(|i| i.parts.iter().collect()).unwrap_or_default();
     for c in d.columns.iter().filter(|c| c.auto_increment) {
         let single = pk.len() == 1 && pk[0].column == c.name;
         if !single || !c.data_type.trim().eq_ignore_ascii_case("integer") {
@@ -1545,10 +1383,7 @@ fn create_table_sql(db: &str, d: &TableDesign, name: &str) -> Result<String> {
     let pk = d.indexes.iter().find(|i| i.kind == IndexKind::Primary);
     let pk_cols: Vec<&IndexPart> = pk.map(|p| p.parts.iter().collect()).unwrap_or_default();
     let inline = if pk_cols.len() == 1 {
-        d.columns
-            .iter()
-            .find(|c| c.name == pk_cols[0].column && c.auto_increment)
-            .map(|c| c.name.clone())
+        d.columns.iter().find(|c| c.name == pk_cols[0].column && c.auto_increment).map(|c| c.name.clone())
     } else {
         None
     };
@@ -1605,14 +1440,10 @@ struct Deps {
 
 fn fetch_deps(c: &Connection, db: &str, table: &str) -> Result<Deps> {
     let db = check_schema(c, db)?;
-    let sql = format!(
-        "SELECT type, name, sql FROM {} WHERE tbl_name = ?1 AND type IN ('trigger','index') AND sql IS NOT NULL",
-        master(&db)
-    );
+    let sql =
+        format!("SELECT type, name, sql FROM {} WHERE tbl_name = ?1 AND type IN ('trigger','index') AND sql IS NOT NULL", master(&db));
     let mut st = c.prepare(&sql)?;
-    let rows = st.query_map([table], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-    })?;
+    let rows = st.query_map([table], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
     let mut d = Deps::default();
     for r in rows {
         let (ty, name, sql) = r?;
@@ -1678,10 +1509,7 @@ fn plan_alter(
     let mut retained_old: Vec<usize> = Vec::new();
     let mut seen_added = false;
     for nc in &new.columns {
-        let oc = nc
-            .original_name
-            .as_deref()
-            .and_then(|o| old.columns.iter().position(|c| c.name == o));
+        let oc = nc.original_name.as_deref().and_then(|o| old.columns.iter().position(|c| c.name == o));
         match oc {
             Some(pos) => {
                 let oc = &old.columns[pos];
@@ -1706,11 +1534,8 @@ fn plan_alter(
     if retained_old.windows(2).any(|w| w[0] >= w[1]) {
         rebuild = true; // columns were reordered
     }
-    let dropped: Vec<&ColumnDef> = old
-        .columns
-        .iter()
-        .filter(|oc| !new.columns.iter().any(|nc| nc.original_name.as_deref() == Some(oc.name.as_str())))
-        .collect();
+    let dropped: Vec<&ColumnDef> =
+        old.columns.iter().filter(|oc| !new.columns.iter().any(|nc| nc.original_name.as_deref() == Some(oc.name.as_str()))).collect();
     if !renamed.is_empty() && !can_rename_col {
         rebuild = true;
     }
@@ -1721,12 +1546,7 @@ fn plan_alter(
         d.indexes
             .iter()
             .find(|i| i.kind == IndexKind::Primary)
-            .map(|i| {
-                i.parts
-                    .iter()
-                    .map(|p| (if map { mapped(&p.column) } else { p.column.clone() }, p.descending))
-                    .collect()
-            })
+            .map(|i| i.parts.iter().map(|p| (if map { mapped(&p.column) } else { p.column.clone() }, p.descending)).collect())
             .unwrap_or_default()
     };
     let old_pk = pk_of(old, true);
@@ -1740,19 +1560,13 @@ fn plan_alter(
 
     // Other indexes -----------------------------------------------------------
     let parts_of = |ix: &IndexDef, map: bool| -> Vec<(String, bool)> {
-        ix.parts
-            .iter()
-            .map(|p| (if map { mapped(&p.column) } else { p.column.clone() }, p.descending))
-            .collect()
+        ix.parts.iter().map(|p| (if map { mapped(&p.column) } else { p.column.clone() }, p.descending)).collect()
     };
     let mut drop_ix: Vec<&IndexDef> = Vec::new();
     let mut create_ix: Vec<&IndexDef> = Vec::new();
     let mut unchanged_ix: HashSet<String> = HashSet::new();
     for oi in old.indexes.iter().filter(|i| i.kind != IndexKind::Primary) {
-        let matched = new
-            .indexes
-            .iter()
-            .find(|n| n.kind != IndexKind::Primary && n.original_name.as_deref() == Some(oi.name.as_str()));
+        let matched = new.indexes.iter().find(|n| n.kind != IndexKind::Primary && n.original_name.as_deref() == Some(oi.name.as_str()));
         match matched {
             None => {
                 if is_autoindex(&oi.name) {
@@ -1774,11 +1588,7 @@ fn plan_alter(
         }
     }
     for ni in new.indexes.iter().filter(|i| i.kind != IndexKind::Primary) {
-        let known = ni
-            .original_name
-            .as_deref()
-            .map(|o| old.indexes.iter().any(|i| i.name == o))
-            .unwrap_or(false);
+        let known = ni.original_name.as_deref().map(|o| old.indexes.iter().any(|i| i.name == o)).unwrap_or(false);
         if !known {
             if is_autoindex(&ni.name) {
                 rebuild = true;
@@ -1827,8 +1637,7 @@ fn plan_alter(
             for dc in &dropped {
                 let n = &dc.name;
                 let in_pk = old.indexes.iter().any(|i| i.kind == IndexKind::Primary && i.parts.iter().any(|p| p.column == *n));
-                let in_unique_constraint =
-                    old.indexes.iter().any(|i| is_autoindex(&i.name) && i.parts.iter().any(|p| p.column == *n));
+                let in_unique_constraint = old.indexes.iter().any(|i| is_autoindex(&i.name) && i.parts.iter().any(|p| p.column == *n));
                 let in_fk = old.foreign_keys.iter().any(|f| f.columns.contains(n));
                 let in_check = old.checks.iter().any(|c| c.clause.contains(n.as_str()));
                 let in_generated = old.columns.iter().any(|c| c.generated.contains(n.as_str()));
@@ -1879,11 +1688,7 @@ fn plan_alter(
         if !nc.generated.trim().is_empty() {
             continue;
         }
-        if let Some(oc) = nc
-            .original_name
-            .as_deref()
-            .and_then(|o| old.columns.iter().find(|c| c.name == o))
-        {
+        if let Some(oc) = nc.original_name.as_deref().and_then(|o| old.columns.iter().find(|c| c.name == o)) {
             if oc.generated.trim().is_empty() {
                 copy_to.push(q(&nc.name));
                 copy_from.push(q(&oc.name));
@@ -1931,11 +1736,7 @@ fn table_design_impl(c: &Connection, db: &str, table: &str) -> Result<TableDesig
         .iter()
         .map(|ci| {
             let mut d = ColumnDef::from_info(Flavor::Sqlite, ci);
-            d.default = if ci.is_generated() {
-                DefaultValue::None
-            } else {
-                parse_sqlite_default(&ci.default)
-            };
+            d.default = if ci.is_generated() { DefaultValue::None } else { parse_sqlite_default(&ci.default) };
             d
         })
         .collect();
@@ -1946,17 +1747,10 @@ fn table_design_impl(c: &Connection, db: &str, table: &str) -> Result<TableDesig
         comment: String::new(),
         columns,
         indexes: indexes_impl(c, &db, table)?.iter().map(IndexDef::from_info).collect(),
-        foreign_keys: foreign_keys_impl(c, &db, table)?
-            .iter()
-            .map(|f| ForeignKeyDef::from_info(f, &db))
-            .collect(),
+        foreign_keys: foreign_keys_impl(c, &db, table)?.iter().map(|f| ForeignKeyDef::from_info(f, &db)).collect(),
         checks: parse_checks(&sql)
             .into_iter()
-            .map(|c| CheckDef {
-                original_name: Some(c.name.clone()),
-                name: c.name,
-                clause: c.clause,
-            })
+            .map(|c| CheckDef { original_name: Some(c.name.clone()), name: c.name, clause: c.clause })
             .collect(),
         original_name: Some(table.to_string()),
     })
@@ -2004,9 +1798,7 @@ impl LiteConn {
             let (row_limit, read_only) = (opts.row_limit, opts.read_only);
             let res = tokio::task::spawn_blocking(move || {
                 if read_only && !is_read_only(&sql) {
-                    return Err(Error::invalid(
-                        "This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed",
-                    ));
+                    return Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"));
                 }
                 let g = lock(&db);
                 run_one(&g, &sql, row_limit, &cancel2, read_only)
@@ -2046,14 +1838,9 @@ impl LiteConn {
         blocking(&self.db, |c| {
             let mut out = Vec::new();
             for name in schema_names(c)? {
-                let enc: String = c
-                    .query_row(&format!("PRAGMA {}.encoding", q(&name)), [], |r| r.get(0))
-                    .unwrap_or_else(|_| "UTF-8".into());
-                out.push(DatabaseInfo {
-                    name,
-                    charset: enc,
-                    collation: "BINARY".into(),
-                });
+                let enc: String =
+                    c.query_row(&format!("PRAGMA {}.encoding", q(&name)), [], |r| r.get(0)).unwrap_or_else(|_| "UTF-8".into());
+                out.push(DatabaseInfo { name, charset: enc, collation: "BINARY".into() });
             }
             Ok(out)
         })
@@ -2132,31 +1919,16 @@ impl LiteConn {
         blocking(&self.db, move |c| browse_impl(c, &req)).await
     }
 
-    pub async fn apply_changes(
-        &mut self,
-        db: &str,
-        table: &str,
-        changes: &[RowChange],
-        whole_row: bool,
-    ) -> Result<ApplyReport> {
+    pub async fn apply_changes(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
         let (db, table, changes) = (db.to_string(), table.to_string(), changes.to_vec());
         blocking(&self.db, move |c| apply_changes_impl(c, &db, &table, &changes, whole_row)).await
     }
 
     /// The statements `apply_changes` would run, with values inlined.
-    pub fn preview_changes(
-        &self,
-        db: &str,
-        table: &str,
-        changes: &[RowChange],
-        whole_row: bool,
-        numeric: &[String],
-    ) -> String {
+    pub fn preview_changes(&self, db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
         let mut out = String::new();
         for ch in changes {
-            let sql = build_change(db, table, ch, whole_row, &mut |col, cell| {
-                cell.to_sql_literal(numeric.iter().any(|n| n == col))
-            });
+            let sql = build_change(db, table, ch, whole_row, &mut |col, cell| cell.to_sql_literal(numeric.iter().any(|n| n == col)));
             if let Ok(s) = sql {
                 out.push_str(&s);
                 out.push_str(";\n");
@@ -2257,9 +2029,7 @@ impl LiteConn {
                         Ok(g) => g,
                         Err(TryLockError::Poisoned(p)) => p.into_inner(),
                         Err(TryLockError::WouldBlock) => {
-                            return Err(Error::invalid(
-                                "The database is busy; try again when no query is running",
-                            ))
+                            return Err(Error::invalid("The database is busy; try again when no query is running"))
                         }
                     };
                     fetch_deps(&g, &db_name, table)
@@ -2328,13 +2098,7 @@ mod tests {
     }
 
     fn col(name: &str, ty: &str) -> ColumnDef {
-        ColumnDef {
-            name: name.into(),
-            data_type: ty.into(),
-            nullable: true,
-            original_name: None,
-            ..Default::default()
-        }
+        ColumnDef { name: name.into(), data_type: ty.into(), nullable: true, original_name: None, ..Default::default() }
     }
 
     fn design() -> TableDesign {
@@ -2347,11 +2111,7 @@ mod tests {
             indexes: vec![IndexDef {
                 name: "PRIMARY".into(),
                 kind: IndexKind::Primary,
-                parts: vec![IndexPart {
-                    column: "id".into(),
-                    length: None,
-                    descending: false,
-                }],
+                parts: vec![IndexPart { column: "id".into(), length: None, descending: false }],
                 ..Default::default()
             }],
             ..Default::default()
@@ -2381,18 +2141,10 @@ mod tests {
         d.indexes.push(IndexDef {
             name: "ix_name".into(),
             kind: IndexKind::Unique,
-            parts: vec![IndexPart {
-                column: "name".into(),
-                length: None,
-                descending: true,
-            }],
+            parts: vec![IndexPart { column: "name".into(), length: None, descending: true }],
             ..Default::default()
         });
-        d.checks.push(CheckDef {
-            name: "c1".into(),
-            clause: "length(name) > 0".into(),
-            original_name: None,
-        });
+        d.checks.push(CheckDef { name: "c1".into(), clause: "length(name) > 0".into(), original_name: None });
         let sql = create_table_sql("main", &d, "t").unwrap();
         assert_eq!(
             sql,
@@ -2416,11 +2168,7 @@ mod tests {
         new.indexes.push(IndexDef {
             name: "ix_title".into(),
             kind: IndexKind::Index,
-            parts: vec![IndexPart {
-                column: "title".into(),
-                length: None,
-                descending: false,
-            }],
+            parts: vec![IndexPart { column: "title".into(), length: None, descending: false }],
             ..Default::default()
         });
         new.name = "t2".into();
@@ -2455,10 +2203,7 @@ mod tests {
         assert_eq!(s[0], "PRAGMA foreign_keys=OFF");
         assert_eq!(s[2], "BEGIN");
         assert!(s[3].starts_with("CREATE TABLE \"main\".\"__sv_rebuild_t\""));
-        assert_eq!(
-            s[4],
-            "INSERT INTO \"main\".\"__sv_rebuild_t\" (\"id\", \"name\") SELECT \"id\", \"name\" FROM \"main\".\"t\""
-        );
+        assert_eq!(s[4], "INSERT INTO \"main\".\"__sv_rebuild_t\" (\"id\", \"name\") SELECT \"id\", \"name\" FROM \"main\".\"t\"");
         assert_eq!(s[5], "DROP TABLE \"main\".\"t\"");
         assert_eq!(s[6], "ALTER TABLE \"main\".\"__sv_rebuild_t\" RENAME TO \"t\"");
         assert_eq!(s.last().unwrap(), "PRAGMA foreign_keys=ON");
@@ -2466,10 +2211,7 @@ mod tests {
 
     #[test]
     fn dml_builders() {
-        let upd = RowChange::Update {
-            key: vec![("id".into(), Cell::Int(5))],
-            set: vec![("name".into(), Cell::Text("O'Brien".into()))],
-        };
+        let upd = RowChange::Update { key: vec![("id".into(), Cell::Int(5))], set: vec![("name".into(), Cell::Text("O'Brien".into()))] };
         let mut params = Vec::new();
         let sql = build_change("main", "t", &upd, false, &mut |_, c| {
             params.push(c.clone());
@@ -2478,14 +2220,9 @@ mod tests {
         .unwrap();
         assert_eq!(sql, "UPDATE \"main\".\"t\" SET \"name\" = ? WHERE \"id\" IS ?");
         assert_eq!(params.len(), 2);
-        let del = RowChange::Delete {
-            key: vec![("a".into(), Cell::Null)],
-        };
+        let del = RowChange::Delete { key: vec![("a".into(), Cell::Null)] };
         let sql = build_change("main", "t", &del, true, &mut |_, _| "?".into()).unwrap();
-        assert_eq!(
-            sql,
-            "DELETE FROM \"main\".\"t\" WHERE rowid IN (SELECT rowid FROM \"main\".\"t\" WHERE \"a\" IS ? LIMIT 1)"
-        );
+        assert_eq!(sql, "DELETE FROM \"main\".\"t\" WHERE rowid IN (SELECT rowid FROM \"main\".\"t\" WHERE \"a\" IS ? LIMIT 1)");
         assert!(build_change("m", "t", &RowChange::Delete { key: vec![] }, false, &mut |_, _| "?".into()).is_err());
     }
 }

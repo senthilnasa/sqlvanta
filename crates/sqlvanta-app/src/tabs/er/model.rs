@@ -104,12 +104,7 @@ pub fn route(a: [f32; 4], ay: f32, b: [f32; 4], by: f32, style: EdgeStyle) -> Ro
     let p3 = [bx, by];
     if style == EdgeStyle::Bezier {
         let d = if a_dir == -b_dir { ((bx - ax).abs() / 2.0).max(40.0) } else { 60.0 + (ay - by).abs() / 4.0 };
-        return Route {
-            pts: vec![p0, [ax + a_dir * d, ay], [bx + b_dir * d, by], p3],
-            bezier: true,
-            a_dir,
-            b_dir,
-        };
+        return Route { pts: vec![p0, [ax + a_dir * d, ay], [bx + b_dir * d, by], p3], bezier: true, a_dir, b_dir };
     }
     let p1x = ax + a_dir * STUB;
     let p2x = bx + b_dir * STUB;
@@ -120,12 +115,7 @@ pub fn route(a: [f32; 4], ay: f32, b: [f32; 4], by: f32, style: EdgeStyle) -> Ro
         let out = if a_dir > 0.0 { p1x.max(p2x) } else { p1x.min(p2x) };
         vec![p0, [out, ay], [out, by], p3]
     };
-    Route {
-        pts,
-        bezier: false,
-        a_dir,
-        b_dir,
-    }
+    Route { pts, bezier: false, a_dir, b_dir }
 }
 
 /// Line segments drawn at the end of an edge. `dir` is the outward direction.

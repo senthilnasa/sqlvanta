@@ -63,10 +63,7 @@ pub fn layout(nodes: &[LNode], edges: &[(usize, usize)], algo: Algo, clusters: b
         let members: Vec<usize> = (0..n).filter(|&i| group_of(i) == *g).collect();
         let index: HashMap<usize, usize> = members.iter().enumerate().map(|(k, &i)| (i, k)).collect();
         let sizes: Vec<[f32; 2]> = members.iter().map(|&i| [nodes[i].w, nodes[i].h]).collect();
-        let ledges: Vec<(usize, usize)> = edges
-            .iter()
-            .filter_map(|&(a, b)| Some((*index.get(&a)?, *index.get(&b)?)))
-            .collect();
+        let ledges: Vec<(usize, usize)> = edges.iter().filter_map(|&(a, b)| Some((*index.get(&a)?, *index.get(&b)?))).collect();
         let pos = layout_group(&sizes, &ledges, algo);
         let (mut w, mut h) = (0.0f32, 0.0f32);
         for (p, s) in pos.iter().zip(&sizes) {
@@ -86,10 +83,7 @@ pub fn layout(nodes: &[LNode], edges: &[(usize, usize)], algo: Algo, clusters: b
     }
 
     // Shelf packing of the cluster boxes.
-    let boxes: Vec<[f32; 2]> = local
-        .iter()
-        .map(|(_, _, s)| [s[0] + 2.0 * CLUSTER_PAD, s[1] + 2.0 * CLUSTER_PAD + CLUSTER_LABEL])
-        .collect();
+    let boxes: Vec<[f32; 2]> = local.iter().map(|(_, _, s)| [s[0] + 2.0 * CLUSTER_PAD, s[1] + 2.0 * CLUSTER_PAD + CLUSTER_LABEL]).collect();
     let area: f32 = boxes.iter().map(|b| b[0] * b[1]).sum();
     let widest = boxes.iter().map(|b| b[0]).fold(0.0, f32::max);
     let target = (area.sqrt() * 1.5).max(widest);
@@ -349,11 +343,8 @@ pub fn layered(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
                     .iter()
                     .enumerate()
                     .map(|(k, &v)| {
-                        let bary = if nb[v].is_empty() {
-                            order[v]
-                        } else {
-                            nb[v].iter().map(|&u| order[u]).sum::<f32>() / nb[v].len() as f32
-                        };
+                        let bary =
+                            if nb[v].is_empty() { order[v] } else { nb[v].iter().map(|&u| order[u]).sum::<f32>() / nb[v].len() as f32 };
                         (bary, k, v)
                     })
                     .collect();
@@ -415,12 +406,8 @@ pub fn layered(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
                 };
                 place(&mut want);
                 // Shift the block towards the desired centres, keep order.
-                let shift: f32 = l
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &v)| desired[k] - (want[k] + sizes[v][1] / 2.0))
-                    .sum::<f32>()
-                    / l.len().max(1) as f32;
+                let shift: f32 =
+                    l.iter().enumerate().map(|(k, &v)| desired[k] - (want[k] + sizes[v][1] / 2.0)).sum::<f32>() / l.len().max(1) as f32;
                 for w in want.iter_mut() {
                     *w += shift;
                 }
@@ -564,13 +551,7 @@ mod tests {
     use super::*;
 
     fn nodes(n: usize) -> Vec<LNode> {
-        (0..n)
-            .map(|i| LNode {
-                w: 140.0 + (i % 3) as f32 * 30.0,
-                h: 60.0 + (i % 4) as f32 * 25.0,
-                group: 0,
-            })
-            .collect()
+        (0..n).map(|i| LNode { w: 140.0 + (i % 3) as f32 * 30.0, h: 60.0 + (i % 4) as f32 * 25.0, group: 0 }).collect()
     }
 
     fn sizes(ns: &[LNode]) -> Vec<[f32; 2]> {

@@ -17,19 +17,8 @@ use crate::{Error, Result};
 /// System schemas that are hidden by default in the explorer.
 /// Schemas/databases hidden unless "show system databases" is on: MySQL and
 /// MariaDB, PostgreSQL catalogs, SQL Server system databases and schemas.
-pub const SYSTEM_SCHEMAS: [&str; 11] = [
-    "information_schema",
-    "mysql",
-    "performance_schema",
-    "sys",
-    "pg_catalog",
-    "pg_toast",
-    "master",
-    "model",
-    "msdb",
-    "tempdb",
-    "temp",
-];
+pub const SYSTEM_SCHEMAS: [&str; 11] =
+    ["information_schema", "mysql", "performance_schema", "sys", "pg_catalog", "pg_toast", "master", "model", "msdb", "tempdb", "temp"];
 
 pub fn is_system_schema(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
@@ -67,14 +56,7 @@ pub async fn list_databases(conn: &mut Conn) -> Result<Vec<DatabaseInfo>> {
              FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME",
         )
         .await?;
-    Ok(rows
-        .iter()
-        .map(|r| DatabaseInfo {
-            name: s(r, 0),
-            charset: s(r, 1),
-            collation: s(r, 2),
-        })
-        .collect())
+    Ok(rows.iter().map(|r| DatabaseInfo { name: s(r, 0), charset: s(r, 1), collation: s(r, 2) }).collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -189,12 +171,8 @@ pub async fn list_tables(conn: &mut Conn, db: &str) -> Result<Vec<TableInfo>> {
 
 pub async fn list_objects(conn: &mut Conn, db: &str) -> Result<DbObjects> {
     let tables = list_tables(conn, db).await?;
-    let views: Vec<String> = conn
-        .exec(
-            "SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
-            (db,),
-        )
-        .await?;
+    let views: Vec<String> =
+        conn.exec("SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME", (db,)).await?;
     let routines: Vec<Row> = conn
         .exec(
             "SELECT ROUTINE_NAME, ROUTINE_TYPE, COALESCE(DTD_IDENTIFIER,''), COALESCE(DEFINER,''), COALESCE(ROUTINE_COMMENT,'') \
@@ -205,12 +183,7 @@ pub async fn list_objects(conn: &mut Conn, db: &str) -> Result<DbObjects> {
     let mut procedures = Vec::new();
     let mut functions = Vec::new();
     for r in &routines {
-        let info = RoutineInfo {
-            name: s(r, 0),
-            returns: s(r, 2),
-            definer: s(r, 3),
-            comment: s(r, 4),
-        };
+        let info = RoutineInfo { name: s(r, 0), returns: s(r, 2), definer: s(r, 3), comment: s(r, 4) };
         if s(r, 1).eq_ignore_ascii_case("FUNCTION") {
             functions.push(info);
         } else {
@@ -224,15 +197,7 @@ pub async fn list_objects(conn: &mut Conn, db: &str) -> Result<DbObjects> {
             (db,),
         )
         .await?;
-    let triggers = triggers
-        .iter()
-        .map(|r| TriggerInfo {
-            name: s(r, 0),
-            table: s(r, 1),
-            timing: s(r, 2),
-            event: s(r, 3),
-        })
-        .collect();
+    let triggers = triggers.iter().map(|r| TriggerInfo { name: s(r, 0), table: s(r, 1), timing: s(r, 2), event: s(r, 3) }).collect();
     // EVENTS is readable without the EVENT privilege but may be empty.
     let events: Vec<Row> = conn
         .exec(
@@ -249,22 +214,11 @@ pub async fn list_objects(conn: &mut Conn, db: &str) -> Result<DbObjects> {
             EventInfo {
                 name: s(r, 0),
                 status: s(r, 1),
-                schedule: if at.is_empty() {
-                    format!("EVERY {} {}", s(r, 2), s(r, 3))
-                } else {
-                    format!("AT {at}")
-                },
+                schedule: if at.is_empty() { format!("EVERY {} {}", s(r, 2), s(r, 3)) } else { format!("AT {at}") },
             }
         })
         .collect();
-    Ok(DbObjects {
-        tables,
-        views,
-        procedures,
-        functions,
-        triggers,
-        events,
-    })
+    Ok(DbObjects { tables, views, procedures, functions, triggers, events })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,8 +244,7 @@ pub struct ColumnInfo {
 impl ColumnInfo {
     pub fn is_generated(&self) -> bool {
         let e = self.extra.to_ascii_uppercase();
-        (e.contains("VIRTUAL") || e.contains("STORED") || e.contains("PERSISTENT"))
-            && !self.generation_expression.is_empty()
+        (e.contains("VIRTUAL") || e.contains("STORED") || e.contains("PERSISTENT")) && !self.generation_expression.is_empty()
     }
     pub fn is_auto_increment(&self) -> bool {
         self.extra.to_ascii_lowercase().contains("auto_increment")
@@ -320,23 +273,14 @@ fn column_from_row(r: &Row) -> ColumnInfo {
 }
 
 pub async fn columns(conn: &mut Conn, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
-    let rows: Vec<Row> = conn
-        .exec(
-            format!("{COLUMNS_SQL} WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"),
-            (db, table),
-        )
-        .await?;
+    let rows: Vec<Row> =
+        conn.exec(format!("{COLUMNS_SQL} WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"), (db, table)).await?;
     Ok(rows.iter().map(column_from_row).collect())
 }
 
 /// Columns of every table and view in a database, keyed by table name.
 pub async fn all_columns(conn: &mut Conn, db: &str) -> Result<BTreeMap<String, Vec<ColumnInfo>>> {
-    let rows: Vec<Row> = conn
-        .exec(
-            format!("{COLUMNS_SQL} WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION"),
-            (db,),
-        )
-        .await?;
+    let rows: Vec<Row> = conn.exec(format!("{COLUMNS_SQL} WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION"), (db,)).await?;
     let mut map: BTreeMap<String, Vec<ColumnInfo>> = BTreeMap::new();
     for r in &rows {
         map.entry(s(r, 0)).or_default().push(column_from_row(r));
@@ -386,13 +330,7 @@ fn group_indexes(rows: &[Row]) -> BTreeMap<String, Vec<IndexInfo>> {
         if let Some(ix) = list.iter_mut().find(|i| i.name == name) {
             ix.columns.push(col);
         } else {
-            list.push(IndexInfo {
-                unique: u(r, 2) == 0,
-                index_type: s(r, 3),
-                columns: vec![col],
-                comment: s(r, 7),
-                name,
-            });
+            list.push(IndexInfo { unique: u(r, 2) == 0, index_type: s(r, 3), columns: vec![col], comment: s(r, 7), name });
         }
     }
     for list in map.values_mut() {
@@ -403,22 +341,14 @@ fn group_indexes(rows: &[Row]) -> BTreeMap<String, Vec<IndexInfo>> {
 }
 
 pub async fn indexes(conn: &mut Conn, db: &str, table: &str) -> Result<Vec<IndexInfo>> {
-    let rows: Vec<Row> = conn
-        .exec(
-            format!("{INDEX_SQL} WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX"),
-            (db, table),
-        )
-        .await?;
+    let rows: Vec<Row> =
+        conn.exec(format!("{INDEX_SQL} WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX"), (db, table)).await?;
     Ok(group_indexes(&rows).remove(table).unwrap_or_default())
 }
 
 pub async fn all_indexes(conn: &mut Conn, db: &str) -> Result<BTreeMap<String, Vec<IndexInfo>>> {
-    let rows: Vec<Row> = conn
-        .exec(
-            format!("{INDEX_SQL} WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"),
-            (db,),
-        )
-        .await?;
+    let rows: Vec<Row> =
+        conn.exec(format!("{INDEX_SQL} WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"), (db,)).await?;
     Ok(group_indexes(&rows))
 }
 
@@ -466,33 +396,20 @@ fn group_fks(rows: &[Row]) -> Vec<ForeignKeyInfo> {
 }
 
 pub async fn foreign_keys(conn: &mut Conn, db: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
-    let rows: Vec<Row> = conn
-        .exec(
-            format!("{FK_SQL} AND k.TABLE_NAME = ? ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION"),
-            (db, table),
-        )
-        .await?;
+    let rows: Vec<Row> =
+        conn.exec(format!("{FK_SQL} AND k.TABLE_NAME = ? ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION"), (db, table)).await?;
     Ok(group_fks(&rows))
 }
 
 /// All foreign keys of a database (for the relationship diagram).
 pub async fn all_foreign_keys(conn: &mut Conn, db: &str) -> Result<Vec<ForeignKeyInfo>> {
-    let rows: Vec<Row> = conn
-        .exec(
-            format!("{FK_SQL} ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"),
-            (db,),
-        )
-        .await?;
+    let rows: Vec<Row> = conn.exec(format!("{FK_SQL} ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"), (db,)).await?;
     Ok(group_fks(&rows))
 }
 
 /// Foreign keys in other tables that point at `table`.
 pub async fn referencing_keys(conn: &mut Conn, db: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
-    Ok(all_foreign_keys(conn, db)
-        .await?
-        .into_iter()
-        .filter(|f| f.ref_table == table && f.ref_schema == db)
-        .collect())
+    Ok(all_foreign_keys(conn, db).await?.into_iter().filter(|f| f.ref_table == table && f.ref_schema == db).collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -514,13 +431,7 @@ pub async fn check_constraints(conn: &mut Conn, db: &str, table: &str) -> Result
         )
         .await;
     match res {
-        Ok(rows) => Ok(rows
-            .iter()
-            .map(|r| CheckInfo {
-                name: s(r, 0),
-                clause: s(r, 1),
-            })
-            .collect()),
+        Ok(rows) => Ok(rows.iter().map(|r| CheckInfo { name: s(r, 0), clause: s(r, 1) }).collect()),
         // 1109: unknown table (old servers without CHECK_CONSTRAINTS)
         Err(mysql_async::Error::Server(e)) if e.code == 1109 => Ok(Vec::new()),
         Err(e) => Err(e.into()),
@@ -558,28 +469,22 @@ pub async fn show_create(conn: &mut Conn, kind: ObjectKind, db: &str, name: &str
 /// Character sets and their default collation.
 pub async fn charsets(conn: &mut Conn) -> Result<Vec<(String, String)>> {
     let rows: Vec<Row> = conn
-        .query(
-            "SELECT CHARACTER_SET_NAME, DEFAULT_COLLATE_NAME FROM information_schema.CHARACTER_SETS ORDER BY CHARACTER_SET_NAME",
-        )
+        .query("SELECT CHARACTER_SET_NAME, DEFAULT_COLLATE_NAME FROM information_schema.CHARACTER_SETS ORDER BY CHARACTER_SET_NAME")
         .await?;
     Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
 }
 
 /// Collations as `(collation, charset)`.
 pub async fn collations(conn: &mut Conn) -> Result<Vec<(String, String)>> {
-    let rows: Vec<Row> = conn
-        .query(
-            "SELECT COLLATION_NAME, CHARACTER_SET_NAME FROM information_schema.COLLATIONS ORDER BY COLLATION_NAME",
-        )
-        .await?;
+    let rows: Vec<Row> =
+        conn.query("SELECT COLLATION_NAME, CHARACTER_SET_NAME FROM information_schema.COLLATIONS ORDER BY COLLATION_NAME").await?;
     Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
 }
 
 /// Storage engines that can be used for new tables.
 pub async fn engines(conn: &mut Conn) -> Result<Vec<String>> {
-    let rows: Vec<Row> = conn
-        .query("SELECT ENGINE FROM information_schema.ENGINES WHERE SUPPORT IN ('YES','DEFAULT') ORDER BY ENGINE")
-        .await?;
+    let rows: Vec<Row> =
+        conn.query("SELECT ENGINE FROM information_schema.ENGINES WHERE SUPPORT IN ('YES','DEFAULT') ORDER BY ENGINE").await?;
     Ok(rows.iter().map(|r| s(r, 0)).collect())
 }
 
@@ -592,12 +497,7 @@ pub async fn primary_key(conn: &mut Conn, db: &str, table: &str) -> Result<Vec<S
     // Fall back to the first unique index whose columns are all NOT NULL.
     let cols = columns(conn, db, table).await?;
     for i in ix.iter().filter(|i| i.unique) {
-        let all_not_null = i.columns.iter().all(|ic| {
-            cols.iter()
-                .find(|c| c.name == ic.name)
-                .map(|c| !c.nullable)
-                .unwrap_or(false)
-        });
+        let all_not_null = i.columns.iter().all(|ic| cols.iter().find(|c| c.name == ic.name).map(|c| !c.nullable).unwrap_or(false));
         if all_not_null && i.columns.iter().all(|c| c.sub_part.is_none() && !c.name.is_empty()) {
             return Ok(i.columns.iter().map(|c| c.name.clone()).collect());
         }
@@ -607,9 +507,7 @@ pub async fn primary_key(conn: &mut Conn, db: &str, table: &str) -> Result<Vec<S
 
 /// Row count (exact, `COUNT(*)`).
 pub async fn count_rows(conn: &mut Conn, db: &str, table: &str) -> Result<u64> {
-    let n: Option<u64> = conn
-        .query_first(format!("SELECT COUNT(*) FROM {}", qualified(db, table)))
-        .await?;
+    let n: Option<u64> = conn.query_first(format!("SELECT COUNT(*) FROM {}", qualified(db, table))).await?;
     Ok(n.unwrap_or(0))
 }
 

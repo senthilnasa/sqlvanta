@@ -3,9 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::RichText;
-use sqlvanta_core::db::ddl::{
-    CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS,
-};
+use sqlvanta_core::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS};
 use sqlvanta_core::db::meta;
 use sqlvanta_core::profile::EngineKind;
 use uuid::Uuid;
@@ -103,9 +101,7 @@ pub fn compose_type(p: &TypeParts) -> String {
 }
 
 pub fn is_pk(d: &TableDesign, col: &str) -> bool {
-    d.indexes
-        .iter()
-        .any(|i| i.kind == IndexKind::Primary && i.parts.iter().any(|p| p.column == col))
+    d.indexes.iter().any(|i| i.kind == IndexKind::Primary && i.parts.iter().any(|p| p.column == col))
 }
 
 pub fn set_pk(d: &mut TableDesign, col: &str, on: bool) {
@@ -114,22 +110,12 @@ pub fn set_pk(d: &mut TableDesign, col: &str, on: bool) {
         let idx = match pos {
             Some(p) => p,
             None => {
-                d.indexes.insert(
-                    0,
-                    IndexDef {
-                        name: "PRIMARY".into(),
-                        kind: IndexKind::Primary,
-                        ..Default::default()
-                    },
-                );
+                d.indexes.insert(0, IndexDef { name: "PRIMARY".into(), kind: IndexKind::Primary, ..Default::default() });
                 0
             }
         };
         if !d.indexes[idx].parts.iter().any(|p| p.column == col) {
-            d.indexes[idx].parts.push(IndexPart {
-                column: col.to_string(),
-                ..Default::default()
-            });
+            d.indexes[idx].parts.push(IndexPart { column: col.to_string(), ..Default::default() });
         }
         if let Some(c) = d.columns.iter_mut().find(|c| c.name == col) {
             c.nullable = false;
@@ -184,20 +170,91 @@ fn unique_name(existing: impl Iterator<Item = String>, base: &str) -> String {
 fn common_types(kind: EngineKind) -> &'static [&'static str] {
     match kind {
         EngineKind::MySql => &[
-            "tinyint", "smallint", "mediumint", "int", "bigint", "decimal", "float", "double", "bit", "boolean", "char",
-            "varchar", "tinytext", "text", "mediumtext", "longtext", "binary", "varbinary", "tinyblob", "blob",
-            "mediumblob", "longblob", "date", "time", "datetime", "timestamp", "year", "enum", "set", "json", "uuid",
-            "geometry", "point",
+            "tinyint",
+            "smallint",
+            "mediumint",
+            "int",
+            "bigint",
+            "decimal",
+            "float",
+            "double",
+            "bit",
+            "boolean",
+            "char",
+            "varchar",
+            "tinytext",
+            "text",
+            "mediumtext",
+            "longtext",
+            "binary",
+            "varbinary",
+            "tinyblob",
+            "blob",
+            "mediumblob",
+            "longblob",
+            "date",
+            "time",
+            "datetime",
+            "timestamp",
+            "year",
+            "enum",
+            "set",
+            "json",
+            "uuid",
+            "geometry",
+            "point",
         ],
         EngineKind::Postgres => &[
-            "smallint", "integer", "bigint", "serial", "bigserial", "numeric", "real", "double precision", "boolean",
-            "char", "varchar", "text", "bytea", "date", "time", "timestamp", "timestamptz", "interval", "uuid", "json",
-            "jsonb", "inet", "money",
+            "smallint",
+            "integer",
+            "bigint",
+            "serial",
+            "bigserial",
+            "numeric",
+            "real",
+            "double precision",
+            "boolean",
+            "char",
+            "varchar",
+            "text",
+            "bytea",
+            "date",
+            "time",
+            "timestamp",
+            "timestamptz",
+            "interval",
+            "uuid",
+            "json",
+            "jsonb",
+            "inet",
+            "money",
         ],
         EngineKind::SqlServer => &[
-            "tinyint", "smallint", "int", "bigint", "decimal", "numeric", "float", "real", "bit", "money", "char",
-            "varchar", "nchar", "nvarchar", "text", "ntext", "binary", "varbinary", "date", "time", "datetime",
-            "datetime2", "datetimeoffset", "uniqueidentifier", "xml",
+            "tinyint",
+            "smallint",
+            "int",
+            "bigint",
+            "decimal",
+            "numeric",
+            "float",
+            "real",
+            "bit",
+            "money",
+            "char",
+            "varchar",
+            "nchar",
+            "nvarchar",
+            "text",
+            "ntext",
+            "binary",
+            "varbinary",
+            "date",
+            "time",
+            "datetime",
+            "datetime2",
+            "datetimeoffset",
+            "uniqueidentifier",
+            "xml",
         ],
         EngineKind::Sqlite => &["integer", "text", "real", "blob", "numeric", "boolean", "varchar", "date", "datetime"],
     }
@@ -459,10 +516,7 @@ impl DesignerTab {
                     });
                     self.save_error = None;
                     self.table = Some(self.save_name.clone());
-                    app.push(Action::Refresh {
-                        server: self.server.id,
-                        database: Some(self.database.clone()),
-                    });
+                    app.push(Action::Refresh { server: self.server.id, database: Some(self.database.clone()) });
                     self.start_load(ctx);
                 }
                 Err(e) => self.save_error = Some(e),
@@ -522,12 +576,7 @@ impl DesignerTab {
         ui.horizontal(|ui| {
             if ui.button("➕ Add column").clicked() {
                 let name = unique_name(d.columns.iter().map(|c| c.name.clone()), "column");
-                d.columns.push(ColumnDef {
-                    name,
-                    data_type: default_text_type(kind).into(),
-                    nullable: true,
-                    ..Default::default()
-                });
+                d.columns.push(ColumnDef { name, data_type: default_text_type(kind).into(), nullable: true, ..Default::default() });
             }
             ui.label(RichText::new("Changing a column name keeps indexes and keys pointing at it.").color(theme::muted(ui)).small());
         });
@@ -741,13 +790,11 @@ impl DesignerTab {
                 ui.label("Name");
                 ui.add(egui::TextEdit::singleline(&mut ix.name).desired_width(160.0));
                 ui.label("Kind");
-                egui::ComboBox::from_id_salt((self.uid, "ixkind"))
-                    .selected_text(ix.kind.label())
-                    .show_ui(ui, |ui| {
-                        for k in &kinds {
-                            ui.selectable_value(&mut ix.kind, *k, k.label());
-                        }
-                    });
+                egui::ComboBox::from_id_salt((self.uid, "ixkind")).selected_text(ix.kind.label()).show_ui(ui, |ui| {
+                    for k in &kinds {
+                        ui.selectable_value(&mut ix.kind, *k, k.label());
+                    }
+                });
                 if ui.add(egui::Button::new(RichText::new("🗑 Remove index").color(theme::DANGER))).clicked() {
                     remove = true;
                 }
@@ -872,17 +919,15 @@ impl DesignerTab {
             ui.horizontal(|ui| {
                 ui.label("Referenced database");
                 let mut chosen = schema.clone();
-                egui::ComboBox::from_id_salt((self.uid, "fkschema"))
-                    .selected_text(&chosen)
-                    .show_ui(ui, |ui| {
-                        let mut dbs = self.databases.clone();
-                        if !dbs.contains(&current_db) {
-                            dbs.push(current_db.clone());
-                        }
-                        for db in dbs {
-                            ui.selectable_value(&mut chosen, db.clone(), db);
-                        }
-                    });
+                egui::ComboBox::from_id_salt((self.uid, "fkschema")).selected_text(&chosen).show_ui(ui, |ui| {
+                    let mut dbs = self.databases.clone();
+                    if !dbs.contains(&current_db) {
+                        dbs.push(current_db.clone());
+                    }
+                    for db in dbs {
+                        ui.selectable_value(&mut chosen, db.clone(), db);
+                    }
+                });
                 if chosen != schema {
                     f.ref_schema = if chosen == current_db { String::new() } else { chosen.clone() };
                     f.ref_table.clear();
@@ -990,11 +1035,7 @@ impl DesignerTab {
     fn checks_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         if ui.button("➕ Add check").clicked() {
             let name = unique_name(d.checks.iter().map(|c| c.name.clone()), "chk");
-            d.checks.push(CheckDef {
-                name,
-                clause: String::new(),
-                original_name: None,
-            });
+            d.checks.push(CheckDef { name, clause: String::new(), original_name: None });
         }
         ui.add_space(4.0);
         let mut rm: Option<usize> = None;
@@ -1032,24 +1073,16 @@ impl DesignerTab {
                 ui.label("Engine");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut d.engine).desired_width(140.0));
-                    egui::ComboBox::from_id_salt((self.uid, "engine"))
-                        .selected_text("pick")
-                        .width(80.0)
-                        .show_ui(ui, |ui| {
-                            for e in &self.mysql_meta.engines {
-                                ui.selectable_value(&mut d.engine, e.clone(), e);
-                            }
-                        });
+                    egui::ComboBox::from_id_salt((self.uid, "engine")).selected_text("pick").width(80.0).show_ui(ui, |ui| {
+                        for e in &self.mysql_meta.engines {
+                            ui.selectable_value(&mut d.engine, e.clone(), e);
+                        }
+                    });
                 });
                 ui.end_row();
 
-                let cur_charset = self
-                    .mysql_meta
-                    .collations
-                    .iter()
-                    .find(|(c, _)| *c == d.collation)
-                    .map(|(_, cs)| cs.clone())
-                    .unwrap_or_default();
+                let cur_charset =
+                    self.mysql_meta.collations.iter().find(|(c, _)| *c == d.collation).map(|(_, cs)| cs.clone()).unwrap_or_default();
                 ui.label("Character set");
                 egui::ComboBox::from_id_salt((self.uid, "charset"))
                     .selected_text(if cur_charset.is_empty() { "(server default)" } else { &cur_charset })
@@ -1083,8 +1116,11 @@ impl DesignerTab {
         if !mysql {
             ui.add_space(8.0);
             ui.label(
-                RichText::new(format!("Engine, character set and collation are specific to MySQL and MariaDB; {} does not use them.", self.kind.label()))
-                    .color(theme::muted(ui)),
+                RichText::new(format!(
+                    "Engine, character set and collation are specific to MySQL and MariaDB; {} does not use them.",
+                    self.kind.label()
+                ))
+                .color(theme::muted(ui)),
             );
         }
     }
@@ -1107,12 +1143,7 @@ impl TabView for DesignerTab {
         self.design.as_ref().is_some_and(|d| *d != self.baseline)
     }
     fn key(&self) -> Option<String> {
-        Some(format!(
-            "design:{}:{}:{}",
-            self.server.id,
-            self.database,
-            self.table.clone().unwrap_or_else(|| format!("new-{}", self.uid))
-        ))
+        Some(format!("design:{}:{}:{}", self.server.id, self.database, self.table.clone().unwrap_or_else(|| format!("new-{}", self.uid))))
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, app: &mut AppCtx) {
@@ -1183,37 +1214,34 @@ impl TabView for DesignerTab {
         ui.separator();
 
         if self.show_preview {
-            egui::Panel::bottom(self.uid.to_string() + "preview")
-                .resizable(true)
-                .default_size(170.0)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("SQL preview").strong());
-                        if self.preview_task.is_running() {
-                            ui.spinner();
-                        }
-                    });
-                    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match &self.preview {
-                        None => {
-                            ui.label(RichText::new("Calculating…").color(theme::muted(ui)));
-                        }
-                        Some(Err(e)) => {
-                            ui.colored_label(theme::DANGER, e);
-                        }
-                        Some(Ok(s)) if s.is_empty() => {
-                            ui.label(RichText::new("No changes").color(theme::muted(ui)));
-                        }
-                        Some(Ok(s)) => {
-                            let text = s.iter().map(|x| format!("{x};")).collect::<Vec<_>>().join("\n\n");
-                            let job = crate::widgets::highlight::layout(
-                                &text,
-                                egui::FontId::monospace(app.settings.font_size),
-                                &theme::syntax(app.dark),
-                            );
-                            ui.add(egui::Label::new(job).selectable(true));
-                        }
-                    });
+            egui::Panel::bottom(self.uid.to_string() + "preview").resizable(true).default_size(170.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("SQL preview").strong());
+                    if self.preview_task.is_running() {
+                        ui.spinner();
+                    }
                 });
+                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match &self.preview {
+                    None => {
+                        ui.label(RichText::new("Calculating…").color(theme::muted(ui)));
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(theme::DANGER, e);
+                    }
+                    Some(Ok(s)) if s.is_empty() => {
+                        ui.label(RichText::new("No changes").color(theme::muted(ui)));
+                    }
+                    Some(Ok(s)) => {
+                        let text = s.iter().map(|x| format!("{x};")).collect::<Vec<_>>().join("\n\n");
+                        let job = crate::widgets::highlight::layout(
+                            &text,
+                            egui::FontId::monospace(app.settings.font_size),
+                            &theme::syntax(app.dark),
+                        );
+                        ui.add(egui::Label::new(job).selectable(true));
+                    }
+                });
+            });
         }
 
         egui::CentralPanel::default().show(ui, |ui| match self.page {

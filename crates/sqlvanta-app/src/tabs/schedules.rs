@@ -21,15 +21,7 @@ use crate::theme;
 use crate::toast::Toasts;
 
 const NOT_CONNECTED: &str = "profile is not connected";
-const WEEKDAYS: [Weekday; 7] = [
-    Weekday::Mon,
-    Weekday::Tue,
-    Weekday::Wed,
-    Weekday::Thu,
-    Weekday::Fri,
-    Weekday::Sat,
-    Weekday::Sun,
-];
+const WEEKDAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat, Weekday::Sun];
 
 // ---------------------------------------------------------------------------
 // Running a job
@@ -38,11 +30,7 @@ const WEEKDAYS: [Weekday; 7] = [
 /// Dump the databases of `job` into `target` using a connected session.
 async fn run_job(session: Arc<Session>, job: BackupJob, target: PathBuf) -> sqlvanta_core::Result<PathBuf> {
     let my = backup::mysql_session(&session)?;
-    let opts = DumpOptions {
-        databases: job.databases.clone(),
-        gzip: job.compress,
-        ..Default::default()
-    };
+    let opts = DumpOptions { databases: job.databases.clone(), gzip: job.compress, ..Default::default() };
     let cancel = CancelToken::new();
     backup::dump_to_file(my, &opts, &target, &mut |_| {}, &cancel).await?;
     Ok(target)
@@ -55,11 +43,7 @@ async fn run_now(session: Arc<Session>, job: BackupJob) -> Result<String, String
     let path = run_job(session, job.clone(), target).await.map_err(|e| e.to_string())?;
     let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let pruned = schedule::prune_old_backups(&job.output_dir, &job.name, job.keep_last).unwrap_or_default();
-    Ok(if pruned.is_empty() {
-        format!("OK: {file}")
-    } else {
-        format!("OK: {file} ({} old removed)", pruned.len())
-    })
+    Ok(if pruned.is_empty() { format!("OK: {file}") } else { format!("OK: {file} ({} old removed)", pruned.len()) })
 }
 
 // ---------------------------------------------------------------------------
@@ -82,11 +66,7 @@ impl Default for Scheduler {
 
 impl Scheduler {
     pub fn new() -> Self {
-        Self {
-            last_check: None,
-            running: Task::idle(),
-            warned: HashSet::new(),
-        }
+        Self { last_check: None, running: Task::idle(), warned: HashSet::new() }
     }
 
     /// Call once per frame; does real work at most once a minute.
@@ -389,14 +369,7 @@ impl Default for SchedulesTab {
 
 impl SchedulesTab {
     pub fn new() -> Self {
-        Self {
-            store: None,
-            profiles: Vec::new(),
-            draft: None,
-            running: Vec::new(),
-            delete: None,
-            error: None,
-        }
+        Self { store: None, profiles: Vec::new(), draft: None, running: Vec::new(), delete: None, error: None }
     }
 
     fn reload(&mut self, data_dir: &Path) {
@@ -473,11 +446,7 @@ impl TabView for SchedulesTab {
                 self.reload(ctx.data_dir);
             }
         });
-        ui.label(
-            RichText::new("Jobs run while SQLvanta is open and the job's connection is connected.")
-                .small()
-                .color(theme::muted(ui)),
-        );
+        ui.label(RichText::new("Jobs run while SQLvanta is open and the job's connection is connected.").small().color(theme::muted(ui)));
         if let Some(e) = &self.error {
             ui.colored_label(theme::DANGER, e);
         }
@@ -569,13 +538,14 @@ impl TabView for SchedulesTab {
             egui::Grid::new("sched_profile").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.label("Connection");
                 let current = d.profile_id.and_then(|id| self.profiles.iter().find(|p| p.id == id)).map(|p| p.name.clone());
-                egui::ComboBox::from_id_salt("sched_profile_combo")
-                    .selected_text(current.unwrap_or_else(|| "Choose…".into()))
-                    .show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("sched_profile_combo").selected_text(current.unwrap_or_else(|| "Choose…".into())).show_ui(
+                    ui,
+                    |ui| {
                         for p in &self.profiles {
                             ui.selectable_value(&mut d.profile_id, Some(p.id), &p.name);
                         }
-                    });
+                    },
+                );
                 ui.end_row();
                 ui.label("Databases");
                 ui.add(egui::TextEdit::multiline(&mut d.databases).desired_rows(2).desired_width(280.0).hint_text("db1, db2"));
@@ -642,6 +612,7 @@ impl TabView for SchedulesTab {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 

@@ -86,10 +86,7 @@ impl Default for DumpOptions {
 impl DumpOptions {
     /// Options for dumping one whole database with the defaults.
     pub fn for_database(db: impl Into<String>) -> Self {
-        Self {
-            databases: vec![db.into()],
-            ..Default::default()
-        }
+        Self { databases: vec![db.into()], ..Default::default() }
     }
 }
 
@@ -241,10 +238,7 @@ pub fn strip_auto_increment_option(create: &str) -> String {
     let upper = tail.to_ascii_uppercase();
     match upper.find(" AUTO_INCREMENT=") {
         Some(p) => {
-            let digits = tail[p + " AUTO_INCREMENT=".len()..]
-                .bytes()
-                .take_while(u8::is_ascii_digit)
-                .count();
+            let digits = tail[p + " AUTO_INCREMENT=".len()..].bytes().take_while(u8::is_ascii_digit).count();
             format!("{head}{}{}", &tail[..p], &tail[p + " AUTO_INCREMENT=".len() + digits..])
         }
         None => create.to_string(),
@@ -253,12 +247,7 @@ pub fn strip_auto_increment_option(create: &str) -> String {
 
 /// `SHOW CREATE` returning the statement and, for stored programs, the
 /// `sql_mode` it was created with.
-pub(crate) async fn show_create_full(
-    conn: &mut Conn,
-    kind: ObjectKind,
-    db: &str,
-    name: &str,
-) -> Result<(String, Option<String>)> {
+pub(crate) async fn show_create_full(conn: &mut Conn, kind: ObjectKind, db: &str, name: &str) -> Result<(String, Option<String>)> {
     let sql = format!("SHOW CREATE {} {}", kind.keyword(), qualified(db, name));
     let row: Option<Row> = conn.query_first(sql).await?;
     let row = row.ok_or_else(|| Error::invalid(format!("{} {name} not found", kind.keyword())))?;
@@ -334,9 +323,7 @@ pub async fn dump(
         return Err(Error::invalid("Select at least one database to back up"));
     }
     if opts.tables.is_some() && opts.databases.len() != 1 {
-        return Err(Error::invalid(
-            "A table list can only be used when backing up exactly one database",
-        ));
+        return Err(Error::invalid("A table list can only be used when backing up exactly one database"));
     }
     let started = Instant::now();
     let mut conn = session.dedicated().await?;
@@ -379,10 +366,7 @@ async fn dump_inner(
     let all_dbs = meta::list_databases(conn).await?;
     for db in &opts.databases {
         check_cancel(cancel)?;
-        let info = all_dbs
-            .iter()
-            .find(|d| &d.name == db)
-            .ok_or_else(|| Error::invalid(format!("Database '{db}' does not exist")))?;
+        let info = all_dbs.iter().find(|d| &d.name == db).ok_or_else(|| Error::invalid(format!("Database '{db}' does not exist")))?;
         stats.databases += 1;
         sink.w(&format!("--\n-- Database: {db}\n--\n\n"))?;
         if opts.create_database {
@@ -429,12 +413,7 @@ async fn dump_database(
     let objects = meta::list_objects(conn, db).await?;
     let tables: Vec<_> = objects.tables.iter().filter(|t| wanted(&opts.tables, &t.name)).collect();
     if let Some(list) = &opts.tables {
-        let known: Vec<&str> = objects
-            .tables
-            .iter()
-            .map(|t| t.name.as_str())
-            .chain(objects.views.iter().map(String::as_str))
-            .collect();
+        let known: Vec<&str> = objects.tables.iter().map(|t| t.name.as_str()).chain(objects.views.iter().map(String::as_str)).collect();
         for t in list {
             if !known.contains(&t.as_str()) {
                 return Err(Error::invalid(format!("Table '{t}' does not exist in '{db}'")));
@@ -533,11 +512,7 @@ async fn dump_database(
 
     // ---- triggers (after the data, so that the restore does not fire them)
     if opts.triggers && structure_only_objects {
-        let list: Vec<_> = objects
-            .triggers
-            .iter()
-            .filter(|t| wanted(&opts.tables, &t.table))
-            .collect();
+        let list: Vec<_> = objects.triggers.iter().filter(|t| wanted(&opts.tables, &t.table)).collect();
         for (i, t) in list.iter().enumerate() {
             check_cancel(cancel)?;
             prog(DumpPhase::Triggers, &t.name, i, list.len(), stats, sink.bytes);
@@ -584,12 +559,7 @@ fn write_program(
     sink.w(&format!("--\n-- {} {}\n--\n\nDELIMITER ;;\n", kind.keyword(), quote_ident(name)))?;
     // NO_AUTO_CREATE_USER was removed in MySQL 8.0 and only matters for
     // GRANT; dropping it keeps MariaDB dumps restorable on MySQL.
-    let sql_mode = sql_mode.map(|m| {
-        m.split(',')
-            .filter(|t| !t.is_empty() && *t != "NO_AUTO_CREATE_USER")
-            .collect::<Vec<_>>()
-            .join(",")
-    });
+    let sql_mode = sql_mode.map(|m| m.split(',').filter(|t| !t.is_empty() && *t != "NO_AUTO_CREATE_USER").collect::<Vec<_>>().join(","));
     let sql_mode = sql_mode.as_deref();
     if let Some(m) = sql_mode {
         sink.w(&format!("SET SQL_MODE = {} ;;\n", quote_literal(m)))?;
@@ -625,10 +595,7 @@ async fn dump_table_data(
     let max_bytes = opts.max_insert_bytes.max(1024);
 
     let mut res = conn.query_iter(select).await?;
-    let metas: Vec<ColumnMeta> = res
-        .columns()
-        .map(|c| c.iter().map(ColumnMeta::from_column).collect())
-        .unwrap_or_default();
+    let metas: Vec<ColumnMeta> = res.columns().map(|c| c.iter().map(ColumnMeta::from_column).collect()).unwrap_or_default();
     let mut buf = String::new();
     let mut in_stmt = 0usize;
     let mut header_written = false;
@@ -677,16 +644,9 @@ async fn dump_table_data(
 
 /// `<label>_<YYYYmmdd_HHMMSS>.sql[.gz]` with the label made filesystem safe.
 pub fn backup_file_name(label: &str, gzip: bool) -> String {
-    let safe: String = label
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .collect();
+    let safe: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     let safe = if safe.is_empty() { "backup".to_string() } else { safe };
-    format!(
-        "{safe}_{}.sql{}",
-        chrono::Local::now().format("%Y%m%d_%H%M%S"),
-        if gzip { ".gz" } else { "" }
-    )
+    format!("{safe}_{}.sql{}", chrono::Local::now().format("%Y%m%d_%H%M%S"), if gzip { ".gz" } else { "" })
 }
 
 /// Dump to a file; gzip-compressed when `opts.gzip` is set.
@@ -854,11 +814,7 @@ pub async fn restore(
                     }
                     stats.error_count += 1;
                     if stats.failed.len() < 100 {
-                        stats.failed.push(FailedStatement {
-                            index: stats.statements,
-                            sql: truncate_sql(&sql),
-                            error: err.to_string(),
-                        });
+                        stats.failed.push(FailedStatement { index: stats.statements, sql: truncate_sql(&sql), error: err.to_string() });
                     }
                     if !opts.continue_on_error {
                         stats.aborted = true;
@@ -908,9 +864,7 @@ pub async fn restore_file(
 /// The MySQL session behind an engine-independent session, or
 /// [`Error::Unsupported`] for other engines.
 pub fn mysql_session(session: &crate::engine::Session) -> Result<&Session> {
-    session
-        .as_mysql()
-        .ok_or_else(|| crate::engine::unsupported(session.kind(), "SQL dump backup and restore"))
+    session.as_mysql().ok_or_else(|| crate::engine::unsupported(session.kind(), "SQL dump backup and restore"))
 }
 
 #[cfg(test)]
@@ -919,10 +873,7 @@ mod tests {
 
     #[test]
     fn strips_definers() {
-        assert_eq!(
-            strip_definer("CREATE DEFINER=`root`@`%` PROCEDURE `p`() BEGIN END"),
-            "CREATE PROCEDURE `p`() BEGIN END"
-        );
+        assert_eq!(strip_definer("CREATE DEFINER=`root`@`%` PROCEDURE `p`() BEGIN END"), "CREATE PROCEDURE `p`() BEGIN END");
         assert_eq!(
             strip_definer("CREATE ALGORITHM=UNDEFINED DEFINER=`ro``ot`@`local host` SQL SECURITY DEFINER VIEW `v` AS select 1"),
             "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v` AS select 1"
@@ -940,10 +891,7 @@ mod tests {
 
     #[test]
     fn strips_qualifiers() {
-        assert_eq!(
-            strip_db_qualifier("select `d`.`t`.`a` AS `a` from `d`.`t`", "d"),
-            "select `t`.`a` AS `a` from `t`"
-        );
+        assert_eq!(strip_db_qualifier("select `d`.`t`.`a` AS `a` from `d`.`t`", "d"), "select `t`.`a` AS `a` from `t`");
         assert_eq!(strip_db_qualifier("select `x`.`t`.`a`", "d"), "select `x`.`t`.`a`");
     }
 

@@ -76,10 +76,7 @@ impl ProcessTab {
 
     fn rebuild_view(&mut self) {
         let Some(data) = &self.data else { return };
-        let mut v = ResultSet {
-            columns: data.columns.clone(),
-            ..Default::default()
-        };
+        let mut v = ResultSet { columns: data.columns.clone(), ..Default::default() };
         let filter = self.filter.to_lowercase();
         let cmd_col = col_index(data, "command");
         for row in &data.rows {
@@ -120,11 +117,7 @@ impl ProcessTab {
         self.kill_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             c.kill(k.id, k.query_only).await.map_err(|e| e.to_string())?;
-            Ok(if k.query_only {
-                format!("Query of process {} killed", k.id)
-            } else {
-                format!("Connection {} killed", k.id)
-            })
+            Ok(if k.query_only { format!("Query of process {} killed", k.id) } else { format!("Connection {} killed", k.id) })
         });
     }
 }
@@ -157,10 +150,7 @@ impl TabView for ProcessTab {
         let caps = self.server.session.capabilities();
         if !caps.processlist {
             ui.add_space(20.0);
-            ui.label(format!(
-                "The process list is not available for {}.",
-                self.server.session.kind().label()
-            ));
+            ui.label(format!("The process list is not available for {}.", self.server.session.kind().label()));
             return;
         }
 
@@ -228,10 +218,7 @@ impl TabView for ProcessTab {
         });
         ui.horizontal(|ui| {
             let sel = self.selected_row().cloned();
-            let id = sel
-                .as_ref()
-                .and_then(|row| col_index(&self.view, "id").map(|c| row[c].display()))
-                .and_then(|s| s.parse::<u64>().ok());
+            let id = sel.as_ref().and_then(|row| col_index(&self.view, "id").map(|c| row[c].display())).and_then(|s| s.parse::<u64>().ok());
             let busy = self.kill_task.is_running();
             let read_only = self.server.session.profile().read_only;
             let can_kill = caps.kill_query && id.is_some() && !busy && !read_only;
@@ -264,38 +251,32 @@ impl TabView for ProcessTab {
             let c = col_index(&self.view, "db")?;
             row[c].as_text()
         });
-        egui::Panel::bottom(self.uid.to_string() + "info")
-            .resizable(true)
-            .default_size(130.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Statement").strong());
-                    let has = info.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-                    if ui.add_enabled(has, egui::Button::new("🖹 Open in query tab")).clicked() {
-                        ctx.push(Action::OpenQuery {
-                            server: self.server.id,
-                            database: db.clone().filter(|d| !d.is_empty()),
-                            sql: info.clone().unwrap_or_default(),
-                        });
-                    }
-                    if ui.add_enabled(has, egui::Button::new("📋 Copy")).clicked() {
-                        ui.ctx().copy_text(info.clone().unwrap_or_default());
-                    }
-                });
-                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match info.as_deref() {
-                    Some(s) if !s.trim().is_empty() => {
-                        let job = crate::widgets::highlight::layout(
-                            s,
-                            egui::FontId::monospace(ctx.settings.font_size),
-                            &theme::syntax(ctx.dark),
-                        );
-                        ui.add(egui::Label::new(job).selectable(true));
-                    }
-                    _ => {
-                        ui.label(RichText::new("No statement running").color(theme::muted(ui)));
-                    }
-                });
+        egui::Panel::bottom(self.uid.to_string() + "info").resizable(true).default_size(130.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Statement").strong());
+                let has = info.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                if ui.add_enabled(has, egui::Button::new("🖹 Open in query tab")).clicked() {
+                    ctx.push(Action::OpenQuery {
+                        server: self.server.id,
+                        database: db.clone().filter(|d| !d.is_empty()),
+                        sql: info.clone().unwrap_or_default(),
+                    });
+                }
+                if ui.add_enabled(has, egui::Button::new("📋 Copy")).clicked() {
+                    ui.ctx().copy_text(info.clone().unwrap_or_default());
+                }
             });
+            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match info.as_deref() {
+                Some(s) if !s.trim().is_empty() => {
+                    let job =
+                        crate::widgets::highlight::layout(s, egui::FontId::monospace(ctx.settings.font_size), &theme::syntax(ctx.dark));
+                    ui.add(egui::Label::new(job).selectable(true));
+                }
+                _ => {
+                    ui.label(RichText::new("No statement running").color(theme::muted(ui)));
+                }
+            });
+        });
 
         // Grid.
         if self.data.is_none() {
@@ -310,16 +291,10 @@ impl TabView for ProcessTab {
                 &self.view,
                 &mut self.grid,
                 None,
-                &GridOptions {
-                    editable: false,
-                    font_size: ctx.settings.font_size,
-                    server_sort: None,
-                },
+                &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None },
             );
             if self.grid.selected != before {
-                self.selected_id = self
-                    .selected_row()
-                    .and_then(|row| col_index(&self.view, "id").map(|c| row[c].display()));
+                self.selected_id = self.selected_row().and_then(|row| col_index(&self.view, "id").map(|c| row[c].display()));
             }
         }
 
@@ -339,7 +314,12 @@ impl TabView for ProcessTab {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .add(egui::Button::new(RichText::new(if k.query_only { "Kill query" } else { "Kill connection" }).color(egui::Color32::WHITE)).fill(theme::DANGER))
+                        .add(
+                            egui::Button::new(
+                                RichText::new(if k.query_only { "Kill query" } else { "Kill connection" }).color(egui::Color32::WHITE),
+                            )
+                            .fill(theme::DANGER),
+                        )
                         .clicked()
                     {
                         run = true;

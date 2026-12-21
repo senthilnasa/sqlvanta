@@ -35,9 +35,7 @@ fn scalar(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
         Value::Bool(b) => Some(b.to_string()),
-        Value::Array(a) if a.iter().all(|x| x.is_string()) => {
-            Some(a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
-        }
+        Value::Array(a) if a.iter().all(|x| x.is_string()) => Some(a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")),
         _ => None,
     }
 }
@@ -73,24 +71,14 @@ fn pg_node(plan: &Value) -> PlanNode {
         cost: num(plan.get("Total Cost")),
         rows: num(plan.get("Plan Rows")),
         warning,
-        children: plan
-            .get("Plans")
-            .and_then(|p| p.as_array())
-            .map(|a| a.iter().map(pg_node).collect())
-            .unwrap_or_default(),
+        children: plan.get("Plans").and_then(|p| p.as_array()).map(|a| a.iter().map(pg_node).collect()).unwrap_or_default(),
     }
 }
 
 /// MySQL / MariaDB: nested `query_block`, `nested_loop`, `table`, ...
 fn mysql_node(key: &str, v: &Value) -> PlanNode {
-    let mut node = PlanNode {
-        label: key.replace('_', " "),
-        detail: Vec::new(),
-        cost: None,
-        rows: None,
-        warning: None,
-        children: Vec::new(),
-    };
+    let mut node =
+        PlanNode { label: key.replace('_', " "), detail: Vec::new(), cost: None, rows: None, warning: None, children: Vec::new() };
     match v {
         Value::Object(o) => {
             if key == "table" {
@@ -228,8 +216,7 @@ pub fn plan_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, json: Option<
 }
 
 fn table_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, font: f32) {
-    let mut st = ui.data_mut(|d| d.remove_temp::<std::sync::Arc<std::sync::Mutex<GridState>>>(id.with("grid")))
-        .unwrap_or_default();
+    let mut st = ui.data_mut(|d| d.remove_temp::<std::sync::Arc<std::sync::Mutex<GridState>>>(id.with("grid"))).unwrap_or_default();
     {
         let mut g = st.lock().unwrap();
         grid::result_grid(ui, id.with("g"), table, &mut g, None, &GridOptions { editable: false, font_size: font, server_sort: None });

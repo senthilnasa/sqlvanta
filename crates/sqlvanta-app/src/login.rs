@@ -47,18 +47,38 @@ impl Login {
                     ui.set_width(340.0);
                     if exists {
                         ui.label(RichText::new("Unlock your vault").strong());
-                        ui.label(RichText::new("Your saved connection passwords are encrypted with your master password.").small().color(theme::muted(ui)));
+                        ui.label(
+                            RichText::new("Your saved connection passwords are encrypted with your master password.")
+                                .small()
+                                .color(theme::muted(ui)),
+                        );
                     } else {
                         ui.label(RichText::new("Create a master password").strong());
-                        ui.label(RichText::new("It encrypts saved passwords (Argon2id + XChaCha20-Poly1305). It cannot be recovered if you forget it.").small().color(theme::muted(ui)));
+                        ui.label(
+                            RichText::new(
+                                "It encrypts saved passwords (Argon2id + XChaCha20-Poly1305). It cannot be recovered if you forget it.",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
                     }
                     ui.add_space(8.0);
-                    let r = ui.add(egui::TextEdit::singleline(&mut *self.password).password(true).hint_text("Master password").desired_width(f32::INFINITY));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut *self.password)
+                            .password(true)
+                            .hint_text("Master password")
+                            .desired_width(f32::INFINITY),
+                    );
                     if !busy && self.password.is_empty() {
                         r.request_focus();
                     }
                     if !exists {
-                        ui.add(egui::TextEdit::singleline(&mut *self.confirm).password(true).hint_text("Repeat password").desired_width(f32::INFINITY));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut *self.confirm)
+                                .password(true)
+                                .hint_text("Repeat password")
+                                .desired_width(f32::INFINITY),
+                        );
                         let n = self.password.chars().count();
                         let (label, color) = match n {
                             0 => ("", theme::muted(ui)),

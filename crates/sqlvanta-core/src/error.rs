@@ -12,11 +12,7 @@ pub enum Error {
     /// The server rejected a statement. `code` is the MySQL error number,
     /// `state` the SQLSTATE.
     #[error("{message} (error {code}, SQLSTATE {state})")]
-    Server {
-        code: u16,
-        state: String,
-        message: String,
-    },
+    Server { code: u16, state: String, message: String },
 
     #[error("Cannot connect to {target}: {reason}")]
     Connect { target: String, reason: String },
@@ -72,10 +68,8 @@ impl Error {
     /// True when the error means the underlying connection is unusable and a
     /// reconnect should be attempted.
     pub fn is_connection_lost(&self) -> bool {
-        matches!(
-            self,
-            Error::ConnectionLost(_) | Error::NotConnected | Error::Timeout(_)
-        ) || matches!(self, Error::Server { code, .. } if *code == 2006 || *code == 2013 || *code == 4031)
+        matches!(self, Error::ConnectionLost(_) | Error::NotConnected | Error::Timeout(_))
+            || matches!(self, Error::Server { code, .. } if *code == 2006 || *code == 2013 || *code == 4031)
     }
 
     /// The MySQL error code, when this is a server error.
@@ -91,16 +85,10 @@ impl From<mysql_async::Error> for Error {
     fn from(e: mysql_async::Error) -> Self {
         use mysql_async::Error as E;
         match e {
-            E::Server(s) => Error::Server {
-                code: s.code,
-                state: s.state,
-                message: s.message,
-            },
+            E::Server(s) => Error::Server { code: s.code, state: s.state, message: s.message },
             E::Io(io) => Error::ConnectionLost(io.to_string()),
             E::Driver(d) => match d {
-                mysql_async::DriverError::ConnectionClosed => {
-                    Error::ConnectionLost("connection closed by server".into())
-                }
+                mysql_async::DriverError::ConnectionClosed => Error::ConnectionLost("connection closed by server".into()),
                 other => Error::Driver(other.to_string()),
             },
             E::Url(u) => Error::Config(u.to_string()),

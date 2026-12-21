@@ -203,18 +203,10 @@ fn build_edges(nodes: &mut [ErNode], store: &BTreeMap<(Uuid, String), DbData>, v
     let mut edges = Vec::new();
     for ((server, db), data) in store {
         for fk in &data.fks {
-            let src = NodeKey {
-                server: *server,
-                database: db.clone(),
-                table: fk.table.clone(),
-            };
+            let src = NodeKey { server: *server, database: db.clone(), table: fk.table.clone() };
             let Some(&a) = index.get(&src) else { continue };
             let rdb = if fk.ref_schema.is_empty() { db.clone() } else { fk.ref_schema.clone() };
-            let dst = NodeKey {
-                server: *server,
-                database: rdb,
-                table: fk.ref_table.clone(),
-            };
+            let dst = NodeKey { server: *server, database: rdb, table: fk.ref_table.clone() };
             let Some(&b) = index.get(&dst) else { continue };
             for (c, rc) in fk.columns.iter().zip(&fk.ref_columns) {
                 if let (Some(ac), Some(bc)) = (col_idx(nodes, a, c), col_idx(nodes, b, rc)) {
@@ -309,12 +301,7 @@ pub struct ErTab {
 
 impl ErTab {
     pub fn new(server: ServerHandle, database: String) -> Self {
-        let pending = vec![PendingAdd {
-            server: server.id,
-            db: database.clone(),
-            tables: None,
-            pos: HashMap::new(),
-        }];
+        let pending = vec![PendingAdd { server: server.id, db: database.clone(), tables: None, pos: HashMap::new() }];
         Self {
             add_server: Some(server.id),
             add_db: Some(database.clone()),
@@ -365,11 +352,7 @@ impl ErTab {
                 Ok(c) => c,
                 Err(e) => {
                     let m = e.to_string();
-                    return LoadOut {
-                        cols: Err(m.clone()),
-                        fks: Err(m),
-                        views: HashSet::new(),
-                    };
+                    return LoadOut { cols: Err(m.clone()), fks: Err(m), views: HashSet::new() };
                 }
             };
             let cols = conn.all_columns(&dbn).await.map_err(|e| e.to_string());
@@ -377,11 +360,7 @@ impl ErTab {
             let views = conn.list_objects(&dbn).await.map(|o| o.views.into_iter().collect()).unwrap_or_default();
             LoadOut { cols, fks, views }
         });
-        self.loads.push(LoadJob {
-            server: h.id,
-            db: db.to_string(),
-            task,
-        });
+        self.loads.push(LoadJob { server: h.id, db: db.to_string(), task });
     }
 
     fn ensure_db_list(&mut self, egui_ctx: &egui::Context, h: &ServerHandle) {
@@ -454,21 +433,13 @@ impl ErTab {
             };
             let color = node_color(h.color, &p.db);
             for t in tables {
-                let key = NodeKey {
-                    server: p.server,
-                    database: p.db.clone(),
-                    table: t.clone(),
-                };
+                let key = NodeKey { server: p.server, database: p.db.clone(), table: t.clone() };
                 if self.nodes.iter().any(|n| n.key == key) {
                     continue;
                 }
                 let Some(cols) = data.cols.get(&t) else { continue };
-                let fk_cols: HashSet<&str> = data
-                    .fks
-                    .iter()
-                    .filter(|f| f.table == t)
-                    .flat_map(|f| f.columns.iter().map(|c| c.as_str()))
-                    .collect();
+                let fk_cols: HashSet<&str> =
+                    data.fks.iter().filter(|f| f.table == t).flat_map(|f| f.columns.iter().map(|c| c.as_str())).collect();
                 let cols: Vec<ErCol> = cols
                     .iter()
                     .map(|c| ErCol {
@@ -544,23 +515,12 @@ impl ErTab {
     fn group_ids(&self) -> Vec<usize> {
         let groups: BTreeSet<(Uuid, &str)> = self.nodes.iter().map(|n| (n.key.server, n.key.database.as_str())).collect();
         let groups: Vec<(Uuid, &str)> = groups.into_iter().collect();
-        self.nodes
-            .iter()
-            .map(|n| groups.iter().position(|g| *g == (n.key.server, n.key.database.as_str())).unwrap_or(0))
-            .collect()
+        self.nodes.iter().map(|n| groups.iter().position(|g| *g == (n.key.server, n.key.database.as_str())).unwrap_or(0)).collect()
     }
 
     fn lnodes(&self) -> Vec<LNode> {
         let groups = self.group_ids();
-        self.nodes
-            .iter()
-            .zip(&groups)
-            .map(|(n, &g)| LNode {
-                w: n.size[0],
-                h: n.size[1],
-                group: g,
-            })
-            .collect()
+        self.nodes.iter().zip(&groups).map(|(n, &g)| LNode { w: n.size[0], h: n.size[1], group: g }).collect()
     }
 
     fn auto_layout(&mut self) {
@@ -580,13 +540,7 @@ impl ErTab {
             let nr = Rect::from_min_size(Pos2::new(n.pos[0], n.pos[1]), Vec2::new(n.size[0], n.size[1]));
             r = Some(r.map_or(nr, |r| r.union(nr)));
         }
-        r.map(|r| {
-            if self.clusters {
-                r.expand(layout::CLUSTER_PAD + layout::CLUSTER_LABEL)
-            } else {
-                r.expand(10.0)
-            }
-        })
+        r.map(|r| if self.clusters { r.expand(layout::CLUSTER_PAD + layout::CLUSTER_LABEL) } else { r.expand(10.0) })
     }
 
     fn fit(&mut self, canvas: Rect, max_zoom: f32) {
@@ -640,27 +594,15 @@ impl ErTab {
                 let (a, b) = (&self.nodes[e.a], &self.nodes[e.b]);
                 let ay = model::row_center_y(a.pos[1], a.row_of(e.ac));
                 let by = model::row_center_y(b.pos[1], b.row_of(e.bc));
-                svg::SceneEdge {
-                    route: model::route(a.rect(), ay, b.rect(), by, self.edge_style),
-                    dashed: e.virt,
-                }
+                svg::SceneEdge { route: model::route(a.rect(), ay, b.rect(), by, self.edge_style), dashed: e.virt }
             })
             .collect();
         let clusters = if self.clusters {
-            self.cluster_list()
-                .into_iter()
-                .map(|(label, rect, color)| svg::SceneCluster { label, rect, color })
-                .collect()
+            self.cluster_list().into_iter().map(|(label, rect, color)| svg::SceneCluster { label, rect, color }).collect()
         } else {
             Vec::new()
         };
-        svg::Scene {
-            nodes,
-            edges,
-            clusters,
-            end_style: self.end_style,
-            dark,
-        }
+        svg::Scene { nodes, edges, clusters, end_style: self.end_style, dark }
     }
 
     fn export_svg(&mut self, ctx: &mut AppCtx) {
@@ -692,25 +634,14 @@ impl ErTab {
     fn to_file(&self) -> ErFile {
         ErFile {
             version: 1,
-            nodes: self
-                .nodes
-                .iter()
-                .map(|n| FileNode {
-                    key: n.key.clone(),
-                    x: n.pos[0],
-                    y: n.pos[1],
-                })
-                .collect(),
+            nodes: self.nodes.iter().map(|n| FileNode { key: n.key.clone(), x: n.pos[0], y: n.pos[1] }).collect(),
             virtuals: self.virtuals.clone(),
             server_names: self.nodes.iter().map(|n| (n.key.server, n.server_name.clone())).collect(),
         }
     }
 
     fn save_layout(&self, ctx: &mut AppCtx) {
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("ER diagram", &["json"])
-            .set_file_name("diagram.sqlvanta-er.json")
-            .save_file()
+        let Some(p) = rfd::FileDialog::new().add_filter("ER diagram", &["json"]).set_file_name("diagram.sqlvanta-er.json").save_file()
         else {
             return;
         };
@@ -727,9 +658,8 @@ impl ErTab {
         let Some(p) = rfd::FileDialog::new().add_filter("ER diagram", &["json"]).pick_file() else {
             return;
         };
-        let res: Result<ErFile, String> = std::fs::read_to_string(&p)
-            .map_err(|e| e.to_string())
-            .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()));
+        let res: Result<ErFile, String> =
+            std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()));
         match res {
             Ok(f) => self.apply_file(ctx, f),
             Err(e) => ctx.toasts.error(format!("Could not read layout: {e}")),
@@ -775,16 +705,8 @@ impl ErTab {
         self.nodes.clear();
         self.selected.clear();
         self.link_src = None;
-        self.virtuals = file
-            .virtuals
-            .into_iter()
-            .filter_map(|v| {
-                Some(VirtualRel {
-                    from: fix(v.from, &remap)?,
-                    to: fix(v.to, &remap)?,
-                })
-            })
-            .collect();
+        self.virtuals =
+            file.virtuals.into_iter().filter_map(|v| Some(VirtualRel { from: fix(v.from, &remap)?, to: fix(v.to, &remap)? })).collect();
         self.pending = batches.into_values().collect();
         if skipped > 0 {
             ctx.toasts.warn(format!("{skipped} table(s) skipped: their connection is not open"));
@@ -861,10 +783,7 @@ impl ErTab {
                 if ui.button("PNG image…").clicked() {
                     ui.close();
                     if let Some(p) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("diagram.png").save_file() {
-                        self.png = Some(PngJob {
-                            path: p,
-                            stage: PngStage::Prepare,
-                        });
+                        self.png = Some(PngJob { path: p, stage: PngStage::Prepare });
                         self.want_fit = true;
                         ui.ctx().request_repaint();
                     }
@@ -955,12 +874,8 @@ impl ErTab {
             ui.colored_label(theme::DANGER, e);
             return;
         }
-        let present: HashSet<&str> = self
-            .nodes
-            .iter()
-            .filter(|n| n.key.server == sid && n.key.database == db)
-            .map(|n| n.key.table.as_str())
-            .collect();
+        let present: HashSet<&str> =
+            self.nodes.iter().filter(|n| n.key.server == sid && n.key.database == db).map(|n| n.key.table.as_str()).collect();
         let all: Vec<String> = data.cols.keys().filter(|t| !present.contains(t.as_str())).cloned().collect();
         ui.add(egui::TextEdit::singleline(&mut self.add_filter).hint_text("Filter tables").desired_width(240.0));
         let f = self.add_filter.to_lowercase();
@@ -990,10 +905,7 @@ impl ErTab {
         let checked: Vec<String> = all.iter().filter(|t| self.add_checked.contains(*t)).cloned().collect();
         let mut add: Option<Vec<String>> = None;
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!checked.is_empty(), egui::Button::new(format!("Add selected ({})", checked.len())))
-                .clicked()
-            {
+            if ui.add_enabled(!checked.is_empty(), egui::Button::new(format!("Add selected ({})", checked.len()))).clicked() {
                 add = Some(checked.clone());
             }
             if ui.add_enabled(!all.is_empty(), egui::Button::new("Add all")).clicked() {
@@ -1001,12 +913,7 @@ impl ErTab {
             }
         });
         if let Some(tables) = add {
-            self.pending.push(PendingAdd {
-                server: sid,
-                db: db.clone(),
-                tables: Some(tables),
-                pos: HashMap::new(),
-            });
+            self.pending.push(PendingAdd { server: sid, db: db.clone(), tables: Some(tables), pos: HashMap::new() });
             self.add_checked.clear();
         }
 
@@ -1193,14 +1100,8 @@ impl ErTab {
                 Some((sn, sc)) => {
                     if (sn, sc) != (n, c) {
                         let rel = VirtualRel {
-                            from: ColRef {
-                                key: self.nodes[sn].key.clone(),
-                                column: self.nodes[sn].cols[sc].name.clone(),
-                            },
-                            to: ColRef {
-                                key: self.nodes[n].key.clone(),
-                                column: self.nodes[n].cols[c].name.clone(),
-                            },
+                            from: ColRef { key: self.nodes[sn].key.clone(), column: self.nodes[sn].cols[sc].name.clone() },
+                            to: ColRef { key: self.nodes[n].key.clone(), column: self.nodes[n].cols[c].name.clone() },
                         };
                         if !self.virtuals.contains(&rel) {
                             self.virtuals.push(rel);
@@ -1288,16 +1189,18 @@ impl ErTab {
                 painter.rect_filled(sr, cr, col.gamma_multiply(0.08));
                 painter.rect_stroke(sr, cr, Stroke::new(1.0, col.gamma_multiply(0.5)), StrokeKind::Inside);
                 if zoom > 0.2 {
-                    painter.text(sr.min + Vec2::new(12.0, 14.0) * zoom, Align2::LEFT_CENTER, label, FontId::proportional((13.0 * zoom).max(8.0)), col);
+                    painter.text(
+                        sr.min + Vec2::new(12.0, 14.0) * zoom,
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional((13.0 * zoom).max(8.0)),
+                        col,
+                    );
                 }
             }
         }
 
-        let active: BTreeSet<usize> = if exporting {
-            BTreeSet::new()
-        } else {
-            self.selected.iter().copied().chain(hovered).collect()
-        };
+        let active: BTreeSet<usize> = if exporting { BTreeSet::new() } else { self.selected.iter().copied().chain(hovered).collect() };
         let arrow = self.end_style == EndStyle::Arrow;
         for e in &edges {
             let (a, b) = (&self.nodes[e.a], &self.nodes[e.b]);
@@ -1329,10 +1232,7 @@ impl ErTab {
             } else {
                 painter.add(Shape::line(pts, stroke));
             }
-            for m in model::end_marks(r.start(), r.a_dir, true, arrow)
-                .into_iter()
-                .chain(model::end_marks(r.end(), r.b_dir, false, arrow))
-            {
+            for m in model::end_marks(r.start(), r.a_dir, true, arrow).into_iter().chain(model::end_marks(r.end(), r.b_dir, false, arrow)) {
                 painter.line_segment([to_screen(m[0]), to_screen(m[1])], stroke);
             }
         }
@@ -1340,12 +1240,7 @@ impl ErTab {
         // Nodes.
         let key_col = if dark { Color32::from_rgb(0xe0, 0xb8, 0x4a) } else { Color32::from_rgb(0xb7, 0x79, 0x1f) };
         let radius = CornerRadius::same((6.0 * zoom).clamp(1.0, 10.0) as u8);
-        let top_radius = CornerRadius {
-            nw: radius.nw,
-            ne: radius.ne,
-            sw: 0,
-            se: 0,
-        };
+        let top_radius = CornerRadius { nw: radius.nw, ne: radius.ne, sw: 0, se: 0 };
         for (i, n) in self.nodes.iter().enumerate() {
             let r = node_screen(n);
             if !r.intersects(rect) {
@@ -1367,7 +1262,13 @@ impl ErTab {
                 continue;
             }
             let clip = painter.with_clip_rect(r.intersect(rect));
-            clip.text(r.min + Vec2::new(10.0, 14.0) * zoom, Align2::LEFT_CENTER, n.title(), FontId::proportional(13.0 * zoom), Color32::WHITE);
+            clip.text(
+                r.min + Vec2::new(10.0, 14.0) * zoom,
+                Align2::LEFT_CENTER,
+                n.title(),
+                FontId::proportional(13.0 * zoom),
+                Color32::WHITE,
+            );
             if zoom > 0.45 {
                 clip.text(
                     r.min + Vec2::new(10.0, 29.0) * zoom,
@@ -1408,7 +1309,13 @@ impl ErTab {
                 }
                 clip.text(Pos2::new(r.min.x + 30.0 * zoom, cy), Align2::LEFT_CENTER, &c.name, FontId::proportional(12.0 * zoom), text_col);
                 if self.show_types {
-                    clip.text(Pos2::new(r.max.x - 8.0 * zoom, cy), Align2::RIGHT_CENTER, &c.ty, FontId::proportional(11.0 * zoom), muted_col);
+                    clip.text(
+                        Pos2::new(r.max.x - 8.0 * zoom, cy),
+                        Align2::RIGHT_CENTER,
+                        &c.ty,
+                        FontId::proportional(11.0 * zoom),
+                        muted_col,
+                    );
                 }
             }
         }
@@ -1430,12 +1337,8 @@ impl ErTab {
                 };
                 painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), muted_col);
             }
-            let status = format!(
-                "{} tables · {} relations ({} virtual)",
-                self.nodes.len(),
-                edges.len(),
-                edges.iter().filter(|e| e.virt).count()
-            );
+            let status =
+                format!("{} tables · {} relations ({} virtual)", self.nodes.len(), edges.len(), edges.iter().filter(|e| e.virt).count());
             painter.text(rect.left_bottom() + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, status, FontId::proportional(11.0), muted_col);
         }
     }
@@ -1511,24 +1414,11 @@ mod tests {
 
     fn node(server: Uuid, db: &str, table: &str, cols: &[(&str, bool, bool)]) -> ErNode {
         ErNode {
-            key: NodeKey {
-                server,
-                database: db.into(),
-                table: table.into(),
-            },
+            key: NodeKey { server, database: db.into(), table: table.into() },
             server_name: "s".into(),
             color: [1, 2, 3],
             is_view: false,
-            cols: cols
-                .iter()
-                .map(|(n, pk, fk)| ErCol {
-                    name: n.to_string(),
-                    ty: "int".into(),
-                    pk: *pk,
-                    fk: *fk,
-                    keyish: false,
-                })
-                .collect(),
+            cols: cols.iter().map(|(n, pk, fk)| ErCol { name: n.to_string(), ty: "int".into(), pk: *pk, fk: *fk, keyish: false }).collect(),
             visible: vec![],
             pos: [0.0, 0.0],
             size: [100.0, 100.0],
@@ -1581,13 +1471,7 @@ mod tests {
         let s = Uuid::new_v4();
         let mut nodes = vec![node(s, "public", "a", &[("id", true, false), ("b_id", false, true)])];
         let mut store = BTreeMap::new();
-        store.insert(
-            (s, "public".to_string()),
-            DbData {
-                fks: vec![fk("a", &["b_id"], "", "b", &["id"])],
-                ..Default::default()
-            },
-        );
+        store.insert((s, "public".to_string()), DbData { fks: vec![fk("a", &["b_id"], "", "b", &["id"])], ..Default::default() });
         assert!(build_edges(&mut nodes, &store, &[]).is_empty());
         nodes.push(node(s, "public", "b", &[("id", true, false)]));
         assert_eq!(build_edges(&mut nodes, &store, &[]).len(), 1);
@@ -1598,37 +1482,21 @@ mod tests {
         let (s1, s2) = (Uuid::new_v4(), Uuid::new_v4());
         let mut nodes = vec![node(s1, "d1", "a", &[("x", false, false)]), node(s2, "d2", "b", &[("y", false, false)])];
         let v = VirtualRel {
-            from: ColRef {
-                key: nodes[0].key.clone(),
-                column: "x".into(),
-            },
-            to: ColRef {
-                key: nodes[1].key.clone(),
-                column: "y".into(),
-            },
+            from: ColRef { key: nodes[0].key.clone(), column: "x".into() },
+            to: ColRef { key: nodes[1].key.clone(), column: "y".into() },
         };
         let edges = build_edges(&mut nodes, &BTreeMap::new(), std::slice::from_ref(&v));
         assert_eq!(edges, vec![Edge { a: 0, ac: 0, b: 1, bc: 0, virt: true }]);
         assert!(nodes[0].cols[0].keyish && nodes[1].cols[0].keyish);
         // A relation to a missing column or node is ignored.
-        let bad = VirtualRel {
-            from: v.from.clone(),
-            to: ColRef {
-                key: nodes[1].key.clone(),
-                column: "nope".into(),
-            },
-        };
+        let bad = VirtualRel { from: v.from.clone(), to: ColRef { key: nodes[1].key.clone(), column: "nope".into() } };
         assert!(build_edges(&mut nodes, &BTreeMap::new(), &[bad]).is_empty());
     }
 
     #[test]
     fn file_round_trip() {
         let s = Uuid::new_v4();
-        let key = NodeKey {
-            server: s,
-            database: "shop".into(),
-            table: "orders".into(),
-        };
+        let key = NodeKey { server: s, database: "shop".into(), table: "orders".into() };
         let f = ErFile {
             version: 1,
             nodes: vec![FileNode { key: key.clone(), x: 10.5, y: -4.0 }],

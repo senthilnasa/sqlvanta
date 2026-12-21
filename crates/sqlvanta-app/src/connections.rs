@@ -75,18 +75,10 @@ impl ConnectionManager {
     fn select(&mut self, p: &ConnectionProfile, vault: Option<&Vault>) {
         self.selected = Some(p.id);
         self.draft = p.clone();
-        self.password = Zeroizing::new(
-            vault
-                .and_then(|v| v.get(&p.id.to_string()).ok().flatten())
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
-        );
-        self.ssh_secret = Zeroizing::new(
-            vault
-                .and_then(|v| v.get(&format!("{}:ssh", p.id)).ok().flatten())
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
-        );
+        self.password =
+            Zeroizing::new(vault.and_then(|v| v.get(&p.id.to_string()).ok().flatten()).map(|s| s.to_string()).unwrap_or_default());
+        self.ssh_secret =
+            Zeroizing::new(vault.and_then(|v| v.get(&format!("{}:ssh", p.id)).ok().flatten()).map(|s| s.to_string()).unwrap_or_default());
         self.password_changed = false;
         self.ssh_changed = false;
         self.test_result = None;
@@ -115,7 +107,13 @@ impl ConnectionManager {
         Ok(())
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context, store: &mut ProfileStore, mut vault: Option<&mut Vault>, toasts: &mut crate::toast::Toasts) -> Option<ManagerAction> {
+    pub fn ui(
+        &mut self,
+        ctx: &egui::Context,
+        store: &mut ProfileStore,
+        mut vault: Option<&mut Vault>,
+        toasts: &mut crate::toast::Toasts,
+    ) -> Option<ManagerAction> {
         if !self.open {
             self.was_open = false;
             return None;
@@ -136,141 +134,142 @@ impl ConnectionManager {
             window = window.current_pos(screen.center() - size / 2.0);
             self.center_pending = false;
         }
-        window
-            .id(egui::Id::unique("conn_manager"))
-            .open(&mut open)
-            .default_size([820.0, 560.0])
-
-            .collapsible(false)
-            .show(ctx, |ui| {
-                egui::Panel::left("conn_list").resizable(true).default_size(230.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.button("➕ New").clicked() {
-                            self.new_profile();
-                        }
-                        if ui.button("⬆ Import URL").on_hover_text("Create from mysql://, postgres://, sqlserver:// or sqlite:// URL in the clipboard field").clicked() {
-                            self.error = Some("Paste a URL in the Host field and press Tab — or type it below.".into());
-                        }
-                    });
-                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search"));
-                    ui.separator();
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        let mut groups: std::collections::BTreeMap<String, Vec<ConnectionProfile>> = Default::default();
-                        for p in &store.profiles {
-                            if self.search.is_empty() || p.name.to_lowercase().contains(&self.search.to_lowercase()) || p.host.contains(&self.search) {
-                                groups.entry(p.group.clone()).or_default().push(p.clone());
-                            }
-                        }
-                        for (g, list) in groups {
-                            if !g.is_empty() {
-                                ui.label(RichText::new(format!("📁 {g}")).strong());
-                            }
-                            for p in list {
-                                let mut text = RichText::new(format!("{} {}", engine_icon(p.engine), p.name));
-                                if let Some(c) = p.color {
-                                    text = text.color(theme::rgb(c));
-                                }
-                                let r = ui.selectable_label(self.selected == Some(p.id), text).on_hover_text(p.display_target());
-                                if r.clicked() {
-                                    let v = vault.as_deref();
-                                    self.select(&p, v);
-                                }
-                                if r.double_clicked() {
-                                    action = Some(self.connect_action(vault.as_deref()));
-                                }
-                            }
-                        }
-                        if store.profiles.is_empty() {
-                            ui.label(RichText::new("No saved connections yet.").color(theme::muted(ui)));
-                        }
-                    });
+        window.id(egui::Id::unique("conn_manager")).open(&mut open).default_size([820.0, 560.0]).collapsible(false).show(ctx, |ui| {
+            egui::Panel::left("conn_list").resizable(true).default_size(230.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("➕ New").clicked() {
+                        self.new_profile();
+                    }
+                    if ui
+                        .button("⬆ Import URL")
+                        .on_hover_text("Create from mysql://, postgres://, sqlserver:// or sqlite:// URL in the clipboard field")
+                        .clicked()
+                    {
+                        self.error = Some("Paste a URL in the Host field and press Tab — or type it below.".into());
+                    }
                 });
-                egui::CentralPanel::default().show(ui, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.form(ui));
-                    ui.separator();
-                    if let Some(e) = &self.error {
-                        ui.colored_label(theme::DANGER, e);
+                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search"));
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut groups: std::collections::BTreeMap<String, Vec<ConnectionProfile>> = Default::default();
+                    for p in &store.profiles {
+                        if self.search.is_empty()
+                            || p.name.to_lowercase().contains(&self.search.to_lowercase())
+                            || p.host.contains(&self.search)
+                        {
+                            groups.entry(p.group.clone()).or_default().push(p.clone());
+                        }
                     }
-                    match &self.test_result {
-                        Some(Ok(m)) => {
-                            ui.colored_label(theme::SUCCESS, format!("✔ {m}"));
+                    for (g, list) in groups {
+                        if !g.is_empty() {
+                            ui.label(RichText::new(format!("📁 {g}")).strong());
                         }
-                        Some(Err(e)) => {
-                            ui.colored_label(theme::DANGER, format!("✖ {e}"));
-                        }
-                        None => {}
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(!self.test.is_running(), egui::Button::new("🔌 Test")).clicked() {
-                            self.test_result = None;
-                            let p = self.draft.clone();
-                            let pw = (!self.password.is_empty()).then(|| self.password.to_string());
-                            let ssh = (!self.ssh_secret.is_empty()).then(|| self.ssh_secret.to_string());
-                            self.test = runtime::spawn(ctx, async move {
-                                let r = Session::test_with_ssh(&p, pw.as_deref(), ssh.as_deref()).await.map_err(|e| e.to_string())?;
-                                Ok(format!(
-                                    "Connected to {} as {} — {:.0} ms connect, {:.1} ms ping{}",
-                                    r.info.label(),
-                                    r.info.current_user,
-                                    r.connect_time.as_secs_f64() * 1000.0,
-                                    r.ping_time.as_secs_f64() * 1000.0,
-                                    if r.info.tls { ", TLS" } else { "" }
-                                ))
-                            });
-                        }
-                        if self.test.is_running() {
-                            ui.spinner();
-                        }
-                        if ui.button("💾 Save").clicked() {
-                            match self.save(store, vault.as_deref_mut()) {
-                                Ok(()) => toasts.success(format!("Saved “{}”", self.draft.name)),
-                                Err(e) => self.error = Some(e),
+                        for p in list {
+                            let mut text = RichText::new(format!("{} {}", engine_icon(p.engine), p.name));
+                            if let Some(c) = p.color {
+                                text = text.color(theme::rgb(c));
                             }
-                        }
-                        if ui.button(RichText::new("▶ Connect").color(theme::SUCCESS)).clicked() {
-                            if let Err(e) = self.draft.validate() {
-                                self.error = Some(e.to_string());
-                            } else {
-                                if self.selected.is_some() || !self.draft.name.is_empty() {
-                                    if let Err(e) = self.save(store, vault.as_deref_mut()) {
-                                        self.error = Some(e);
-                                        return;
-                                    }
-                                }
+                            let r = ui.selectable_label(self.selected == Some(p.id), text).on_hover_text(p.display_target());
+                            if r.clicked() {
+                                let v = vault.as_deref();
+                                self.select(&p, v);
+                            }
+                            if r.double_clicked() {
                                 action = Some(self.connect_action(vault.as_deref()));
                             }
                         }
-                        if self.selected.is_some() {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if self.confirm_delete {
-                                    if ui.button(RichText::new("Really delete").color(theme::DANGER)).clicked() {
-                                        if let Some(id) = self.selected {
-                                            store.remove(id);
-                                            let _ = store.save();
-                                            if let Some(v) = vault.as_deref_mut() {
-                                                let _ = v.remove(&id.to_string());
-                                                let _ = v.remove(&format!("{id}:ssh"));
-                                            }
-                                            self.new_profile();
-                                        }
-                                        self.confirm_delete = false;
-                                    }
-                                    if ui.button("Keep").clicked() {
-                                        self.confirm_delete = false;
-                                    }
-                                } else if ui.button("🗑 Delete").clicked() {
-                                    self.confirm_delete = true;
-                                }
-                                if ui.button("🗐 Duplicate").clicked() {
-                                    self.draft.id = Uuid::new_v4();
-                                    self.draft.name = format!("{} (copy)", self.draft.name);
-                                    self.selected = None;
-                                }
-                            });
-                        }
-                    });
+                    }
+                    if store.profiles.is_empty() {
+                        ui.label(RichText::new("No saved connections yet.").color(theme::muted(ui)));
+                    }
                 });
             });
+            egui::CentralPanel::default().show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.form(ui));
+                ui.separator();
+                if let Some(e) = &self.error {
+                    ui.colored_label(theme::DANGER, e);
+                }
+                match &self.test_result {
+                    Some(Ok(m)) => {
+                        ui.colored_label(theme::SUCCESS, format!("✔ {m}"));
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(theme::DANGER, format!("✖ {e}"));
+                    }
+                    None => {}
+                }
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!self.test.is_running(), egui::Button::new("🔌 Test")).clicked() {
+                        self.test_result = None;
+                        let p = self.draft.clone();
+                        let pw = (!self.password.is_empty()).then(|| self.password.to_string());
+                        let ssh = (!self.ssh_secret.is_empty()).then(|| self.ssh_secret.to_string());
+                        self.test = runtime::spawn(ctx, async move {
+                            let r = Session::test_with_ssh(&p, pw.as_deref(), ssh.as_deref()).await.map_err(|e| e.to_string())?;
+                            Ok(format!(
+                                "Connected to {} as {} — {:.0} ms connect, {:.1} ms ping{}",
+                                r.info.label(),
+                                r.info.current_user,
+                                r.connect_time.as_secs_f64() * 1000.0,
+                                r.ping_time.as_secs_f64() * 1000.0,
+                                if r.info.tls { ", TLS" } else { "" }
+                            ))
+                        });
+                    }
+                    if self.test.is_running() {
+                        ui.spinner();
+                    }
+                    if ui.button("💾 Save").clicked() {
+                        match self.save(store, vault.as_deref_mut()) {
+                            Ok(()) => toasts.success(format!("Saved “{}”", self.draft.name)),
+                            Err(e) => self.error = Some(e),
+                        }
+                    }
+                    if ui.button(RichText::new("▶ Connect").color(theme::SUCCESS)).clicked() {
+                        if let Err(e) = self.draft.validate() {
+                            self.error = Some(e.to_string());
+                        } else {
+                            if self.selected.is_some() || !self.draft.name.is_empty() {
+                                if let Err(e) = self.save(store, vault.as_deref_mut()) {
+                                    self.error = Some(e);
+                                    return;
+                                }
+                            }
+                            action = Some(self.connect_action(vault.as_deref()));
+                        }
+                    }
+                    if self.selected.is_some() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if self.confirm_delete {
+                                if ui.button(RichText::new("Really delete").color(theme::DANGER)).clicked() {
+                                    if let Some(id) = self.selected {
+                                        store.remove(id);
+                                        let _ = store.save();
+                                        if let Some(v) = vault {
+                                            let _ = v.remove(&id.to_string());
+                                            let _ = v.remove(&format!("{id}:ssh"));
+                                        }
+                                        self.new_profile();
+                                    }
+                                    self.confirm_delete = false;
+                                }
+                                if ui.button("Keep").clicked() {
+                                    self.confirm_delete = false;
+                                }
+                            } else if ui.button("🗑 Delete").clicked() {
+                                self.confirm_delete = true;
+                            }
+                            if ui.button("🗐 Duplicate").clicked() {
+                                self.draft.id = Uuid::new_v4();
+                                self.draft.name = format!("{} (copy)", self.draft.name);
+                                self.selected = None;
+                            }
+                        });
+                    }
+                });
+            });
+        });
         self.open = open && action.is_none();
         action
     }
@@ -349,7 +348,11 @@ impl ConnectionManager {
                 });
                 ui.end_row();
                 ui.label(if d.engine == EngineKind::Postgres { "Database" } else { "Default database" });
-                ui.add(egui::TextEdit::singleline(&mut d.database).hint_text(if d.engine == EngineKind::Postgres { "postgres" } else { "optional" }));
+                ui.add(egui::TextEdit::singleline(&mut d.database).hint_text(if d.engine == EngineKind::Postgres {
+                    "postgres"
+                } else {
+                    "optional"
+                }));
                 ui.end_row();
                 ui.label("SSL / TLS");
                 egui::ComboBox::from_id_salt("ssl").selected_text(d.ssl_mode.label()).show_ui(ui, |ui| {
@@ -386,7 +389,12 @@ impl ConnectionManager {
                     let (rect, r) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
                     ui.painter().rect_filled(rect, 4.0, theme::rgb(c));
                     if d.color == Some(c) {
-                        ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(2.0, ui.visuals().strong_text_color()), egui::StrokeKind::Outside);
+                        ui.painter().rect_stroke(
+                            rect,
+                            4.0,
+                            egui::Stroke::new(2.0, ui.visuals().strong_text_color()),
+                            egui::StrokeKind::Outside,
+                        );
                     }
                     if r.clicked() {
                         d.color = Some(c);

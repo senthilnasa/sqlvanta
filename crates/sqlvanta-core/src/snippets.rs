@@ -238,11 +238,7 @@ impl SnippetStore {
         if prefix.is_empty() {
             return None;
         }
-        self.user
-            .iter()
-            .chain(self.builtin.iter())
-            .filter(|s| s.applies_to(engine))
-            .find(|s| s.prefix.eq_ignore_ascii_case(prefix))
+        self.user.iter().chain(self.builtin.iter()).filter(|s| s.applies_to(engine)).find(|s| s.prefix.eq_ignore_ascii_case(prefix))
     }
 }
 
@@ -1014,7 +1010,11 @@ mod tests {
         let sql = "SELECT ${cols:a, b} FROM ${table} WHERE ${cols} AND x = '${name:bob}' AND y = ${table:ignored}";
         assert_eq!(
             variables(sql),
-            vec![("cols".to_string(), "a, b".to_string()), ("table".to_string(), "ignored".to_string()), ("name".to_string(), "bob".to_string())]
+            vec![
+                ("cols".to_string(), "a, b".to_string()),
+                ("table".to_string(), "ignored".to_string()),
+                ("name".to_string(), "bob".to_string())
+            ]
         );
         assert!(variables("SELECT 1").is_empty());
         // Not variables: no closing brace, invalid names, shell-like text.

@@ -148,9 +148,7 @@ async fn scripts_with_dollar_quotes() {
         SELECT 99;";
     let opts = ExecOptions { stop_on_error: false, ..Default::default() };
     let mut progress = Vec::new();
-    let out = c
-        .execute_script(script, &opts, &CancelToken::new(), |d, t| progress.push((d, t)))
-        .await;
+    let out = c.execute_script(script, &opts, &CancelToken::new(), |d, t| progress.push((d, t))).await;
     assert_eq!(out.len(), 5);
     assert!(out[0].ok(), "{:?}", out[0].error);
     assert_eq!(out[1].result_sets[0].rows[0][0], Cell::Text("5".into()));
@@ -174,25 +172,20 @@ async fn scripts_with_dollar_quotes() {
     assert!(out[0].error.is_some());
 
     // Editable single-table results carry their source table.
-    let out = c
-        .execute_script("SELECT id, email FROM public.users ORDER BY id", &ExecOptions::default(), &CancelToken::new(), |_, _| {})
-        .await;
+    let out =
+        c.execute_script("SELECT id, email FROM public.users ORDER BY id", &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
     let rs = &out[0].result_sets[0];
     assert_eq!(rs.single_source_table(), Some(("public".into(), "users".into())));
     assert!(rs.columns[0].primary_key);
 
     // Row limit truncates.
     let lim = ExecOptions { row_limit: 2, ..Default::default() };
-    let out = c
-        .execute_script("SELECT generate_series(1, 10) AS n", &lim, &CancelToken::new(), |_, _| {})
-        .await;
+    let out = c.execute_script("SELECT generate_series(1, 10) AS n", &lim, &CancelToken::new(), |_, _| {}).await;
     let rs = &out[0].result_sets[0];
     assert_eq!((rs.rows.len(), rs.total_rows, rs.truncated), (2, 10, true));
 
     // Empty result keeps its columns.
-    let out = c
-        .execute_script("SELECT id FROM users WHERE false", &ExecOptions::default(), &CancelToken::new(), |_, _| {})
-        .await;
+    let out = c.execute_script("SELECT id FROM users WHERE false", &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
     assert_eq!(out[0].result_sets[0].columns.len(), 1);
     assert!(out[0].result_sets[0].rows.is_empty());
 
@@ -295,7 +288,13 @@ async fn apply_changes_roundtrip() {
     assert_eq!(report.inserted, 2);
 
     let page = c
-        .browse(&BrowseRequest { db: "public".into(), table: "sqlvanta_it_edit".into(), order_by: Some(("id".into(), false)), limit: 10, ..Default::default() })
+        .browse(&BrowseRequest {
+            db: "public".into(),
+            table: "sqlvanta_it_edit".into(),
+            order_by: Some(("id".into(), false)),
+            limit: 10,
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert_eq!(page.total, 2);
@@ -321,7 +320,13 @@ async fn apply_changes_roundtrip() {
         .unwrap();
     assert_eq!(report.updated, 1);
     let row = &c
-        .browse(&BrowseRequest { db: "public".into(), table: "sqlvanta_it_edit".into(), filters: vec![Filter { column: "id".into(), op: FilterOp::Equals, value: first_id.clone() }], limit: 10, ..Default::default() })
+        .browse(&BrowseRequest {
+            db: "public".into(),
+            table: "sqlvanta_it_edit".into(),
+            filters: vec![Filter { column: "id".into(), op: FilterOp::Equals, value: first_id.clone() }],
+            limit: 10,
+            ..Default::default()
+        })
         .await
         .unwrap()
         .result
@@ -372,27 +377,33 @@ async fn apply_changes_roundtrip() {
         .apply_changes(
             "public",
             "sqlvanta_it_nokey",
-            &[RowChange::Update {
-                key: vec![("a".into(), t("1")), ("b".into(), Cell::Null)],
-                set: vec![("b".into(), t("changed"))],
-            }],
+            &[RowChange::Update { key: vec![("a".into(), t("1")), ("b".into(), Cell::Null)], set: vec![("b".into(), t("changed"))] }],
             true,
         )
         .await
         .unwrap();
     assert_eq!(report.updated, 1);
-    let page = c
-        .browse(&BrowseRequest { db: "public".into(), table: "sqlvanta_it_nokey".into(), limit: 10, ..Default::default() })
-        .await
-        .unwrap();
+    let page =
+        c.browse(&BrowseRequest { db: "public".into(), table: "sqlvanta_it_nokey".into(), limit: 10, ..Default::default() }).await.unwrap();
     assert_eq!(page.total, 2);
     assert!(page.key_columns.is_empty());
 
-    let preview = c.preview_changes("public", "sqlvanta_it_edit", &[RowChange::Delete { key: vec![("id".into(), t("5"))] }], false, &["id".to_string()]);
+    let preview = c.preview_changes(
+        "public",
+        "sqlvanta_it_edit",
+        &[RowChange::Delete { key: vec![("id".into(), t("5"))] }],
+        false,
+        &["id".to_string()],
+    );
     assert!(preview.contains("DELETE FROM \"public\".\"sqlvanta_it_edit\" WHERE \"id\" IS NOT DISTINCT FROM 5"));
 
     let _ = c
-        .execute_script("DROP TABLE public.sqlvanta_it_edit; DROP TABLE public.sqlvanta_it_nokey", &ExecOptions::default(), &CancelToken::new(), |_, _| {})
+        .execute_script(
+            "DROP TABLE public.sqlvanta_it_edit; DROP TABLE public.sqlvanta_it_nokey",
+            &ExecOptions::default(),
+            &CancelToken::new(),
+            |_, _| {},
+        )
         .await;
 }
 
@@ -400,7 +411,12 @@ async fn apply_changes_roundtrip() {
 async fn design_create_alter_roundtrip() {
     let Some((_s, mut c)) = connect().await else { return };
     let _ = c
-        .execute_script("DROP TABLE IF EXISTS public.sqlvanta_it_design; DROP TABLE IF EXISTS public.sqlvanta_it_design2", &ExecOptions::default(), &CancelToken::new(), |_, _| {})
+        .execute_script(
+            "DROP TABLE IF EXISTS public.sqlvanta_it_design; DROP TABLE IF EXISTS public.sqlvanta_it_design2",
+            &ExecOptions::default(),
+            &CancelToken::new(),
+            |_, _| {},
+        )
         .await;
     let col = |n: &str, ty: &str| ColumnDef { name: n.into(), data_type: ty.into(), nullable: true, ..Default::default() };
     let mut id = col("id", "integer");
@@ -416,9 +432,24 @@ async fn design_create_alter_roundtrip() {
         comment: "Designer test".into(),
         columns: vec![id, email, team, col("age", "integer")],
         indexes: vec![
-            IndexDef { name: "sqlvanta_it_design_pkey".into(), kind: IndexKind::Primary, parts: vec![IndexPart { column: "id".into(), ..Default::default() }], ..Default::default() },
-            IndexDef { name: "sqlvanta_it_design_email_key".into(), kind: IndexKind::Unique, parts: vec![IndexPart { column: "email".into(), ..Default::default() }], ..Default::default() },
-            IndexDef { name: "sqlvanta_it_design_age_idx".into(), kind: IndexKind::Index, parts: vec![IndexPart { column: "age".into(), descending: true, length: None }], ..Default::default() },
+            IndexDef {
+                name: "sqlvanta_it_design_pkey".into(),
+                kind: IndexKind::Primary,
+                parts: vec![IndexPart { column: "id".into(), ..Default::default() }],
+                ..Default::default()
+            },
+            IndexDef {
+                name: "sqlvanta_it_design_email_key".into(),
+                kind: IndexKind::Unique,
+                parts: vec![IndexPart { column: "email".into(), ..Default::default() }],
+                ..Default::default()
+            },
+            IndexDef {
+                name: "sqlvanta_it_design_age_idx".into(),
+                kind: IndexKind::Index,
+                parts: vec![IndexPart { column: "age".into(), descending: true, length: None }],
+                ..Default::default()
+            },
         ],
         foreign_keys: vec![sqlvanta_core::db::ddl::ForeignKeyDef {
             name: "sqlvanta_it_design_team_fk".into(),
@@ -428,7 +459,11 @@ async fn design_create_alter_roundtrip() {
             on_delete: "SET NULL".into(),
             ..Default::default()
         }],
-        checks: vec![sqlvanta_core::db::ddl::CheckDef { name: "sqlvanta_it_design_age_ck".into(), clause: "age >= 0".into(), original_name: None }],
+        checks: vec![sqlvanta_core::db::ddl::CheckDef {
+            name: "sqlvanta_it_design_age_ck".into(),
+            clause: "age >= 0".into(),
+            original_name: None,
+        }],
         ..Default::default()
     };
     let run = |stmts: Vec<String>| stmts.join(";\n");
@@ -460,7 +495,12 @@ async fn design_create_alter_roundtrip() {
     new.columns[3].data_type = "bigint".into();
     new.columns.push(col("note", "text"));
     new.indexes.retain(|i| i.name != "sqlvanta_it_design_email_key");
-    new.indexes.push(IndexDef { name: "sqlvanta_it_design_note_idx".into(), kind: IndexKind::Index, parts: vec![IndexPart { column: "note".into(), ..Default::default() }], ..Default::default() });
+    new.indexes.push(IndexDef {
+        name: "sqlvanta_it_design_note_idx".into(),
+        kind: IndexKind::Index,
+        parts: vec![IndexPart { column: "note".into(), ..Default::default() }],
+        ..Default::default()
+    });
     new.foreign_keys.clear();
     new.checks.clear();
     let alter = c.design_sql("public", Some(&loaded), &new).unwrap();
@@ -480,7 +520,8 @@ async fn design_create_alter_roundtrip() {
     assert!(!after.indexes.iter().any(|i| i.name == "sqlvanta_it_design_email_key"));
     assert!(c.design_sql("public", Some(&after), &after).unwrap().is_empty());
 
-    let _ = c.execute_script("DROP TABLE IF EXISTS public.sqlvanta_it_design2", &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+    let _ =
+        c.execute_script("DROP TABLE IF EXISTS public.sqlvanta_it_design2", &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
 }
 
 #[tokio::test]
@@ -519,9 +560,7 @@ async fn explain_and_routines() {
         s2.cancel(id).await.unwrap();
     });
     let cancel = CancelToken::new();
-    let out = long
-        .execute_script("SELECT pg_sleep(20)", &ExecOptions::default(), &cancel, |_, _| {})
-        .await;
+    let out = long.execute_script("SELECT pg_sleep(20)", &ExecOptions::default(), &cancel, |_, _| {}).await;
     canceller.await.unwrap();
     assert!(out[0].error.as_ref().unwrap().contains("57014"), "{:?}", out[0].error);
 

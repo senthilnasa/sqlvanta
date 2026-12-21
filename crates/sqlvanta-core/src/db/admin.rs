@@ -22,11 +22,7 @@ pub async fn processlist(conn: &mut Conn) -> Result<ResultSet> {
 
 /// Kill a connection (`query_only` = kill only its running statement).
 pub async fn kill(conn: &mut Conn, id: u64, query_only: bool) -> Result<()> {
-    let sql = if query_only {
-        format!("KILL QUERY {id}")
-    } else {
-        format!("KILL CONNECTION {id}")
-    };
+    let sql = if query_only { format!("KILL QUERY {id}") } else { format!("KILL CONNECTION {id}") };
     conn.query_drop(sql).await?;
     Ok(())
 }
@@ -93,7 +89,12 @@ pub fn drop_database_sql(name: &str) -> String {
 pub async fn rename_database_plan(conn: &mut Conn, from: &str, to: &str) -> Result<Vec<String>> {
     crate::sql::ident::validate_ident(to).map_err(Error::invalid)?;
     let objs = super::meta::list_objects(conn, from).await?;
-    if !objs.views.is_empty() || !objs.procedures.is_empty() || !objs.functions.is_empty() || !objs.triggers.is_empty() || !objs.events.is_empty() {
+    if !objs.views.is_empty()
+        || !objs.procedures.is_empty()
+        || !objs.functions.is_empty()
+        || !objs.triggers.is_empty()
+        || !objs.events.is_empty()
+    {
         return Err(Error::Unsupported {
             server: "MySQL/MariaDB".into(),
             what: "renaming a database that contains views, routines, triggers or events. \
@@ -102,17 +103,11 @@ pub async fn rename_database_plan(conn: &mut Conn, from: &str, to: &str) -> Resu
         });
     }
     let dbs = super::meta::list_databases(conn).await?;
-    let info = dbs
-        .iter()
-        .find(|d| d.name == from)
-        .ok_or_else(|| Error::invalid(format!("Database {from} not found")))?;
+    let info = dbs.iter().find(|d| d.name == from).ok_or_else(|| Error::invalid(format!("Database {from} not found")))?;
     let mut stmts = vec![create_database_sql(to, &info.charset, &info.collation)?];
     if !objs.tables.is_empty() {
-        let pairs: Vec<String> = objs
-            .tables
-            .iter()
-            .map(|t| format!("{} TO {}", qualified(from, &t.name), qualified(to, &t.name)))
-            .collect();
+        let pairs: Vec<String> =
+            objs.tables.iter().map(|t| format!("{} TO {}", qualified(from, &t.name), qualified(to, &t.name))).collect();
         stmts.push(format!("RENAME TABLE {}", pairs.join(", ")));
     }
     stmts.push(drop_database_sql(from));
@@ -186,11 +181,7 @@ pub fn edit_script(kind: super::meta::ObjectKind, db: &str, name: &str, create: 
             let body = create.replacen("CREATE ", "CREATE OR REPLACE ", 1);
             format!("{body};")
         }
-        _ => format!(
-            "{};\nDELIMITER $$\n{}$$\nDELIMITER ;",
-            drop_object_sql(kind, db, name),
-            create.trim_end_matches(';')
-        ),
+        _ => format!("{};\nDELIMITER $$\n{}$$\nDELIMITER ;", drop_object_sql(kind, db, name), create.trim_end_matches(';')),
     }
 }
 
@@ -216,7 +207,8 @@ mod tests {
         assert_eq!(stmts.len(), 2);
         assert_eq!(stmts[0].sql, "DROP PROCEDURE IF EXISTS `d`.`p`");
         assert!(stmts[1].sql.ends_with("END"));
-        for k in [ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event, ObjectKind::Table, ObjectKind::View] {
+        for k in [ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event, ObjectKind::Table, ObjectKind::View]
+        {
             assert!(!crate::sql::split_statements(&create_template(k, "d")).is_empty());
         }
     }

@@ -75,13 +75,7 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
     v.hyperlink_color = ACCENT;
     v.window_corner_radius = CornerRadius::same(8);
     v.menu_corner_radius = CornerRadius::same(6);
-    for w in [
-        &mut v.widgets.inactive,
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
-        &mut v.widgets.noninteractive,
-    ] {
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
         w.corner_radius = CornerRadius::same(4);
     }
     ctx.set_visuals(v);

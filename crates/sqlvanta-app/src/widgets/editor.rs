@@ -60,6 +60,7 @@ pub struct EditorState {
     pending_cursor: Option<usize>,
 }
 
+#[allow(dead_code)] // part of the widget API; callers read what they need
 pub struct EditorOutput {
     pub response: egui::Response,
     pub changed: bool,
@@ -80,10 +81,6 @@ impl EditorState {
         self.completions = c;
     }
 
-    pub fn close_completions(&mut self) {
-        self.popup_open = false;
-    }
-
     /// Move the cursor to a byte offset on the next frame.
     pub fn set_cursor(&mut self, byte: usize) {
         self.pending_cursor = Some(byte);
@@ -92,6 +89,7 @@ impl EditorState {
 
 /// Draw the editor. `complete` is called when the user presses
 /// Ctrl+Space or types a `.` / letter after which completion is useful.
+#[allow(clippy::too_many_arguments)]
 pub fn code_editor(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -155,12 +153,7 @@ pub fn code_editor(
                         nums.push_str(&format!("{n}\n"));
                     }
                     ui.add(
-                        egui::Label::new(
-                            RichText::new(nums)
-                                .font(FontId::monospace(font_size))
-                                .color(theme::muted(ui)),
-                        )
-                        .selectable(false),
+                        egui::Label::new(RichText::new(nums).font(FontId::monospace(font_size)).color(theme::muted(ui))).selectable(false),
                     );
                 }
                 let te = TextEdit::multiline(text)
@@ -201,11 +194,7 @@ pub fn code_editor(
     if out.response.changed() || ctrl_space {
         let before = &text[..state.cursor.min(text.len())];
         let last = before.chars().last();
-        let word_len = before
-            .chars()
-            .rev()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .count();
+        let word_len = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').count();
         if ctrl_space || last == Some('.') || (word_len >= 2 && last.map(|c| c.is_alphanumeric() || c == '_').unwrap_or(false)) {
             let c = complete(text, state.cursor);
             state.open_completions(c);
@@ -261,10 +250,7 @@ pub fn code_editor(
         }
     }
 
-    EditorOutput {
-        response: out.response.response,
-        changed,
-    }
+    EditorOutput { response: out.response.response, changed }
 }
 
 #[cfg(test)]

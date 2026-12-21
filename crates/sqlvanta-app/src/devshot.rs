@@ -37,7 +37,7 @@ impl DevShot {
         let c = ctx.clone();
         ctx.request_screenshot(move |img| {
             let rgba: Vec<u8> = img.pixels().iter().flat_map(|p| p.to_array()).collect();
-            match write_png(&path, img.size()[0] as u32, img.size()[1] as u32, &rgba) {
+            match write_png(&path, img.resolution()[0] as u32, img.resolution()[1] as u32, &rgba) {
                 Ok(()) => tracing::info!("screenshot saved to {}", path.display()),
                 Err(e) => tracing::error!("screenshot failed: {e}"),
             }

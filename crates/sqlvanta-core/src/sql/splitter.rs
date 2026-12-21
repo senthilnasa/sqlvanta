@@ -67,10 +67,7 @@ pub fn split_statements(script: &str) -> Vec<Statement> {
             if !has_content {
                 if let Some(rest) = script.get(j..) {
                     let rb = rest.as_bytes();
-                    if rb.len() >= 10
-                        && rb[..9].eq_ignore_ascii_case(b"DELIMITER")
-                        && (rb[9] == b' ' || rb[9] == b'\t')
-                    {
+                    if rb.len() >= 10 && rb[..9].eq_ignore_ascii_case(b"DELIMITER") && (rb[9] == b' ' || rb[9] == b'\t') {
                         let line_end = rest.find('\n').map(|p| j + p).unwrap_or(bytes.len());
                         let new_delim = script[j + 10..line_end].trim();
                         if !new_delim.is_empty() {
@@ -94,12 +91,7 @@ pub fn split_statements(script: &str) -> Vec<Statement> {
                 has_content = true;
                 i = skip_quoted(bytes, i, c);
             }
-            b'-' if bytes.get(i + 1) == Some(&b'-')
-                && bytes
-                    .get(i + 2)
-                    .map(|b| b.is_ascii_whitespace())
-                    .unwrap_or(true) =>
-            {
+            b'-' if bytes.get(i + 1) == Some(&b'-') && bytes.get(i + 2).map(|b| b.is_ascii_whitespace()).unwrap_or(true) => {
                 i = skip_line(bytes, i);
             }
             b'#' => {
@@ -167,12 +159,7 @@ impl Default for StreamSplitter {
 
 impl StreamSplitter {
     pub fn new() -> Self {
-        Self {
-            delimiter: ";".into(),
-            buf: String::new(),
-            state: StreamState::Normal,
-            has_content: false,
-        }
+        Self { delimiter: ";".into(), buf: String::new(), state: StreamState::Normal, has_content: false }
     }
 
     /// Feed one line (with or without its trailing newline). Returns the
@@ -182,10 +169,7 @@ impl StreamSplitter {
         if self.state == StreamState::Normal && !self.has_content {
             let t = line.trim_start();
             let tb = t.as_bytes();
-            if tb.len() >= 10
-                && tb[..9].eq_ignore_ascii_case(b"DELIMITER")
-                && (tb[9] == b' ' || tb[9] == b'\t')
-            {
+            if tb.len() >= 10 && tb[..9].eq_ignore_ascii_case(b"DELIMITER") && (tb[9] == b' ' || tb[9] == b'\t') {
                 let d = t[10..].trim();
                 if !d.is_empty() {
                     self.delimiter = d.to_string();
@@ -227,9 +211,7 @@ impl StreamSplitter {
                         self.state = StreamState::Quote(c);
                         i += 1;
                     }
-                    b'-' if bytes.get(i + 1) == Some(&b'-')
-                        && bytes.get(i + 2).map(|b| b.is_ascii_whitespace()).unwrap_or(true) =>
-                    {
+                    b'-' if bytes.get(i + 1) == Some(&b'-') && bytes.get(i + 2).map(|b| b.is_ascii_whitespace()).unwrap_or(true) => {
                         i = bytes.len();
                     }
                     b'#' => i = bytes.len(),
@@ -347,34 +329,18 @@ mod tests {
     #[test]
     fn quotes_and_comments() {
         let s = "select 'a;b', \"c;d\", `e;f`; -- x;y\nselect 2 # z;\n; /* ; */ select 3";
-        assert_eq!(
-            sqls(s),
-            vec![
-                "select 'a;b', \"c;d\", `e;f`",
-                "-- x;y\nselect 2 # z;",
-                "/* ; */ select 3"
-            ]
-        );
+        assert_eq!(sqls(s), vec!["select 'a;b', \"c;d\", `e;f`", "-- x;y\nselect 2 # z;", "/* ; */ select 3"]);
     }
 
     #[test]
     fn escaped_quotes() {
-        assert_eq!(
-            sqls(r"select 'it\'s;'; select 'a''b;'"),
-            vec![r"select 'it\'s;'", "select 'a''b;'"]
-        );
+        assert_eq!(sqls(r"select 'it\'s;'; select 'a''b;'"), vec![r"select 'it\'s;'", "select 'a''b;'"]);
     }
 
     #[test]
     fn delimiter() {
         let s = "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END//\nDELIMITER ;\nCALL p();";
-        assert_eq!(
-            sqls(s),
-            vec![
-                "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END",
-                "CALL p()"
-            ]
-        );
+        assert_eq!(sqls(s), vec!["CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END", "CALL p()"]);
     }
 
     #[test]

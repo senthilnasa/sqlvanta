@@ -8,9 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mysql_async::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::backup::{
-    collapse_whitespace, show_create_full, strip_auto_increment_option, strip_db_qualifier, strip_definer,
-};
+use crate::backup::{collapse_whitespace, show_create_full, strip_auto_increment_option, strip_db_qualifier, strip_definer};
 use crate::db::ddl::{alter_table_sql, TableDesign};
 use crate::db::meta::{self, ObjectKind};
 use crate::db::{CancelToken, Session};
@@ -52,13 +50,7 @@ pub struct SchemaCompareOptions {
 
 impl Default for SchemaCompareOptions {
     fn default() -> Self {
-        Self {
-            tables: true,
-            views: true,
-            routines: true,
-            triggers: true,
-            events: true,
-        }
+        Self { tables: true, views: true, routines: true, triggers: true, events: true }
     }
 }
 
@@ -106,10 +98,7 @@ pub struct SyncOptions {
 
 impl Default for SyncOptions {
     fn default() -> Self {
-        Self {
-            include_drops: false,
-            stop_on_error: true,
-        }
+        Self { include_drops: false, stop_on_error: true }
     }
 }
 
@@ -154,24 +143,15 @@ impl SchemaDiff {
     /// given indices of `items`.
     pub fn sync_script_for(&self, selected: Option<&[usize]>, include_drops: bool) -> String {
         let chosen = self.chosen(selected, include_drops);
-        let mut s = format!(
-            "-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n",
-            self.source_db, self.target_db
-        );
+        let mut s = format!("-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n", self.source_db, self.target_db);
         if chosen.is_empty() {
             s.push_str("-- Nothing to do: the schemas are identical.\n");
             return s;
         }
-        s.push_str(&format!(
-            "USE {};\nSET FOREIGN_KEY_CHECKS = 0;\n\n",
-            quote_ident(&self.target_db)
-        ));
+        s.push_str(&format!("USE {};\nSET FOREIGN_KEY_CHECKS = 0;\n\n", quote_ident(&self.target_db)));
         for (_, it) in chosen {
             s.push_str(&format!("-- {} {}: {}\n", it.kind.keyword(), quote_ident(&it.name), it.summary));
-            let program = matches!(
-                it.kind,
-                ObjectKind::Procedure | ObjectKind::Function | ObjectKind::Trigger | ObjectKind::Event
-            );
+            let program = matches!(it.kind, ObjectKind::Procedure | ObjectKind::Function | ObjectKind::Trigger | ObjectKind::Event);
             if program {
                 s.push_str("DELIMITER ;;\n");
                 for st in &it.statements {
@@ -219,11 +199,7 @@ impl SchemaDiff {
                         if err.is_connection_lost() {
                             return Err(err);
                         }
-                        report.failures.push(ApplyFailure {
-                            item: idx,
-                            sql: st.clone(),
-                            error: err.to_string(),
-                        });
+                        report.failures.push(ApplyFailure { item: idx, sql: st.clone(), error: err.to_string() });
                         failed = true;
                         if opts.stop_on_error {
                             break 'items;
@@ -279,13 +255,10 @@ async fn load_side(session: &Session, db: &str, opts: &SchemaCompareOptions) -> 
             let tidx = idx.get(&t.name).cloned().unwrap_or_default();
             let tfks: Vec<_> = fks.iter().filter(|f| f.table == t.name).cloned().collect();
             let checks = meta::check_constraints(&mut conn, db, &t.name).await?;
-            side.designs
-                .insert(t.name.clone(), TableDesign::from_meta(flavor, db, t, &tcols, &tidx, &tfks, &checks));
+            side.designs.insert(t.name.clone(), TableDesign::from_meta(flavor, db, t, &tcols, &tidx, &tfks, &checks));
         }
     }
-    let fetch = |kind: ObjectKind, names: Vec<String>| -> Vec<(ObjectKind, String)> {
-        names.into_iter().map(|n| (kind, n)).collect()
-    };
+    let fetch = |kind: ObjectKind, names: Vec<String>| -> Vec<(ObjectKind, String)> { names.into_iter().map(|n| (kind, n)).collect() };
     let mut wanted: Vec<(ObjectKind, String)> = Vec::new();
     if opts.tables {
         wanted.extend(fetch(ObjectKind::Table, objects.tables.iter().map(|t| t.name.clone()).collect()));
@@ -360,13 +333,7 @@ fn clean(text: &str, db: &str) -> String {
 }
 
 /// Compare database `src_db` on `src` with `dst_db` on `dst`.
-pub async fn compare_schemas(
-    src: &Session,
-    src_db: &str,
-    dst: &Session,
-    dst_db: &str,
-    opts: &SchemaCompareOptions,
-) -> Result<SchemaDiff> {
+pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db: &str, opts: &SchemaCompareOptions) -> Result<SchemaDiff> {
     let (a, b) = tokio::try_join!(load_side(src, src_db, opts), load_side(dst, dst_db, opts))?;
     let mut diff = SchemaDiff {
         source_db: src_db.to_string(),
@@ -483,11 +450,7 @@ pub async fn compare_schemas(
                             kind,
                             name: name.clone(),
                             status: DiffStatus::Different,
-                            statements: if kind == ObjectKind::View {
-                                vec![replace_view_stmt(&create)]
-                            } else {
-                                vec![drop_stmt, create]
-                            },
+                            statements: if kind == ObjectKind::View { vec![replace_view_stmt(&create)] } else { vec![drop_stmt, create] },
                             destructive: false,
                             summary: "definition differs".into(),
                         }
@@ -508,9 +471,8 @@ pub async fn compare_schemas(
     diff.items.extend(table_items);
     // Routines before views: a view may call a function.
     let (views, programs): (Vec<_>, Vec<_>) = (view_items, program_items);
-    let (routines, rest): (Vec<_>, Vec<_>) = programs
-        .into_iter()
-        .partition(|i| matches!(i.kind, ObjectKind::Function | ObjectKind::Procedure));
+    let (routines, rest): (Vec<_>, Vec<_>) =
+        programs.into_iter().partition(|i| matches!(i.kind, ObjectKind::Function | ObjectKind::Procedure));
     diff.items.extend(routines);
     diff.items.extend(views);
     diff.items.extend(rest);
@@ -557,11 +519,7 @@ fn describe_alter(new: &TableDesign, old: &TableDesign) -> String {
     if removed > 0 {
         parts.push(format!("{removed} column(s) removed"));
     }
-    let changed = new
-        .columns
-        .iter()
-        .filter(|c| old.columns.iter().any(|o| o.name == c.name))
-        .count();
+    let changed = new.columns.iter().filter(|c| old.columns.iter().any(|o| o.name == c.name)).count();
     if changed > 0 && added == 0 && removed == 0 && new.columns != old.columns {
         parts.push("column definitions changed".into());
     }
@@ -607,7 +565,13 @@ mod tests {
             items: vec![
                 item(ObjectKind::Table, "t1", DiffStatus::OnlyInSource, &["CREATE TABLE `t1` (id int)"], false),
                 item(ObjectKind::Table, "t2", DiffStatus::OnlyInTarget, &["DROP TABLE `b`.`t2`"], true),
-                item(ObjectKind::Procedure, "p", DiffStatus::Different, &["DROP PROCEDURE IF EXISTS `p`", "CREATE PROCEDURE `p`() BEGIN SELECT 1; END"], false),
+                item(
+                    ObjectKind::Procedure,
+                    "p",
+                    DiffStatus::Different,
+                    &["DROP PROCEDURE IF EXISTS `p`", "CREATE PROCEDURE `p`() BEGIN SELECT 1; END"],
+                    false,
+                ),
                 item(ObjectKind::Table, "t3", DiffStatus::Same, &[], false),
             ],
             warnings: vec![],
@@ -627,10 +591,7 @@ mod tests {
 
     #[test]
     fn identical_script_is_empty() {
-        let d = SchemaDiff {
-            items: vec![same(ObjectKind::Table, "t")],
-            ..Default::default()
-        };
+        let d = SchemaDiff { items: vec![same(ObjectKind::Table, "t")], ..Default::default() };
         assert!(d.is_identical());
         assert!(d.sync_script(true).contains("Nothing to do"));
     }

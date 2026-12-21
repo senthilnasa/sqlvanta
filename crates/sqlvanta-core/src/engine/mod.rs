@@ -537,10 +537,7 @@ impl Connection {
                 Ok(rs)
             }
             Connection::Postgres(c) => c.explain_json(sql).await,
-            _ => Err(Error::Unsupported {
-                server: self.kind().label().into(),
-                what: "JSON execution plans".into(),
-            }),
+            _ => Err(Error::Unsupported { server: self.kind().label().into(), what: "JSON execution plans".into() }),
         }
     }
 
@@ -623,10 +620,7 @@ impl Connection {
 }
 
 pub fn unsupported(kind: EngineKind, what: &str) -> Error {
-    Error::Unsupported {
-        server: kind.label().into(),
-        what: what.into(),
-    }
+    Error::Unsupported { server: kind.label().into(), what: what.into() }
 }
 
 #[cfg(test)]

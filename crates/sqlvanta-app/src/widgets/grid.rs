@@ -83,12 +83,7 @@ pub fn rows_to_tsv(rs: &ResultSet, rows: &[usize], header: bool) -> String {
     }
     for &r in rows {
         if let Some(row) = rs.rows.get(r) {
-            out.push_str(
-                &row.iter()
-                    .map(|c| tsv_escape(&c.as_text().unwrap_or_else(|| "NULL".into())))
-                    .collect::<Vec<_>>()
-                    .join("\t"),
-            );
+            out.push_str(&row.iter().map(|c| tsv_escape(&c.as_text().unwrap_or_else(|| "NULL".into()))).collect::<Vec<_>>().join("\t"));
             out.push('\n');
         }
     }
@@ -244,8 +239,20 @@ pub fn result_grid(
             for (ci, c) in rs.columns.iter().enumerate() {
                 header.col(|ui| {
                     let arrow = match (&opts.server_sort, state.client_sort) {
-                        (Some((name, desc)), _) if *name == c.name => if *desc { " ⏷" } else { " ⏶" },
-                        (None, Some((col, desc))) if col == ci => if desc { " ⏷" } else { " ⏶" },
+                        (Some((name, desc)), _) if *name == c.name => {
+                            if *desc {
+                                " ⏷"
+                            } else {
+                                " ⏶"
+                            }
+                        }
+                        (None, Some((col, desc))) if col == ci => {
+                            if desc {
+                                " ⏷"
+                            } else {
+                                " ⏶"
+                            }
+                        }
                         _ => "",
                     };
                     let key = if c.primary_key { "🔑 " } else { "" };
@@ -278,7 +285,13 @@ pub fn result_grid(
                 let r = if is_new { vis } else { state.order[vis] };
                 let deleted = !is_new && edits.as_ref().map(|e| e.deleted.contains(&r)).unwrap_or(false);
                 row.col(|ui| {
-                    let bg = if is_new { Some(new_bg) } else if deleted { Some(deleted_bg) } else { None };
+                    let bg = if is_new {
+                        Some(new_bg)
+                    } else if deleted {
+                        Some(deleted_bg)
+                    } else {
+                        None
+                    };
                     if let Some(bg) = bg {
                         ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
                     }
@@ -457,11 +470,8 @@ pub fn result_grid(
             }
             "delete" => {
                 if let Some(e) = edits.as_deref_mut() {
-                    let targets: Vec<usize> = if state.selected_rows.contains(&r) {
-                        state.selected_rows.iter().copied().collect()
-                    } else {
-                        vec![r]
-                    };
+                    let targets: Vec<usize> =
+                        if state.selected_rows.contains(&r) { state.selected_rows.iter().copied().collect() } else { vec![r] };
                     for t in targets.into_iter().filter(|t| *t < rs.rows.len()) {
                         if !e.deleted.remove(&t) {
                             e.deleted.insert(t);
@@ -471,7 +481,7 @@ pub fn result_grid(
                 }
             }
             "remove_new" => {
-                if let Some(e) = edits.as_deref_mut() {
+                if let Some(e) = edits {
                     let idx = r - rs.rows.len();
                     if idx < e.new_rows.len() {
                         e.new_rows.remove(idx);
@@ -486,30 +496,26 @@ pub fn result_grid(
     // Value viewer for long text / JSON.
     let mut close = false;
     if let Some(v) = &mut state.inspect {
-        egui::Window::new("Value")
-            .id(id.with("inspect"))
-            .default_size([520.0, 360.0])
-            .collapsible(false)
-            .show(ui.ctx(), |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("📋 Copy").clicked() {
-                        ui.ctx().copy_text(v.clone());
-                    }
-                    if ui.button("{ } Pretty JSON").clicked() {
-                        if let Ok(j) = serde_json::from_str::<serde_json::Value>(v) {
-                            if let Ok(p) = serde_json::to_string_pretty(&j) {
-                                *v = p;
-                            }
+        egui::Window::new("Value").id(id.with("inspect")).default_size([520.0, 360.0]).collapsible(false).show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("📋 Copy").clicked() {
+                    ui.ctx().copy_text(v.clone());
+                }
+                if ui.button("{ } Pretty JSON").clicked() {
+                    if let Ok(j) = serde_json::from_str::<serde_json::Value>(v) {
+                        if let Ok(p) = serde_json::to_string_pretty(&j) {
+                            *v = p;
                         }
                     }
-                    if ui.button("Close").clicked() {
-                        close = true;
-                    }
-                });
-                egui::ScrollArea::both().show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(v).code_editor().desired_width(f32::INFINITY));
-                });
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
             });
+            egui::ScrollArea::both().show(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(v).code_editor().desired_width(f32::INFINITY));
+            });
+        });
     }
     if close {
         state.inspect = None;
@@ -520,11 +526,7 @@ pub fn result_grid(
 
 fn current_value(rs: &ResultSet, edits: Option<&GridEdits>, r: usize, c: usize) -> Cell {
     if r >= rs.rows.len() {
-        return edits
-            .and_then(|e| e.new_rows.get(r - rs.rows.len()))
-            .and_then(|row| row.get(c))
-            .cloned()
-            .unwrap_or(Cell::Null);
+        return edits.and_then(|e| e.new_rows.get(r - rs.rows.len())).and_then(|row| row.get(c)).cloned().unwrap_or(Cell::Null);
     }
     if let Some(v) = edits.and_then(|e| e.changed.get(&(r, c))) {
         return v.clone();

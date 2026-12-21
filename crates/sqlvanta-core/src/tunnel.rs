@@ -83,10 +83,7 @@ impl KnownHosts {
     }
 
     fn load(&self) -> BTreeMap<String, String> {
-        std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        std::fs::read_to_string(&self.path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
 
     fn save(&self, map: &BTreeMap<String, String>) -> Result<()> {
@@ -139,12 +136,8 @@ pub fn forget_host(host: &str, port: u16) -> Result<bool> {
 /// SHA-256 fingerprint (`SHA256:...`) of a server key, for display in the UI.
 pub fn fingerprint(key: &PublicKeyOrCertificate) -> String {
     match key {
-        PublicKeyOrCertificate::PublicKey { key, .. } => {
-            key.fingerprint(HashAlg::Sha256).to_string()
-        }
-        PublicKeyOrCertificate::Certificate(c) => {
-            c.public_key().fingerprint(HashAlg::Sha256).to_string()
-        }
+        PublicKeyOrCertificate::PublicKey { key, .. } => key.fingerprint(HashAlg::Sha256).to_string(),
+        PublicKeyOrCertificate::Certificate(c) => c.public_key().fingerprint(HashAlg::Sha256).to_string(),
     }
 }
 
@@ -163,19 +156,12 @@ struct ClientHandler {
 impl Handler for ClientHandler {
     type Error = russh::Error;
 
-    async fn check_server_key(
-        &mut self,
-        key: &PublicKeyOrCertificate,
-    ) -> std::result::Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> std::result::Result<bool, Self::Error> {
         let fp = fingerprint(key);
         let verdict = match self.store.check_or_add(&self.host, self.port, &fp) {
             Ok(HostKeyStatus::Known) => Ok(true),
             Ok(HostKeyStatus::NewlyTrusted) => {
-                tracing::info!(
-                    "trusting new SSH host key for {}:{} ({fp})",
-                    self.host,
-                    self.port
-                );
+                tracing::info!("trusting new SSH host key for {}:{} ({fp})", self.host, self.port);
                 Ok(true)
             }
             Ok(HostKeyStatus::Changed(old)) => Err(Error::Invalid(format!(
@@ -209,17 +195,12 @@ pub struct Tunnel {
 
 impl std::fmt::Debug for Tunnel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tunnel")
-            .field("local_addr", &self.local_addr)
-            .finish()
+        f.debug_struct("Tunnel").field("local_addr", &self.local_addr).finish()
     }
 }
 
 fn connect_err(cfg: &SshConfig, reason: impl Into<String>) -> Error {
-    Error::Connect {
-        target: format!("SSH server {}:{}", cfg.host, cfg.port),
-        reason: reason.into(),
-    }
+    Error::Connect { target: format!("SSH server {}:{}", cfg.host, cfg.port), reason: reason.into() }
 }
 
 impl Tunnel {
@@ -227,22 +208,8 @@ impl Tunnel {
     ///
     /// `secret` is the SSH password, or the key passphrase when
     /// `cfg.key_path` is set.
-    pub async fn open(
-        cfg: &SshConfig,
-        secret: Option<&str>,
-        remote_host: &str,
-        remote_port: u16,
-        timeout: Duration,
-    ) -> Result<Tunnel> {
-        Self::open_with(
-            cfg,
-            secret,
-            remote_host,
-            remote_port,
-            timeout,
-            KnownHosts::default_store()?,
-        )
-        .await
+    pub async fn open(cfg: &SshConfig, secret: Option<&str>, remote_host: &str, remote_port: u16, timeout: Duration) -> Result<Tunnel> {
+        Self::open_with(cfg, secret, remote_host, remote_port, timeout, KnownHosts::default_store()?).await
     }
 
     /// Like [`Tunnel::open`] with an explicit known-hosts store.
@@ -267,9 +234,7 @@ impl Tunnel {
         };
         let handle = Arc::new(handle);
 
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| connect_err(cfg, format!("cannot open a local port: {e}")))?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| connect_err(cfg, format!("cannot open a local port: {e}")))?;
         let local_addr = listener.local_addr()?;
         let (shutdown, mut stop) = watch::channel(false);
         let remote_host = remote_host.to_string();
@@ -308,16 +273,10 @@ impl Tunnel {
                     }
                 }
             }
-            let _ = handle
-                .disconnect(russh::Disconnect::ByApplication, "tunnel closed", "en")
-                .await;
+            let _ = handle.disconnect(russh::Disconnect::ByApplication, "tunnel closed", "en").await;
         });
 
-        Ok(Tunnel {
-            local_addr,
-            shutdown,
-            _task: task,
-        })
+        Ok(Tunnel { local_addr, shutdown, _task: task })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -340,23 +299,10 @@ impl Drop for Tunnel {
     }
 }
 
-async fn ssh_login(
-    cfg: &SshConfig,
-    secret: Option<&str>,
-    store: KnownHosts,
-) -> Result<client::Handle<ClientHandler>> {
-    let config = Arc::new(client::Config {
-        keepalive_interval: Some(Duration::from_secs(30)),
-        keepalive_max: 3,
-        ..Default::default()
-    });
+async fn ssh_login(cfg: &SshConfig, secret: Option<&str>, store: KnownHosts) -> Result<client::Handle<ClientHandler>> {
+    let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), keepalive_max: 3, ..Default::default() });
     let problem = Arc::new(Mutex::new(None));
-    let handler = ClientHandler {
-        host: cfg.host.clone(),
-        port: cfg.port,
-        store,
-        problem: problem.clone(),
-    };
+    let handler = ClientHandler { host: cfg.host.clone(), port: cfg.port, store, problem: problem.clone() };
     let mut handle = match client::connect(config, (cfg.host.as_str(), cfg.port), handler).await {
         Ok(h) => h,
         Err(e) => {
@@ -368,32 +314,12 @@ async fn ssh_login(
     };
 
     let auth = if cfg.key_path.trim().is_empty() {
-        handle
-            .authenticate_password(cfg.username.clone(), secret.unwrap_or_default())
-            .await
+        handle.authenticate_password(cfg.username.clone(), secret.unwrap_or_default()).await
     } else {
-        let key = russh::keys::load_secret_key(
-            Path::new(cfg.key_path.trim()),
-            secret.filter(|s| !s.is_empty()),
-        )
-        .map_err(|e| {
-            connect_err(
-                cfg,
-                format!("cannot load private key {}: {e}", cfg.key_path),
-            )
-        })?;
-        let hash = handle
-            .best_supported_rsa_hash()
-            .await
-            .ok()
-            .flatten()
-            .flatten();
-        handle
-            .authenticate_publickey(
-                cfg.username.clone(),
-                PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-            )
-            .await
+        let key = russh::keys::load_secret_key(Path::new(cfg.key_path.trim()), secret.filter(|s| !s.is_empty()))
+            .map_err(|e| connect_err(cfg, format!("cannot load private key {}: {e}", cfg.key_path)))?;
+        let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+        handle.authenticate_publickey(cfg.username.clone(), PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await
     };
     match auth {
         Ok(AuthResult::Success) => Ok(handle),
@@ -402,11 +328,7 @@ async fn ssh_login(
             format!(
                 "authentication failed for user '{}' ({})",
                 cfg.username,
-                if cfg.key_path.trim().is_empty() {
-                    "password"
-                } else {
-                    "private key"
-                }
+                if cfg.key_path.trim().is_empty() { "password" } else { "private key" }
             ),
         )),
         Err(e) => Err(connect_err(cfg, format!("authentication error: {e}"))),
@@ -424,22 +346,12 @@ fn describe_connect_error(e: &russh::Error) -> String {
 /// If the profile has SSH enabled, open a tunnel to its database host/port and
 /// return a copy of the profile that connects through it (`127.0.0.1:<port>`).
 /// Keep the returned [`Tunnel`] alive while the profile is in use.
-pub async fn apply_tunnel(
-    profile: &ConnectionProfile,
-    ssh_secret: Option<&str>,
-) -> Result<(ConnectionProfile, Option<Tunnel>)> {
+pub async fn apply_tunnel(profile: &ConnectionProfile, ssh_secret: Option<&str>) -> Result<(ConnectionProfile, Option<Tunnel>)> {
     if !profile.ssh.enabled {
         return Ok((profile.clone(), None));
     }
     let timeout = Duration::from_secs(profile.connect_timeout_secs.max(1));
-    let tunnel = Tunnel::open(
-        &profile.ssh,
-        ssh_secret,
-        &profile.host,
-        profile.port,
-        timeout,
-    )
-    .await?;
+    let tunnel = Tunnel::open(&profile.ssh, ssh_secret, &profile.host, profile.port, timeout).await?;
     let mut p = profile.clone();
     p.host = "127.0.0.1".to_string();
     p.port = tunnel.local_port();
@@ -454,30 +366,15 @@ mod tests {
     fn tofu_flow() {
         let dir = tempfile::tempdir().unwrap();
         let kh = KnownHosts::at(dir.path().join("sub").join("known_hosts.json"));
-        assert_eq!(
-            kh.check_or_add("Host", 22, "SHA256:a").unwrap(),
-            HostKeyStatus::NewlyTrusted
-        );
-        assert_eq!(
-            kh.check_or_add("host", 22, "SHA256:a").unwrap(),
-            HostKeyStatus::Known
-        );
-        assert_eq!(
-            kh.check_or_add("host", 22, "SHA256:b").unwrap(),
-            HostKeyStatus::Changed("SHA256:a".into())
-        );
+        assert_eq!(kh.check_or_add("Host", 22, "SHA256:a").unwrap(), HostKeyStatus::NewlyTrusted);
+        assert_eq!(kh.check_or_add("host", 22, "SHA256:a").unwrap(), HostKeyStatus::Known);
+        assert_eq!(kh.check_or_add("host", 22, "SHA256:b").unwrap(), HostKeyStatus::Changed("SHA256:a".into()));
         // A different port is a different host.
-        assert_eq!(
-            kh.check_or_add("host", 2222, "SHA256:b").unwrap(),
-            HostKeyStatus::NewlyTrusted
-        );
+        assert_eq!(kh.check_or_add("host", 2222, "SHA256:b").unwrap(), HostKeyStatus::NewlyTrusted);
         assert!(kh.forget("host", 22).unwrap());
         assert!(!kh.forget("host", 22).unwrap());
         assert_eq!(kh.get("host", 22), None);
-        assert_eq!(
-            kh.check_or_add("host", 22, "SHA256:b").unwrap(),
-            HostKeyStatus::NewlyTrusted
-        );
+        assert_eq!(kh.check_or_add("host", 22, "SHA256:b").unwrap(), HostKeyStatus::NewlyTrusted);
     }
 
     #[test]
@@ -486,10 +383,7 @@ mod tests {
         let p = dir.path().join("k.json");
         std::fs::write(&p, "not json").unwrap();
         let kh = KnownHosts::at(&p);
-        assert_eq!(
-            kh.check_or_add("h", 22, "SHA256:x").unwrap(),
-            HostKeyStatus::NewlyTrusted
-        );
+        assert_eq!(kh.check_or_add("h", 22, "SHA256:x").unwrap(), HostKeyStatus::NewlyTrusted);
     }
 
     #[tokio::test]
@@ -503,26 +397,9 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_host_is_a_connect_error() {
-        let cfg = SshConfig {
-            enabled: true,
-            host: "127.0.0.1".into(),
-            port: 1,
-            username: "u".into(),
-            key_path: String::new(),
-        };
+        let cfg = SshConfig { enabled: true, host: "127.0.0.1".into(), port: 1, username: "u".into(), key_path: String::new() };
         let dir = tempfile::tempdir().unwrap();
-        let r = Tunnel::open_with(
-            &cfg,
-            None,
-            "db",
-            3306,
-            Duration::from_secs(5),
-            KnownHosts::at(dir.path().join("k.json")),
-        )
-        .await;
-        assert!(
-            matches!(r, Err(Error::Connect { .. }) | Err(Error::Timeout(_))),
-            "{r:?}"
-        );
+        let r = Tunnel::open_with(&cfg, None, "db", 3306, Duration::from_secs(5), KnownHosts::at(dir.path().join("k.json"))).await;
+        assert!(matches!(r, Err(Error::Connect { .. }) | Err(Error::Timeout(_))), "{r:?}");
     }
 }

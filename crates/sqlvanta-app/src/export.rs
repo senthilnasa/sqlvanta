@@ -68,11 +68,7 @@ pub fn render(rs: &ResultSet, f: Format, table: &str) -> String {
             let cols: Vec<String> = rs.columns.iter().map(|c| sqlvanta_core::sql::quote_ident(&c.name)).collect();
             let mut out = String::new();
             for chunk in rs.rows.chunks(200) {
-                out.push_str(&format!(
-                    "INSERT INTO {} ({}) VALUES\n",
-                    sqlvanta_core::sql::quote_ident(table),
-                    cols.join(", ")
-                ));
+                out.push_str(&format!("INSERT INTO {} ({}) VALUES\n", sqlvanta_core::sql::quote_ident(table), cols.join(", ")));
                 let vals: Vec<String> = chunk
                     .iter()
                     .map(|row| {

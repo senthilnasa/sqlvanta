@@ -188,23 +188,14 @@ pub async fn query_with_params(conn: &mut Conn, sql: &str, p: Vec<Value>, row_li
     let cols = result.columns().unwrap_or_else(|| Vec::new().into());
     let metas: Vec<ColumnMeta> = cols.iter().map(ColumnMeta::from_column).collect();
     let binary: Vec<bool> = metas.iter().map(|m| m.binary).collect();
-    let mut rs = ResultSet {
-        columns: metas,
-        ..Default::default()
-    };
+    let mut rs = ResultSet { columns: metas, ..Default::default() };
     while let Some(row) = result.next().await? {
         rs.total_rows += 1;
         if row_limit > 0 && rs.rows.len() >= row_limit {
             rs.truncated = true;
             continue;
         }
-        rs.rows.push(
-            row.unwrap()
-                .into_iter()
-                .zip(binary.iter())
-                .map(|(v, b)| Cell::from_value(v, *b))
-                .collect(),
-        );
+        rs.rows.push(row.unwrap().into_iter().zip(binary.iter()).map(|(v, b)| Cell::from_value(v, *b)).collect());
     }
     drop(result);
     Ok(rs)
@@ -216,16 +207,8 @@ pub async fn browse(conn: &mut Conn, req: &BrowseRequest) -> Result<Page> {
     let result = query_with_params(conn, &sql, p, 0).await?;
     let (w, p) = req.where_clause();
     let count_sql = format!("SELECT COUNT(*) FROM {}{w}", qualified(&req.db, &req.table));
-    let total: Option<u64> = if p.is_empty() {
-        conn.query_first(count_sql).await?
-    } else {
-        conn.exec_first(count_sql, params(p)).await?
-    };
-    Ok(Page {
-        result,
-        total: total.unwrap_or(0),
-        key_columns,
-    })
+    let total: Option<u64> = if p.is_empty() { conn.query_first(count_sql).await? } else { conn.exec_first(count_sql, params(p)).await? };
+    Ok(Page { result, total: total.unwrap_or(0), key_columns })
 }
 
 /// A pending change to a table row.
@@ -280,11 +263,7 @@ pub fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) ->
             let assigns: Vec<String> = set.iter().map(|(c, _)| format!("{} = ?", quote_ident(c))).collect();
             p.extend(set.iter().map(|(_, v)| v.to_value()));
             let w = where_of(key, &mut p)?;
-            format!(
-                "UPDATE {t} SET {} WHERE {w}{}",
-                assigns.join(", "),
-                if whole_row { " LIMIT 1" } else { "" }
-            )
+            format!("UPDATE {t} SET {} WHERE {w}{}", assigns.join(", "), if whole_row { " LIMIT 1" } else { "" })
         }
         RowChange::Delete { key } => {
             let w = where_of(key, &mut p)?;
@@ -307,16 +286,8 @@ pub struct ApplyReport {
 /// Apply changes atomically. If any UPDATE/DELETE does not match exactly
 /// one row (the row was changed or deleted by someone else), everything is
 /// rolled back.
-pub async fn apply_changes(
-    conn: &mut Conn,
-    db: &str,
-    table: &str,
-    changes: &[RowChange],
-    whole_row: bool,
-) -> Result<ApplyReport> {
-    let mut tx = conn
-        .start_transaction(mysql_async::TxOpts::default())
-        .await?;
+pub async fn apply_changes(conn: &mut Conn, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
+    let mut tx = conn.start_transaction(mysql_async::TxOpts::default()).await?;
     let mut report = ApplyReport::default();
     for ch in changes {
         let (sql, p) = change_sql(db, table, ch, whole_row)?;
@@ -384,21 +355,9 @@ mod tests {
             db: "d".into(),
             table: "t".into(),
             filters: vec![
-                Filter {
-                    column: "name".into(),
-                    op: FilterOp::Contains,
-                    value: "50%_off'".into(),
-                },
-                Filter {
-                    column: "age".into(),
-                    op: FilterOp::GreaterEq,
-                    value: "18".into(),
-                },
-                Filter {
-                    column: "deleted_at".into(),
-                    op: FilterOp::IsNull,
-                    value: String::new(),
-                },
+                Filter { column: "name".into(), op: FilterOp::Contains, value: "50%_off'".into() },
+                Filter { column: "age".into(), op: FilterOp::GreaterEq, value: "18".into() },
+                Filter { column: "deleted_at".into(), op: FilterOp::IsNull, value: String::new() },
             ],
             order_by: Some(("id".into(), true)),
             limit: 100,
@@ -435,9 +394,7 @@ mod tests {
         let (sql, p) = change_sql(
             "d",
             "t",
-            &RowChange::Insert {
-                values: vec![("a".into(), Cell::Text("1".into())), ("b`".into(), Cell::Null)],
-            },
+            &RowChange::Insert { values: vec![("a".into(), Cell::Text("1".into())), ("b`".into(), Cell::Null)] },
             false,
         )
         .unwrap();

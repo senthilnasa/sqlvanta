@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 use sqlvanta_core::db::CancelToken;
-use sqlvanta_core::io::import::{self, ColumnMap, ImportFormat, ImportMode, ImportOptions, ImportPreview, ImportProgress, ImportReport, SourceRef};
+use sqlvanta_core::io::import::{
+    self, ColumnMap, ImportFormat, ImportMode, ImportOptions, ImportPreview, ImportProgress, ImportReport, SourceRef,
+};
 use sqlvanta_core::profile::EngineKind;
 use uuid::Uuid;
 
@@ -175,7 +177,9 @@ impl ImportTab {
             ui.label("File");
             ui.add(egui::TextEdit::singleline(&mut self.file).desired_width(ui.available_width() - 100.0));
             if ui.button("Browse…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("CSV / JSON", &["csv", "tsv", "txt", "json", "jsonl", "ndjson"]).pick_file() {
+                if let Some(p) =
+                    rfd::FileDialog::new().add_filter("CSV / JSON", &["csv", "tsv", "txt", "json", "jsonl", "ndjson"]).pick_file()
+                {
                     self.set_file(p.display().to_string());
                 }
             }
@@ -183,12 +187,13 @@ impl ImportTab {
         let o = &mut self.opts;
         egui::Grid::new("imp_opts").num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
             ui.label("Format");
-            egui::ComboBox::from_id_salt("imp_fmt")
-                .selected_text(if o.format == ImportFormat::Csv { "CSV" } else { "JSON" })
-                .show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("imp_fmt").selected_text(if o.format == ImportFormat::Csv { "CSV" } else { "JSON" }).show_ui(
+                ui,
+                |ui| {
                     ui.selectable_value(&mut o.format, ImportFormat::Csv, "CSV");
                     ui.selectable_value(&mut o.format, ImportFormat::Json, "JSON");
-                });
+                },
+            );
             ui.label("Mode");
             egui::ComboBox::from_id_salt("imp_mode").selected_text(o.mode.label()).show_ui(ui, |ui| {
                 for m in ImportMode::ALL {
@@ -324,7 +329,10 @@ impl ImportTab {
                 } else {
                     ""
                 };
-                ui.colored_label(colour, format!("{} rows read, {} affected, {} failed{state}", r.rows_read, r.rows_affected, r.rows_failed));
+                ui.colored_label(
+                    colour,
+                    format!("{} rows read, {} affected, {} failed{state}", r.rows_read, r.rows_affected, r.rows_failed),
+                );
                 if !r.ignored_columns.is_empty() {
                     ui.label(RichText::new(format!("Ignored columns: {}", r.ignored_columns.join(", "))).color(theme::muted(ui)));
                 }

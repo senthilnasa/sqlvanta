@@ -32,11 +32,7 @@ impl Toasts {
             Level::Error => tracing::warn!("{text}"),
             _ => tracing::info!("{text}"),
         }
-        self.items.push(Toast {
-            level,
-            text,
-            at: Instant::now(),
-        });
+        self.items.push(Toast { level, text, at: Instant::now() });
         if self.items.len() > 6 {
             self.items.remove(0);
         }

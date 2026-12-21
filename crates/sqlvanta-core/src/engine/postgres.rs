@@ -28,17 +28,12 @@ use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 use zeroize::Zeroizing;
 
 use crate::db::data::{ApplyReport, BrowseRequest, Filter, FilterOp, Page, RowChange};
-use crate::db::ddl::{
-    CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign,
-};
+use crate::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign};
 use crate::db::meta::{
-    CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexColumn, IndexInfo, ObjectKind,
-    RoutineInfo, TableInfo, TriggerInfo,
+    CheckInfo, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexColumn, IndexInfo, ObjectKind, RoutineInfo, TableInfo, TriggerInfo,
 };
 use crate::db::value::looks_numeric;
-use crate::db::{
-    CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport,
-};
+use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
 use crate::profile::{ConnectionProfile, EngineKind, SslMode};
 use crate::sql::classify::is_read_only;
 use crate::{Error, Result};
@@ -79,11 +74,7 @@ fn db_message(e: &tokio_postgres::error::DbError) -> String {
 
 fn map_err(e: tokio_postgres::Error) -> Error {
     if let Some(db) = e.as_db_error() {
-        return Error::Server {
-            code: 0,
-            state: db.code().code().to_string(),
-            message: db_message(db),
-        };
+        return Error::Server { code: 0, state: db.code().code().to_string(), message: db_message(db) };
     }
     if e.is_closed() {
         return Error::ConnectionLost(err_chain(&e));
@@ -145,9 +136,9 @@ impl ServerCertVerifier for ChainOnly {
         now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
         match self.0.verify_server_cert(end_entity, intermediates, server_name, ocsp, now) {
-            Err(rustls::Error::InvalidCertificate(
-                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
-            )) => Ok(ServerCertVerified::assertion()),
+            Err(rustls::Error::InvalidCertificate(CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. })) => {
+                Ok(ServerCertVerified::assertion())
+            }
             other => other,
         }
     }
@@ -179,13 +170,9 @@ fn root_store(profile: &ConnectionProfile) -> Result<RootCertStore> {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     } else {
         let mut n = 0;
-        for cert in CertificateDer::pem_file_iter(ca)
-            .map_err(|e| Error::Config(format!("Cannot read CA file {ca}: {e}")))?
-        {
+        for cert in CertificateDer::pem_file_iter(ca).map_err(|e| Error::Config(format!("Cannot read CA file {ca}: {e}")))? {
             let cert = cert.map_err(|e| Error::Config(format!("Invalid CA file {ca}: {e}")))?;
-            roots
-                .add(cert)
-                .map_err(|e| Error::Config(format!("Invalid CA certificate in {ca}: {e}")))?;
+            roots.add(cert).map_err(|e| Error::Config(format!("Invalid CA certificate in {ca}: {e}")))?;
             n += 1;
         }
         if n == 0 {
@@ -202,22 +189,14 @@ fn tls_config(profile: &ConnectionProfile) -> Result<rustls::ClientConfig> {
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
     let cfg = match profile.ssl_mode {
-        SslMode::VerifyIdentity => builder
-            .with_root_certificates(root_store(profile)?)
-            .with_no_client_auth(),
+        SslMode::VerifyIdentity => builder.with_root_certificates(root_store(profile)?).with_no_client_auth(),
         SslMode::VerifyCa => {
             let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(root_store(profile)?), provider)
                 .build()
                 .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(ChainOnly(verifier)))
-                .with_no_client_auth()
+            builder.dangerous().with_custom_certificate_verifier(Arc::new(ChainOnly(verifier))).with_no_client_auth()
         }
-        _ => builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
-            .with_no_client_auth(),
+        _ => builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify(provider))).with_no_client_auth(),
     };
     Ok(cfg)
 }
@@ -249,14 +228,8 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
         cfg.password(password);
     }
     let fail = |e: tokio_postgres::Error| match e.as_db_error() {
-        Some(db) => Error::Connect {
-            target: target.clone(),
-            reason: format!("{} (SQLSTATE {})", db.message(), db.code().code()),
-        },
-        None => Error::Connect {
-            target: target.clone(),
-            reason: err_chain(&e),
-        },
+        Some(db) => Error::Connect { target: target.clone(), reason: format!("{} (SQLSTATE {})", db.message(), db.code().code()) },
+        None => Error::Connect { target: target.clone(), reason: err_chain(&e) },
     };
     let fut = async {
         if profile.ssl_mode == SslMode::Disabled {
@@ -355,11 +328,7 @@ impl PgSession {
         client.simple_query("SELECT 1").await.map_err(map_err)?;
         let ping_time = p.elapsed();
         let info = read_info(&client).await?;
-        Ok(TestReport {
-            info,
-            connect_time,
-            ping_time,
-        })
+        Ok(TestReport { info, connect_time, ping_time })
     }
 
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Self> {
@@ -369,11 +338,7 @@ impl PgSession {
         let info = read_info(&client).await?;
         drop(client);
         tracing::info!("connected to {} (PostgreSQL {})", profile.display_target(), info.version);
-        Ok(PgSession {
-            profile,
-            info,
-            password,
-        })
+        Ok(PgSession { profile, info, password })
     }
 
     /// A connection for metadata and background work.
@@ -386,31 +351,16 @@ impl PgSession {
     pub async fn dedicated(&self, timeout_secs: u64) -> Result<PgConn> {
         let client = open(&self.profile, &self.password).await?;
         if timeout_secs > 0 {
-            client
-                .batch_execute(&format!("SET statement_timeout = {}", timeout_secs * 1000))
-                .await
-                .map_err(map_err)?;
+            client.batch_execute(&format!("SET statement_timeout = {}", timeout_secs * 1000)).await.map_err(map_err)?;
         }
-        let pid: i32 = client
-            .query_one("SELECT pg_backend_pid()", &[])
-            .await
-            .map_err(map_err)?
-            .try_get(0)
-            .map_err(map_err)?;
-        Ok(PgConn {
-            client,
-            pid: pid as u64,
-            major: self.info.major,
-        })
+        let pid: i32 = client.query_one("SELECT pg_backend_pid()", &[]).await.map_err(map_err)?.try_get(0).map_err(map_err)?;
+        Ok(PgConn { client, pid: pid as u64, major: self.info.major })
     }
 
     /// Cancel the statement running on backend `id`.
     pub async fn cancel(&self, id: u64) -> Result<()> {
         let client = open(&self.profile, &self.password).await?;
-        client
-            .query("SELECT pg_cancel_backend($1::int)", &[&(id as i32)])
-            .await
-            .map_err(map_err)?;
+        client.query("SELECT pg_cancel_backend($1::int)", &[&(id as i32)]).await.map_err(map_err)?;
         Ok(())
     }
 
@@ -462,13 +412,8 @@ fn check_type(ty: &str, column: &str) -> Result<()> {
     if t.is_empty() {
         return Err(Error::invalid(format!("Column '{column}': data type cannot be empty")));
     }
-    if let Some(c) = t
-        .chars()
-        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '(' | ')' | ',' | '[' | ']' | '.')))
-    {
-        return Err(Error::invalid(format!(
-            "Column '{column}': invalid character '{c}' in data type"
-        )));
+    if let Some(c) = t.chars().find(|c| !(c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '(' | ')' | ',' | '[' | ']' | '.'))) {
+        return Err(Error::invalid(format!("Column '{column}': invalid character '{c}' in data type")));
     }
     Ok(())
 }
@@ -540,12 +485,7 @@ pub(crate) fn split_pg(script: &str) -> Vec<PgStatement> {
         *counted = start;
         let sql = script[start..end].trim_end().to_string();
         if !sql.is_empty() {
-            out.push(PgStatement {
-                end: start + sql.len(),
-                sql,
-                start,
-                line: *line,
-            });
+            out.push(PgStatement { end: start + sql.len(), sql, start, line: *line });
         }
     };
 
@@ -707,17 +647,11 @@ fn meta_named(name: &str) -> ColumnMeta {
 }
 
 fn is_numeric_type(t: &Type) -> bool {
-    matches!(
-        *t,
-        Type::INT2 | Type::INT4 | Type::INT8 | Type::FLOAT4 | Type::FLOAT8 | Type::NUMERIC | Type::OID
-    )
+    matches!(*t, Type::INT2 | Type::INT4 | Type::INT8 | Type::FLOAT4 | Type::FLOAT8 | Type::NUMERIC | Type::OID)
 }
 
 fn numeric_type_name(t: &str) -> bool {
-    matches!(
-        t,
-        "smallint" | "integer" | "bigint" | "numeric" | "real" | "double precision" | "oid"
-    ) || t.starts_with("numeric(")
+    matches!(t, "smallint" | "integer" | "bigint" | "numeric" | "real" | "double precision" | "oid") || t.starts_with("numeric(")
 }
 
 struct RunResult {
@@ -739,10 +673,7 @@ impl PgConn {
         for m in msgs {
             match m {
                 SimpleQueryMessage::RowDescription(cols) => {
-                    sets.push(ResultSet {
-                        columns: cols.iter().map(|c| meta_named(c.name())).collect(),
-                        ..Default::default()
-                    });
+                    sets.push(ResultSet { columns: cols.iter().map(|c| meta_named(c.name())).collect(), ..Default::default() });
                     open = true;
                 }
                 SimpleQueryMessage::Row(row) => {
@@ -863,9 +794,7 @@ impl PgConn {
                 error_code: None,
             };
             let res = if opts.read_only && !is_read_only(&st.sql) {
-                Err(Error::invalid(
-                    "This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed",
-                ))
+                Err(Error::invalid("This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed"))
             } else {
                 self.run(&st.sql, opts.row_limit).await
             };
@@ -934,14 +863,7 @@ impl PgConn {
                 &[],
             )
             .await?;
-        Ok(rows
-            .iter()
-            .map(|r| DatabaseInfo {
-                name: s(r, 0),
-                charset: s(r, 1),
-                collation: s(r, 2),
-            })
-            .collect())
+        Ok(rows.iter().map(|r| DatabaseInfo { name: s(r, 0), charset: s(r, 1), collation: s(r, 2) }).collect())
     }
 
     pub async fn list_objects(&mut self, db: &str) -> Result<DbObjects> {
@@ -993,12 +915,7 @@ impl PgConn {
         let mut procedures = Vec::new();
         let mut functions = Vec::new();
         for r in &routines {
-            let info = RoutineInfo {
-                name: s(r, 0),
-                returns: s(r, 2),
-                definer: s(r, 3),
-                comment: s(r, 4),
-            };
+            let info = RoutineInfo { name: s(r, 0), returns: s(r, 2), definer: s(r, 3), comment: s(r, 4) };
             if s(r, 1) == "p" {
                 procedures.push(info);
             } else {
@@ -1016,35 +933,19 @@ impl PgConn {
             .iter()
             .map(|r| {
                 let (timing, event) = trigger_kind(num(r, 2) as u32);
-                TriggerInfo {
-                    name: s(r, 0),
-                    table: s(r, 1),
-                    timing,
-                    event,
-                }
+                TriggerInfo { name: s(r, 0), table: s(r, 1), timing, event }
             })
             .collect();
-        Ok(DbObjects {
-            tables,
-            views,
-            procedures,
-            functions,
-            triggers,
-            events: Vec::new(),
-        })
+        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new() })
     }
 
     pub async fn columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
-        let rows = self
-            .rows(&format!("{COLUMNS_SQL} AND n.nspname = $1 AND c.relname = $2 ORDER BY a.attnum"), &[&db, &table])
-            .await?;
+        let rows = self.rows(&format!("{COLUMNS_SQL} AND n.nspname = $1 AND c.relname = $2 ORDER BY a.attnum"), &[&db, &table]).await?;
         Ok(rows.iter().map(|r| column_from_row(r)).collect())
     }
 
     pub async fn all_columns(&mut self, db: &str) -> Result<BTreeMap<String, Vec<ColumnInfo>>> {
-        let rows = self
-            .rows(&format!("{COLUMNS_SQL} AND n.nspname = $1 ORDER BY c.relname, a.attnum"), &[&db])
-            .await?;
+        let rows = self.rows(&format!("{COLUMNS_SQL} AND n.nspname = $1 ORDER BY c.relname, a.attnum"), &[&db]).await?;
         let mut map: BTreeMap<String, Vec<ColumnInfo>> = BTreeMap::new();
         for r in &rows {
             map.entry(s(r, 0)).or_default().push(column_from_row(r));
@@ -1071,22 +972,12 @@ impl PgConn {
         let mut out: Vec<(IndexInfo, bool)> = Vec::new();
         for r in &rows {
             let name = s(r, 0);
-            let col = IndexColumn {
-                name: s(r, 5),
-                sub_part: None,
-                descending: s(r, 6) == "1",
-            };
+            let col = IndexColumn { name: s(r, 5), sub_part: None, descending: s(r, 6) == "1" };
             if let Some((ix, _)) = out.iter_mut().find(|(i, _)| i.name == name) {
                 ix.columns.push(col);
             } else {
                 out.push((
-                    IndexInfo {
-                        name,
-                        unique: s(r, 1) == "true",
-                        index_type: s(r, 3),
-                        columns: vec![col],
-                        comment: s(r, 7),
-                    },
+                    IndexInfo { name, unique: s(r, 1) == "true", index_type: s(r, 3), columns: vec![col], comment: s(r, 7) },
                     s(r, 2) == "true",
                 ));
             }
@@ -1121,10 +1012,7 @@ impl PgConn {
              JOIN pg_attribute ratt ON ratt.attrelid = con.confrelid AND ratt.attnum = u.b \
              WHERE con.contype = 'f' AND n.nspname = $1";
         let rows = match table {
-            Some(t) => {
-                self.rows(&format!("{sql} AND tc.relname = $2 ORDER BY tc.relname, con.conname, u.ord"), &[&db, &t])
-                    .await?
-            }
+            Some(t) => self.rows(&format!("{sql} AND tc.relname = $2 ORDER BY tc.relname, con.conname, u.ord"), &[&db, &t]).await?,
             None => self.rows(&format!("{sql} ORDER BY tc.relname, con.conname, u.ord"), &[&db]).await?,
         };
         let rule = |c: &str| match c {
@@ -1176,13 +1064,7 @@ impl PgConn {
                 &[&db, &table],
             )
             .await?;
-        Ok(rows
-            .iter()
-            .map(|r| CheckInfo {
-                name: s(r, 0),
-                clause: s(r, 1),
-            })
-            .collect())
+        Ok(rows.iter().map(|r| CheckInfo { name: s(r, 0), clause: s(r, 1) }).collect())
     }
 
     pub async fn primary_key(&mut self, db: &str, table: &str) -> Result<Vec<String>> {
@@ -1204,12 +1086,7 @@ impl PgConn {
             .map(|r| s(r, 0))
             .collect();
         for (i, _) in ix.iter().filter(|(i, _)| i.unique && !partial.contains(&i.name)) {
-            let ok = i.columns.iter().all(|ic| {
-                cols.iter()
-                    .find(|c| c.name == ic.name)
-                    .map(|c| !c.nullable)
-                    .unwrap_or(false)
-            });
+            let ok = i.columns.iter().all(|ic| cols.iter().find(|c| c.name == ic.name).map(|c| !c.nullable).unwrap_or(false));
             if ok {
                 return Ok(i.columns.iter().map(|c| c.name.clone()).collect());
             }
@@ -1225,9 +1102,7 @@ impl PgConn {
                 &[&db, &name],
             )
             .await?;
-        rows.first()
-            .map(|r| (s(r, 0), s(r, 1)))
-            .ok_or_else(|| Error::invalid(format!("{db}.{name} not found")))
+        rows.first().map(|r| (s(r, 0), s(r, 1))).ok_or_else(|| Error::invalid(format!("{db}.{name} not found")))
     }
 
     pub async fn show_create(&mut self, kind: ObjectKind, db: &str, name: &str) -> Result<String> {
@@ -1236,9 +1111,7 @@ impl PgConn {
                 let (oid, relkind) = self.relation_oid(db, name).await?;
                 match relkind.as_str() {
                     "v" | "m" => {
-                        let def = self
-                            .rows("SELECT pg_get_viewdef($1::text::oid, true)", &[&oid])
-                            .await?;
+                        let def = self.rows("SELECT pg_get_viewdef($1::text::oid, true)", &[&oid]).await?;
                         let body = def.first().map(|r| s(r, 0)).unwrap_or_default();
                         let body = body.trim_end().trim_end_matches(';');
                         Ok(if relkind == "m" {
@@ -1341,9 +1214,7 @@ impl PgConn {
                 out.push_str(&format!("{};\n", s(r, 0)));
             }
         }
-        let tcomment = self
-            .rows("SELECT obj_description($1::text::oid, 'pg_class')", &[&oid])
-            .await?;
+        let tcomment = self.rows("SELECT obj_description($1::text::oid, 'pg_class')", &[&oid]).await?;
         let mut comments = String::new();
         if let Some(c) = tcomment.first().and_then(|r| r[0].clone()) {
             comments.push_str(&format!("COMMENT ON TABLE {} IS {};\n", qualified(db, name), quote_literal(&c)));
@@ -1378,11 +1249,7 @@ impl PgConn {
         let key_columns = self.primary_key(&req.db, &req.table).await?;
         let types = Self::type_map(&cols);
         let (where_sql, params) = where_clause(req, &types)?;
-        let select_list = cols
-            .iter()
-            .map(|c| format!("{0}::text AS {0}", quote_ident(&c.name)))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let select_list = cols.iter().map(|c| format!("{0}::text AS {0}", quote_ident(&c.name))).collect::<Vec<_>>().join(", ");
         let table = qualified(&req.db, &req.table);
         let mut sql = format!("SELECT {select_list} FROM {table}{where_sql}");
         if let Some((col, desc)) = &req.order_by {
@@ -1410,10 +1277,7 @@ impl PgConn {
                 unsigned: false,
             })
             .collect();
-        let mut result = ResultSet {
-            columns,
-            ..Default::default()
-        };
+        let mut result = ResultSet { columns, ..Default::default() };
         for r in &rows {
             let mut row = Vec::with_capacity(cols.len());
             for i in 0..cols.len() {
@@ -1426,38 +1290,19 @@ impl PgConn {
         }
         result.total_rows = result.rows.len() as u64;
         let count_sql = format!("SELECT count(*)::text FROM {table}{where_sql}");
-        let total = self
-            .client
-            .query_one(&count_sql, &refs)
-            .await
-            .map_err(map_err)?
-            .try_get::<_, String>(0)
-            .map_err(map_err)?
-            .parse()
-            .unwrap_or(0);
-        Ok(Page {
-            result,
-            total,
-            key_columns,
-        })
+        let total =
+            self.client.query_one(&count_sql, &refs).await.map_err(map_err)?.try_get::<_, String>(0).map_err(map_err)?.parse().unwrap_or(0);
+        Ok(Page { result, total, key_columns })
     }
 
-    pub async fn apply_changes(
-        &mut self,
-        db: &str,
-        table: &str,
-        changes: &[RowChange],
-        whole_row: bool,
-    ) -> Result<ApplyReport> {
+    pub async fn apply_changes(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
         let cols = self.columns(db, table).await?;
         let types = Self::type_map(&cols);
         let mut built = Vec::with_capacity(changes.len());
         for ch in changes {
             let mut params: Vec<Option<String>> = Vec::new();
             let sql = change_sql(db, table, ch, whole_row, &mut |col, cell| {
-                let ty = types
-                    .get(col)
-                    .ok_or_else(|| Error::invalid(format!("Unknown column '{col}' in {db}.{table}")))?;
+                let ty = types.get(col).ok_or_else(|| Error::invalid(format!("Unknown column '{col}' in {db}.{table}")))?;
                 params.push(cell_text(cell));
                 Ok(format!("${}::text::{}", params.len(), ty.column_type))
             })?;
@@ -1495,14 +1340,7 @@ impl PgConn {
 
     /// Statements `apply_changes` would run, with values inlined as
     /// literals. `numeric` lists the numeric columns (written unquoted).
-    pub fn preview_changes(
-        &self,
-        db: &str,
-        table: &str,
-        changes: &[RowChange],
-        whole_row: bool,
-        numeric: &[String],
-    ) -> String {
+    pub fn preview_changes(&self, db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
         preview_sql(db, table, changes, whole_row, numeric)
     }
 
@@ -1510,10 +1348,7 @@ impl PgConn {
 
     pub async fn use_database(&mut self, db: &str) -> Result<()> {
         check_ident(db, "Schema name")?;
-        self.client
-            .batch_execute(&format!("SET search_path TO {}", quote_ident(db)))
-            .await
-            .map_err(map_err)
+        self.client.batch_execute(&format!("SET search_path TO {}", quote_ident(db))).await.map_err(map_err)
     }
 
     pub async fn current_database(&mut self) -> Result<Option<String>> {
@@ -1561,13 +1396,8 @@ impl PgConn {
     /// backend.
     pub async fn kill(&mut self, id: u64, query_only: bool) -> Result<()> {
         let f = if query_only { "pg_cancel_backend" } else { "pg_terminate_backend" };
-        let ok: bool = self
-            .client
-            .query_one(&format!("SELECT {f}($1::int)"), &[&(id as i32)])
-            .await
-            .map_err(map_err)?
-            .try_get(0)
-            .map_err(map_err)?;
+        let ok: bool =
+            self.client.query_one(&format!("SELECT {f}($1::int)"), &[&(id as i32)]).await.map_err(map_err)?.try_get(0).map_err(map_err)?;
         if ok {
             Ok(())
         } else {
@@ -1592,8 +1422,20 @@ impl PgConn {
             out.push(("database_size_bytes".into(), s(r, 3)));
         }
         let names = [
-            "numbackends", "xact_commit", "xact_rollback", "blks_read", "blks_hit", "tup_returned", "tup_fetched",
-            "tup_inserted", "tup_updated", "tup_deleted", "conflicts", "temp_files", "temp_bytes", "deadlocks",
+            "numbackends",
+            "xact_commit",
+            "xact_rollback",
+            "blks_read",
+            "blks_hit",
+            "tup_returned",
+            "tup_fetched",
+            "tup_inserted",
+            "tup_updated",
+            "tup_deleted",
+            "conflicts",
+            "temp_files",
+            "temp_bytes",
+            "deadlocks",
         ];
         let sql = format!(
             "SELECT {} FROM pg_stat_database WHERE datname = current_database()",
@@ -1635,15 +1477,7 @@ impl PgConn {
                 } else {
                     IndexKind::Index
                 },
-                parts: i
-                    .columns
-                    .iter()
-                    .map(|c| IndexPart {
-                        column: c.name.clone(),
-                        length: None,
-                        descending: c.descending,
-                    })
-                    .collect(),
+                parts: i.columns.iter().map(|c| IndexPart { column: c.name.clone(), length: None, descending: c.descending }).collect(),
                 comment: i.comment.clone(),
                 original_name: Some(i.name.clone()),
             })
@@ -1670,11 +1504,7 @@ impl PgConn {
                 .collect(),
             checks: checks
                 .iter()
-                .map(|c| CheckDef {
-                    name: c.name.clone(),
-                    clause: c.clause.clone(),
-                    original_name: Some(c.name.clone()),
-                })
+                .map(|c| CheckDef { name: c.name.clone(), clause: c.clause.clone(), original_name: Some(c.name.clone()) })
                 .collect(),
             original_name: Some(table.to_string()),
         })
@@ -1696,12 +1526,7 @@ fn s(r: &[Option<String>], i: usize) -> String {
 }
 
 fn num(r: &[Option<String>], i: usize) -> u64 {
-    r.get(i)
-        .cloned()
-        .flatten()
-        .and_then(|v| v.parse::<i64>().ok())
-        .map(|v| v.max(0) as u64)
-        .unwrap_or(0)
+    r.get(i).cloned().flatten().and_then(|v| v.parse::<i64>().ok()).map(|v| v.max(0) as u64).unwrap_or(0)
 }
 
 fn trigger_kind(tgtype: u32) -> (String, String) {
@@ -1836,10 +1661,7 @@ fn column_def_from_info(c: &ColumnInfo) -> ColumnDef {
 
 /// Types without an equality operator are compared as text.
 fn needs_text_compare(data_type: &str) -> bool {
-    matches!(
-        data_type,
-        "json" | "xml" | "point" | "box" | "line" | "lseg" | "path" | "polygon" | "circle"
-    )
+    matches!(data_type, "json" | "xml" | "point" | "box" | "line" | "lseg" | "path" | "polygon" | "circle")
 }
 
 fn like_escape(s: &str) -> String {
@@ -1860,9 +1682,7 @@ fn where_clause(req: &BrowseRequest, types: &BTreeMap<String, ColumnInfo>) -> Re
         if column.is_empty() {
             continue;
         }
-        let info = types
-            .get(column)
-            .ok_or_else(|| Error::invalid(format!("Unknown column '{column}'")))?;
+        let info = types.get(column).ok_or_else(|| Error::invalid(format!("Unknown column '{column}'")))?;
         let c = quote_ident(column);
         let cond = match op {
             FilterOp::Contains | FilterOp::StartsWith | FilterOp::EndsWith => {
@@ -1898,11 +1718,7 @@ fn where_clause(req: &BrowseRequest, types: &BTreeMap<String, ColumnInfo>) -> Re
     if !req.raw_where.trim().is_empty() {
         conds.push(format!("({})", req.raw_where.trim()));
     }
-    Ok(if conds.is_empty() {
-        (String::new(), params)
-    } else {
-        (format!(" WHERE {}", conds.join(" AND ")), params)
-    })
+    Ok(if conds.is_empty() { (String::new(), params) } else { (format!(" WHERE {}", conds.join(" AND ")), params) })
 }
 
 fn cell_text(c: &Cell) -> Option<String> {
@@ -1961,10 +1777,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
             }
             let w = where_of(key, ph)?;
             if whole_row {
-                format!(
-                    "UPDATE {t} SET {} WHERE ctid = (SELECT ctid FROM {t} WHERE {w} LIMIT 1)",
-                    assigns.join(", ")
-                )
+                format!("UPDATE {t} SET {} WHERE ctid = (SELECT ctid FROM {t} WHERE {w} LIMIT 1)", assigns.join(", "))
             } else {
                 format!("UPDATE {t} SET {} WHERE {w}", assigns.join(", "))
             }
@@ -2001,9 +1814,7 @@ fn literal_of(cell: &Cell, numeric: bool) -> String {
 pub(crate) fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
     let mut out = String::new();
     for ch in changes {
-        let sql = change_sql(db, table, ch, whole_row, &mut |col, cell| {
-            Ok(literal_of(cell, numeric.iter().any(|n| n == col)))
-        });
+        let sql = change_sql(db, table, ch, whole_row, &mut |col, cell| Ok(literal_of(cell, numeric.iter().any(|n| n == col))));
         if let Ok(sql) = sql {
             out.push_str(&sql);
             out.push_str(";\n");
@@ -2053,10 +1864,7 @@ fn column_clause(c: &ColumnDef) -> Result<String> {
         s.push_str(&format!(" GENERATED ALWAYS AS ({}) STORED", c.generated.trim()));
     } else if c.auto_increment {
         if !is_int_type(&c.data_type) {
-            return Err(Error::invalid(format!(
-                "Column '{}': auto-increment needs an integer type",
-                c.name
-            )));
+            return Err(Error::invalid(format!("Column '{}': auto-increment needs an integer type", c.name)));
         }
         s.push_str(" GENERATED BY DEFAULT AS IDENTITY");
     } else if let Some(d) = pg_default(&c.default)? {
@@ -2087,10 +1895,7 @@ fn index_parts_sql(ix: &IndexDef, table: &TableDesign) -> Result<String> {
     let mut v = Vec::new();
     for p in &ix.parts {
         if !table.columns.iter().any(|c| c.name == p.column) {
-            return Err(Error::invalid(format!(
-                "Index '{}' uses unknown column or expression '{}'",
-                ix.name, p.column
-            )));
+            return Err(Error::invalid(format!("Index '{}' uses unknown column or expression '{}'", ix.name, p.column)));
         }
         v.push(format!("{}{}", quote_ident(&p.column), if p.descending { " DESC" } else { "" }));
     }
@@ -2116,10 +1921,7 @@ fn add_index_stmt(db: &str, table: &TableDesign, ix: &IndexDef) -> Result<String
         }
         IndexKind::Unique if simple_cols => {
             check_ident(&ix.name, "Index name")?;
-            Ok(format!(
-                "ALTER TABLE {tq} ADD CONSTRAINT {} UNIQUE ({parts})",
-                quote_ident(&ix.name)
-            ))
+            Ok(format!("ALTER TABLE {tq} ADD CONSTRAINT {} UNIQUE ({parts})", quote_ident(&ix.name)))
         }
         kind => {
             check_ident(&ix.name, "Index name")?;
@@ -2141,20 +1943,14 @@ fn add_index_stmt(db: &str, table: &TableDesign, ix: &IndexDef) -> Result<String
                 _ => ("", String::new(), parts),
             };
             let parts = if kind == IndexKind::Fulltext { parts } else { format!("({parts})") };
-            Ok(format!(
-                "CREATE {unique}INDEX {} ON {tq}{using} {parts}",
-                quote_ident(&ix.name)
-            ))
+            Ok(format!("CREATE {unique}INDEX {} ON {tq}{using} {parts}", quote_ident(&ix.name)))
         }
     }
 }
 
 fn fk_clause(db: &str, f: &ForeignKeyDef) -> Result<String> {
     if f.columns.is_empty() || f.columns.len() != f.ref_columns.len() {
-        return Err(Error::invalid(format!(
-            "Foreign key '{}' must have the same number of local and referenced columns",
-            f.name
-        )));
+        return Err(Error::invalid(format!("Foreign key '{}' must have the same number of local and referenced columns", f.name)));
     }
     if f.ref_table.is_empty() {
         return Err(Error::invalid(format!("Foreign key '{}' needs a referenced table", f.name)));
@@ -2252,10 +2048,7 @@ fn create_table_stmts(db: &str, t: &TableDesign) -> Result<Vec<String>> {
         out.push(comment_stmt(&format!("TABLE {}", qualified(db, &t.name)), &t.comment));
     }
     for c in t.columns.iter().filter(|c| !c.comment.is_empty()) {
-        out.push(comment_stmt(
-            &format!("COLUMN {}.{}", qualified(db, &t.name), quote_ident(&c.name)),
-            &c.comment,
-        ));
+        out.push(comment_stmt(&format!("COLUMN {}.{}", qualified(db, &t.name), quote_ident(&c.name)), &c.comment));
     }
     Ok(out)
 }
@@ -2265,20 +2058,14 @@ fn drop_index_stmts(db: &str, table: &str, ix: &IndexDef) -> Vec<String> {
     if ix.kind == IndexKind::Primary {
         if ix.name.is_empty() || ix.name == "PRIMARY" {
             // Name unknown: PostgreSQL's default is <table>_pkey.
-            return vec![format!(
-                "ALTER TABLE {tq} DROP CONSTRAINT {}",
-                quote_ident(&format!("{table}_pkey"))
-            )];
+            return vec![format!("ALTER TABLE {tq} DROP CONSTRAINT {}", quote_ident(&format!("{table}_pkey")))];
         }
         return vec![format!("ALTER TABLE {tq} DROP CONSTRAINT {}", quote_ident(&ix.name))];
     }
     // A unique key may be a constraint or a plain index; try both.
     let mut v = Vec::new();
     if ix.kind == IndexKind::Unique {
-        v.push(format!(
-            "ALTER TABLE {tq} DROP CONSTRAINT IF EXISTS {}",
-            quote_ident(&ix.name)
-        ));
+        v.push(format!("ALTER TABLE {tq} DROP CONSTRAINT IF EXISTS {}", quote_ident(&ix.name)));
     }
     v.push(format!("DROP INDEX IF EXISTS {}", qualified(db, &ix.name)));
     v
@@ -2299,10 +2086,7 @@ fn fk_same(a: &ForeignKeyDef, b: &ForeignKeyDef) -> bool {
 }
 
 fn index_same(a: &IndexDef, b: &IndexDef) -> bool {
-    a.kind == b.kind
-        && a.parts == b.parts
-        && a.comment == b.comment
-        && (a.kind == IndexKind::Primary || a.name == b.name)
+    a.kind == b.kind && a.parts == b.parts && a.comment == b.comment && (a.kind == IndexKind::Primary || a.name == b.name)
 }
 
 fn norm_type(t: &str) -> String {
@@ -2340,10 +2124,8 @@ pub(crate) fn design_sql_impl(db: &str, old: Option<&TableDesign>, new: &TableDe
             None => stmts.push(format!("ALTER TABLE {} DROP CONSTRAINT {}", tq(&table), quote_ident(&ofk.name))),
         }
     }
-    for nfk in new
-        .foreign_keys
-        .iter()
-        .filter(|n| n.original_name.as_ref().map(|o| !old.foreign_keys.iter().any(|f| &f.name == o)).unwrap_or(true))
+    for nfk in
+        new.foreign_keys.iter().filter(|n| n.original_name.as_ref().map(|o| !old.foreign_keys.iter().any(|f| &f.name == o)).unwrap_or(true))
     {
         add_fk.push(nfk);
     }
@@ -2374,11 +2156,7 @@ pub(crate) fn design_sql_impl(db: &str, old: Option<&TableDesign>, new: &TableDe
             None => stmts.extend(drop_index_stmts(db, &table, oix)),
         }
     }
-    for nix in new
-        .indexes
-        .iter()
-        .filter(|n| n.original_name.as_ref().map(|o| !old.indexes.iter().any(|i| &i.name == o)).unwrap_or(true))
-    {
+    for nix in new.indexes.iter().filter(|n| n.original_name.as_ref().map(|o| !old.indexes.iter().any(|i| &i.name == o)).unwrap_or(true)) {
         add_ix.push(nix);
     }
 
@@ -2401,33 +2179,20 @@ pub(crate) fn design_sql_impl(db: &str, old: Option<&TableDesign>, new: &TableDe
         let old_col = nc.original_name.as_deref().and_then(|o| old.columns.iter().find(|c| c.name == o));
         let cq = |name: &str| format!("ALTER TABLE {} ALTER COLUMN {}", tq(&table), quote_ident(name));
         let Some(oc) = old_col else {
-            stmts.push(format!(
-                "ALTER TABLE {} ADD COLUMN {} {}",
-                tq(&table),
-                quote_ident(&nc.name),
-                column_clause(nc)?
-            ));
+            stmts.push(format!("ALTER TABLE {} ADD COLUMN {} {}", tq(&table), quote_ident(&nc.name), column_clause(nc)?));
             if !nc.comment.is_empty() {
-                comment_stmts.push(comment_stmt(
-                    &format!("COLUMN {}.{}", tq(&table), quote_ident(&nc.name)),
-                    &nc.comment,
-                ));
+                comment_stmts.push(comment_stmt(&format!("COLUMN {}.{}", tq(&table), quote_ident(&nc.name)), &nc.comment));
             }
             continue;
         };
         if nc.name != oc.name {
             check_ident(&nc.name, "Column name")?;
-            stmts.push(format!(
-                "ALTER TABLE {} RENAME COLUMN {} TO {}",
-                tq(&table),
-                quote_ident(&oc.name),
-                quote_ident(&nc.name)
-            ));
+            stmts.push(format!("ALTER TABLE {} RENAME COLUMN {} TO {}", tq(&table), quote_ident(&oc.name), quote_ident(&nc.name)));
         }
         let name = &nc.name;
         check_type(&nc.data_type, name)?;
-        let type_changed = norm_type(&nc.data_type) != norm_type(&oc.data_type)
-            || (nc.collation != oc.collation && !nc.collation.is_empty());
+        let type_changed =
+            norm_type(&nc.data_type) != norm_type(&oc.data_type) || (nc.collation != oc.collation && !nc.collation.is_empty());
         let gen_changed = nc.generated.trim() != oc.generated.trim();
         if gen_changed {
             if nc.generated.trim().is_empty() {
@@ -2435,12 +2200,7 @@ pub(crate) fn design_sql_impl(db: &str, old: Option<&TableDesign>, new: &TableDe
             } else if oc.generated.trim().is_empty() || major < 17 {
                 // Re-create the column: its values are recomputed.
                 stmts.push(format!("ALTER TABLE {} DROP COLUMN {}", tq(&table), quote_ident(name)));
-                stmts.push(format!(
-                    "ALTER TABLE {} ADD COLUMN {} {}",
-                    tq(&table),
-                    quote_ident(name),
-                    column_clause(nc)?
-                ));
+                stmts.push(format!("ALTER TABLE {} ADD COLUMN {} {}", tq(&table), quote_ident(name), column_clause(nc)?));
                 continue;
             } else {
                 check_expr(&nc.generated, "Generation expression")?;
@@ -2452,11 +2212,7 @@ pub(crate) fn design_sql_impl(db: &str, old: Option<&TableDesign>, new: &TableDe
             if oc.default != DefaultValue::None {
                 stmts.push(format!("{} DROP DEFAULT", cq(name)));
             }
-            let mut s = format!(
-                "{} TYPE {}",
-                cq(name),
-                nc.data_type.trim()
-            );
+            let mut s = format!("{} TYPE {}", cq(name), nc.data_type.trim());
             if !nc.collation.is_empty() {
                 check_ident(&nc.collation, "Collation")?;
                 s.push_str(&format!(" COLLATE {}", quote_ident(&nc.collation)));
@@ -2491,10 +2247,7 @@ pub(crate) fn design_sql_impl(db: &str, old: Option<&TableDesign>, new: &TableDe
             }
         }
         if nc.comment != oc.comment {
-            comment_stmts.push(comment_stmt(
-                &format!("COLUMN {}.{}", tq(&table), quote_ident(name)),
-                &nc.comment,
-            ));
+            comment_stmts.push(comment_stmt(&format!("COLUMN {}.{}", tq(&table), quote_ident(name)), &nc.comment));
         }
     }
 
@@ -2599,10 +2352,8 @@ mod tests {
 
     #[test]
     fn change_statements() {
-        let types: BTreeMap<String, String> = [("id", "integer"), ("name", "character varying(10)")]
-            .into_iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect();
+        let types: BTreeMap<String, String> =
+            [("id", "integer"), ("name", "character varying(10)")].into_iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let mut n = 0;
         let mut ph = |c: &str, _: &Cell| -> Result<String> {
             n += 1;
@@ -2611,10 +2362,7 @@ mod tests {
         let sql = change_sql(
             "s",
             "t",
-            &RowChange::Update {
-                key: vec![("id".into(), Cell::Int(5))],
-                set: vec![("name".into(), cell("x"))],
-            },
+            &RowChange::Update { key: vec![("id".into(), Cell::Int(5))], set: vec![("name".into(), cell("x"))] },
             false,
             &mut ph,
         )
@@ -2629,10 +2377,7 @@ mod tests {
             Ok(format!("${n2}"))
         };
         let sql = change_sql("s", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Null)] }, true, &mut ph2).unwrap();
-        assert_eq!(
-            sql,
-            "DELETE FROM \"s\".\"t\" WHERE ctid = (SELECT ctid FROM \"s\".\"t\" WHERE \"a\" IS NOT DISTINCT FROM $1 LIMIT 1)"
-        );
+        assert_eq!(sql, "DELETE FROM \"s\".\"t\" WHERE ctid = (SELECT ctid FROM \"s\".\"t\" WHERE \"a\" IS NOT DISTINCT FROM $1 LIMIT 1)");
         assert!(change_sql("s", "t", &RowChange::Delete { key: vec![] }, false, &mut ph2).is_err());
         let sql = change_sql("s", "t", &RowChange::Insert { values: vec![] }, false, &mut ph2).unwrap();
         assert_eq!(sql, "INSERT INTO \"s\".\"t\" DEFAULT VALUES");
@@ -2650,32 +2395,18 @@ mod tests {
             false,
             &["id".to_string()],
         );
-        assert_eq!(
-            s,
-            "UPDATE \"s\".\"t\" SET \"name\" = 'O''Brien', \"n\" = NULL WHERE \"id\" IS NOT DISTINCT FROM 5;\n"
-        );
+        assert_eq!(s, "UPDATE \"s\".\"t\" SET \"name\" = 'O''Brien', \"n\" = NULL WHERE \"id\" IS NOT DISTINCT FROM 5;\n");
     }
 
     #[test]
     fn browse_where() {
-        let types: BTreeMap<String, ColumnInfo> = [
-            ("name", "character varying(10)", "character varying"),
-            ("age", "integer", "integer"),
-            ("doc", "json", "json"),
-        ]
-        .into_iter()
-        .map(|(n, t, d)| {
-            (
-                n.to_string(),
-                ColumnInfo {
-                    name: n.into(),
-                    column_type: t.into(),
-                    data_type: d.into(),
-                    ..Default::default()
-                },
-            )
-        })
-        .collect();
+        let types: BTreeMap<String, ColumnInfo> =
+            [("name", "character varying(10)", "character varying"), ("age", "integer", "integer"), ("doc", "json", "json")]
+                .into_iter()
+                .map(|(n, t, d)| {
+                    (n.to_string(), ColumnInfo { name: n.into(), column_type: t.into(), data_type: d.into(), ..Default::default() })
+                })
+                .collect();
         let req = BrowseRequest {
             db: "s".into(),
             table: "t".into(),
@@ -2694,20 +2425,12 @@ mod tests {
             " WHERE \"name\"::text ILIKE $1 AND \"age\" >= $2::text::integer AND \"doc\"::text = $3::text AND \"age\" IS NULL AND (age < 100)"
         );
         assert_eq!(p, vec!["%50\\%\\_%", "18", "{}"]);
-        let bad = BrowseRequest {
-            filters: vec![Filter { column: "nope".into(), op: FilterOp::Equals, value: "1".into() }],
-            ..req
-        };
+        let bad = BrowseRequest { filters: vec![Filter { column: "nope".into(), op: FilterOp::Equals, value: "1".into() }], ..req };
         assert!(where_clause(&bad, &types).is_err());
     }
 
     fn col(name: &str, ty: &str) -> ColumnDef {
-        ColumnDef {
-            name: name.into(),
-            data_type: ty.into(),
-            nullable: true,
-            ..Default::default()
-        }
+        ColumnDef { name: name.into(), data_type: ty.into(), nullable: true, ..Default::default() }
     }
 
     fn sample() -> TableDesign {
@@ -2812,7 +2535,10 @@ mod tests {
         }
         // Drop of FK precedes the rename; the rename precedes column work.
         let pos = |s: &str| v.iter().position(|x| x == s).unwrap();
-        assert!(pos("ALTER TABLE \"app\".\"people\" DROP CONSTRAINT \"people_team_fk\"") < pos("ALTER TABLE \"app\".\"people\" RENAME TO \"persons\""));
+        assert!(
+            pos("ALTER TABLE \"app\".\"people\" DROP CONSTRAINT \"people_team_fk\"")
+                < pos("ALTER TABLE \"app\".\"people\" RENAME TO \"persons\"")
+        );
     }
 
     #[test]

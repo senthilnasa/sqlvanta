@@ -64,34 +64,21 @@ pub fn classify(sql: &str) -> (StatementKind, Option<Danger>) {
     let kws = leading_keywords(sql, 3);
     let first = kws.first().map(String::as_str).unwrap_or("");
     let kind = match first {
-        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "TABLE"
-        | "CALL" | "ANALYZE" | "CHECK" | "CHECKSUM" | "OPTIMIZE" | "REPAIR" | "HELP" => {
-            StatementKind::Query
-        }
+        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "TABLE" | "CALL" | "ANALYZE" | "CHECK" | "CHECKSUM"
+        | "OPTIMIZE" | "REPAIR" | "HELP" => StatementKind::Query,
         "INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "LOAD" => StatementKind::Dml,
         "CREATE" | "ALTER" | "DROP" | "TRUNCATE" | "RENAME" => StatementKind::Ddl,
-        "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" | "XA" => {
-            StatementKind::Transaction
-        }
+        "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" | "XA" => StatementKind::Transaction,
         _ => StatementKind::Other,
     };
 
     let upper = strip_leading_comments(sql).to_ascii_uppercase();
     let danger = match first {
-        "DROP" => Some(format!(
-            "DROP {} permanently removes the object and its data",
-            kws.get(1).cloned().unwrap_or_default()
-        )),
+        "DROP" => Some(format!("DROP {} permanently removes the object and its data", kws.get(1).cloned().unwrap_or_default())),
         "TRUNCATE" => Some("TRUNCATE removes every row of the table".to_string()),
-        "DELETE" if !has_top_level_keyword(&upper, "WHERE") => {
-            Some("DELETE without a WHERE clause removes every row".to_string())
-        }
-        "UPDATE" if !has_top_level_keyword(&upper, "WHERE") => {
-            Some("UPDATE without a WHERE clause changes every row".to_string())
-        }
-        "ALTER" if has_top_level_keyword(&upper, "DROP") => {
-            Some("ALTER ... DROP removes columns, indexes or partitions".to_string())
-        }
+        "DELETE" if !has_top_level_keyword(&upper, "WHERE") => Some("DELETE without a WHERE clause removes every row".to_string()),
+        "UPDATE" if !has_top_level_keyword(&upper, "WHERE") => Some("UPDATE without a WHERE clause changes every row".to_string()),
+        "ALTER" if has_top_level_keyword(&upper, "DROP") => Some("ALTER ... DROP removes columns, indexes or partitions".to_string()),
         _ => None,
     }
     .map(|reason| Danger { reason });
@@ -146,9 +133,7 @@ pub fn is_read_only(sql: &str) -> bool {
     matches!(
         kws.first().map(String::as_str),
         Some("SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "TABLE" | "HELP" | "USE")
-    ) && !strip_leading_comments(sql)
-        .to_ascii_uppercase()
-        .contains(" INTO OUTFILE")
+    ) && !strip_leading_comments(sql).to_ascii_uppercase().contains(" INTO OUTFILE")
 }
 
 #[cfg(test)]
