@@ -175,8 +175,15 @@ impl Dialect {
     }
 }
 
-/// An open session (connection pool or factory) to one server.
-pub enum Session {
+/// An open session to one server, with its SSH tunnel if one is used.
+pub struct Session {
+    backend: Backend,
+    /// Kept alive for the lifetime of the session.
+    _tunnel: Option<crate::tunnel::Tunnel>,
+}
+
+/// The engine-specific part of a session.
+pub enum Backend {
     MySql(crate::db::Session),
     Postgres(postgres::PgSession),
     SqlServer(mssql::MsSession),
@@ -201,30 +208,56 @@ impl Session {
         }
     }
 
+    /// Connect, opening an SSH tunnel first when the profile asks for one.
+    /// `ssh_secret` is the SSH password or key passphrase.
+    pub async fn connect_with_ssh(profile: ConnectionProfile, password: Option<&str>, ssh_secret: Option<&str>) -> Result<Session> {
+        let display = profile.clone();
+        let (effective, tunnel) = crate::tunnel::apply_tunnel(&profile, ssh_secret).await?;
+        let mut backend = Self::connect_backend(effective, password).await?;
+        // Keep the user's profile (real host) for display.
+        match &mut backend {
+            Backend::MySql(s) => s.profile = display,
+            Backend::Postgres(s) => s.profile = display,
+            Backend::SqlServer(s) => s.profile = display,
+            Backend::Sqlite(s) => s.profile = display,
+        }
+        Ok(Session { backend, _tunnel: tunnel })
+    }
+
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
+        Self::connect_with_ssh(profile, password, None).await
+    }
+
+    /// Test a profile, through its SSH tunnel when enabled.
+    pub async fn test_with_ssh(profile: &ConnectionProfile, password: Option<&str>, ssh_secret: Option<&str>) -> Result<TestReport> {
+        let (effective, _tunnel) = crate::tunnel::apply_tunnel(profile, ssh_secret).await?;
+        Self::test(&effective, password).await
+    }
+
+    async fn connect_backend(profile: ConnectionProfile, password: Option<&str>) -> Result<Backend> {
         Ok(match profile.engine {
-            EngineKind::MySql => Session::MySql(crate::db::Session::connect(profile, password).await?),
-            EngineKind::Postgres => Session::Postgres(postgres::PgSession::connect(profile, password).await?),
-            EngineKind::SqlServer => Session::SqlServer(mssql::MsSession::connect(profile, password).await?),
-            EngineKind::Sqlite => Session::Sqlite(sqlite::LiteSession::connect(profile).await?),
+            EngineKind::MySql => Backend::MySql(crate::db::Session::connect(profile, password).await?),
+            EngineKind::Postgres => Backend::Postgres(postgres::PgSession::connect(profile, password).await?),
+            EngineKind::SqlServer => Backend::SqlServer(mssql::MsSession::connect(profile, password).await?),
+            EngineKind::Sqlite => Backend::Sqlite(sqlite::LiteSession::connect(profile).await?),
         })
     }
 
     pub fn profile(&self) -> &ConnectionProfile {
-        match self {
-            Session::MySql(s) => &s.profile,
-            Session::Postgres(s) => &s.profile,
-            Session::SqlServer(s) => &s.profile,
-            Session::Sqlite(s) => &s.profile,
+        match &self.backend {
+            Backend::MySql(s) => &s.profile,
+            Backend::Postgres(s) => &s.profile,
+            Backend::SqlServer(s) => &s.profile,
+            Backend::Sqlite(s) => &s.profile,
         }
     }
 
     pub fn info(&self) -> &ServerInfo {
-        match self {
-            Session::MySql(s) => &s.info,
-            Session::Postgres(s) => &s.info,
-            Session::SqlServer(s) => &s.info,
-            Session::Sqlite(s) => &s.info,
+        match &self.backend {
+            Backend::MySql(s) => &s.info,
+            Backend::Postgres(s) => &s.info,
+            Backend::SqlServer(s) => &s.info,
+            Backend::Sqlite(s) => &s.info,
         }
     }
 
@@ -242,46 +275,46 @@ impl Session {
 
     /// A short-lived connection for metadata and background work.
     pub async fn conn(&self) -> Result<Connection> {
-        Ok(match self {
-            Session::MySql(s) => Connection::MySql(s.conn().await?),
-            Session::Postgres(s) => Connection::Postgres(s.conn().await?),
-            Session::SqlServer(s) => Connection::SqlServer(s.conn().await?),
-            Session::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+        Ok(match &self.backend {
+            Backend::MySql(s) => Connection::MySql(s.conn().await?),
+            Backend::Postgres(s) => Connection::Postgres(s.conn().await?),
+            Backend::SqlServer(s) => Connection::SqlServer(s.conn().await?),
+            Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
         })
     }
 
     /// A dedicated connection for a query tab (own transaction and session
     /// state). `timeout_secs` > 0 sets a statement timeout where supported.
     pub async fn dedicated(&self, timeout_secs: u64) -> Result<Connection> {
-        Ok(match self {
-            Session::MySql(s) => {
+        Ok(match &self.backend {
+            Backend::MySql(s) => {
                 let mut c = s.dedicated().await?;
                 crate::db::session::prepare_tab_conn(&mut c, &s.info, timeout_secs).await?;
                 Connection::MySql(c)
             }
-            Session::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
-            Session::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
-            Session::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
+            Backend::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
+            Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
         })
     }
 
     /// Interrupt the statement running on connection `id` (see
     /// [`Connection::id`]).
     pub async fn cancel(&self, id: u64) -> Result<()> {
-        match self {
-            Session::MySql(s) => s.kill_query(id as u32).await,
-            Session::Postgres(s) => s.cancel(id).await,
-            Session::SqlServer(s) => s.cancel(id).await,
-            Session::Sqlite(s) => s.cancel(id).await,
+        match &self.backend {
+            Backend::MySql(s) => s.kill_query(id as u32).await,
+            Backend::Postgres(s) => s.cancel(id).await,
+            Backend::SqlServer(s) => s.cancel(id).await,
+            Backend::Sqlite(s) => s.cancel(id).await,
         }
     }
 
     pub async fn disconnect(self) {
-        match self {
-            Session::MySql(s) => s.disconnect().await,
-            Session::Postgres(s) => s.disconnect().await,
-            Session::SqlServer(s) => s.disconnect().await,
-            Session::Sqlite(s) => s.disconnect().await,
+        match self.backend {
+            Backend::MySql(s) => s.disconnect().await,
+            Backend::Postgres(s) => s.disconnect().await,
+            Backend::SqlServer(s) => s.disconnect().await,
+            Backend::Sqlite(s) => s.disconnect().await,
         }
     }
 }
