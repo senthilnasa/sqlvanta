@@ -109,18 +109,23 @@ fn mysql_node(key: &str, v: &Value) -> PlanNode {
                 .or(num(o.get("r_total_time_ms")));
             for (k, child) in o {
                 match child {
+                    // Costs are shown on the node itself.
+                    Value::Object(_) if k == "cost_info" => {}
                     Value::Object(_) => node.children.push(mysql_node(k, child)),
                     Value::Array(items) if items.iter().any(|x| x.is_object()) => {
+                        // `nested_loop: [{table: ..}, ..]` becomes one group node.
+                        let mut group = mysql_node(k, &Value::Null);
                         for it in items {
                             if let Value::Object(inner) = it {
                                 if inner.len() == 1 {
                                     let (ik, iv) = inner.iter().next().unwrap();
-                                    node.children.push(mysql_node(ik, iv));
+                                    group.children.push(mysql_node(ik, iv));
                                 } else {
-                                    node.children.push(mysql_node(k, it));
+                                    group.children.push(mysql_node(k, it));
                                 }
                             }
                         }
+                        node.children.push(group);
                     }
                     other => {
                         if let Some(s) = scalar(other) {
