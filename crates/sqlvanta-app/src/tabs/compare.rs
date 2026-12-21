@@ -29,6 +29,7 @@ struct Endpoint {
 }
 
 type DataResults = Vec<(String, Result<DataDiff, String>)>;
+type DbListTask = Task<Result<Vec<String>, String>>;
 type DataProgress = Arc<Mutex<(usize, usize, String)>>;
 type DataApplyOut = Vec<(String, Result<DataApplyReport, String>)>;
 
@@ -46,7 +47,7 @@ pub struct CompareTab {
     target: Endpoint,
 
     dbs: HashMap<Uuid, Vec<String>>,
-    db_loading: Vec<(Uuid, Task<Result<Vec<String>, String>>)>,
+    db_loading: Vec<(Uuid, DbListTask)>,
     error: Option<String>,
 
     // Schema
