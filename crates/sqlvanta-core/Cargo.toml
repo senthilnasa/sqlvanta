@@ -26,6 +26,7 @@ base64.workspace = true
 zeroize.workspace = true
 csv.workspace = true
 sqlformat.workspace = true
+russh = { version = "0.66.2", default-features = false, features = ["ring", "rsa", "flate2"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
