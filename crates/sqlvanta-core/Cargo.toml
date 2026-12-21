@@ -36,6 +36,8 @@ rusqlite = { version = "0.37", features = ["bundled", "backup", "column_decltype
 tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls", "chrono"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = "0.3"
+flate2 = "1.1"
+rust_xlsxwriter = "0.107"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
