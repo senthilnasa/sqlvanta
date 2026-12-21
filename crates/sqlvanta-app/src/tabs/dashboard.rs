@@ -205,8 +205,11 @@ impl DashboardTab {
             ui.label(RichText::new("Waiting for the first sample…").color(theme::muted(ui)));
             return;
         }
+        // Measure before drawing: anything that overflows widens the Ui.
+        let full_width = ui.available_width();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // KPI tiles.
+            let full_width = full_width - 12.0; // room for the scroll bar
+                                                // KPI tiles.
             let mut tiles: Vec<&Metric> = Vec::new();
             for n in TILE_ORDER {
                 if let Some(m) = latest.iter().find(|m| m.name == n) {
@@ -218,11 +221,18 @@ impl DashboardTab {
                     tiles.push(m);
                 }
             }
-            ui.horizontal_wrapped(|ui| {
-                for m in tiles {
-                    tile(ui, m);
-                }
-            });
+            // Frames can't be wrapped by egui (their size is known only after
+            // drawing), so lay the tiles out on a computed grid.
+            let spacing = ui.spacing().item_spacing.x;
+            let per_row = ((full_width + spacing) / (150.0 + spacing)).floor().max(1.0) as usize;
+            let tile_w = (full_width - spacing * (per_row as f32 - 1.0)) / per_row as f32;
+            for row in tiles.chunks(per_row) {
+                ui.horizontal(|ui| {
+                    for m in row {
+                        tile(ui, m, tile_w);
+                    }
+                });
+            }
             ui.add_space(8.0);
 
             // Charts.
@@ -230,9 +240,8 @@ impl DashboardTab {
             if charts.is_empty() {
                 return;
             }
-            let spacing = ui.spacing().item_spacing.x;
-            let cols = ((ui.available_width() / 380.0).floor() as usize).clamp(1, 4);
-            let w = (ui.available_width() - spacing * (cols as f32 - 1.0)) / cols as f32;
+            let cols = ((full_width / 380.0).floor() as usize).clamp(1, 4);
+            let w = (full_width - spacing * (cols as f32 - 1.0)) / cols as f32;
             for row in charts.chunks(cols) {
                 ui.horizontal(|ui| {
                     for name in row {
@@ -324,14 +333,15 @@ fn filter_pairs<'a>(pairs: &'a [(String, String)], filter: &str) -> Vec<(&'a str
         .collect()
 }
 
-fn tile(ui: &mut egui::Ui, m: &Metric) {
+fn tile(ui: &mut egui::Ui, m: &Metric, width: f32) {
+    let inner = width - 24.0 - 2.0; // margins and stroke
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
         .corner_radius(6.0)
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.set_min_width(130.0);
+            ui.set_width(inner);
             ui.label(RichText::new(&m.name).small().color(theme::muted(ui)));
             ui.label(RichText::new(m.display()).size(20.0).strong());
         });

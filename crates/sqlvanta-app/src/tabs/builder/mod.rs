@@ -1120,11 +1120,22 @@ impl TabView for QueryBuilderTab {
         egui::Panel::left("qb_tables").resizable(true).default_size(190.0).show(ui, |ui| {
             self.table_list(ui);
         });
-        egui::Panel::bottom("qb_bottom").resizable(true).default_size(250.0).show(ui, |ui| {
-            self.bottom_panel(ui, ctx, &sql, &spec);
-        });
+        // Explicit split: the grids below use scroll areas that fill their
+        // space, which would push a resizable bottom panel over the canvas.
         egui::CentralPanel::default().show(ui, |ui| {
-            self.canvas(ui, ctx);
+            let total = ui.available_height();
+            let canvas_h = (total * 0.55).max(160.0);
+            let w = ui.available_width();
+            ui.allocate_ui(egui::vec2(w, canvas_h), |ui| {
+                ui.set_min_height(canvas_h);
+                self.canvas(ui, ctx);
+            });
+            ui.separator();
+            let rest = ui.available_size();
+            ui.allocate_ui(rest, |ui| {
+                ui.set_max_height(rest.y);
+                self.bottom_panel(ui, ctx, &sql, &spec);
+            });
         });
         self.windows(&egui_ctx);
     }
