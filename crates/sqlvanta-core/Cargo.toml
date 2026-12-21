@@ -26,6 +26,9 @@ base64.workspace = true
 zeroize.workspace = true
 csv.workspace = true
 sqlformat.workspace = true
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls", "chrono"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures-util = "0.3"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
