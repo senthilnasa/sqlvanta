@@ -28,3 +28,4 @@ serde_json.workspace = true
 zeroize.workspace = true
 csv.workspace = true
 flate2 = "1.1"
+png = "0.18"
