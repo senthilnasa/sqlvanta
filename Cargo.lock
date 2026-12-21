@@ -4443,7 +4443,6 @@ dependencies = [
 name = "sqlvanta"
 version = "2.0.0"
 dependencies = [
- "anyhow",
  "chrono",
  "csv",
  "eframe",

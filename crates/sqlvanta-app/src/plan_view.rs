@@ -1,0 +1,260 @@
+//! Execution plan visualisation.
+//!
+//! Shows the tabular `EXPLAIN` output and, when the engine provides a JSON
+//! plan (MySQL/MariaDB `FORMAT=JSON`, PostgreSQL `FORMAT JSON`), a tree of
+//! plan operations with cost/row bars and warnings for full scans.
+
+use egui::{Color32, RichText};
+use serde_json::Value;
+use sqlvanta_core::db::ResultSet;
+
+use crate::theme;
+use crate::widgets::grid::{self, GridOptions, GridState};
+
+/// One operation in the plan tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanNode {
+    pub label: String,
+    pub detail: Vec<(String, String)>,
+    pub cost: Option<f64>,
+    pub rows: Option<f64>,
+    pub warning: Option<String>,
+    pub children: Vec<PlanNode>,
+}
+
+fn num(v: Option<&Value>) -> Option<f64> {
+    match v? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Array(a) if a.iter().all(|x| x.is_string()) => {
+            Some(a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+        }
+        _ => None,
+    }
+}
+
+/// PostgreSQL: `[{"Plan": {...}}]`.
+fn pg_node(plan: &Value) -> PlanNode {
+    let obj = plan.as_object();
+    let ty = plan.get("Node Type").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+    let rel = plan.get("Relation Name").and_then(|v| v.as_str());
+    let idx = plan.get("Index Name").and_then(|v| v.as_str());
+    let mut label = ty.clone();
+    if let Some(r) = rel {
+        label.push_str(&format!(" on {r}"));
+    }
+    if let Some(i) = idx {
+        label.push_str(&format!(" using {i}"));
+    }
+    let mut detail = Vec::new();
+    if let Some(o) = obj {
+        for (k, v) in o {
+            if k == "Plans" {
+                continue;
+            }
+            if let Some(s) = scalar(v) {
+                detail.push((k.clone(), s));
+            }
+        }
+    }
+    let warning = (ty == "Seq Scan").then(|| "Sequential scan: consider an index on the filtered columns".to_string());
+    PlanNode {
+        label,
+        detail,
+        cost: num(plan.get("Total Cost")),
+        rows: num(plan.get("Plan Rows")),
+        warning,
+        children: plan
+            .get("Plans")
+            .and_then(|p| p.as_array())
+            .map(|a| a.iter().map(pg_node).collect())
+            .unwrap_or_default(),
+    }
+}
+
+/// MySQL / MariaDB: nested `query_block`, `nested_loop`, `table`, ...
+fn mysql_node(key: &str, v: &Value) -> PlanNode {
+    let mut node = PlanNode {
+        label: key.replace('_', " "),
+        detail: Vec::new(),
+        cost: None,
+        rows: None,
+        warning: None,
+        children: Vec::new(),
+    };
+    match v {
+        Value::Object(o) => {
+            if key == "table" {
+                let name = o.get("table_name").and_then(|x| x.as_str()).unwrap_or("?");
+                let access = o.get("access_type").and_then(|x| x.as_str()).unwrap_or("");
+                node.label = format!("table {name} ({access})");
+                if access == "ALL" {
+                    node.warning = Some("Full table scan".into());
+                }
+                node.rows = num(o.get("rows_examined_per_scan")).or(num(o.get("rows")));
+            }
+            node.cost = o
+                .get("cost_info")
+                .and_then(|c| num(c.get("query_cost")).or(num(c.get("prefix_cost"))).or(num(c.get("read_cost"))))
+                .or(num(o.get("cost")))
+                .or(num(o.get("r_total_time_ms")));
+            for (k, child) in o {
+                match child {
+                    Value::Object(_) => node.children.push(mysql_node(k, child)),
+                    Value::Array(items) if items.iter().any(|x| x.is_object()) => {
+                        for it in items {
+                            if let Value::Object(inner) = it {
+                                if inner.len() == 1 {
+                                    let (ik, iv) = inner.iter().next().unwrap();
+                                    node.children.push(mysql_node(ik, iv));
+                                } else {
+                                    node.children.push(mysql_node(k, it));
+                                }
+                            }
+                        }
+                    }
+                    other => {
+                        if let Some(s) = scalar(other) {
+                            node.detail.push((k.clone(), s));
+                        }
+                    }
+                }
+            }
+        }
+        other => {
+            if let Some(s) = scalar(other) {
+                node.detail.push((key.to_string(), s));
+            }
+        }
+    }
+    node
+}
+
+/// Parse a JSON plan of either engine into a tree.
+pub fn parse_plan(json: &str) -> Option<PlanNode> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if let Some(first) = v.as_array().and_then(|a| a.first()) {
+        if let Some(plan) = first.get("Plan") {
+            return Some(pg_node(plan));
+        }
+    }
+    if let Some(qb) = v.get("query_block") {
+        return Some(mysql_node("query_block", qb));
+    }
+    None
+}
+
+fn max_cost(n: &PlanNode) -> f64 {
+    n.children.iter().map(max_cost).fold(n.cost.unwrap_or(0.0), f64::max)
+}
+
+fn node_ui(ui: &mut egui::Ui, n: &PlanNode, depth: usize, max: f64, path: &mut Vec<usize>) {
+    let id = ui.make_persistent_id(("plan", path.clone()));
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, depth < 6)
+        .show_header(ui, |ui| {
+            let color = if n.warning.is_some() { theme::WARNING } else { ui.visuals().text_color() };
+            ui.label(RichText::new(&n.label).strong().color(color));
+            if let Some(c) = n.cost {
+                let frac = if max > 0.0 { (c / max) as f32 } else { 0.0 };
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(80.0, 10.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, ui.visuals().faint_bg_color);
+                let mut fill = rect;
+                fill.set_width(rect.width() * frac.clamp(0.0, 1.0));
+                ui.painter().rect_filled(fill, 2.0, Color32::from_rgb(0x3b, 0x82, 0xf6).gamma_multiply(0.8));
+                ui.label(RichText::new(format!("cost {c:.1}")).small());
+            }
+            if let Some(r) = n.rows {
+                ui.label(RichText::new(format!("rows {r:.0}")).small().color(theme::muted(ui)));
+            }
+            if let Some(w) = &n.warning {
+                ui.label(RichText::new(format!("⚠ {w}")).small().color(theme::WARNING));
+            }
+        })
+        .body(|ui| {
+            for (k, v) in &n.detail {
+                ui.label(RichText::new(format!("{k}: {v}")).small().color(theme::muted(ui)));
+            }
+            for (i, c) in n.children.iter().enumerate() {
+                path.push(i);
+                node_ui(ui, c, depth + 1, max, path);
+                path.pop();
+            }
+        });
+}
+
+pub fn plan_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, json: Option<&str>, font: f32) {
+    let tree = json.and_then(parse_plan);
+    let mut show_tree = ui.data_mut(|d| *d.get_temp_mut_or(id.with("tree"), tree.is_some()));
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut show_tree, true, "Visual plan");
+        ui.selectable_value(&mut show_tree, false, "Table");
+        if let Some(j) = json {
+            if ui.button("📋 Copy JSON").clicked() {
+                ui.ctx().copy_text(j.to_string());
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id.with("tree"), show_tree));
+    if show_tree {
+        match &tree {
+            Some(t) => {
+                let max = max_cost(t);
+                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                    node_ui(ui, t, 0, max, &mut Vec::new());
+                });
+            }
+            None => {
+                ui.label(RichText::new("This engine did not return a JSON plan; showing the table form.").color(theme::muted(ui)));
+                table_ui(ui, id, table, font);
+            }
+        }
+    } else {
+        table_ui(ui, id, table, font);
+    }
+}
+
+fn table_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, font: f32) {
+    let mut st = ui.data_mut(|d| d.remove_temp::<std::sync::Arc<std::sync::Mutex<GridState>>>(id.with("grid")))
+        .unwrap_or_default();
+    {
+        let mut g = st.lock().unwrap();
+        grid::result_grid(ui, id.with("g"), table, &mut g, None, &GridOptions { editable: false, font_size: font, server_sort: None });
+    }
+    ui.data_mut(|d| d.insert_temp(id.with("grid"), std::mem::take(&mut st)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_postgres_plan() {
+        let j = r#"[{"Plan":{"Node Type":"Hash Join","Total Cost":12.5,"Plan Rows":10,"Plans":[{"Node Type":"Seq Scan","Relation Name":"users","Total Cost":4.0,"Plan Rows":100}]}}]"#;
+        let t = parse_plan(j).unwrap();
+        assert_eq!(t.label, "Hash Join");
+        assert_eq!(t.children[0].label, "Seq Scan on users");
+        assert!(t.children[0].warning.is_some());
+        assert_eq!(max_cost(&t), 12.5);
+    }
+
+    #[test]
+    fn parses_mysql_plan() {
+        let j = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"3.25"},"nested_loop":[{"table":{"table_name":"u","access_type":"ALL","rows_examined_per_scan":30}},{"table":{"table_name":"t","access_type":"eq_ref","rows_examined_per_scan":1}}]}}"#;
+        let t = parse_plan(j).unwrap();
+        assert_eq!(t.cost, Some(3.25));
+        let nl = &t.children[0];
+        assert_eq!(nl.children.len(), 2);
+        assert_eq!(nl.children[0].label, "table u (ALL)");
+        assert!(nl.children[0].warning.is_some());
+        assert!(nl.children[1].warning.is_none());
+    }
+}

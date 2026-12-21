@@ -1,6 +1,6 @@
 [package]
 name = "sqlvanta"
-description = "SQLvanta - a fast, native MySQL and MariaDB client"
+description = "SQLvanta - a fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,7 +19,6 @@ eframe.workspace = true
 egui.workspace = true
 egui_extras.workspace = true
 rfd.workspace = true
-anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
@@ -27,3 +26,4 @@ chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
+csv.workspace = true
