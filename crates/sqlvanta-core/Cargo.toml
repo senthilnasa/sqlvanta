@@ -26,6 +26,7 @@ base64.workspace = true
 zeroize.workspace = true
 csv.workspace = true
 sqlformat.workspace = true
+rusqlite = { version = "0.37", features = ["bundled", "backup", "column_decltype", "column_metadata"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
