@@ -1,118 +1,245 @@
 <div align="center">
 
-  <img src="https://raw.githubusercontent.com/senthilnasa/sqlvanta/main/res/logo_head.png" alt="SQLvanta Logo" width="180"/>
-  
-  # SQLvanta 🚀
-  
-  **The Next-Generation, Open-Source Database GUI for Modern Developers.**
-  
-  <p align="center">
-    <a href="https://github.com/senthilnasa/sqlvanta/stargazers"><img src="https://img.shields.io/github/stars/senthilnasa/sqlvanta?style=social" alt="Stars Badge"/></a>
-    <a href="https://github.com/senthilnasa/sqlvanta/network/members"><img src="https://img.shields.io/github/forks/senthilnasa/sqlvanta?style=social" alt="Forks Badge"/></a>
+  <img src="https://raw.githubusercontent.com/senthilnasa/sqlvanta/main/res/logo_head.png" alt="SQLvanta logo" width="160"/>
+
+  # SQLvanta
+
+  **A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, written in Rust.**
+
+  <p>
+    <a href="https://github.com/senthilnasa/sqlvanta/stargazers"><img src="https://img.shields.io/github/stars/senthilnasa/sqlvanta?style=social" alt="Stars"/></a>
     <a href="https://sqlvanta.senthilnasa.me"><img src="https://img.shields.io/badge/Website-Live-brightgreen?style=flat&logo=google-chrome" alt="Website"/></a>
+    <a href="https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml"><img src="https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml/badge.svg" alt="Build"/></a>
     <a href="https://github.com/senthilnasa/sqlvanta/issues"><img src="https://img.shields.io/github/issues/senthilnasa/sqlvanta" alt="Issues"/></a>
-    <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"/></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT license"/></a>
   </p>
 
-  [**⭐ Give us a Star if you love SQLvanta!⭐**](#)
-
-  *Blazing fast • 100% Free & Open-Source • Cross-Platform (Mac, Windows, Linux, Web)*
+  *Native desktop app (Windows, macOS, Linux) · command-line tool · Docker images · no telemetry*
 
 </div>
 
-<br/>
+![Table data view](docs/assets/screenshots/table-data.png)
 
-## 🎯 What is SQLvanta?
-Tired of slow, Electron-based, or wildly expensive database clients? So were we. 
+## What it is
 
-**SQLvanta** is a lightning-fast, native SQL execution and database management tool built entirely in Flutter. Engineered for **speed and developer joy**, it brings a beautiful UI and a world-class Visual Schema ERD Designer directly to your desktop or browser.
+SQLvanta is a free, open-source alternative to SQLyog, Navicat and TablePlus. Version 2 is a full rewrite
+in Rust (the earlier Flutter client is in the git history). The UI is built with
+[egui](https://github.com/emilk/egui), so the app is a single native binary with no web view, and it
+starts in well under a second.
 
-Whether you're managing complex enterprise MySQL architectures or tweaking a small weekend side-project DB, SQLvanta gets out of your way and makes database management a fluid, 60-FPS experience.
-
-<div align="center">
-  <br/>
-  
-  [![Share on X / Twitter](https://img.shields.io/badge/Share_on_X_/%_Twitter-000000?style=for-the-badge&logo=x&logoColor=white)](https://twitter.com/intent/tweet?text=I%20just%20found%20this%20amazing%20Open-Source%20Database%20Manager%20SQLvanta!%20🚀%20Check%20it%20out:%20https://github.com/senthilnasa/sqlvanta)
-  [![Share on LinkedIn](https://img.shields.io/badge/Share_on_LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/sharing/share-offsite/?url=https://github.com/senthilnasa/sqlvanta)
-  [![Hunt on Product Hunt](https://img.shields.io/badge/Product_Hunt-DA552F?style=for-the-badge&logo=product-hunt&logoColor=white)](#)
-</div>
-
----
-
-## 🔥 Why SQLvanta is taking over
-
-Search the internet for an "Open-Source macOS MySQL client" or a "Free Windows DB Manager" and you'll find outdated, heavy, or paid tools. **We fixed that.**
-
-✅ **Interactive Visual Designer**: Reverse-engineer your databases instantly into stunning ER Diagrams. Drag, drop, analyze relationships, and export!
-✅ **Zero Telemetry, 100% Privacy**: Your credentials and data are encrypted locally. We track *nothing*.
-✅ **Native Speed**: By leveraging the Flutter Engine and pure-Dart execution environments, SQLvanta outpaces web-wrapper alternatives on memory and CPU.
-✅ **Dark Mode by Default**: Tailored color palettes for developers who code at 2 AM.
-
----
-
-## 📸 Sneak Peek
-> *(Pro tip: Drop your `.png` or `.gif` UI recordings in `docs/assets/` to automatically render them here!)*
-
-| 🗃️ Advanced Workspace Layout | 🗺️ Dynamic Schema Visualizer |
+| Query editor | ER diagram |
 | :---: | :---: |
-| *(Image 1 Placeholder)*<br>`docs/assets/dashboard.gif` | *(Image 2 Placeholder)*<br>`docs/assets/schema.png` |
+| ![Query editor](docs/assets/screenshots/query-editor.png) | ![ER diagram](docs/assets/screenshots/er-diagram.png) |
+| **Server dashboard** | **Connection manager** |
+| ![Dashboard](docs/assets/screenshots/dashboard.png) | ![Connections](docs/assets/screenshots/connections.png) |
 
----
+## Features
 
-## 📥 Download SQLvanta
+**Connections**
+- MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once.
+- TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file.
+- SSH tunnels (password or private key), with trust-on-first-use host-key checking.
+- Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.
+- Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.
+- Connections can also come from environment variables (`SQLVANTA_CONNECTIONS`), for scripts and containers.
 
-Skip the build process and download the pre-compiled, insanely fast native binaries. SQLvanta is fully CI/CD automated via GitHub Actions.
+**SQL editor**
+- Syntax highlighting, line numbers, and formatting (Ctrl+Shift+F).
+- Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.
+- Run the statement at the cursor (Ctrl+Enter) or the whole script (Ctrl+Shift+Enter), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
+- Cancel a running query (Esc), with a statement timeout and row limit.
+- Before running, asks for confirmation on `DROP`/`TRUNCATE` and on `DELETE`/`UPDATE` without `WHERE`.
+- EXPLAIN as a plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.
+- Query history with search, `.sql` file open/save, and multiple tabs.
 
-[![Download Latest Release](https://img.shields.io/github/v/release/senthilnasa/sqlvanta?label=Latest%20Stable%20Release&style=for-the-badge&color=brightgreen)](https://github.com/senthilnasa/sqlvanta/releases/latest)
+**Data**
+- Paged, sortable grid with filters (=, ≠, <, >, LIKE, IN, IS NULL…) or a raw `WHERE`.
+- Inline editing, adding and deleting rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.
+- Copy as TSV, a value inspector, and export to CSV, TSV, JSON, JSON Lines, SQL `INSERT`, Markdown, HTML or XLSX.
+- CSV/JSON import with column mapping, a preview, batch size, and insert/ignore/replace/upsert modes.
+- Test-data generator: names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.
 
-Choose your platform below to get the latest executable:
-- 🪟 [**Download for Windows (.zip)**](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows.zip)
-- 🍏 [**Download for macOS (.zip)**](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos.zip)
-- 🐧 [**Download for Linux (.tar.gz)**](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux.tar.gz)
-- 🤖 [**Download for Android (.apk)**](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-android.apk)
+**Schema**
+- Object explorer with filter: databases/schemas, tables, views, procedures, functions, triggers and events.
+- Visual table designer: columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when `ALTER TABLE` can't make the change.
+- Create, alter, rename, duplicate, truncate and drop tables and databases; edit views, routines, triggers and events as SQL.
+- **ER diagram** across databases and across connections:
+  - Layout: drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.
+  - Relationships: foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.
+  - Export to SVG and PNG; save and load layouts.
+- **Visual query builder:**
+  - Add tables by drag and drop; joins are suggested from foreign keys.
+  - Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits.
+  - Generates SQL in each engine's dialect.
 
-*(Note: macOS and Windows binaries may require bypassing the "Unidentified Developer" prompt on first launch since the open-source auto-builds are currently unsigned.)*
+**Administration** (MySQL/MariaDB unless noted)
+- Users and privileges: create, rename, drop, change password, grant and revoke at global, database or table level.
+- Process list with auto-refresh and kill query/connection (also PostgreSQL and SQL Server).
+- Server dashboard: live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.
+- Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots. Restore with progress and a report of failed statements.
+- Scheduled backups (hourly, daily, weekly or every N minutes), with retention.
+- SQLite: online file backup and restore.
+- Schema compare and sync script, and data compare and sync, between any two MySQL/MariaDB databases, including across servers.
+- Snippet library: about 90 built-in snippets for the four engines, plus your own with `${variables}`.
 
----
+**Interface**
+- Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).
+- Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, SSH and read-only state.
 
-## ⚡ Quick Start Guide
-Get SQLvanta running locally in **under 2 minutes**:
+## Install
+
+Download a build from the [latest release](https://github.com/senthilnasa/sqlvanta/releases/latest):
+
+| Platform | File |
+| --- | --- |
+| Windows x64 | [sqlvanta-windows-x64.zip](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip) |
+| macOS (Apple silicon) | [sqlvanta-macos-arm64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz) |
+| macOS (Intel) | [sqlvanta-macos-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz) |
+| Linux x64 | [sqlvanta-linux-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz) |
+
+Each archive contains `sqlvanta` (desktop app) and `sqlvanta-cli`. The binaries are not code-signed yet, so
+Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.
+
+## Build from source
+
+Requires a stable Rust toolchain ([rustup](https://rustup.rs), 1.85 or newer). On Linux you also need the
+usual X11/Wayland and OpenGL runtime libraries. On Windows you need the MSVC build tools.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/senthilnasa/sqlvanta.git
-
-# 2. Enter directory
 cd sqlvanta
-
-# 3. Resolve ultra-fast dependencies
-flutter pub get
-
-# 4. Generate Riverpod & Drift files
-dart run build_runner build --delete-conflicting-outputs
-
-# 5. Launch the beast!
-flutter run -d macos  # or windows, linux, web
+cargo run --release -p sqlvanta          # desktop app
+cargo run --release -p sqlvanta-cli -- --help
+cargo test --workspace                   # unit tests (integration tests skip without servers)
 ```
 
----
+Release binaries are written to `target/release/sqlvanta` and `target/release/sqlvanta-cli`.
 
-## 💖 Join the Revolution
-SQLvanta is exploding in growth, and we want **you** to be a part of it. The easiest way to support us?
+## Command line
 
-1. **Star this Repo:** (It helps us trend on GitHub!)
-2. **Spread the Word:** Share the project on Twitter, Reddit (r/FlutterDev, r/Database, r/Programming), and Hacker News.
-3. **Contribute:** Grab an issue labeled `good first issue`. We actively mentor contributors!
+```bash
+sqlvanta-cli test   "mysql://root@127.0.0.1:3306/"          # version, TLS, latency
+sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv
+sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
+sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
+sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+```
 
-### Core Contributors & Maintainers
-A massive thank you to the team who brings this project to life.
-- **[Senthilnasa](#)** - Creator & Architect.
+Passwords come from the URL, `SQLVANTA_PASSWORD`, an environment profile, the vault
+(`SQLVANTA_MASTER_PASSWORD` or a prompt), or an interactive prompt. They are never printed.
+Destructive commands ask for confirmation unless you pass `--yes`.
 
-*(Want to see your name here? [Read our CONTRIBUTING.md](CONTRIBUTING.md) and open a PR!)*
+## Docker
 
----
+`docker-compose.yml` starts MySQL 8.4, MariaDB 11.4, PostgreSQL 17 and SQL Server 2022 with health checks,
+named volumes and a sample `sqlvanta_demo` database. Every port is bound to 127.0.0.1 only.
 
-## 🛡️ Secure & Licensed
-SQLvanta takes your data security seriously by using native OS Keychains (DPAPI on Windows, Keychain on macOS) for local password vaults. 
+```bash
+cp .env.example .env        # then set your own passwords in .env
+docker compose up -d --wait mysql mariadb postgres mssql
 
-📝 Released under the **MIT License**. Free to fork, free to use, free forever.
+# CLI in a container
+docker compose --profile cli run --rm cli query "mysql://root@mysql/sqlvanta_demo" -e "show tables"
+
+# Desktop app in a container (Linux host with X11)
+xhost +local: && docker compose --profile gui up app
+```
+
+The `Dockerfile` has two targets, `cli` and `app`. Both run as an unprivileged user and keep their data in the
+`/data` volume:
+
+```bash
+docker build --target cli -t sqlvanta-cli .
+docker build --target app -t sqlvanta .
+```
+
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `SQLVANTA_DATA_DIR` | Where settings, connections, the vault, history, snippets and schedules are stored (default: the OS app-data folder). |
+| `SQLVANTA_CONNECTIONS` | Comma-separated `name=url` list of connections to add at startup. |
+| `SQLVANTA_PASSWORD_<n>` | Password for the n-th entry of `SQLVANTA_CONNECTIONS`. |
+| `SQLVANTA_PASSWORD` | Password for CLI targets. |
+| `SQLVANTA_MASTER_PASSWORD` | Vault master password for the CLI (otherwise prompted). |
+| `RUST_LOG` | Log level (`info`, `debug`, …). The app also writes `sqlvanta.log` in the data folder. |
+| `SQLVANTA_SCREENSHOT` | Save one rendered frame as PNG and exit (startup checks and documentation). |
+
+## Architecture
+
+```
+crates/
+  sqlvanta-core   engine-independent library: no UI
+    engine/       Session/Connection dispatch over the four drivers, capabilities, SQL dialects
+      postgres.rs   tokio-postgres + rustls
+      mssql.rs      tiberius + rustls
+      sqlite.rs     rusqlite (bundled SQLite)
+    db/           MySQL/MariaDB driver (mysql_async): metadata, DDL, data editing, users, admin
+    sql/          statement splitter, classifier (destructive / read-only), formatter, quoting
+    backup.rs     dump & restore          compare/   schema and data diff
+    io/           import & export         complete.rs  autocomplete
+    datagen.rs    test data               snippets.rs, schedule.rs, dashboard.rs
+    vault.rs      encrypted credentials   tunnel.rs  SSH (russh)   store.rs  profiles & history
+  sqlvanta-cli    clap-based command-line tool
+  sqlvanta-app    egui/eframe desktop application (tabs/, widgets/, explorer, connections)
+```
+
+Every database call is async (Tokio) and runs off the UI thread. The UI polls task handles each frame and
+never blocks. Statements are built from bound parameters or quoted identifiers, data types, engines and
+collations are checked against whitelists, and errors and logs never contain passwords.
+
+## Engine support
+
+| Feature | MySQL / MariaDB | PostgreSQL | SQL Server | SQLite |
+| --- | :---: | :---: | :---: | :---: |
+| Browse, edit, query, export | ✓ | ✓ | ✓ | ✓ |
+| Table designer | ✓ | ✓ | ✓ | ✓ (rebuilds when needed) |
+| ER diagram, query builder, autocomplete, test data | ✓ | ✓ | ✓ | ✓ |
+| EXPLAIN | JSON tree | JSON tree | estimated plan (text) | query plan |
+| Procedures / functions / triggers | ✓ | ✓ | ✓ | triggers |
+| Events | ✓ | – | – | – |
+| Process list / kill | ✓ | ✓ | ✓ (kill ends the session) | – |
+| Dashboard | ✓ | ✓ | ✓ | basic |
+| Users & privileges | ✓ | – | – | – |
+| SQL dump / restore, scheduled backups | ✓ | – | – | file backup/restore |
+| Schema & data compare | ✓ | – | – | – |
+| CSV/JSON import | ✓ | – | – | – |
+
+Features an engine doesn't support are hidden or show a short note, rather than failing.
+
+## Known limitations
+
+- PostgreSQL, SQL Server and SQLite have no logical dump, compare or import yet. Use `pg_dump`,
+  `sqlpackage` or the SQLite file backup in the meantime.
+- SQL Server: cancelling a query kills its session, because the driver has no attention signal, and the tab then
+  reconnects. Only estimated plans are shown.
+- PostgreSQL: inserted rows don't report generated ids. Neither PostgreSQL nor SQL Server can reorder columns in
+  the designer.
+- SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it
+  finishes or is cancelled.
+- The user manager shows `SHOW GRANTS` but does not yet pre-tick the privilege matrix from existing grants.
+- Scheduled backups run only while the app is open and the connection is connected.
+- Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
+- Not implemented compared with commercial tools: Oracle, MongoDB and Redis drivers; Kerberos/LDAP or cloud IAM
+  authentication; SSH agent forwarding and jump hosts; result charts; AI assistance; team sharing of connections;
+  a web or mobile version (the old Flutter client had experimental ones).
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR, run:
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Integration tests run against real servers when these variables are set (CI sets all of them with
+`docker compose`): `SQLVANTA_TEST_MYSQL_URL`, `SQLVANTA_TEST_MARIADB_URL`, `SQLVANTA_TEST_POSTGRES_URL` and
+`SQLVANTA_TEST_MSSQL_URL`. They only create and drop their own `sqlvanta_it_*` / `sv_t_*` objects.
+
+## License
+
+[MIT](LICENSE) © senthilnasa
