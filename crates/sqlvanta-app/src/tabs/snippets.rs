@@ -244,11 +244,11 @@ impl SnippetsTab {
         ui.horizontal(|ui| {
             if builtin {
                 ui.label(RichText::new("Built-in (read-only)").color(theme::muted(ui)));
-                duplicate = ui.button("⧉ Duplicate to my snippets").clicked();
+                duplicate = ui.button("🗐 Duplicate to my snippets").clicked();
             } else {
                 save = ui.add_enabled(draft.dirty(), egui::Button::new("💾 Save")).clicked();
                 if draft.id.is_some() {
-                    duplicate = ui.button("⧉ Duplicate").clicked();
+                    duplicate = ui.button("🗐 Duplicate").clicked();
                     delete = ui.button(RichText::new("🗑 Delete").color(theme::DANGER)).clicked();
                 }
             }

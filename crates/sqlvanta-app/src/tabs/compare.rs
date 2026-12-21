@@ -226,7 +226,7 @@ impl CompareTab {
         };
         ui.horizontal(|ui| {
             pick(ui, "cmp_src", "Source", &mut self.source);
-            if ui.button("⇄").on_hover_text("Swap source and target").clicked() {
+            if ui.button("⬌").on_hover_text("Swap source and target").clicked() {
                 std::mem::swap(&mut self.source, &mut self.target);
             }
             pick(ui, "cmp_dst", "Target", &mut self.target);
@@ -268,7 +268,7 @@ impl CompareTab {
             ui.checkbox(&mut o.events, "Events");
         });
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.can_run() && !running, egui::Button::new("⇄ Compare schema")).clicked() {
+            if ui.add_enabled(self.can_run() && !running, egui::Button::new("⬌ Compare schema")).clicked() {
                 self.run_schema(&egui_ctx, ctx);
             }
             if running {
@@ -531,7 +531,7 @@ impl CompareTab {
                             r.cancel.cancel();
                         }
                     }
-                } else if ui.add_enabled(any, egui::Button::new("⇄ Compare data")).clicked() {
+                } else if ui.add_enabled(any, egui::Button::new("⬌ Compare data")).clicked() {
                     self.run_data(&egui_ctx, ctx);
                 }
             });
@@ -757,7 +757,7 @@ impl TabView for CompareTab {
         }
     }
     fn icon(&self) -> &'static str {
-        "⇄"
+        "⬌"
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

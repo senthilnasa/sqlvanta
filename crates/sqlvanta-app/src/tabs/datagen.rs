@@ -576,7 +576,7 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
                     ch = true;
                 }
             }
-            ui.label("→");
+            ui.label("➡");
             if let Some(t) = buffered(ui, bufs, col, "to", to.format("%Y-%m-%d").to_string(), 90.0) {
                 if let Ok(v) = NaiveDate::parse_from_str(t.trim(), "%Y-%m-%d") {
                     *to = v;
@@ -592,7 +592,7 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
                     ch = true;
                 }
             }
-            ui.label("→");
+            ui.label("➡");
             if let Some(t) = buffered(ui, bufs, col, "to", to.format(F).to_string(), 140.0) {
                 if let Ok(v) = NaiveDateTime::parse_from_str(t.trim(), F) {
                     *to = v;

@@ -520,7 +520,7 @@ impl DesignerTab {
         let types = common_types(kind);
 
         ui.horizontal(|ui| {
-            if ui.button("＋ Add column").clicked() {
+            if ui.button("➕ Add column").clicked() {
                 let name = unique_name(d.columns.iter().map(|c| c.name.clone()), "column");
                 d.columns.push(ColumnDef {
                     name,
@@ -577,7 +577,7 @@ impl DesignerTab {
                     let before = parts.clone();
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut parts.base).desired_width(100.0));
-                        ui.menu_button("▾", |ui| {
+                        ui.menu_button("⏷", |ui| {
                             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                                 for t in types {
                                     if ui.selectable_label(parts.base.eq_ignore_ascii_case(t), *t).clicked() {
@@ -713,7 +713,7 @@ impl DesignerTab {
         let mut sel = self.sel_index;
 
         egui::Panel::left(self.uid.to_string() + "ixlist").resizable(true).default_size(220.0).show(ui, |ui| {
-            if ui.button("＋ Add index").clicked() {
+            if ui.button("➕ Add index").clicked() {
                 let name = unique_name(d.indexes.iter().map(|i| i.name.clone()), "idx");
                 d.indexes.push(IndexDef {
                     name,
@@ -803,7 +803,7 @@ impl DesignerTab {
                     ui.end_row();
                 }
             });
-            if ui.button("＋ Add column").clicked() {
+            if ui.button("➕ Add column").clicked() {
                 let used: HashSet<&str> = ix.parts.iter().map(|p| p.column.as_str()).collect();
                 let next = col_names.iter().find(|c| !used.contains(c.as_str())).cloned().unwrap_or_default();
                 ix.parts.push(IndexPart { column: next, ..Default::default() });
@@ -834,7 +834,7 @@ impl DesignerTab {
         let current_db = self.database.clone();
 
         egui::Panel::left(self.uid.to_string() + "fklist").resizable(true).default_size(220.0).show(ui, |ui| {
-            if ui.button("＋ Add foreign key").clicked() {
+            if ui.button("➕ Add foreign key").clicked() {
                 let name = unique_name(d.foreign_keys.iter().map(|f| f.name.clone()), &format!("fk_{}", own_name));
                 d.foreign_keys.push(ForeignKeyDef {
                     name,
@@ -956,7 +956,7 @@ impl DesignerTab {
                     ui.end_row();
                 }
             });
-            if ui.button("＋ Add column pair").clicked() {
+            if ui.button("➕ Add column pair").clicked() {
                 f.columns.push(String::new());
                 f.ref_columns.push(String::new());
             }
@@ -988,7 +988,7 @@ impl DesignerTab {
     // -- Checks ------------------------------------------------------------
 
     fn checks_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
-        if ui.button("＋ Add check").clicked() {
+        if ui.button("➕ Add check").clicked() {
             let name = unique_name(d.checks.iter().map(|c| c.name.clone()), "chk");
             d.checks.push(CheckDef {
                 name,
@@ -1164,7 +1164,7 @@ impl TabView for DesignerTab {
             ui.separator();
             ui.label(RichText::new(format!("{}.{}", self.database, if d.name.is_empty() { "?" } else { &d.name })).strong());
             if dirty {
-                ui.label(RichText::new("● unsaved changes").color(theme::WARNING));
+                ui.label(RichText::new("⏺ unsaved changes").color(theme::WARNING));
             }
             if read_only {
                 ui.label(RichText::new("Read-only connection: saving is disabled").color(theme::WARNING));

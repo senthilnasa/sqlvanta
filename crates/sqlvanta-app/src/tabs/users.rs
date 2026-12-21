@@ -192,7 +192,7 @@ impl UsersTab {
             }
         });
         let ro = self.server.session.profile().read_only;
-        if ui.add_enabled(!ro, egui::Button::new("＋ Create user…")).clicked() {
+        if ui.add_enabled(!ro, egui::Button::new("➕ Create user…")).clicked() {
             self.dialog = Some(Dialog::Create {
                 user: String::new(),
                 host: "%".into(),

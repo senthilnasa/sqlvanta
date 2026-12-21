@@ -488,7 +488,7 @@ impl QueryBuilderTab {
         let mut add: Option<String> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (name, is_view) in cat.tables.iter().filter(|(n, _)| f.is_empty() || n.to_lowercase().contains(&f)) {
-                let text = if *is_view { format!("👁 {name}") } else { format!("▦ {name}") };
+                let text = if *is_view { format!("👁 {name}") } else { format!("⊞ {name}") };
                 let r = ui.add(egui::Label::new(text).sense(Sense::click_and_drag()));
                 if r.double_clicked() {
                     add = Some(name.clone());
@@ -731,7 +731,7 @@ impl QueryBuilderTab {
                 let mut open = true;
                 let mut delete = false;
                 let j = &mut self.joins[ji];
-                egui::Window::new(format!("Join {} → {}", alias(aid), alias(bid)))
+                egui::Window::new(format!("Join {} ➡ {}", alias(aid), alias(bid)))
                     .id(egui::Id::unique(self.id).with("join_win"))
                     .open(&mut open)
                     .collapsible(false)
@@ -775,7 +775,7 @@ impl QueryBuilderTab {
                         if let Some(p) = remove {
                             j.pairs.remove(p);
                         }
-                        if ui.button("＋ Column pair").clicked() {
+                        if ui.button("➕ Column pair").clicked() {
                             j.pairs.push((a_cols.first().cloned().unwrap_or_default(), b_cols.first().cloned().unwrap_or_default()));
                         }
                         ui.separator();
@@ -891,14 +891,14 @@ impl QueryBuilderTab {
                     ui.add_enabled(r.sort != SortDir::None, egui::DragValue::new(&mut r.order).range(0..=99));
                     ui.checkbox(&mut r.group, "");
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(i > 0, egui::Button::new("▲").small()).clicked() {
+                        if ui.add_enabled(i > 0, egui::Button::new("⏶").small()).clicked() {
                             op = Some(RowOp::Up(i));
                         }
-                        if ui.add_enabled(i + 1 < n_rows, egui::Button::new("▼").small()).clicked() {
+                        if ui.add_enabled(i + 1 < n_rows, egui::Button::new("⏷").small()).clicked() {
                             op = Some(RowOp::Down(i));
                         }
                     });
-                    if ui.small_button("⧉").on_hover_text("Duplicate (e.g. with another aggregate)").clicked() {
+                    if ui.small_button("🗐").on_hover_text("Duplicate (e.g. with another aggregate)").clicked() {
                         op = Some(RowOp::Dup(i));
                     }
                     ui.end_row();
@@ -906,7 +906,7 @@ impl QueryBuilderTab {
             });
         });
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("＋ COUNT(*)")).clicked() {
+            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("➕ COUNT(*)")).clicked() {
                 if let Some(first) = self.nodes.first() {
                     self.select.push(SelRow {
                         node: first.id,
@@ -981,7 +981,7 @@ impl QueryBuilderTab {
         if let Some(i) = remove {
             self.wheres.remove(i);
         }
-        if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("＋ Condition")).clicked() {
+        if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("➕ Condition")).clicked() {
             if let Some(n) = self.nodes.first() {
                 self.wheres.push(WhereRow {
                     node: n.id,
@@ -1030,7 +1030,7 @@ impl QueryBuilderTab {
         if let Some(i) = remove {
             self.havings.remove(i);
         }
-        if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("＋ Condition")).clicked() {
+        if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("➕ Condition")).clicked() {
             if let Some(n) = self.nodes.first() {
                 self.havings.push(HavingRow {
                     node: n.id,
@@ -1112,7 +1112,7 @@ impl TabView for QueryBuilderTab {
         format!("Builder · {}", self.database)
     }
     fn icon(&self) -> &'static str {
-        "🧩"
+        "🔧"
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

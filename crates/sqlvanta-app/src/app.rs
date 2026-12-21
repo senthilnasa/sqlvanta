@@ -340,7 +340,7 @@ impl SqlVantaApp {
                             actions.push(Action::OpenTab(Box::new(crate::tabs::backup::BackupTab::new(s.clone(), None))));
                             ui.close();
                         }
-                        if caps.schema_compare && ui.button("⇄ Schema & data compare").clicked() {
+                        if caps.schema_compare && ui.button("⬌ Schema & data compare").clicked() {
                             actions.push(Action::OpenTab(Box::new(crate::tabs::compare::CompareTab::new(s.clone(), None))));
                             ui.close();
                         }
@@ -349,7 +349,7 @@ impl SqlVantaApp {
                             actions.push(Action::OpenTab(Box::new(crate::tabs::er::ErTab::new(s.clone(), db.clone()))));
                             ui.close();
                         }
-                        if ui.button("🧩 Visual query builder").clicked() {
+                        if ui.button("🔧 Visual query builder").clicked() {
                             actions.push(Action::OpenTab(Box::new(crate::tabs::builder::QueryBuilderTab::new(s.clone(), db))));
                             ui.close();
                         }
@@ -425,8 +425,7 @@ impl SqlVantaApp {
                     .inner_margin(egui::Margin::symmetric(6, 3))
                     .corner_radius(egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 })
                     .fill(if selected { ui.visuals().extreme_bg_color } else { ui.visuals().faint_bg_color });
-                let r = frame
-                    .show(ui, |ui| {
+                let shown = frame.show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if let Some(c) = color {
                                 let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
@@ -437,8 +436,12 @@ impl SqlVantaApp {
                             (l, x)
                         })
                         .inner
-                    })
-                    .inner;
+                    });
+                if selected {
+                    let rect = shown.response.rect;
+                    ui.painter().line_segment([rect.left_top() + egui::vec2(4.0, 0.0), rect.right_top() - egui::vec2(4.0, 0.0)], egui::Stroke::new(2.0, theme::ACCENT));
+                }
+                let r = shown.inner;
                 if r.0.clicked() {
                     self.active = i;
                 }
@@ -475,7 +478,7 @@ impl SqlVantaApp {
         ui.horizontal(|ui| {
             if let Some(s) = self.active_server().and_then(|id| self.servers.get(&id)) {
                 let info = s.session.info();
-                ui.label(RichText::new("●").color(theme::SUCCESS));
+                ui.label(RichText::new("⏺").color(theme::SUCCESS));
                 ui.label(format!("{} — {} — {}", s.name, info.label(), s.session.profile().display_target()));
                 if info.tls {
                     ui.label(RichText::new("🔒 TLS").color(theme::SUCCESS)).on_hover_text("Encrypted connection");
@@ -698,12 +701,24 @@ impl eframe::App for SqlVantaApp {
         self.scheduler.tick(&ctx, &self.servers, &self.data_dir, &mut self.toasts);
         let mut actions: Vec<Action> = Vec::new();
         if let Some(target) = self.dev_open.clone() {
-            if let Some(id) = self.servers.keys().next().copied() {
+            // First environment profile that connected, once all attempts finished.
+            let first = self.profiles.profiles.iter().find(|p| self.servers.contains_key(&p.id)).map(|p| p.id);
+            if let (true, Some(id)) = (self.connecting.is_empty(), first) {
                 self.dev_open = None;
-                if let Some((db, table)) = target.split_once('.') {
-                    actions.push(Action::OpenTable { server: id, database: db.into(), table: table.into(), is_view: false });
-                } else {
-                    actions.push(Action::OpenQuery { server: id, database: None, sql: target });
+                let s = self.servers[&id].clone();
+                let db = s.session.profile().database.clone();
+                if let Some(sql) = target.strip_prefix("query:") {
+                    actions.push(Action::OpenQuery { server: id, database: None, sql: sql.into() });
+                } else if let Some(d) = target.strip_prefix("er:") {
+                    actions.push(Action::OpenTab(Box::new(crate::tabs::er::ErTab::new(s, d.into()))));
+                } else if target == "dashboard" {
+                    actions.push(Action::OpenTab(Box::new(crate::tabs::dashboard::DashboardTab::new(s))));
+                } else if target == "builder" {
+                    actions.push(Action::OpenTab(Box::new(crate::tabs::builder::QueryBuilderTab::new(s, db))));
+                } else if target == "connections" {
+                    self.manager.open = true;
+                } else if let Some((d, t)) = target.split_once('.') {
+                    actions.push(Action::OpenTable { server: id, database: d.into(), table: t.into(), is_view: false });
                 }
             }
         }
@@ -744,14 +759,14 @@ impl eframe::App for SqlVantaApp {
             self.settings.font_size = (self.settings.font_size - 1.0).max(8.0);
         }
 
-        egui::Panel::top("menu").show(ui, |ui| {
+        egui::Panel::top("menu").frame(theme::chrome_frame(&ctx)).show(ui, |ui| {
             self.menu_bar(ui, &mut actions);
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("🔌 Connect").strong()).on_hover_text("Ctrl+N").clicked() {
                     self.manager.open = true;
                 }
                 // Quick-connect to saved profiles.
-                ui.menu_button("Saved ▾", |ui| {
+                ui.menu_button("Saved ⏷", |ui| {
                     let profiles = self.profiles.profiles.clone();
                     for p in profiles {
                         let connected = self.servers.contains_key(&p.id);
@@ -768,8 +783,8 @@ impl eframe::App for SqlVantaApp {
                 }
             });
         });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("explorer").resizable(true).default_size(280.0).min_size(180.0).show(ui, |ui| {
+        egui::Panel::bottom("status").frame(theme::chrome_frame(&ctx)).show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("explorer").frame(theme::chrome_frame(&ctx).inner_margin(egui::Margin::symmetric(8, 6))).resizable(true).default_size(280.0).min_size(180.0).show(ui, |ui| {
             ui.add_space(4.0);
             ui.label(RichText::new("EXPLORER").small().strong().color(theme::muted(ui)));
             self.explorer.ui(ui, &self.servers, &mut actions, &mut self.toasts);

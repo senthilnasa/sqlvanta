@@ -219,7 +219,7 @@ impl TableTab {
             }
             if editable {
                 ui.separator();
-                if ui.button("＋ Row").clicked() {
+                if ui.button("➕ Row").clicked() {
                     self.new_row();
                 }
                 let n = self.edits.count();
@@ -324,7 +324,7 @@ impl TableTab {
             if let Some(i) = remove {
                 self.filter_draft.remove(i);
             }
-            if ui.small_button("＋ condition").clicked() {
+            if ui.small_button("➕ condition").clicked() {
                 self.filter_draft.push(Filter {
                     column: columns.first().cloned().unwrap_or_default(),
                     ..Default::default()
@@ -443,7 +443,7 @@ impl TableTab {
                             .collect();
                         ui.label(format!(
                             "{} {} [{}] ({})",
-                            if i.is_primary() { "🔑" } else if i.unique { "◆" } else { "◇" },
+                            if i.is_primary() { "🔑" } else if i.unique { "♦" } else { "☆" },
                             i.name,
                             i.index_type,
                             cols.join(", ")
@@ -456,7 +456,7 @@ impl TableTab {
                     }
                     for f in &s.fks {
                         ui.label(format!(
-                            "{}: ({}) → {}.{} ({})  ON DELETE {} ON UPDATE {}",
+                            "{}: ({}) ➡ {}.{} ({})  ON DELETE {} ON UPDATE {}",
                             f.name,
                             f.columns.join(", "),
                             f.ref_schema,
@@ -492,7 +492,7 @@ impl TabView for TableTab {
         if self.is_view {
             "👁"
         } else {
-            "▦"
+            "⊞"
         }
     }
     fn server(&self) -> Option<Uuid> {

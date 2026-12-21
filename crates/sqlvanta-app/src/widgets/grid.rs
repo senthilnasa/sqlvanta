@@ -11,7 +11,7 @@ use crate::theme;
 /// Pending edits on a grid backed by a table.
 #[derive(Default, Clone)]
 pub struct GridEdits {
-    /// (row, column) → new value, for existing rows.
+    /// (row, column) ➡ new value, for existing rows.
     pub changed: HashMap<(usize, usize), Cell>,
     pub deleted: BTreeSet<usize>,
     /// Rows appended by the user (not in the database yet).
@@ -244,8 +244,8 @@ pub fn result_grid(
             for (ci, c) in rs.columns.iter().enumerate() {
                 header.col(|ui| {
                     let arrow = match (&opts.server_sort, state.client_sort) {
-                        (Some((name, desc)), _) if *name == c.name => if *desc { " ▼" } else { " ▲" },
-                        (None, Some((col, desc))) if col == ci => if desc { " ▼" } else { " ▲" },
+                        (Some((name, desc)), _) if *name == c.name => if *desc { " ⏷" } else { " ⏶" },
+                        (None, Some((col, desc))) if col == ci => if desc { " ⏷" } else { " ⏶" },
                         _ => "",
                     };
                     let key = if c.primary_key { "🔑 " } else { "" };
@@ -282,7 +282,7 @@ pub fn result_grid(
                     if let Some(bg) = bg {
                         ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
                     }
-                    ui.label(RichText::new(if is_new { "＋".to_string() } else { (vis + 1).to_string() }).color(muted).small());
+                    ui.label(RichText::new(if is_new { "➕".to_string() } else { (vis + 1).to_string() }).color(muted).small());
                 });
                 for c in 0..ncols {
                     let (_, cell_resp) = row.col(|ui| {
@@ -386,11 +386,11 @@ pub fn result_grid(
                                 start_edit = Some((r, c));
                                 ui.close();
                             }
-                            if ui.button("∅ Set NULL").clicked() {
+                            if ui.button("Ø Set NULL").clicked() {
                                 ctx_action = Some((r, c, "null"));
                                 ui.close();
                             }
-                            if ui.button("⧉ Duplicate row").clicked() {
+                            if ui.button("🗐 Duplicate row").clicked() {
                                 ctx_action = Some((r, c, "duplicate"));
                                 ui.close();
                             }

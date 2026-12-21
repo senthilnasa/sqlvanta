@@ -29,6 +29,9 @@ pub struct ConnectionManager {
     error: Option<String>,
     search: String,
     confirm_delete: bool,
+    /// Centre the window the next time it is drawn with a known screen size.
+    center_pending: bool,
+    was_open: bool,
 }
 
 impl Default for ConnectionManager {
@@ -46,6 +49,8 @@ impl Default for ConnectionManager {
             error: None,
             search: String::new(),
             confirm_delete: false,
+            center_pending: true,
+            was_open: false,
         }
     }
 }
@@ -112,22 +117,35 @@ impl ConnectionManager {
 
     pub fn ui(&mut self, ctx: &egui::Context, store: &mut ProfileStore, mut vault: Option<&mut Vault>, toasts: &mut crate::toast::Toasts) -> Option<ManagerAction> {
         if !self.open {
+            self.was_open = false;
             return None;
+        }
+        if !self.was_open {
+            self.was_open = true;
+            self.center_pending = true;
         }
         if let Some(r) = self.test.take() {
             self.test_result = Some(r);
         }
         let mut action = None;
         let mut open = self.open;
-        egui::Window::new("Connections")
+        let screen = ctx.content_rect();
+        let mut window = egui::Window::new("Connections");
+        if self.center_pending && screen.width() > 300.0 {
+            let size = egui::vec2(820.0f32.min(screen.width() - 40.0), 560.0f32.min(screen.height() - 40.0));
+            window = window.current_pos(screen.center() - size / 2.0);
+            self.center_pending = false;
+        }
+        window
             .id(egui::Id::unique("conn_manager"))
             .open(&mut open)
             .default_size([820.0, 560.0])
+
             .collapsible(false)
             .show(ctx, |ui| {
                 egui::Panel::left("conn_list").resizable(true).default_size(230.0).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.button("＋ New").clicked() {
+                        if ui.button("➕ New").clicked() {
                             self.new_profile();
                         }
                         if ui.button("⬆ Import URL").on_hover_text("Create from mysql://, postgres://, sqlserver:// or sqlite:// URL in the clipboard field").clicked() {
@@ -243,7 +261,7 @@ impl ConnectionManager {
                                 } else if ui.button("🗑 Delete").clicked() {
                                     self.confirm_delete = true;
                                 }
-                                if ui.button("⧉ Duplicate").clicked() {
+                                if ui.button("🗐 Duplicate").clicked() {
                                     self.draft.id = Uuid::new_v4();
                                     self.draft.name = format!("{} (copy)", self.draft.name);
                                     self.selected = None;
@@ -430,8 +448,8 @@ pub fn engine_icon(e: EngineKind) -> &'static str {
     match e {
         EngineKind::MySql => "🐬",
         EngineKind::Postgres => "🐘",
-        EngineKind::SqlServer => "🗔",
-        EngineKind::Sqlite => "🪶",
+        EngineKind::SqlServer => "🖥",
+        EngineKind::Sqlite => "🗄",
     }
 }
 

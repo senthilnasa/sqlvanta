@@ -143,6 +143,17 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Frame for the menu bar, explorer and status bar: one step darker than the
+/// work area so the chrome reads as separate from the content.
+pub fn chrome_frame(ctx: &egui::Context) -> egui::Frame {
+    let dark = ctx.global_style().visuals.dark_mode;
+    let fill = if dark { Color32::from_rgb(0x16, 0x18, 0x1d) } else { Color32::from_rgb(0xec, 0xee, 0xf2) };
+    egui::Frame::new()
+        .fill(fill)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .stroke(Stroke::new(1.0, if dark { Color32::from_rgb(0x2a, 0x2e, 0x36) } else { Color32::from_rgb(0xd6, 0xd9, 0xdf) }))
+}
+
 pub fn muted(ui: &egui::Ui) -> Color32 {
     ui.visuals().weak_text_color()
 }
@@ -161,4 +172,46 @@ pub const TAG_COLORS: [[u8; 3]; 8] = [
 
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every non-ASCII character in the app's sources must be drawable with
+    /// the bundled fonts alone (no system fonts), or it shows up as a box —
+    /// on Linux and in Docker in particular.
+    #[test]
+    fn every_ui_glyph_is_in_the_bundled_fonts() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut chars = std::collections::BTreeMap::<char, String>::new();
+        for f in &files {
+            for (n, line) in std::fs::read_to_string(f).unwrap().lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                for c in code.chars().filter(|c| !c.is_ascii()) {
+                    chars.entry(c).or_insert_with(|| format!("{}:{}", f.file_name().unwrap().to_string_lossy(), n + 1));
+                }
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let missing: Vec<String> = ctx.fonts_mut(|f| {
+            chars
+                .iter()
+                .filter(|(c, _)| !f.has_glyph(&egui::FontId::proportional(14.0), **c))
+                .map(|(c, at)| format!("{c:?} U+{:04X} at {at}", *c as u32))
+                .collect()
+        });
+        assert!(missing.is_empty(), "glyphs missing from bundled fonts:\n{}", missing.join("\n"));
+    }
 }

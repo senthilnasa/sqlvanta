@@ -245,7 +245,7 @@ impl ImportTab {
             egui::Grid::new("imp_map_grid").striped(true).num_columns(3).spacing([14.0, 4.0]).show(ui, |ui| {
                 for (i, src) in p.columns.iter().enumerate() {
                     ui.label(src);
-                    ui.label("→");
+                    ui.label("➡");
                     let Some(slot) = self.mapping.get_mut(i) else { continue };
                     let text = slot.clone().unwrap_or_else(|| "(skip)".into());
                     egui::ComboBox::from_id_salt(("imp_col", i)).selected_text(text).show_ui(ui, |ui| {

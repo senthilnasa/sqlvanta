@@ -831,7 +831,7 @@ impl ErTab {
                 });
             ui.separator();
             if ui
-                .selectable_label(self.link_mode, "⤳ Virtual relation")
+                .selectable_label(self.link_mode, "↪ Virtual relation")
                 .on_hover_text("Click a source column, then a target column")
                 .clicked()
             {
@@ -853,7 +853,7 @@ impl ErTab {
                 self.want_fit = true;
             }
             ui.separator();
-            ui.menu_button("Export ▾", |ui| {
+            ui.menu_button("Export ⏷", |ui| {
                 if ui.button("SVG file…").clicked() {
                     ui.close();
                     self.export_svg(ctx);
@@ -1016,7 +1016,7 @@ impl ErTab {
             let mut remove = None;
             for (i, v) in self.virtuals.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(format!("{}.{} → {}.{}", v.from.key.table, v.from.column, v.to.key.table, v.to.column));
+                    ui.label(format!("{}.{} ➡ {}.{}", v.from.key.table, v.from.column, v.to.key.table, v.to.column));
                     if ui.small_button("✖").clicked() {
                         remove = Some(i);
                     }

@@ -1,4 +1,4 @@
-//! Object explorer: servers → databases → object folders → objects →
+//! Object explorer: servers ➡ databases ➡ object folders ➡ objects ➡
 //! columns, with lazy loading, search and context menus.
 
 use std::collections::HashMap;
@@ -205,7 +205,7 @@ impl Explorer {
                 actions.push(Action::Refresh { server: s.id, database: None });
                 ui.close();
             }
-            if caps.create_database && ui.button("＋ Create database…").clicked() {
+            if caps.create_database && ui.button("➕ Create database…").clicked() {
                 let mysql = matches!(dialect, Dialect::MySql);
                 self.prompt = Some(Prompt {
                     title: "Create database".into(),
@@ -247,7 +247,7 @@ impl Explorer {
                 actions.push(Action::OpenTab(Box::new(tabs::backup::BackupTab::new(s.clone(), None))));
                 ui.close();
             }
-            if caps.schema_compare && ui.button("⇄ Schema / data compare").clicked() {
+            if caps.schema_compare && ui.button("⬌ Schema / data compare").clicked() {
                 actions.push(Action::OpenTab(Box::new(tabs::compare::CompareTab::new(s.clone(), None))));
                 ui.close();
             }
@@ -301,12 +301,12 @@ impl Explorer {
                 ui.close();
             }
             ui.separator();
-            if caps.table_designer && ui.button("＋ Create table…").clicked() {
+            if caps.table_designer && ui.button("➕ Create table…").clicked() {
                 actions.push(Action::OpenTab(Box::new(tabs::designer::DesignerTab::open(s.clone(), db.into(), None))));
                 ui.close();
             }
             if matches!(dialect, Dialect::MySql) {
-                ui.menu_button("＋ Create object", |ui| {
+                ui.menu_button("➕ Create object", |ui| {
                     for k in [ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event] {
                         if ui.button(k.keyword()).clicked() {
                             actions.push(Action::OpenQuery { server: sid, database: Some(db.into()), sql: admin::create_template(k, db) });
@@ -319,7 +319,7 @@ impl Explorer {
                 actions.push(Action::OpenTab(Box::new(tabs::er::ErTab::new(s.clone(), db.into()))));
                 ui.close();
             }
-            if ui.button("🧩 Visual query builder").clicked() {
+            if ui.button("🔧 Visual query builder").clicked() {
                 actions.push(Action::OpenTab(Box::new(tabs::builder::QueryBuilderTab::new(s.clone(), db.into()))));
                 ui.close();
             }
@@ -328,7 +328,7 @@ impl Explorer {
                 actions.push(Action::OpenTab(Box::new(tabs::backup::BackupTab::new(s.clone(), Some(db.into())))));
                 ui.close();
             }
-            if caps.schema_compare && ui.button("⇄ Compare with…").clicked() {
+            if caps.schema_compare && ui.button("⬌ Compare with…").clicked() {
                 actions.push(Action::OpenTab(Box::new(tabs::compare::CompareTab::new(s.clone(), Some(db.into())))));
                 ui.close();
             }
@@ -417,7 +417,7 @@ impl Explorer {
             .default_open(true)
             .show(ui, |ui| {
                 for t in tables {
-                    let label = RichText::new(format!("▦ {}", t.name));
+                    let label = RichText::new(format!("⊞ {}", t.name));
                     let r = CollapsingHeader::new(label).id_salt(("t", sid, db, &t.name)).show(ui, |ui| {
                         let tree = self.trees.entry(sid).or_default();
                         let key = (db.to_string(), t.name.clone());
@@ -440,7 +440,7 @@ impl Explorer {
                             }
                             Some(cols) => {
                                 for c in cols {
-                                    let icon = if c.key == "PRI" { "🔑" } else if c.key == "MUL" || c.key == "UNI" { "◆" } else { "·" };
+                                    let icon = if c.key == "PRI" { "🔑" } else if c.key == "MUL" || c.key == "UNI" { "♦" } else { "·" };
                                     ui.label(RichText::new(format!("{icon} {}  {}", c.name, c.column_type)).small())
                                         .on_hover_text(format!("{}{}", if c.nullable { "NULL" } else { "NOT NULL" }, if c.comment.is_empty() { String::new() } else { format!("\n{}", c.comment) }));
                                 }
@@ -471,7 +471,7 @@ impl Explorer {
                     }
                     let v = v.clone();
                     r.context_menu(|ui| {
-                        if ui.button("▦ Open data").clicked() {
+                        if ui.button("⊞ Open data").clicked() {
                             actions.push(Action::OpenTable { server: sid, database: db.into(), table: v.clone(), is_view: true });
                             ui.close();
                         }
@@ -527,7 +527,7 @@ impl Explorer {
     fn table_menu(&mut self, ui: &mut egui::Ui, s: &ServerHandle, db: &str, table: &str, dialect: Dialect, caps: sqlvanta_core::engine::Capabilities, actions: &mut Vec<Action>) {
         let sid = s.id;
         let ctx = ui.ctx().clone();
-        if ui.button("▦ Open data").clicked() {
+        if ui.button("⊞ Open data").clicked() {
             actions.push(Action::OpenTable { server: sid, database: db.into(), table: table.into(), is_view: false });
             ui.close();
         }
@@ -581,7 +581,7 @@ impl Explorer {
             ui.close();
         }
         if matches!(dialect, Dialect::MySql) {
-            if ui.button("⧉ Duplicate…").clicked() {
+            if ui.button("🗐 Duplicate…").clicked() {
                 let (d, t) = (db.to_string(), table.to_string());
                 self.prompt = Some(Prompt {
                     title: format!("Duplicate {table}"),
@@ -616,7 +616,7 @@ impl Explorer {
             ui.close();
         }
         ui.separator();
-        if ui.button(RichText::new("⌫ Empty (truncate)…").color(theme::DANGER)).clicked() {
+        if ui.button(RichText::new("⊗ Empty (truncate)…").color(theme::DANGER)).clicked() {
             let sql = match dialect {
                 Dialect::MySql => admin::truncate_table_sql(db, table),
                 Dialect::Sqlite => format!("DELETE FROM {}", dialect.qualified(db, table)),
