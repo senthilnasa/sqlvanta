@@ -595,6 +595,24 @@ impl Connection {
         }
     }
 
+    /// Run DDL statements (for example from [`Connection::design_sql`]) in
+    /// order, stopping at the first error. SQLite uses its transactional
+    /// `apply_ddl` so a failed table rebuild rolls back cleanly.
+    pub async fn apply_ddl(&mut self, statements: &[String]) -> Result<()> {
+        if let Connection::Sqlite(c) = self {
+            return c.apply_ddl(statements).await;
+        }
+        let opts = ExecOptions::default();
+        let cancel = CancelToken::new();
+        for s in statements {
+            let out = self.execute_script(s, &opts, &cancel, |_, _| {}).await;
+            if let Some(e) = out.into_iter().find_map(|o| o.error) {
+                return Err(Error::invalid(e));
+            }
+        }
+        Ok(())
+    }
+
     /// Escape hatch for MySQL-only features (users, events, maintenance).
     pub fn as_mysql(&mut self) -> Result<&mut mysql_async::Conn> {
         match self {
