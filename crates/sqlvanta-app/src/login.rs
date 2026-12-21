@@ -40,6 +40,9 @@ impl Login {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.2).max(20.0));
+                if let Some(logo) = crate::assets::logo_texture(ui.ctx()) {
+                    ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(120.0, 120.0)));
+                }
                 ui.label(RichText::new("SQLvanta").size(34.0).strong().color(theme::ACCENT));
                 ui.label(RichText::new("MySQL · MariaDB · PostgreSQL · SQL Server · SQLite").color(theme::muted(ui)));
                 ui.add_space(24.0);
@@ -94,7 +97,16 @@ impl Login {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         let label = if exists { "Unlock" } else { "Create vault" };
-                        if ui.add_enabled(!busy, egui::Button::new(label)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(RichText::new(label).strong().color(egui::Color32::WHITE))
+                                    .fill(theme::ACCENT)
+                                    .min_size(egui::vec2(ui.available_width() - if busy { 28.0 } else { 0.0 }, 30.0)),
+                            )
+                            .clicked()
+                            || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
                             submit = true;
                         }
                         if busy {
