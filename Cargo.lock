@@ -4448,6 +4448,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "png",
  "rfd",
  "serde",
  "serde_json",
