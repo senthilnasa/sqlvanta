@@ -616,7 +616,7 @@ async fn dump_table_data(
     sink: &mut Sink<'_>,
     cancel: &CancelToken,
     stats: &mut DumpStats,
-    progress: &mut dyn FnMut(&DumpStats, u64),
+    progress: &mut (dyn FnMut(&DumpStats, u64) + Send),
 ) -> Result<()> {
     let col_list = cols.iter().map(|c| quote_ident(&c.name)).collect::<Vec<_>>().join(", ");
     let select = format!("SELECT {col_list} FROM {}", qualified(db, table));
