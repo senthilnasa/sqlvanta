@@ -27,6 +27,11 @@ zeroize.workspace = true
 csv.workspace = true
 sqlformat.workspace = true
 russh = { version = "0.66.2", default-features = false, features = ["ring", "rsa", "flate2"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
