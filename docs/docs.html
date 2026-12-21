@@ -3,22 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SQLvanta Documentation — Getting Started, Keyboard Shortcuts & Architecture</title>
-  <meta name="description" content="SQLvanta documentation: getting started guide, keyboard shortcuts, MySQL connection setup, SQL editor tips, ER diagram, schema explorer, EXPLAIN visualizer, CSV import. Free open-source alternative to SQLyog, HeidiSQL, DBeaver, TablePlus, DataGrip, and Navicat.">
-  <meta name="keywords" content="SQLvanta documentation, MySQL client tutorial, SQL editor shortcuts, how to connect MySQL GUI, ER diagram tutorial, schema explorer guide, query EXPLAIN guide, database GUI getting started, open source MySQL client docs, SQLyog alternative guide, HeidiSQL alternative tutorial, DBeaver alternative docs, TablePlus alternative help, MySQL Workbench alternative tutorial, DataGrip free alternative guide, free MySQL GUI help, MariaDB client tutorial">
+  <title>SQLvanta Documentation — User Guide, CLI, Configuration &amp; Engine Support</title>
+  <meta name="description" content="SQLvanta documentation: install, connections, SQL editor and shortcuts, data grid, schema tools, ER diagram, query builder, administration, CLI usage, configuration variables, per-engine support table and known limitations for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.">
+  <meta name="keywords" content="SQLvanta documentation, database client tutorial, SQL editor shortcuts, ER diagram tutorial, query builder, sqlvanta-cli usage, SQLVANTA_CONNECTIONS, MySQL GUI help, PostgreSQL GUI help, SQL Server client help, SQLite GUI help, MariaDB client tutorial, open source database client docs, SQLyog alternative guide, Navicat alternative guide">
   <meta name="author" content="Senthilnasa">
   <link rel="canonical" href="https://sqlvanta.senthilnasa.me/docs.html">
 
   <!-- Open Graph -->
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://sqlvanta.senthilnasa.me/docs.html">
-  <meta property="og:title" content="SQLvanta Docs — Getting Started & Reference">
-  <meta property="og:description" content="Learn SQLvanta: connect to MySQL, run queries, use the schema designer, and explore keyboard shortcuts.">
+  <meta property="og:title" content="SQLvanta Docs — User Guide &amp; Reference">
+  <meta property="og:description" content="Connections, SQL editor, data grid, schema tools, ER diagram, CLI, configuration and the per-engine support table for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.">
   <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="SQLvanta Documentation">
-  <meta name="twitter:description" content="Getting started guide, keyboard shortcuts, and architecture reference for SQLvanta MySQL client.">
+  <meta name="twitter:description" content="User guide, keyboard shortcuts, CLI usage, configuration and engine support for the SQLvanta database client.">
   <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <!-- FAQ structured data for Google rich results -->
@@ -30,27 +30,27 @@
       {
         "@type": "Question",
         "name": "Is SQLvanta free?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta is 100% free and open-source under the MIT license. No subscriptions, no paid tiers." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta is free and open-source under the MIT license, with no telemetry." }
       },
       {
         "@type": "Question",
-        "name": "Which MySQL versions does SQLvanta support?",
-        "acceptedAnswer": { "@type": "Answer", "text": "SQLvanta supports MySQL 5.7, 8.0, and 8.4, as well as MariaDB 10.4+. It uses the pure-Dart mysql_client package which supports the caching_sha2_password authentication plugin." }
+        "name": "Which databases does SQLvanta support?",
+        "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as users and privileges, dump/restore and schema compare, are MySQL/MariaDB-only for now." }
       },
       {
         "@type": "Question",
         "name": "How do I run a query in SQLvanta?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Type your SQL in the editor and press F5, F9, or Ctrl+Enter to execute. Results appear in the Result tab below the editor." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Press Ctrl+Enter to run the statement at the cursor, or Ctrl+Shift+Enter to run the whole script. Press Esc to cancel a running query and Ctrl+Shift+F to format." }
       },
       {
         "@type": "Question",
         "name": "How do I visualise the database schema?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Press Ctrl+Alt+D or click the ER Diagram button in the tab bar. An interactive drag-and-drop canvas shows all tables, columns, and foreign key relationships." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Open an ER diagram. It works across databases and across connections, with layered, force-directed or grid layout, foreign-key edges, virtual relations, and export to SVG and PNG." }
       },
       {
         "@type": "Question",
         "name": "How are passwords stored?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Passwords are stored exclusively in the OS keychain — DPAPI on Windows, Keychain on macOS, and libsecret on Linux. The SQLite database file never contains a plain-text password." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity." }
       }
     ]
   }
@@ -156,156 +156,155 @@
       <nav>
         <div class="toc-section">Getting Started</div>
         <a href="#install">Installation</a>
-        <a href="#connect">First Connection</a>
-        <a href="#workspace">Workspace</a>
+        <a href="#connect">Connections</a>
 
-        <div class="toc-section">Features</div>
-        <a href="#editor">Query Editor</a>
-        <a href="#results">Results Grid</a>
-        <a href="#table-data">Table Data</a>
-        <a href="#schema-designer">ER Diagram</a>
-        <a href="#schema-explorer">Schema Explorer</a>
-        <a href="#explain">EXPLAIN</a>
-        <a href="#alter">ALTER TABLE</a>
+        <div class="toc-section">User Guide</div>
+        <a href="#editor">SQL Editor</a>
+        <a href="#data">Data Grid</a>
+        <a href="#schema">Schema Tools</a>
+        <a href="#er-diagram">ER Diagram</a>
+        <a href="#query-builder">Query Builder</a>
+        <a href="#admin">Administration</a>
+        <a href="#cli">Command Line</a>
 
         <div class="toc-section">Reference</div>
         <a href="#shortcuts">Shortcuts</a>
-        <a href="#faq">FAQ</a>
+        <a href="#configuration">Configuration</a>
+        <a href="#engines">Engine Support</a>
+        <a href="#limitations">Known Limitations</a>
         <a href="#architecture">Architecture</a>
+        <a href="#faq">FAQ</a>
       </nav>
     </aside>
 
     <!-- Content -->
     <main class="docs-content">
       <h1>SQLvanta Documentation</h1>
-      <p class="lead">Everything you need to get productive with SQLvanta — from first connection to advanced schema tools.</p>
+      <p class="lead">A guide to the SQLvanta 2 desktop app and command-line tool — from the first connection to backups, schema compare and Docker.</p>
 
       <!-- Install -->
       <section id="install">
         <h2>Installation</h2>
-        <p>SQLvanta is distributed as a portable app — no installer required. Download the archive for your platform from the <a href="download.html" style="color:var(--brand-primary)">Download page</a>, extract it, and run the binary.</p>
-        <h3>Windows</h3>
-        <pre>Extract sqlvanta-windows-x64-x.x.x.zip → run sqlvanta.exe</pre>
-        <h3>macOS</h3>
-        <pre>Unzip → drag sqlvanta.app to /Applications
-Right-click → Open on first launch (unsigned build)</pre>
-        <h3>Linux</h3>
-        <pre>tar -xzf sqlvanta-linux-x64-x.x.x.tar.gz -C ~/apps/sqlvanta/
-~/apps/sqlvanta/sqlvanta</pre>
+        <p>Download an archive for your platform from the <a href="download.html" style="color:var(--brand-primary)">Download page</a>, extract it and run <code>sqlvanta</code> (the desktop app). The same archive contains <code>sqlvanta-cli</code>. The binaries are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.</p>
+        <pre>sqlvanta-windows-x64.zip
+sqlvanta-macos-arm64.tar.gz     # Apple silicon
+sqlvanta-macos-x64.tar.gz       # Intel
+sqlvanta-linux-x64.tar.gz</pre>
+        <h3>Build from source</h3>
+        <p>Requires a stable Rust toolchain (rustup, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries; on Windows, the MSVC build tools.</p>
+        <pre>git clone https://github.com/senthilnasa/sqlvanta.git
+cd sqlvanta
+cargo run --release -p sqlvanta          # desktop app
+cargo run --release -p sqlvanta-cli -- --help</pre>
+        <p>Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>. Docker images are described on the <a href="download.html#docker" style="color:var(--brand-primary)">Download page</a>.</p>
+        <img src="assets/screenshots/login.png" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords, with master password and repeat password fields and a Create vault button" loading="lazy" style="width:100%;max-width:640px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <div class="callout"><strong>Vault:</strong> saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity. The master password cannot be recovered if you forget it.</div>
       </section>
 
       <!-- Connect -->
       <section id="connect">
-        <h2>First Connection</h2>
-        <ol>
-          <li>Launch SQLvanta. The <strong>Connection Manager</strong> opens automatically.</li>
-          <li>Click <strong>+</strong> to create a new connection.</li>
-          <li>Fill in Host, Port (default <code>3306</code>), Username, and Password.</li>
-          <li>Click <strong>Test Connection</strong> to verify. Latency is shown on success.</li>
-          <li>Click <strong>Save</strong>, then <strong>Open</strong> to enter the workspace.</li>
-        </ol>
-        <div class="callout"><strong>Security:</strong> Passwords are stored in the OS keychain (DPAPI / Keychain / libsecret). The local SQLite file never contains plain-text credentials.</div>
-      </section>
-
-      <!-- Workspace -->
-      <section id="workspace">
-        <h2>Workspace Layout</h2>
-        <p>The workspace is a three-column IDE layout:</p>
+        <h2>Connections</h2>
+        <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once. Open the Connections dialog with the <strong>Connect</strong> button, then click <strong>New</strong> (or <strong>Import URL</strong>).</p>
+        <img src="assets/screenshots/connections.png" alt="SQLvanta Connections dialog with a list of saved connections and a form for engine, host, port, user, password saved in the vault, SSL/TLS mode, timeout, read-only, colour tag, SSH tunnel and advanced options" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
-          <li><strong>Left sidebar</strong> — Object Browser: databases, tables, views, routines, triggers, events.</li>
-          <li><strong>Centre top</strong> — Query Editor with toolbar.</li>
-          <li><strong>Centre bottom</strong> — Results Panel (6 tabs: Result, Messages, Table Data, Info, History, Explain).</li>
+          <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test</strong> to check the connection before <strong>Save</strong> or <strong>Connect</strong>.</li>
+          <li><strong>TLS modes</strong> — disabled, preferred, verify CA or verify identity, with a custom CA file.</li>
+          <li><strong>SSH tunnels</strong> — password or private key, with trust-on-first-use host-key checking.</li>
+          <li><strong>Read-only connections</strong> block statements that modify data or schema.</li>
+          <li><strong>Organise</strong> with per-connection colour tags and folders; add init SQL; query tabs reconnect automatically.</li>
+          <li><strong>Environment</strong> — connections can also come from <code>SQLVANTA_CONNECTIONS</code>, for scripts and containers (see <a href="#configuration" style="color:var(--brand-primary)">Configuration</a>).</li>
         </ul>
-        <p>Open multiple <strong>query tabs</strong> with <kbd>Ctrl+T</kbd>. Each tab has isolated editor state and results. Switch tab types via the tab-bar dropdown:</p>
-        <ul>
-          <li><kbd>Ctrl+Alt+D</kbd> — ER Diagram designer</li>
-          <li><kbd>Ctrl+E</kbd> — Schema Explorer</li>
-          <li><kbd>Ctrl+K</kbd> — Visual Query Builder</li>
-        </ul>
+        <p>The status bar shows the engine, TLS, SSH and read-only state of the active connection.</p>
       </section>
 
       <!-- Editor -->
       <section id="editor">
-        <h2>Query Editor</h2>
-        <p>The SQL editor supports keyword autocomplete, formatting, case conversion, and comment toggling.</p>
-        <h3>Running queries</h3>
-        <p>Press <kbd>F5</kbd>, <kbd>F9</kbd>, or <kbd>Ctrl+Enter</kbd>. Results appear immediately in the <em>Result</em> tab. The active database can be changed from the toolbar dropdown.</p>
-        <h3>Autocomplete</h3>
-        <p>Type 2+ letters to see a live-filtered keyword popup. Use <kbd>↑</kbd>/<kbd>↓</kbd> to navigate, <kbd>Tab</kbd> or <kbd>Enter</kbd> to insert, <kbd>Esc</kbd> to dismiss.</p>
-        <h3>Formatting</h3>
-        <p>Press <kbd>F12</kbd> to uppercase all SQL keywords in the editor. Use <kbd>Ctrl+Shift+U</kbd> / <kbd>Ctrl+Shift+L</kbd> for full uppercase / lowercase.</p>
+        <h2>SQL Editor</h2>
+        <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, a toolbar with Run, Run all, Stop, Format, Explain and History, and Messages, Plan and History tabs below" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>Syntax highlighting, line numbers, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
+        <h3>Running SQL</h3>
+        <p>Run the statement at the cursor with <kbd>Ctrl+Enter</kbd> or the whole script with <kbd>Ctrl+Shift+Enter</kbd>. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
+        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
+        <h3>Formatting, EXPLAIN, history</h3>
+        <p>Format with <kbd>Ctrl+Shift+F</kbd>. EXPLAIN shows a plan tree that flags full table scans (JSON plans on MySQL and PostgreSQL). Query history is searchable; open and save <code>.sql</code> files; work in multiple tabs, which warn before closing with unsaved changes.</p>
+        <h3>Snippets</h3>
+        <p>About 90 built-in snippets for the four engines, plus your own with <code>${variables}</code>.</p>
       </section>
 
-      <!-- Results -->
-      <section id="results">
-        <h2>Results Grid</h2>
-        <p>SELECT results appear in a high-performance virtual grid. Up to 1 000 rows by default (configurable in Settings).</p>
-        <h3>Edit mode</h3>
-        <p>Click <strong>Edit</strong> in the toolbar. Change cell values directly. When you click <strong>Save</strong>, SQLvanta generates <code>UPDATE … WHERE pk = ? LIMIT 1</code> for each changed row.</p>
-        <h3>Export</h3>
-        <p>Click <strong>CSV</strong> to export the full result to your Downloads folder. Right-click any row for <em>Copy as INSERT</em> or <em>Copy as UPDATE</em>.</p>
-      </section>
-
-      <!-- Table Data -->
-      <section id="table-data">
-        <h2>Table Data Browser</h2>
-        <p>The <strong>Table Data</strong> tab (Result panel tab 3) lets you browse any table without writing SQL. Double-click a table in the Object Browser to auto-load it.</p>
-        <h3>Date picker</h3>
-        <p>Click any <code>DATE</code>, <code>DATETIME</code>, or <code>TIMESTAMP</code> cell to open a calendar picker.</p>
-        <h3>FK row picker</h3>
-        <p>Click a foreign-key cell to open a searchable dialog showing the referenced table. Select a row to fill the value.</p>
-        <h3>CSV import</h3>
-        <p>Click <strong>Import CSV</strong> in the toolbar. Paste CSV text, optionally mark the first row as header, preview 5 rows, then click <strong>Import</strong> to INSERT all rows.</p>
-      </section>
-
-      <!-- ER Diagram -->
-      <section id="schema-designer">
-        <h2>ER Diagram Designer</h2>
-        <p>Open with <kbd>Ctrl+Alt+D</kbd> or from the tab-bar menu. The canvas shows all tables in the selected database as draggable cards with columns and FK arrows.</p>
+      <!-- Data -->
+      <section id="data">
+        <h2>Data Grid</h2>
+        <img src="assets/screenshots/table-data.png" alt="SQLvanta table data view with the users table open in a paged grid, a filter bar with a raw WHERE box, and Row, Save, Discard, SQL and Export buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>Open a table from the explorer for a paged, sortable grid with Data, Structure and DDL views.</p>
         <ul>
-          <li><strong>Drag</strong> table cards to organise the layout.</li>
-          <li><strong>Scroll</strong> to zoom, <strong>middle-drag</strong> the canvas to pan.</li>
-          <li>Use the <strong>sidebar</strong> to show/hide individual tables.</li>
-          <li>Cross-database FK tables auto-load with <code>db.table</code> headers.</li>
-          <li>Click <strong>Export PNG</strong> to save a high-resolution image.</li>
+          <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
+          <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</li>
+          <li><strong>Copy and export</strong> — copy as TSV, a value inspector, and export to CSV, TSV, JSON, JSON Lines, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</li>
+          <li><strong>Import</strong> — CSV/JSON with column mapping, a preview, batch size, and insert/ignore/replace/upsert modes (MySQL/MariaDB only for now).</li>
+          <li><strong>Test-data generator</strong> — names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</li>
         </ul>
       </section>
 
-      <!-- Schema Explorer -->
-      <section id="schema-explorer">
-        <h2>Schema Explorer</h2>
-        <p>Open with <kbd>Ctrl+E</kbd>. A dedicated tab with a searchable table list and five detail views per table.</p>
+      <!-- Schema -->
+      <section id="schema">
+        <h2>Schema Tools</h2>
         <ul>
-          <li><strong>Columns</strong> — full type, PK/FK/UQ badges, nullable indicator, FK nav links.</li>
-          <li><strong>Relationships</strong> — outgoing and incoming foreign keys as clickable cards.</li>
-          <li><strong>SQL Preview</strong> — <code>SHOW CREATE TABLE</code> output with copy button.</li>
-          <li><strong>Constraints</strong> — PK, FK, and UNIQUE constraints with column lists.</li>
+          <li><strong>Object explorer</strong> with a filter: databases/schemas, tables, views, procedures, functions, triggers and events.</li>
+          <li><strong>Visual table designer</strong> — columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when <code>ALTER TABLE</code> can't make the change.</li>
+          <li><strong>Create, alter, rename, duplicate, truncate and drop</strong> tables and databases; edit views, routines, triggers and events as SQL.</li>
         </ul>
       </section>
 
-      <!-- EXPLAIN -->
-      <section id="explain">
-        <h2>Query EXPLAIN Visualizer</h2>
-        <p>Press <kbd>Ctrl+Shift+E</kbd> or click the <em>Explain</em> button in the editor toolbar. SQLvanta runs <code>EXPLAIN</code> on the current query and shows the result in tab 6 with:</p>
+      <!-- ER diagram -->
+      <section id="er-diagram">
+        <h2>ER Diagram</h2>
+        <img src="assets/screenshots/er-diagram.png" alt="SQLvanta ER diagram showing the users, teams and team_sizes tables with primary and foreign key badges and a crow's-foot relationship line between users and teams" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>The diagram works across databases and across connections. Use <strong>Add tables…</strong> to choose what to show.</p>
         <ul>
-          <li><strong>Type badge</strong> — colour-coded: ALL (red) → index → range → ref → eq_ref → const (blue).</li>
-          <li><strong>Rows bar</strong> — relative bar chart showing estimated rows scanned.</li>
-          <li><strong>Key column</strong> — highlighted in amber when an index is used.</li>
-          <li><strong>Extra</strong> — warnings in orange for <code>Using filesort</code> and <code>Using temporary</code>.</li>
+          <li><strong>Layout</strong> — drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.</li>
+          <li><strong>Relationships</strong> — foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.</li>
+          <li><strong>Export</strong> to SVG and PNG; save and load layouts.</li>
         </ul>
       </section>
 
-      <!-- ALTER TABLE -->
-      <section id="alter">
-        <h2>ALTER TABLE UI</h2>
-        <p>Right-click any table in the Object Browser → <em>Alter Table</em>. A dialog with four tabs:</p>
+      <!-- Query builder -->
+      <section id="query-builder">
+        <h2>Visual Query Builder</h2>
         <ul>
-          <li><strong>Columns</strong> — list with Modify, Rename, and Drop buttons per column.</li>
-          <li><strong>Add Column</strong> — name, type (with common-types picker), nullable, default, position.</li>
-          <li><strong>Modify Column</strong> — change type and nullability of an existing column.</li>
-          <li><strong>Rename Column</strong> — change a column name using <code>CHANGE COLUMN</code>.</li>
+          <li>Add tables by drag and drop; joins are suggested from foreign keys.</li>
+          <li>Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits.</li>
+          <li>SQL is generated in each engine's dialect.</li>
         </ul>
-        <p>Every operation shows a live SQL preview before execution. Click <strong>Copy SQL</strong> to use it in a migration script.</p>
+      </section>
+
+      <!-- Admin -->
+      <section id="admin">
+        <h2>Administration</h2>
+        <p>MySQL/MariaDB unless noted (see the <a href="#engines" style="color:var(--brand-primary)">engine support table</a>).</p>
+        <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <ul>
+          <li><strong>Users and privileges</strong> — create, rename, drop, change password, grant and revoke at global, database or table level.</li>
+          <li><strong>Process list</strong> — auto-refresh and kill query/connection (also PostgreSQL and SQL Server).</li>
+          <li><strong>Server dashboard</strong> — live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
+          <li><strong>Backup</strong> to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots. <strong>Restore</strong> with progress and a report of failed statements.</li>
+          <li><strong>Scheduled backups</strong> — hourly, daily, weekly or every N minutes, with retention.</li>
+          <li><strong>SQLite</strong> — online file backup and restore.</li>
+          <li><strong>Schema compare</strong> and sync script, and <strong>data compare</strong> and sync, between any two MySQL/MariaDB databases, including across servers.</li>
+        </ul>
+      </section>
+
+      <!-- CLI -->
+      <section id="cli">
+        <h2>Command Line</h2>
+        <p><code>sqlvanta-cli</code> ships next to the app and works on URLs or on saved connections by name.</p>
+        <pre>sqlvanta-cli test   "mysql://root@127.0.0.1:3306/"          # version, TLS, latency
+sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv
+sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
+sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
+sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers</pre>
+        <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
       </section>
 
       <!-- Shortcuts -->
@@ -314,24 +313,91 @@ Right-click → Open on first launch (unsigned build)</pre>
         <table class="shortcut-table">
           <thead><tr><th>Action</th><th>Shortcut</th></tr></thead>
           <tbody>
-            <tr><td>Execute query</td><td><kbd>F5</kbd> / <kbd>F9</kbd> / <kbd>Ctrl+Enter</kbd></td></tr>
-            <tr><td>Explain query</td><td><kbd>Ctrl+Shift+E</kbd></td></tr>
-            <tr><td>Format SQL keywords</td><td><kbd>F12</kbd></td></tr>
-            <tr><td>Uppercase selection</td><td><kbd>Ctrl+Shift+U</kbd></td></tr>
-            <tr><td>Lowercase selection</td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
-            <tr><td>Comment selection</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
-            <tr><td>Remove comment</td><td><kbd>Ctrl+Shift+R</kbd></td></tr>
-            <tr><td>New query tab</td><td><kbd>Ctrl+T</kbd></td></tr>
-            <tr><td>Close query tab</td><td><kbd>Ctrl+W</kbd></td></tr>
-            <tr><td>Open ER Diagram</td><td><kbd>Ctrl+Alt+D</kbd></td></tr>
-            <tr><td>Open Schema Explorer</td><td><kbd>Ctrl+E</kbd></td></tr>
-            <tr><td>Open Query Builder</td><td><kbd>Ctrl+K</kbd></td></tr>
-            <tr><td>Connection Manager</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
-            <tr><td>Settings</td><td><kbd>Ctrl+,</kbd></td></tr>
-            <tr><td>Autocomplete next</td><td><kbd>Tab</kbd></td></tr>
-            <tr><td>Dismiss autocomplete</td><td><kbd>Esc</kbd></td></tr>
+            <tr><td>Run the statement at the cursor</td><td><kbd>Ctrl+Enter</kbd></td></tr>
+            <tr><td>Run the whole script</td><td><kbd>Ctrl+Shift+Enter</kbd></td></tr>
+            <tr><td>Cancel a running query</td><td><kbd>Esc</kbd></td></tr>
+            <tr><td>Format SQL</td><td><kbd>Ctrl+Shift+F</kbd></td></tr>
           </tbody>
         </table>
+        <p>The full list is under <strong>Help → Keyboard shortcuts</strong> in the app.</p>
+      </section>
+
+      <!-- Configuration -->
+      <section id="configuration">
+        <h2>Configuration</h2>
+        <p>Environment variables:</p>
+        <table class="shortcut-table">
+          <thead><tr><th>Variable</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>SQLVANTA_DATA_DIR</code></td><td>Where settings, connections, the vault, history, snippets and schedules are stored (default: the OS app-data folder).</td></tr>
+            <tr><td><code>SQLVANTA_CONNECTIONS</code></td><td>Comma-separated <code>name=url</code> list of connections to add at startup.</td></tr>
+            <tr><td><code>SQLVANTA_PASSWORD_&lt;n&gt;</code></td><td>Password for the n-th entry of <code>SQLVANTA_CONNECTIONS</code>.</td></tr>
+            <tr><td><code>SQLVANTA_PASSWORD</code></td><td>Password for CLI targets.</td></tr>
+            <tr><td><code>SQLVANTA_MASTER_PASSWORD</code></td><td>Vault master password for the CLI (otherwise prompted).</td></tr>
+            <tr><td><code>RUST_LOG</code></td><td>Log level (<code>info</code>, <code>debug</code>, …). The app also writes <code>sqlvanta.log</code> in the data folder.</td></tr>
+            <tr><td><code>SQLVANTA_SCREENSHOT</code></td><td>Save one rendered frame as PNG and exit (startup checks and documentation).</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Engines -->
+      <section id="engines">
+        <h2>Engine Support</h2>
+        <table class="shortcut-table">
+          <thead><tr><th>Feature</th><th>MySQL / MariaDB</th><th>PostgreSQL</th><th>SQL Server</th><th>SQLite</th></tr></thead>
+          <tbody>
+            <tr><td>Browse, edit, query, export</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Table designer</td><td>✓</td><td>✓</td><td>✓</td><td>✓ (rebuilds when needed)</td></tr>
+            <tr><td>ER diagram, query builder, autocomplete, test data</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>EXPLAIN</td><td>JSON tree</td><td>JSON tree</td><td>estimated plan (text)</td><td>query plan</td></tr>
+            <tr><td>Procedures / functions / triggers</td><td>✓</td><td>✓</td><td>✓</td><td>triggers</td></tr>
+            <tr><td>Events</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+            <tr><td>Process list / kill</td><td>✓</td><td>✓</td><td>✓ (kill ends the session)</td><td>–</td></tr>
+            <tr><td>Dashboard</td><td>✓</td><td>✓</td><td>✓</td><td>basic</td></tr>
+            <tr><td>Users &amp; privileges</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+            <tr><td>SQL dump / restore, scheduled backups</td><td>✓</td><td>–</td><td>–</td><td>file backup/restore</td></tr>
+            <tr><td>Schema &amp; data compare</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+            <tr><td>CSV/JSON import</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+          </tbody>
+        </table>
+        <p>Features an engine doesn't support are hidden or show a short note, rather than failing.</p>
+      </section>
+
+      <!-- Limitations -->
+      <section id="limitations">
+        <h2>Known Limitations</h2>
+        <ul>
+          <li>PostgreSQL, SQL Server and SQLite have no logical dump, compare or import yet. Use <code>pg_dump</code>, <code>sqlpackage</code> or the SQLite file backup in the meantime.</li>
+          <li>SQL Server: cancelling a query kills its session, because the driver has no attention signal, and the tab then reconnects. Only estimated plans are shown.</li>
+          <li>PostgreSQL: inserted rows don't report generated ids. Neither PostgreSQL nor SQL Server can reorder columns in the designer.</li>
+          <li>SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it finishes or is cancelled.</li>
+          <li>The user manager shows <code>SHOW GRANTS</code> but does not yet pre-tick the privilege matrix from existing grants.</li>
+          <li>Scheduled backups run only while the app is open and the connection is connected.</li>
+          <li>Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.</li>
+          <li>Not implemented compared with commercial tools: Oracle, MongoDB and Redis drivers; Kerberos/LDAP or cloud IAM authentication; SSH agent forwarding and jump hosts; result charts; AI assistance; team sharing of connections; a web or mobile version.</li>
+        </ul>
+      </section>
+
+      <!-- Architecture -->
+      <section id="architecture">
+        <h2>Architecture</h2>
+        <p>SQLvanta is a Rust workspace with an engine-independent core library and two front ends.</p>
+        <pre>crates/
+  sqlvanta-core   engine-independent library: no UI
+    engine/       Session/Connection dispatch over the four drivers, capabilities, SQL dialects
+      postgres.rs   tokio-postgres + rustls
+      mssql.rs      tiberius + rustls
+      sqlite.rs     rusqlite (bundled SQLite)
+    db/           MySQL/MariaDB driver (mysql_async): metadata, DDL, data editing, users, admin
+    sql/          statement splitter, classifier (destructive / read-only), formatter, quoting
+    backup.rs     dump &amp; restore          compare/   schema and data diff
+    io/           import &amp; export         complete.rs  autocomplete
+    datagen.rs    test data               snippets.rs, schedule.rs, dashboard.rs
+    vault.rs      encrypted credentials   tunnel.rs  SSH (russh)   store.rs  profiles &amp; history
+  sqlvanta-cli    clap-based command-line tool
+  sqlvanta-app    egui/eframe desktop application (tabs/, widgets/, explorer, connections)</pre>
+        <p>Every database call is async (Tokio) and runs off the UI thread. The UI polls task handles each frame and never blocks. Statements are built from bound parameters or quoted identifiers, data types, engines and collations are checked against whitelists, and errors and logs never contain passwords.</p>
+        <p>Source: <a href="https://github.com/senthilnasa/sqlvanta" rel="noopener" target="_blank" style="color:var(--brand-primary)">github.com/senthilnasa/sqlvanta</a> · <a href="contribute.html" style="color:var(--brand-primary)">Contributing guide</a></p>
       </section>
 
       <!-- FAQ -->
@@ -340,47 +406,25 @@ Right-click → Open on first launch (unsigned build)</pre>
         <div class="faq">
           <details>
             <summary>Is SQLvanta free?</summary>
-            <p>Yes. SQLvanta is 100% free and open-source under the MIT licence. No subscriptions, no paid tiers, no telemetry.</p>
+            <p>Yes. SQLvanta is free and open-source under the MIT license, with no telemetry.</p>
           </details>
           <details>
-            <summary>Which MySQL versions are supported?</summary>
-            <p>MySQL 5.7, 8.0, and 8.4, plus MariaDB 10.4+. The <code>caching_sha2_password</code> plugin used by MySQL 8 is fully supported.</p>
+            <summary>Which databases are supported?</summary>
+            <p>MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. See the <a href="#engines" style="color:var(--brand-primary)">engine support table</a> for which features work on which engine.</p>
           </details>
           <details>
             <summary>How are passwords stored?</summary>
-            <p>Exclusively in the OS keychain — DPAPI on Windows, Keychain on macOS, libsecret on Linux. The SQLite file never contains credentials.</p>
+            <p>Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity. Passwords are never printed by the CLI.</p>
           </details>
           <details>
-            <summary>Can I connect to a remote MySQL server?</summary>
-            <p>Yes. Enter the remote host IP/domain, port, and credentials in the Connection Manager. Ensure port 3306 is accessible from your machine.</p>
+            <summary>Can I connect through an SSH tunnel?</summary>
+            <p>Yes. SSH tunnels work with a password or a private key, with trust-on-first-use host-key checking. SSH agent forwarding and jump hosts are not implemented.</p>
           </details>
           <details>
             <summary>How do I report a bug or request a feature?</summary>
             <p>Open an issue on <a href="https://github.com/senthilnasa/sqlvanta/issues" rel="noopener" target="_blank" style="color:var(--brand-primary)">GitHub Issues</a>. Pull requests are welcome too.</p>
           </details>
         </div>
-      </section>
-
-      <!-- Architecture -->
-      <section id="architecture">
-        <h2>Developer Architecture</h2>
-        <p>SQLvanta follows Clean Architecture with feature-based modules and Riverpod 2.x state management.</p>
-        <pre>lib/
-├── app/          Router, theme, root widget
-├── core/         Shared utils, widgets, constants
-├── database/     Drift SQLite (connections, history, preferences)
-├── mysql/        Pure-Dart MySQL layer (factory, executor, schema fetcher)
-└── features/
-    ├── connections/      Connection CRUD + secure storage
-    ├── workspace/        IDE shell — sessions and tabs
-    ├── object_browser/   Lazy schema tree
-    ├── query_editor/     SQL editor + execution + history
-    ├── results_grid/     PlutoGrid results + explain + import
-    ├── schema_designer/  ER diagram canvas
-    ├── schema_explorer/  Interactive schema deep-dive
-    ├── schema_alteration/ ALTER TABLE UI
-    └── settings/         Preferences + update checker</pre>
-        <p>To build from source: <a href="https://github.com/senthilnasa/sqlvanta" rel="noopener" target="_blank" style="color:var(--brand-primary)">github.com/senthilnasa/sqlvanta</a></p>
       </section>
 
     </main>

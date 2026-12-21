@@ -3,21 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Contribute to SQLvanta — How to Open a Pull Request</title>
-  <meta name="description" content="Contribute to SQLvanta — the free open-source MySQL client and alternative to SQLyog, HeidiSQL, DBeaver, TablePlus, DataGrip, and Navicat. Fork the repo, build locally, and open a pull request.">
-  <meta name="keywords" content="SQLvanta contribute, open source MySQL client contribution, Flutter pull request guide, SQLvanta GitHub, free MySQL client open source, SQLyog open source alternative contribute, HeidiSQL alternative open source, DBeaver alternative Flutter, MySQL GUI open source contribution, how to contribute open source desktop app">
+  <title>Contribute to SQLvanta — Rust Workspace, Tests &amp; Pull Requests</title>
+  <meta name="description" content="Contribute to SQLvanta, the free open-source Rust database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite. Build with Cargo, run cargo fmt, clippy and the tests, use docker compose for integration tests, and open a pull request.">
+  <meta name="keywords" content="SQLvanta contribute, open source database client contribution, Rust pull request guide, cargo clippy, SQLvanta GitHub, egui desktop app, Rust workspace, sqlvanta-core, integration tests docker compose, free database client open source">
   <meta name="author" content="Senthilnasa">
   <link rel="canonical" href="https://sqlvanta.senthilnasa.me/contribute.html">
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sqlvanta.senthilnasa.me/contribute.html">
   <meta property="og:title" content="Contribute to SQLvanta — Pull Request Guide">
-  <meta property="og:description" content="Fork, build, code, and contribute. A complete guide to adding features to SQLvanta via GitHub pull requests.">
+  <meta property="og:description" content="Build the Rust workspace, run the integration tests against Docker databases, and contribute to SQLvanta via GitHub pull requests.">
   <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Contribute to SQLvanta">
-  <meta name="twitter:description" content="Step-by-step guide to forking SQLvanta, building locally, and opening a pull request.">
+  <meta name="twitter:description" content="Fork SQLvanta, build with Cargo, run fmt, clippy and the tests, and open a pull request.">
   <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <!-- Structured Data -->
@@ -26,13 +26,13 @@
     "@context": "https://schema.org",
     "@type": "HowTo",
     "name": "How to Contribute to SQLvanta via Pull Request",
-    "description": "Step-by-step guide to adding features or fixes to SQLvanta, an open-source Flutter MySQL desktop client.",
+    "description": "Step-by-step guide to adding features or fixes to SQLvanta, an open-source database client written in Rust.",
     "step": [
       { "@type": "HowToStep", "name": "Fork the repository", "text": "Click Fork on the SQLvanta GitHub page to create your own copy." },
-      { "@type": "HowToStep", "name": "Clone and set up", "text": "Clone your fork, run flutter pub get, and run dart run build_runner build." },
-      { "@type": "HowToStep", "name": "Create a feature branch", "text": "Branch off main with a descriptive name like feature/csv-export." },
-      { "@type": "HowToStep", "name": "Implement using clean architecture", "text": "Follow the domain → data → presentation layer structure." },
-      { "@type": "HowToStep", "name": "Test your changes", "text": "Run flutter test and verify the app builds on at least one platform." },
+      { "@type": "HowToStep", "name": "Clone and build", "text": "Clone your fork with a stable Rust toolchain and run cargo run --release -p sqlvanta." },
+      { "@type": "HowToStep", "name": "Create a feature branch", "text": "Branch off main with a descriptive name." },
+      { "@type": "HowToStep", "name": "Make your change", "text": "Keep sqlvanta-core free of UI code and run database calls off the UI thread." },
+      { "@type": "HowToStep", "name": "Run the checks", "text": "Run cargo fmt --all, cargo clippy --workspace --all-targets -- -D warnings and cargo test --workspace." },
       { "@type": "HowToStep", "name": "Open a pull request", "text": "Push your branch and open a PR against main with a clear description." }
     ]
   }
@@ -185,7 +185,7 @@
 
     <section class="page-hero">
       <h1>How to <span style="background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent">Contribute</span></h1>
-      <p>SQLvanta is fully open-source. Fork, build, implement your idea following the clean architecture guide, and open a pull request. Every contribution — big or small — is welcome.</p>
+      <p>SQLvanta is fully open-source (MIT). Fork, build with Cargo, make your change, run the checks, and open a pull request. Issues and pull requests are welcome.</p>
     </section>
 
     <div class="steps">
@@ -195,7 +195,7 @@
         <div class="step-num">1</div>
         <div class="step-body">
           <h3>Fork the Repository</h3>
-          <p>Go to the SQLvanta GitHub page and click <strong>Fork</strong> to create a copy under your own account. This gives you full write access to experiment without touching the main repo.</p>
+          <p>Go to the SQLvanta GitHub page and click <strong>Fork</strong> to create a copy under your own account.</p>
           <div class="callout callout-info">
             <span class="callout-icon">ℹ️</span>
             <span>Keep your fork's <code>main</code> branch in sync with upstream before starting work. This avoids merge conflicts later.</span>
@@ -214,24 +214,13 @@
         <div class="step-num">2</div>
         <div class="step-body">
           <h3>Set Up Your Development Environment</h3>
-          <p>SQLvanta requires Flutter 3.x (stable channel) with desktop support enabled. Run the commands below to get everything ready.</p>
-          <pre class="code-block"><span class="comment"># Verify Flutter is on stable channel with desktop enabled</span>
-<span class="cmd">flutter</span> channel stable
-<span class="cmd">flutter</span> upgrade
-<span class="cmd">flutter</span> config <span class="flag">--enable-windows-desktop</span>  <span class="comment"># or --enable-macos-desktop / --enable-linux-desktop</span>
-<span class="cmd">flutter</span> doctor
-
-<span class="comment"># Install dependencies</span>
-<span class="cmd">flutter</span> pub get
-
-<span class="comment"># Generate Drift DB, Riverpod providers, and Freezed models</span>
-<span class="cmd">dart</span> run build_runner build <span class="flag">--delete-conflicting-outputs</span>
-
-<span class="comment"># Run on your platform</span>
-<span class="cmd">flutter</span> run <span class="flag">-d windows</span>   <span class="comment"># or -d macos / -d linux</span></pre>
+          <p>You need a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" target="_blank" style="color:var(--brand-primary)">rustup</a>, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries. On Windows you need the MSVC build tools.</p>
+          <pre class="code-block"><span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta          <span class="comment"># desktop app</span>
+<span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta-cli -- --help
+<span class="cmd">cargo</span> test <span class="flag">--workspace</span>                   <span class="comment"># unit tests (integration tests skip without servers)</span></pre>
           <div class="callout callout-tip">
             <span class="callout-icon">✅</span>
-            <span>Generated <code>*.g.dart</code> files are committed to source control — you only need to re-run <code>build_runner</code> after editing Drift tables, Riverpod providers, or Freezed models.</span>
+            <span>Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>.</span>
           </div>
         </div>
       </div>
@@ -248,8 +237,8 @@
 <span class="cmd">git</span> merge upstream/main
 
 <span class="comment"># Create your feature branch</span>
-<span class="cmd">git</span> checkout <span class="flag">-b</span> <span class="branch">feature/csv-export</span>
-<span class="comment"># Examples: feature/ssh-tunneling  fix/connection-timeout  docs/contributing-guide</span></pre>
+<span class="cmd">git</span> checkout <span class="flag">-b</span> <span class="branch">feature/my-change</span>
+<span class="comment"># Examples: feature/postgres-dump  fix/sqlite-cancel  docs/website</span></pre>
         </div>
       </div>
 
@@ -257,40 +246,34 @@
       <div class="step">
         <div class="step-num">4</div>
         <div class="step-body">
-          <h3>Follow the Clean Architecture Structure</h3>
-          <p>SQLvanta uses a strict three-layer architecture per feature module. Every new feature lives under <code>lib/features/&lt;name&gt;/</code> with the following structure:</p>
+          <h3>Know the Repository Layout</h3>
+          <p>SQLvanta is a Cargo workspace with three crates under <code>crates/</code>:</p>
 
           <div class="arch-chips">
-            <span class="arch-chip chip-domain">domain/entities/</span>
-            <span class="arch-chip chip-domain">domain/repositories/</span>
-            <span class="arch-chip chip-domain">domain/usecases/</span>
-            <span class="arch-chip chip-data">data/datasources/</span>
-            <span class="arch-chip chip-data">data/repositories/</span>
-            <span class="arch-chip chip-pres">presentation/providers/</span>
-            <span class="arch-chip chip-pres">presentation/screens/</span>
-            <span class="arch-chip chip-pres">presentation/widgets/</span>
+            <span class="arch-chip chip-domain">sqlvanta-core</span>
+            <span class="arch-chip chip-data">sqlvanta-cli</span>
+            <span class="arch-chip chip-pres">sqlvanta-app</span>
           </div>
+
+          <pre class="code-block" style="margin-top:1rem;">crates/
+  sqlvanta-core   engine-independent library: no UI
+    engine/       Session/Connection dispatch over the four drivers, capabilities, SQL dialects
+      postgres.rs   tokio-postgres + rustls
+      mssql.rs      tiberius + rustls
+      sqlite.rs     rusqlite (bundled SQLite)
+    db/           MySQL/MariaDB driver (mysql_async): metadata, DDL, data editing, users, admin
+    sql/          statement splitter, classifier (destructive / read-only), formatter, quoting
+    backup.rs     dump &amp; restore          compare/   schema and data diff
+    io/           import &amp; export         complete.rs  autocomplete
+    datagen.rs    test data               snippets.rs, schedule.rs, dashboard.rs
+    vault.rs      encrypted credentials   tunnel.rs  SSH (russh)   store.rs  profiles &amp; history
+  sqlvanta-cli    clap-based command-line tool
+  sqlvanta-app    egui/eframe desktop application (tabs/, widgets/, explorer, connections)</pre>
 
           <div class="callout callout-warn" style="margin-top:1rem;">
             <span class="callout-icon">⚠️</span>
-            <span><strong>Domain must stay pure Dart.</strong> Never import Flutter or any framework package inside <code>domain/</code>. Only entities, repository interfaces, and use cases belong here.</span>
+            <span><strong>Keep <code>sqlvanta-core</code> free of UI code.</strong> Every database call is async (Tokio) and must run off the UI thread; the UI polls task handles each frame and never blocks. Build statements from bound parameters or quoted identifiers, check data types, engines and collations against whitelists, and never put passwords in errors or logs.</span>
           </div>
-
-          <p>Naming rules to follow:</p>
-          <pre class="code-block"><span class="comment"># Files       → snake_case</span>
-connection_entity.dart
-
-<span class="comment"># Classes     → PascalCase</span>
-<span class="string">ConnectionEntity</span>, <span class="string">SaveConnection</span>, <span class="string">ConnectionModel</span>
-
-<span class="comment"># Providers   → camelCase + Provider suffix</span>
-connectionListProvider
-
-<span class="comment"># Use cases   → VerbNoun</span>
-GetAllConnections, SaveConnection, DeleteConnection
-
-<span class="comment"># Riverpod notifier class (codegen)</span>
-<span class="string">class ConnectionList extends _$ConnectionList { ... }</span></pre>
         </div>
       </div>
 
@@ -298,13 +281,22 @@ GetAllConnections, SaveConnection, DeleteConnection
       <div class="step">
         <div class="step-num">5</div>
         <div class="step-body">
-          <h3>Add a Route (if adding a new screen)</h3>
-          <p>New screens must be registered in <code>lib/app/router.dart</code>. Follow the existing <code>GoRoute</code> pattern.</p>
-          <pre class="code-block"><span class="comment"># lib/app/router.dart — add inside the routes list</span>
-GoRoute(
-  path: <span class="string">'/my-feature'</span>,
-  builder: (context, state) => <span class="string">const MyFeatureScreen()</span>,
-),</pre>
+          <h3>Start Test Servers (Optional)</h3>
+          <p>Integration tests run against real servers when these variables are set (CI sets all of them with <code>docker compose</code>): <code>SQLVANTA_TEST_MYSQL_URL</code>, <code>SQLVANTA_TEST_MARIADB_URL</code>, <code>SQLVANTA_TEST_POSTGRES_URL</code> and <code>SQLVANTA_TEST_MSSQL_URL</code>. Without them the integration tests are skipped. They only create and drop their own <code>sqlvanta_it_*</code> / <code>sv_t_*</code> objects.</p>
+          <p><code>docker-compose.yml</code> starts MySQL 8.4, MariaDB 11.4, PostgreSQL 17 and SQL Server 2022, with every port bound to 127.0.0.1 only:</p>
+          <pre class="code-block"><span class="cmd">cp</span> .env.example .env        <span class="comment"># then set your own passwords in .env</span>
+<span class="cmd">docker</span> compose up <span class="flag">-d --wait</span> mysql mariadb postgres mssql
+
+<span class="comment"># point the tests at the servers (URLs use the passwords from your .env)</span>
+<span class="cmd">export</span> SQLVANTA_TEST_MYSQL_URL=<span class="string">"&lt;mysql url&gt;"</span>
+<span class="cmd">export</span> SQLVANTA_TEST_MARIADB_URL=<span class="string">"&lt;mariadb url&gt;"</span>
+<span class="cmd">export</span> SQLVANTA_TEST_POSTGRES_URL=<span class="string">"&lt;postgres url&gt;"</span>
+<span class="cmd">export</span> SQLVANTA_TEST_MSSQL_URL=<span class="string">"&lt;mssql url&gt;"</span>
+<span class="cmd">cargo</span> test <span class="flag">--workspace</span></pre>
+          <div class="callout callout-info">
+            <span class="callout-icon">ℹ️</span>
+            <span>Never commit your <code>.env</code> file or any real passwords.</span>
+          </div>
         </div>
       </div>
 
@@ -312,14 +304,14 @@ GoRoute(
       <div class="step">
         <div class="step-num">6</div>
         <div class="step-body">
-          <h3>Test Your Changes</h3>
-          <p>Run unit and widget tests, then manually verify your feature builds and works on at least one desktop platform.</p>
-          <pre class="code-block"><span class="cmd">flutter</span> test                      <span class="comment"># unit + widget tests</span>
-<span class="cmd">flutter</span> test integration_test/     <span class="comment"># integration tests (optional)</span>
-<span class="cmd">flutter</span> analyze                    <span class="comment"># static analysis — must pass with zero errors</span></pre>
+          <h3>Run the Checks</h3>
+          <p>Before opening a PR, run:</p>
+          <pre class="code-block"><span class="cmd">cargo</span> fmt <span class="flag">--all</span>
+<span class="cmd">cargo</span> clippy <span class="flag">--workspace --all-targets -- -D warnings</span>
+<span class="cmd">cargo</span> test <span class="flag">--workspace</span></pre>
           <div class="callout callout-tip">
             <span class="callout-icon">✅</span>
-            <span><code>flutter analyze</code> must report <strong>no errors</strong> before you open a PR. Warnings are acceptable but should be minimised.</span>
+            <span>Clippy runs with <code>-D warnings</code>, so any warning fails the check.</span>
           </div>
         </div>
       </div>
@@ -330,9 +322,9 @@ GoRoute(
         <div class="step-body">
           <h3>Commit and Push</h3>
           <p>Write clear, focused commit messages. Squash work-in-progress commits before pushing if you prefer a clean history.</p>
-          <pre class="code-block"><span class="cmd">git</span> add lib/features/my_feature/
-<span class="cmd">git</span> commit <span class="flag">-m</span> <span class="string">"feat: add CSV export to results grid"</span>
-<span class="cmd">git</span> push origin <span class="branch">feature/csv-export</span></pre>
+          <pre class="code-block"><span class="cmd">git</span> add crates/
+<span class="cmd">git</span> commit <span class="flag">-m</span> <span class="string">"feat: describe your change"</span>
+<span class="cmd">git</span> push origin <span class="branch">feature/my-change</span></pre>
         </div>
       </div>
 
@@ -345,23 +337,16 @@ GoRoute(
 
           <div class="callout callout-info">
             <span class="callout-icon">📝</span>
-            <span>A good PR description includes: <strong>what</strong> you changed, <strong>why</strong> it's needed, <strong>how</strong> to test it, and a screenshot or screen recording if it touches the UI.</span>
+            <span>A good PR description includes: <strong>what</strong> you changed, <strong>why</strong> it's needed, <strong>how</strong> to test it, and a screenshot if it touches the UI.</span>
           </div>
-
-          <p>PR title format suggestions:</p>
-          <pre class="code-block"><span class="string">feat: add SSH tunnel support to connection manager</span>
-<span class="string">fix: resolve timeout when querying large result sets</span>
-<span class="string">docs: improve keyboard shortcuts section in README</span>
-<span class="string">refactor: split workspace_provider into smaller notifiers</span></pre>
 
           <p style="margin-top:0.75rem;">Before submitting, run through this checklist:</p>
           <ul class="checklist">
-            <li>Feature builds and runs on Windows, macOS, or Linux</li>
-            <li><code>flutter analyze</code> reports zero errors</li>
-            <li><code>flutter test</code> passes with no failures</li>
-            <li>New code follows the clean architecture layer rules</li>
+            <li><code>cargo fmt --all</code> leaves no changes</li>
+            <li><code>cargo clippy --workspace --all-targets -- -D warnings</code> passes</li>
+            <li><code>cargo test --workspace</code> passes (and the integration tests, if you touched a driver)</li>
+            <li>Features an engine doesn't support are hidden or show a short note, rather than failing</li>
             <li>No passwords, API keys, or secrets committed</li>
-            <li>If Drift/Riverpod/Freezed files changed, <code>build_runner</code> was re-run and <code>*.g.dart</code> files are included in the commit</li>
             <li>PR targets the <code>main</code> branch of the upstream repo</li>
           </ul>
         </div>
@@ -374,27 +359,27 @@ GoRoute(
     <!-- Good first issues -->
     <section style="margin-bottom:3rem;">
       <h2 style="font-size:1.5rem;margin-bottom:0.75rem;">Looking for Something to Work On?</h2>
-      <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Browse open issues on GitHub — anything labelled <strong style="color:#60a5fa;">good first issue</strong> is a great starting point. Phase 2 features are also up for grabs:</p>
+      <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Browse open issues on GitHub. The <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a> list is another good source, for example:</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;">
         <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🔌</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">SSH Tunnel Support</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Connect to remote MySQL servers through an SSH jump host.</p>
+          <div style="font-size:1.5rem;margin-bottom:0.5rem;">📦</div>
+          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Logical dump, compare and import</h3>
+          <p style="font-size:0.85rem;color:var(--text-secondary);">PostgreSQL, SQL Server and SQLite don't have them yet.</p>
         </div>
         <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">📤</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Export to CSV / JSON</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Export query results or full tables to CSV or JSON format.</p>
+          <div style="font-size:1.5rem;margin-bottom:0.5rem;">👥</div>
+          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Privilege matrix</h3>
+          <p style="font-size:0.85rem;color:var(--text-secondary);">Pre-tick the user manager's matrix from existing grants.</p>
         </div>
         <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🔍</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Query EXPLAIN Visualizer</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Visual tree rendering of MySQL EXPLAIN output with cost annotations.</p>
+          <div style="font-size:1.5rem;margin-bottom:0.5rem;">⌨️</div>
+          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Better autocomplete</h3>
+          <p style="font-size:0.85rem;color:var(--text-secondary);">Resolve the columns of CTEs and derived tables.</p>
         </div>
         <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🌐</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">PostgreSQL Driver</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Add a PostgreSQL backend while reusing all existing UI layers.</p>
+          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🔐</div>
+          <h3 style="font-size:1rem;margin-bottom:0.3rem;">SSH agent forwarding &amp; jump hosts</h3>
+          <p style="font-size:0.85rem;color:var(--text-secondary);">Not implemented yet.</p>
         </div>
       </div>
     </section>

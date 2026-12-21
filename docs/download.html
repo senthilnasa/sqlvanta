@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Download SQLvanta — Free MySQL Client for Windows, macOS & Linux</title>
-  <meta name="description" content="Download SQLvanta free — the open-source MySQL desktop client for Windows, macOS &amp; Linux. No registration. Free alternative to SQLyog, HeidiSQL, DBeaver, MySQL Workbench, TablePlus, DataGrip, and Navicat.">
-  <meta name="keywords" content="download SQLvanta, free MySQL client download, MySQL GUI download Windows, MySQL client Mac download, MySQL GUI Linux download, free database manager download, open source MySQL desktop download, SQLvanta installer, SQLyog free alternative download, HeidiSQL alternative Mac, DBeaver alternative lightweight, TablePlus free alternative, DataGrip free alternative, Navicat free alternative, MySQL Workbench alternative download, Sequel Pro alternative Windows Linux, free SQL tool download">
+  <title>Download SQLvanta — Free Database Client for Windows, macOS &amp; Linux</title>
+  <meta name="description" content="Download SQLvanta free — the open-source, native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS &amp; Linux. Includes the sqlvanta-cli command-line tool. Docker images and build instructions too.">
+  <meta name="keywords" content="download SQLvanta, free database client download, MySQL GUI download, PostgreSQL GUI download, SQL Server client download, SQLite GUI download, open source database client, Rust database client, SQLvanta CLI, SQLvanta Docker, SQLyog free alternative, Navicat free alternative, TablePlus free alternative">
   <meta name="author" content="Senthilnasa">
   <link rel="canonical" href="https://sqlvanta.senthilnasa.me/download.html">
 
@@ -13,12 +13,12 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sqlvanta.senthilnasa.me/download.html">
   <meta property="og:title" content="Download SQLvanta Free — Windows, macOS, Linux">
-  <meta property="og:description" content="Free open-source MySQL desktop client. Download for Windows, macOS or Linux. No account required.">
+  <meta property="og:description" content="Free open-source database client written in Rust. Download for Windows, macOS or Linux, with the CLI included. No account required.">
   <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Download SQLvanta Free">
-  <meta name="twitter:description" content="Free MySQL GUI for Windows, macOS & Linux. Download the latest release now.">
+  <meta name="twitter:description" content="Free native database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS &amp; Linux. Download the latest release.">
   <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <!-- Structured Data -->
@@ -28,9 +28,10 @@
     "@type": "SoftwareApplication",
     "name": "SQLvanta",
     "applicationCategory": "DeveloperApplication",
-    "operatingSystem": "Windows 10, Windows 11, macOS 12+, Ubuntu 20.04+",
+    "operatingSystem": "Windows, macOS, Linux",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "downloadUrl": "https://github.com/senthilnasa/sqlvanta/releases/latest",
+    "description": "Free, open-source native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.",
     "url": "https://sqlvanta.senthilnasa.me/"
   }
   </script>
@@ -139,7 +140,7 @@
 
     <section class="page-hero">
       <h1>Download <span style="background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent">SQLvanta</span></h1>
-      <p>Free forever. No account, no telemetry, no ads. Just a great MySQL client.</p>
+      <p>Free forever. No account, no telemetry, no ads. A native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.</p>
     </section>
 
     <!-- Version badge -->
@@ -152,34 +153,43 @@
       <div class="dl-card" id="card-win">
         <span class="os-icon">🪟</span>
         <h2>Windows</h2>
-        <p class="req">Windows 10 / 11 — x64</p>
-        <a class="btn btn-win" id="btn-win" href="https://github.com/senthilnasa/sqlvanta/releases/latest" rel="noopener" target="_blank">
+        <p class="req">Windows x64</p>
+        <a class="btn btn-win" id="btn-win" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip" rel="noopener">
           ⬇ Download .zip
         </a>
-        <p class="asset-name" id="name-win"></p>
+        <p class="asset-name" style="display:block;">sqlvanta-windows-x64.zip</p>
       </div>
-      <div class="dl-card" id="card-mac">
+      <div class="dl-card" id="card-mac-arm">
         <span class="os-icon">🍎</span>
-        <h2>macOS</h2>
-        <p class="req">macOS 12+ — Apple Silicon &amp; Intel</p>
-        <a class="btn btn-mac" id="btn-mac" href="https://github.com/senthilnasa/sqlvanta/releases/latest" rel="noopener" target="_blank">
-          ⬇ Download .zip
+        <h2>macOS — Apple silicon</h2>
+        <p class="req">macOS on M-series Macs</p>
+        <a class="btn btn-mac" id="btn-mac-arm" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz" rel="noopener">
+          ⬇ Download .tar.gz
         </a>
-        <p class="asset-name" id="name-mac"></p>
+        <p class="asset-name" style="display:block;">sqlvanta-macos-arm64.tar.gz</p>
+      </div>
+      <div class="dl-card" id="card-mac-x64">
+        <span class="os-icon">🍏</span>
+        <h2>macOS — Intel</h2>
+        <p class="req">macOS on Intel Macs</p>
+        <a class="btn btn-mac" id="btn-mac-x64" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz" rel="noopener">
+          ⬇ Download .tar.gz
+        </a>
+        <p class="asset-name" style="display:block;">sqlvanta-macos-x64.tar.gz</p>
       </div>
       <div class="dl-card" id="card-lin">
         <span class="os-icon">🐧</span>
         <h2>Linux</h2>
-        <p class="req">Ubuntu 20.04+ / Debian — x64</p>
-        <a class="btn btn-lin" id="btn-lin" href="https://github.com/senthilnasa/sqlvanta/releases/latest" rel="noopener" target="_blank">
+        <p class="req">Linux x64</p>
+        <a class="btn btn-lin" id="btn-lin" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz" rel="noopener">
           ⬇ Download .tar.gz
         </a>
-        <p class="asset-name" id="name-lin"></p>
+        <p class="asset-name" style="display:block;">sqlvanta-linux-x64.tar.gz</p>
       </div>
       <div class="dl-card">
         <span class="os-icon">📦</span>
         <h2>Source Code</h2>
-        <p class="req">Build from source — Flutter 3.x</p>
+        <p class="req">Build from source with Cargo</p>
         <a class="btn btn-src" href="https://github.com/senthilnasa/sqlvanta" rel="noopener" target="_blank">
           View on GitHub
         </a>
@@ -187,37 +197,20 @@
     </div>
 
     <p class="dl-note">
+      Each archive contains <code>sqlvanta</code> (the desktop app) and <code>sqlvanta-cli</code>.
       All releases are published on <a href="https://github.com/senthilnasa/sqlvanta/releases" rel="noopener" target="_blank">GitHub Releases</a>.
-      The app auto-checks for updates on startup — you can always update from within Settings.
+    </p>
+    <p class="dl-note" style="margin-top:-2rem;">
+      <strong>Unsigned binaries:</strong> the builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.
     </p>
 
     <script>
     (function () {
       var REPO = 'senthilnasa/sqlvanta';
 
-      // OS targets: filename pattern → button, badge, card, install spans
-      var targets = [
-        { re: /windows/i,   btn: 'btn-win', name: 'name-win', card: 'card-win', inst: '.inst-win' },
-        { re: /macos|mac/i, btn: 'btn-mac', name: 'name-mac', card: 'card-mac', inst: '.inst-mac' },
-        { re: /linux/i,     btn: 'btn-lin', name: 'name-lin', card: 'card-lin', inst: '.inst-lin' },
-      ];
-
-      function applyAsset(t, url, filename) {
-        // Download button
-        var btn = document.getElementById(t.btn);
-        if (btn) btn.href = url;
-        // Filename badge under card button
-        var nm = document.getElementById(t.name);
-        if (nm) { nm.textContent = filename; nm.style.display = 'block'; }
-        // Install instruction spans
-        document.querySelectorAll(t.inst).forEach(function (el) {
-          el.textContent = filename;
-        });
-      }
-
       function highlightCurrentOs() {
         var ua = navigator.userAgent.toLowerCase();
-        var osCard = /win/.test(ua) ? 'card-win' : /mac/.test(ua) ? 'card-mac' : /linux/.test(ua) ? 'card-lin' : null;
+        var osCard = /win/.test(ua) ? 'card-win' : /mac/.test(ua) ? 'card-mac-arm' : /linux/.test(ua) ? 'card-lin' : null;
         if (osCard) {
           var el = document.getElementById(osCard);
           if (el) el.style.borderColor = 'rgba(59,130,246,0.7)';
@@ -230,7 +223,6 @@
           return r.json();
         })
         .then(function (data) {
-          // Show version tag
           var tag = data.tag_name || '';
           var verEl = document.getElementById('ver-text');
           if (verEl && tag) {
@@ -246,24 +238,9 @@
               sd.textContent = JSON.stringify(obj);
             } catch (e) {}
           }
-
-          // Wire each release asset to the right OS card
-          var assets = data.assets || [];
-          assets.forEach(function (asset) {
-            var url  = asset.browser_download_url;
-            var name = asset.name;
-            for (var i = 0; i < targets.length; i++) {
-              if (targets[i].re.test(name)) {
-                applyAsset(targets[i], url, name);
-                break;
-              }
-            }
-          });
-
           highlightCurrentOs();
         })
         .catch(function () {
-          // GitHub API unavailable — all buttons already fall back to releases/latest
           var verEl = document.getElementById('ver-text');
           if (verEl) verEl.textContent = 'See GitHub Releases for the latest version.';
           highlightCurrentOs();
@@ -274,46 +251,65 @@
     <!-- Install instructions -->
     <section class="install-section" id="install">
       <h2>📋 Installation</h2>
+      <p style="color:var(--text-secondary);font-size:0.9rem;">Extract the archive anywhere — no installer required. It contains <code>sqlvanta</code> (desktop app) and <code>sqlvanta-cli</code>.</p>
 
       <h3>🪟 Windows</h3>
-      <pre>1. Download <span class="inst-win">sqlvanta-windows-x64.zip</span>
+      <pre>1. Download sqlvanta-windows-x64.zip
 2. Extract the ZIP anywhere (e.g. C:\Apps\sqlvanta\)
-3. Run sqlvanta.exe — no installer required</pre>
+3. Run sqlvanta.exe (SmartScreen asks for confirmation: the build is unsigned)</pre>
 
       <h3>🍎 macOS</h3>
-      <pre>1. Download <span class="inst-mac">sqlvanta-macos.zip</span>
-2. Unzip and drag sqlvanta.app to /Applications
-3. Remove the quarantine flag (required for unsigned builds):
-   xattr -dr com.apple.quarantine /Applications/sqlvanta.app
-4. Launch normally — double-click sqlvanta.app</pre>
+      <pre># Apple silicon: sqlvanta-macos-arm64.tar.gz   Intel: sqlvanta-macos-x64.tar.gz
+mkdir -p ~/apps/sqlvanta
+tar -xzf sqlvanta-macos-arm64.tar.gz -C ~/apps/sqlvanta
+~/apps/sqlvanta/sqlvanta
+# Gatekeeper asks for confirmation on first launch: the build is unsigned</pre>
 
       <h3>🐧 Linux</h3>
-      <pre>1. Download <span class="inst-lin">sqlvanta-linux-x64.tar.gz</span>
-2. Extract: tar -xzf <span class="inst-lin">sqlvanta-linux-x64.tar.gz</span> -C ~/apps/sqlvanta/
-3. Run: ~/apps/sqlvanta/sqlvanta
-# Optional: create a .desktop entry for your launcher</pre>
+      <pre>mkdir -p ~/apps/sqlvanta
+tar -xzf sqlvanta-linux-x64.tar.gz -C ~/apps/sqlvanta
+~/apps/sqlvanta/sqlvanta</pre>
 
       <h3>🔨 Build from Source</h3>
+      <p style="color:var(--text-secondary);font-size:0.9rem;">Requires a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" target="_blank" style="color:var(--brand-primary)">rustup</a>, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries. On Windows you need the MSVC build tools.</p>
       <pre>git clone https://github.com/senthilnasa/sqlvanta.git
 cd sqlvanta
-flutter pub get
-dart run build_runner build --delete-conflicting-outputs
-flutter run -d windows   # or macos / linux</pre>
+cargo run --release -p sqlvanta          # desktop app
+cargo run --release -p sqlvanta-cli -- --help
+cargo test --workspace                   # unit tests (integration tests skip without servers)</pre>
+      <p style="color:var(--text-secondary);font-size:0.85rem;margin-top:0.5rem;">Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>.</p>
+    </section>
+
+    <!-- Docker -->
+    <section class="install-section" id="docker" style="margin-top:3rem;">
+      <h2>🐳 Docker</h2>
+      <p style="color:var(--text-secondary);font-size:0.9rem;"><code>docker-compose.yml</code> starts MySQL 8.4, MariaDB 11.4, PostgreSQL 17 and SQL Server 2022 with health checks, named volumes and a sample <code>sqlvanta_demo</code> database. Every port is bound to 127.0.0.1 only.</p>
+      <pre>cp .env.example .env        # then set your own passwords in .env
+docker compose up -d --wait mysql mariadb postgres mssql
+
+# CLI in a container
+docker compose --profile cli run --rm cli query "mysql://root@mysql/sqlvanta_demo" -e "show tables"
+
+# Desktop app in a container (Linux host with X11)
+xhost +local: &amp;&amp; docker compose --profile gui up app</pre>
+      <p style="color:var(--text-secondary);font-size:0.9rem;margin-top:1rem;">The <code>Dockerfile</code> has two targets, <code>cli</code> and <code>app</code>. Both run as an unprivileged user and keep their data in the <code>/data</code> volume:</p>
+      <pre>docker build --target cli -t sqlvanta-cli .
+docker build --target app -t sqlvanta .</pre>
     </section>
 
     <!-- System requirements -->
     <section style="margin-top:3rem;" id="requirements">
-      <h2 style="font-size:1.5rem;margin-bottom:0.5rem;">⚙️ System Requirements</h2>
-      <p style="color:var(--text-secondary);font-size:0.9rem;margin-bottom:1rem;">SQLvanta is lightweight. Typical memory usage under 80 MB.</p>
+      <h2 style="font-size:1.5rem;margin-bottom:0.5rem;">⚙️ Platforms &amp; Supported Databases</h2>
+      <p style="color:var(--text-secondary);font-size:0.9rem;margin-bottom:1rem;">A single native binary — no web view, no runtime to install.</p>
       <div class="req-list">
-        <span class="req-chip">Windows 10 / 11 (x64)</span>
-        <span class="req-chip">macOS 12 Monterey+</span>
-        <span class="req-chip">Ubuntu 20.04 / Debian 11+</span>
-        <span class="req-chip">MySQL 5.7 / 8.0 / 8.4</span>
-        <span class="req-chip">MariaDB 10.4+</span>
-        <span class="req-chip">~80 MB RAM</span>
-        <span class="req-chip">150 MB disk space</span>
-        <span class="req-chip">No .NET / Java required</span>
+        <span class="req-chip">Windows x64</span>
+        <span class="req-chip">macOS (Apple silicon &amp; Intel)</span>
+        <span class="req-chip">Linux x64</span>
+        <span class="req-chip">MySQL 5.7+ / 8.x</span>
+        <span class="req-chip">MariaDB 10.x / 11.x</span>
+        <span class="req-chip">PostgreSQL 12+</span>
+        <span class="req-chip">SQL Server 2017+</span>
+        <span class="req-chip">SQLite 3</span>
       </div>
     </section>
 

@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SQLvanta Features — MySQL GUI with ER Diagram, Query Builder & Schema Explorer</title>
-  <meta name="description" content="Explore every SQLvanta feature: SQL editor with autocomplete, visual ER diagram, schema explorer, EXPLAIN visualizer, CSV import, ALTER TABLE UI — all free. A complete free alternative to SQLyog, HeidiSQL, DBeaver, MySQL Workbench, TablePlus, DataGrip, and Navicat.">
-  <meta name="keywords" content="MySQL GUI features, SQL autocomplete editor, ER diagram tool free, schema explorer, query EXPLAIN visualizer, database GUI Windows Mac Linux, free MySQL client features, open source database tool, SQLyog alternative, HeidiSQL alternative, DBeaver alternative, TablePlus alternative free, DataGrip alternative, Navicat alternative free, Sequel Pro alternative, MySQL Workbench alternative, Beekeeper Studio alternative, Flutter desktop MySQL, MariaDB desktop client, free SQL editor">
+  <title>SQLvanta Features — SQL Editor, ER Diagram &amp; Query Builder for MySQL, PostgreSQL, SQL Server &amp; SQLite</title>
+  <meta name="description" content="Explore SQLvanta features: SQL editor with schema-aware autocomplete, ER diagram, visual query builder, table designer, data editing, import/export, backups and a CLI for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite. Free and open source.">
+  <meta name="keywords" content="database client features, SQL editor autocomplete, ER diagram tool free, visual query builder, table designer, MySQL GUI, PostgreSQL GUI, SQL Server client, SQLite GUI, MariaDB client, database CLI, Rust database client, open source database tool, SQLyog alternative, Navicat alternative free, TablePlus alternative free">
   <meta name="author" content="Senthilnasa">
   <link rel="canonical" href="https://sqlvanta.senthilnasa.me/features.html">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sqlvanta.senthilnasa.me/features.html">
-  <meta property="og:title" content="SQLvanta Features — Complete MySQL Desktop Client">
-  <meta property="og:description" content="SQL editor, ER diagram, schema explorer, query EXPLAIN, CSV import, ALTER TABLE — all in one free app.">
+  <meta property="og:title" content="SQLvanta Features — Database Client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite">
+  <meta property="og:description" content="SQL editor, ER diagram, query builder, table designer, data tools, backups and a CLI — in one free native app written in Rust.">
   <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="SQLvanta Features">
-  <meta name="twitter:description" content="Full-featured open-source MySQL client. ER diagrams, schema explorer, query EXPLAIN, CSV import/export and more.">
+  <meta name="twitter:description" content="Native open-source client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite: SQL editor, ER diagrams, query builder, backups and a CLI.">
   <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <!-- Structured Data -->
@@ -32,18 +32,18 @@
     "operatingSystem": "Windows, macOS, Linux",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "url": "https://sqlvanta.senthilnasa.me/",
-    "description": "Free, open-source MySQL desktop client with SQL editor, ER diagram designer, schema explorer, and more.",
+    "description": "Free, open-source native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, with a SQL editor, ER diagram, query builder, table designer, backups and a CLI.",
     "featureList": [
-      "SQL editor with keyword autocomplete",
-      "Visual ER diagram designer",
-      "Interactive schema explorer",
-      "Query EXPLAIN visualizer",
-      "Inline table data editing",
-      "CSV import and export",
-      "ALTER TABLE UI",
-      "Multi-tab query editor",
-      "Query history",
-      "Secure password storage"
+      "MySQL, MariaDB, PostgreSQL, SQL Server and SQLite",
+      "SQL editor with schema-aware autocomplete and formatting",
+      "ER diagram across databases and connections",
+      "Visual query builder",
+      "Visual table designer with SQL preview",
+      "Inline data editing, import and export",
+      "TLS and SSH tunnels",
+      "Encrypted password vault",
+      "Backup, restore and scheduled backups (MySQL/MariaDB)",
+      "Command-line tool"
     ]
   }
   </script>
@@ -138,90 +138,117 @@
 
     <!-- Hero -->
     <section class="page-hero">
-      <h1>Everything You Need to<br><span style="background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent">Manage MySQL Databases</span></h1>
-      <p>SQLvanta packs the tools professional DBAs and developers rely on daily — all in one free, open-source desktop app.</p>
+      <h1>Everything You Need to<br><span style="background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent">Work With Your Databases</span></h1>
+      <p>One native, open-source client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite — plus a command-line tool and Docker images.</p>
+    </section>
+
+    <div style="text-align:center;margin-bottom:3.5rem;">
+      <img src="assets/screenshots/table-data.png" alt="SQLvanta table data view with the users table open in a paged grid, a filter bar with a raw WHERE box, and Row, Save, Discard, SQL and Export buttons" style="width:100%;max-width:960px;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.08);">
+    </div>
+
+    <!-- Connections -->
+    <section class="feature-section" id="connections">
+      <h2>🔌 Connections</h2>
+      <p class="lead">Several engines and servers open at once, with the security options you expect.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <div class="icon">🗄️</div>
+          <h3>Five Engines</h3>
+          <p>MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🔒</div>
+          <h3>TLS &amp; SSH Tunnels</h3>
+          <p>TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file. SSH tunnels with a password or private key, and trust-on-first-use host-key checking.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🏷️</div>
+          <h3>Organise &amp; Protect</h3>
+          <p>Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🔐</div>
+          <h3>Encrypted Vault</h3>
+          <p>Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🌱</div>
+          <h3>Environment Connections</h3>
+          <p>Connections can also come from the <code>SQLVANTA_CONNECTIONS</code> environment variable, for scripts and containers.</p>
+        </article>
+      </div>
     </section>
 
     <!-- Editor -->
     <section class="feature-section" id="editor">
-      <h2>🖊️ SQL Query Editor</h2>
-      <p class="lead">Write, run, and format SQL with a professional-grade editor designed for speed.</p>
+      <h2>🖊️ SQL Editor</h2>
+      <p class="lead">Write, run, format and explain SQL — with guard rails.</p>
+      <div style="margin-bottom:1.5rem;">
+        <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, a toolbar with Run, Run all, Stop, Format, Explain and History, and Messages, Plan and History tabs below" loading="lazy" style="width:100%;max-width:960px;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.08);display:block;margin:0 auto;">
+      </div>
       <div class="feat-grid">
         <article class="feat-card">
           <div class="icon">⌨️</div>
-          <h3>Keyword Autocomplete</h3>
-          <p>Live-filtered SQL keyword popup appears after 2+ characters. Navigate with arrow keys, confirm with Tab or Enter — no mouse required.</p>
+          <h3>Highlighting, Autocomplete &amp; Formatting</h3>
+          <p>Syntax highlighting, line numbers and formatting (Ctrl+Shift+F). Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📑</div>
-          <h3>Multi-Tab Editor</h3>
-          <p>Open multiple query tabs per connection. Each tab has its own editor state, result grid, and history — just like a real IDE.</p>
+          <div class="icon">▶️</div>
+          <h3>Statement or Script</h3>
+          <p>Run the statement at the cursor (Ctrl+Enter) or the whole script (Ctrl+Shift+Enter), including <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings; a failed statement is highlighted.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">⚡</div>
-          <h3>Keyboard-First Execution</h3>
-          <p>F5, F9, or Ctrl+Enter to run. Ctrl+Shift+E to EXPLAIN. F12 to format. Ctrl+Shift+U/L for case conversion. Full keyboard workflow.</p>
+          <div class="icon">🛑</div>
+          <h3>Cancel, Timeout &amp; Confirmations</h3>
+          <p>Cancel a running query with Esc; set a statement timeout and row limit. Confirmation before <code>DROP</code>/<code>TRUNCATE</code> and <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🔎</div>
+          <h3>EXPLAIN</h3>
+          <p>A plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.</p>
         </article>
         <article class="feat-card">
           <div class="icon">🕒</div>
-          <h3>Query History</h3>
-          <p>Every executed query is auto-saved with timestamp, duration, and error status. Tap any entry to reload it into the editor.</p>
+          <h3>History, Files &amp; Tabs</h3>
+          <p>Query history with search, <code>.sql</code> file open/save, and multiple tabs. Tabs warn before closing with unsaved changes.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🧩</div>
+          <h3>Snippet Library</h3>
+          <p>About 90 built-in snippets for the four engines, plus your own with <code>${variables}</code>.</p>
         </article>
       </div>
     </section>
 
-    <!-- Results -->
-    <section class="feature-section" id="results">
-      <h2>📊 Results Grid</h2>
-      <p class="lead">View and edit query results with a high-performance virtual grid supporting thousands of rows.</p>
+    <!-- Data -->
+    <section class="feature-section" id="data">
+      <h2>📊 Data</h2>
+      <p class="lead">Browse, edit, import, export and generate data.</p>
       <div class="feat-grid">
         <article class="feat-card">
+          <div class="icon">🔢</div>
+          <h3>Paged, Filterable Grid</h3>
+          <p>A paged, sortable grid with filters (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</p>
+        </article>
+        <article class="feat-card">
           <div class="icon">✏️</div>
-          <h3>Inline Row Editing <span class="badge-new">New</span></h3>
-          <p>Toggle edit mode on any SELECT result. Change cell values and save — SQLvanta auto-generates UPDATE statements using the first column as PK.</p>
+          <h3>Safe Inline Editing</h3>
+          <p>Edit, add and delete rows inline. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</p>
         </article>
         <article class="feat-card">
           <div class="icon">📤</div>
-          <h3>CSV Export</h3>
-          <p>Export any result set to a CSV file in the Downloads folder with one click. Proper quoting handles commas, quotes, and newlines.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">📋</div>
-          <h3>Copy as SQL</h3>
-          <p>Right-click any row to copy it as an INSERT or UPDATE statement — useful for reproducing issues or seeding test data.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">🔍</div>
-          <h3>Column Filter</h3>
-          <p>Toggle per-column filter inputs to search within large result sets without re-running the query.</p>
-        </article>
-      </div>
-    </section>
-
-    <!-- Table Data -->
-    <section class="feature-section" id="tabledata">
-      <h2>🗃️ Table Data Browser</h2>
-      <p class="lead">Browse any table without writing SQL — with smart pickers for dates and foreign keys.</p>
-      <div class="feat-grid">
-        <article class="feat-card">
-          <div class="icon">📅</div>
-          <h3>Date Picker</h3>
-          <p>Date, datetime, and timestamp columns show a calendar picker when editing — no need to remember ISO format strings.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">🔗</div>
-          <h3>FK Row Picker</h3>
-          <p>Foreign key columns open a searchable popup showing the referenced table's rows. Pick the right value without looking up IDs manually.</p>
+          <h3>Copy &amp; Export</h3>
+          <p>Copy as TSV, a value inspector, and export to CSV, TSV, JSON, JSON Lines, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</p>
         </article>
         <article class="feat-card">
           <div class="icon">📥</div>
-          <h3>CSV Import <span class="badge-new">New</span></h3>
-          <p>Paste CSV text, preview the first 5 rows, then import all rows as INSERT statements — with header detection and NULL handling.</p>
+          <h3>CSV / JSON Import</h3>
+          <p>Column mapping, a preview, batch size, and insert/ignore/replace/upsert modes. <em>MySQL/MariaDB only for now.</em></p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔢</div>
-          <h3>Pagination Control</h3>
-          <p>Set the starting offset and row limit. Load exactly the window of data you need for large tables.</p>
+          <div class="icon">🎲</div>
+          <h3>Test-Data Generator</h3>
+          <p>Names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</p>
         </article>
       </div>
     </section>
@@ -229,91 +256,168 @@
     <!-- Schema -->
     <section class="feature-section" id="schema">
       <h2>🗺️ Schema Tools</h2>
-      <p class="lead">Visualise, explore, and alter your database schema without memorising ALTER TABLE syntax.</p>
+      <p class="lead">Explore, design and visualise your schema.</p>
       <div class="feat-grid">
         <article class="feat-card">
+          <div class="icon">🌲</div>
+          <h3>Object Explorer</h3>
+          <p>With a filter: databases/schemas, tables, views, procedures, functions, triggers and events.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🛠️</div>
+          <h3>Visual Table Designer</h3>
+          <p>Columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when <code>ALTER TABLE</code> can't make the change.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🧱</div>
+          <h3>Create, Alter &amp; Drop</h3>
+          <p>Create, alter, rename, duplicate, truncate and drop tables and databases; edit views, routines, triggers and events as SQL.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🏗️</div>
+          <h3>Visual Query Builder</h3>
+          <p>Add tables by drag and drop; joins are suggested from foreign keys. Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits. Generates SQL in each engine's dialect.</p>
+        </article>
+      </div>
+      <div class="feat-grid" style="margin-top:1.25rem;">
+        <article class="feat-card" style="grid-column:1 / -1;">
           <div class="icon">🧩</div>
-          <h3>ER Diagram Designer</h3>
-          <p>Drag-and-drop canvas. Zoom, pan, show/hide tables via sidebar. Cross-database FK tables auto-loaded with <code>db.table</code> headers. Export as PNG.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">🔬</div>
-          <h3>Schema Explorer</h3>
-          <p>Columns tab with PK/FK/UQ badges, full type display, and clickable FK navigation. Relationships tab shows incoming and outgoing FKs. DDL preview with copy.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">🔧</div>
-          <h3>ALTER TABLE UI <span class="badge-new">New</span></h3>
-          <p>Add, modify type, rename, and drop columns through a guided form. SQL preview shown before execution — no typos in production.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">🔎</div>
-          <h3>Query EXPLAIN Visualizer <span class="badge-new">New</span></h3>
-          <p>Run EXPLAIN on any SELECT with Ctrl+Shift+E. Color-coded access types (ALL=red, const=blue), rows-scanned bars, and key/extra highlighting.</p>
+          <h3>ER Diagram</h3>
+          <p>Across databases and across connections.</p>
+          <ul>
+            <li><strong>Layout:</strong> drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.</li>
+            <li><strong>Relationships:</strong> foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.</li>
+            <li><strong>Export</strong> to SVG and PNG; save and load layouts.</li>
+          </ul>
+          <img src="assets/screenshots/er-diagram.png" alt="SQLvanta ER diagram showing the users, teams and team_sizes tables with primary and foreign key badges and a crow's-foot relationship line between users and teams" loading="lazy" style="width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);margin-top:1rem;">
         </article>
       </div>
     </section>
 
-    <!-- Object Browser -->
-    <section class="feature-section" id="browser">
-      <h2>🌲 Object Browser</h2>
-      <p class="lead">Navigate your entire database structure from an intelligent sidebar.</p>
+    <!-- Admin -->
+    <section class="feature-section" id="admin">
+      <h2>🛡️ Administration</h2>
+      <p class="lead">MySQL/MariaDB unless noted.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🗄️</div>
-          <h3>Lazy-Loaded Tree</h3>
-          <p>Databases and tables load on demand. Expand a database to see tables, views, stored procedures, triggers, and events — each in their own group.</p>
+          <div class="icon">👥</div>
+          <h3>Users &amp; Privileges</h3>
+          <p>Create, rename, drop, change password, grant and revoke at global, database or table level.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🏷️</div>
-          <h3>PK / FK / UQ Badges</h3>
-          <p>Each column in the tree shows colour-coded badges for Primary Key, Foreign Key, and Unique constraints at a glance.</p>
+          <div class="icon">📋</div>
+          <h3>Process List</h3>
+          <p>Auto-refresh and kill query/connection (also PostgreSQL and SQL Server).</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">📈</div>
+          <h3>Server Dashboard</h3>
+          <p>Live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">💾</div>
+          <h3>Backup &amp; Restore</h3>
+          <p>Dump to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots. Restore with progress and a report of failed statements.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">⏰</div>
+          <h3>Scheduled Backups</h3>
+          <p>Hourly, daily, weekly or every N minutes, with retention. SQLite: online file backup and restore.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🔄</div>
+          <h3>Compare &amp; Sync</h3>
+          <p>Schema compare and sync script, and data compare and sync, between any two MySQL/MariaDB databases, including across servers.</p>
+        </article>
+      </div>
+      <div style="margin-top:1.5rem;">
+        <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;max-width:960px;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.08);display:block;margin:0 auto;">
+      </div>
+    </section>
+
+    <!-- CLI -->
+    <section class="feature-section" id="cli">
+      <h2>⌨️ Command Line</h2>
+      <p class="lead"><code>sqlvanta-cli</code> is included with every download.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <div class="icon">🧪</div>
+          <h3>test &amp; query</h3>
+          <p><code>test</code> reports version, TLS and latency. <code>query</code> runs SQL from <code>-e</code> or <code>-f</code> and prints CSV or JSON, against a URL or a saved connection by name.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">📦</div>
+          <h3>dump &amp; restore</h3>
+          <p>Dump databases to <code>.sql.gz</code> and restore them, optionally into a different database name.</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">⚖️</div>
+          <h3>schema-diff &amp; data-diff</h3>
+          <p>Produce a sync script between two databases, or compare the data of a table.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Interface -->
+    <section class="feature-section" id="interface">
+      <h2>🎨 Interface</h2>
+      <p class="lead">Native, no web view.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <div class="icon">🌗</div>
+          <h3>Themes &amp; Shortcuts</h3>
+          <p>Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).</p>
+        </article>
+        <article class="feat-card">
+          <div class="icon">🔔</div>
+          <h3>Status Bar &amp; Toasts</h3>
+          <p>Toasts, and a status bar showing the engine, TLS, SSH and read-only state.</p>
         </article>
         <article class="feat-card">
           <div class="icon">⚡</div>
-          <h3>Double-Click to Load</h3>
-          <p>Double-click any table to instantly switch to the Table Data tab and load the first 1 000 rows — no SQL needed.</p>
-        </article>
-        <article class="feat-card">
-          <div class="icon">🔍</div>
-          <h3>Real-Time Search</h3>
-          <p>Filter tables and columns across all databases as you type. Find any object in large schemas instantly.</p>
+          <h3>Single Native Binary</h3>
+          <p>Built with egui; starts in well under a second. Every database call is async and runs off the UI thread.</p>
         </article>
       </div>
     </section>
 
-    <!-- Comparison -->
-    <section class="feature-section" id="compare">
-      <h2>📊 How SQLvanta Compares</h2>
-      <p class="lead">SQLvanta vs popular MySQL GUI tools — all features, zero cost.</p>
+    <!-- Engine support -->
+    <section class="feature-section" id="engines">
+      <h2>🧭 Engine Support</h2>
+      <p class="lead">Features an engine doesn't support are hidden or show a short note, rather than failing. See the <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a>.</p>
       <div style="overflow-x:auto;">
         <table class="compare-table">
           <thead>
             <tr>
               <th>Feature</th>
-              <th>SQLvanta</th>
-              <th>MySQL Workbench</th>
-              <th>HeidiSQL</th>
-              <th>DBeaver CE</th>
-              <th>TablePlus</th>
+              <th>MySQL / MariaDB</th>
+              <th>PostgreSQL</th>
+              <th>SQL Server</th>
+              <th>SQLite</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Free &amp; Open Source</td><td class="yes">✓ Free</td><td class="yes">✓ Free</td><td class="yes">✓ Free</td><td class="yes">✓ CE Free</td><td class="partial">Freemium</td></tr>
-            <tr><td>Windows / macOS / Linux</td><td class="yes">✓ All 3</td><td class="yes">✓ All 3</td><td class="partial">Windows only</td><td class="yes">✓ All 3</td><td class="yes">✓ All 3</td></tr>
-            <tr><td>Visual ER Diagram</td><td class="yes">✓</td><td class="yes">✓</td><td class="no">✗</td><td class="yes">✓</td><td class="no">✗</td></tr>
-            <tr><td>SQL Autocomplete</td><td class="yes">✓</td><td class="yes">✓</td><td class="partial">Basic</td><td class="yes">✓</td><td class="partial">Basic</td></tr>
-            <tr><td>Query EXPLAIN Visualizer</td><td class="yes">✓</td><td class="yes">✓</td><td class="no">✗</td><td class="yes">✓</td><td class="no">✗</td></tr>
-            <tr><td>Inline Table Editing</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-            <tr><td>FK Row Picker</td><td class="yes">✓</td><td class="no">✗</td><td class="no">✗</td><td class="no">✗</td><td class="no">✗</td></tr>
-            <tr><td>CSV Import via UI</td><td class="yes">✓</td><td class="partial">Wizard</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-            <tr><td>ALTER TABLE UI</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="partial">Partial</td></tr>
-            <tr><td>Built with Flutter (native perf)</td><td class="yes">✓</td><td class="no">✗</td><td class="no">✗</td><td class="no">✗</td><td class="no">✗</td></tr>
-            <tr><td>In-app Update Checker</td><td class="yes">✓</td><td class="no">✗</td><td class="no">✗</td><td class="no">✗</td><td class="yes">✓</td></tr>
+            <tr><td>Browse, edit, query, export</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+            <tr><td>Table designer</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓ (rebuilds when needed)</td></tr>
+            <tr><td>ER diagram, query builder, autocomplete, test data</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+            <tr><td>EXPLAIN</td><td>JSON tree</td><td>JSON tree</td><td>estimated plan (text)</td><td>query plan</td></tr>
+            <tr><td>Procedures / functions / triggers</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td>triggers</td></tr>
+            <tr><td>Events</td><td class="yes">✓</td><td class="no">–</td><td class="no">–</td><td class="no">–</td></tr>
+            <tr><td>Process list / kill</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓ (kill ends the session)</td><td class="no">–</td></tr>
+            <tr><td>Dashboard</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td>basic</td></tr>
+            <tr><td>Users &amp; privileges</td><td class="yes">✓</td><td class="no">–</td><td class="no">–</td><td class="no">–</td></tr>
+            <tr><td>SQL dump / restore, scheduled backups</td><td class="yes">✓</td><td class="no">–</td><td class="no">–</td><td>file backup/restore</td></tr>
+            <tr><td>Schema &amp; data compare</td><td class="yes">✓</td><td class="no">–</td><td class="no">–</td><td class="no">–</td></tr>
+            <tr><td>CSV/JSON import</td><td class="yes">✓</td><td class="no">–</td><td class="no">–</td><td class="no">–</td></tr>
           </tbody>
         </table>
       </div>
     </section>
+
+    <div style="text-align:center;display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;padding-bottom:1rem;">
+      <a href="download.html" class="btn btn-primary">Download Free</a>
+      <a href="docs.html" class="btn btn-outline">Read the Docs</a>
+    </div>
 
   </main>
 

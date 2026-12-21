@@ -3,27 +3,27 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SQLvanta — Free Open-Source MySQL Client for Windows, macOS &amp; Linux</title>
-    <meta name="title" content="SQLvanta — Free Open-Source MySQL Desktop Client">
-    <meta name="description" content="SQLvanta is a free, open-source MySQL desktop client for Windows, macOS &amp; Linux. Smart SQL editor, visual ER diagram, schema explorer, query builder. Free alternative to SQLyog, HeidiSQL, DBeaver, MySQL Workbench, TablePlus, DataGrip, Navicat, and Sequel Pro.">
-    <meta name="keywords" content="open source MySQL client, free MySQL GUI, MySQL desktop client, SQLyog alternative free, HeidiSQL alternative, DBeaver alternative free, MySQL Workbench alternative, TablePlus alternative free, DataGrip alternative free, Navicat alternative free, Sequel Pro alternative, Beekeeper Studio alternative, DBngin alternative, free database manager, MySQL GUI Windows, MySQL client macOS, MySQL GUI Linux, ER diagram tool, visual query builder, open source SQL tool, free SQL client desktop, MariaDB GUI, MySQL 8 client">
+    <title>SQLvanta — Free Open-Source Database Client for MySQL, MariaDB, PostgreSQL, SQL Server &amp; SQLite</title>
+    <meta name="title" content="SQLvanta — Free Open-Source Database Client Written in Rust">
+    <meta name="description" content="SQLvanta is a free, open-source, native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS &amp; Linux. SQL editor, ER diagram, query builder, table designer, backups and a CLI. A free alternative to SQLyog, Navicat and TablePlus.">
+    <meta name="keywords" content="open source database client, Rust database client, free MySQL GUI, PostgreSQL GUI, SQL Server client, SQLite GUI, MariaDB GUI, SQLyog alternative free, Navicat alternative free, TablePlus alternative free, ER diagram tool, visual query builder, SQL editor autocomplete, database CLI, egui, open source SQL tool, free SQL client desktop">
     <meta name="author" content="Senthilnasa">
     <link rel="canonical" href="https://sqlvanta.senthilnasa.me/">
 
     <!-- Open Graph -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://sqlvanta.senthilnasa.me/">
-    <meta property="og:title" content="SQLvanta — Free Open-Source MySQL Client">
-    <meta property="og:description" content="Free open-source MySQL desktop client for Windows, macOS &amp; Linux. Visual ER diagram, smart SQL editor, schema explorer. The best free alternative to SQLyog &amp; HeidiSQL.">
+    <meta property="og:title" content="SQLvanta — Free Open-Source Database Client in Rust">
+    <meta property="og:description" content="Fast native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS &amp; Linux. SQL editor, ER diagram, query builder, backups and a CLI. No telemetry.">
     <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image">
     <meta property="twitter:url" content="https://sqlvanta.senthilnasa.me/">
-    <meta property="twitter:title" content="SQLvanta — Free Open-Source MySQL Client">
-    <meta property="twitter:description" content="Free MySQL GUI for Windows, macOS &amp; Linux. Visual ER diagram, SQL editor, schema explorer. Open-source SQLyog &amp; HeidiSQL alternative.">
+    <meta property="twitter:title" content="SQLvanta — Free Open-Source Database Client in Rust">
+    <meta property="twitter:description" content="Native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite. SQL editor, ER diagram, query builder, CLI. Open-source SQLyog &amp; Navicat alternative.">
     <meta property="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
-    <meta name="twitter:image:alt" content="SQLvanta — Free Open-Source MySQL Desktop Client">
+    <meta name="twitter:image:alt" content="SQLvanta — Free Open-Source Database Client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite">
 
     <!-- Robots -->
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
@@ -37,21 +37,23 @@
           "@type": "SoftwareApplication",
           "name": "SQLvanta",
           "applicationCategory": "DeveloperApplication",
-          "operatingSystem": "Windows 10, Windows 11, macOS 12+, Ubuntu 20.04+",
+          "operatingSystem": "Windows, macOS, Linux",
           "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
           "downloadUrl": "https://sqlvanta.senthilnasa.me/download.html",
           "url": "https://sqlvanta.senthilnasa.me/",
-          "description": "Free, open-source MySQL desktop client with smart SQL editor, visual ER diagram designer, interactive schema explorer, and native performance on Windows, macOS, and Linux.",
+          "description": "Free, open-source native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, with a SQL editor, ER diagram, visual query builder, table designer, backups and a command-line tool.",
           "featureList": [
-            "SQL editor with keyword and column autocomplete",
-            "Visual ER diagram designer with FK relationship lines",
-            "Interactive schema explorer",
-            "Query EXPLAIN visualizer",
-            "Multi-tab workspace",
-            "Secure OS-keychain password storage",
+            "MySQL, MariaDB, PostgreSQL, SQL Server and SQLite",
+            "SQL editor with schema-aware autocomplete and formatting",
+            "ER diagram across databases and connections, export to SVG and PNG",
             "Visual query builder",
-            "Query history",
-            "Dark and light themes"
+            "Visual table designer with SQL preview",
+            "Inline data editing, import and export",
+            "TLS and SSH tunnels",
+            "Encrypted password vault",
+            "Backup, restore and scheduled backups (MySQL/MariaDB)",
+            "Command-line tool (sqlvanta-cli)",
+            "Dark, light and system themes"
           ]
         },
         {
@@ -60,27 +62,27 @@
             {
               "@type": "Question",
               "name": "Is SQLvanta free?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta is completely free and open-source under the MIT license. No subscription, no account, no telemetry." }
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta is free and open-source under the MIT license. No subscription, no account, no telemetry." }
             },
             {
               "@type": "Question",
-              "name": "Is SQLvanta a good SQLyog alternative?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta offers a smart SQL editor with autocomplete, visual ER diagram, schema explorer, query builder, and multi-tab workspace — the core features of SQLyog — but completely free and open-source." }
+              "name": "Which databases does SQLvanta support?",
+              "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as users and privileges, dump/restore and schema compare, are MySQL/MariaDB-only for now." }
             },
             {
               "@type": "Question",
-              "name": "How does SQLvanta compare to HeidiSQL and DBeaver?",
-              "acceptedAnswer": { "@type": "Answer", "text": "SQLvanta is a lightweight, native-performance MySQL client built with Flutter. Unlike HeidiSQL (Windows-only), SQLvanta runs on Windows, macOS, and Linux. Unlike DBeaver, it focuses specifically on MySQL/MariaDB with a clean, modern UI." }
+              "name": "Which platforms does SQLvanta run on?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Windows x64, macOS (Apple silicon and Intel) and Linux x64, as a native desktop app. A command-line tool and Docker images are included too." }
             },
             {
               "@type": "Question",
-              "name": "Which platforms does SQLvanta support?",
-              "acceptedAnswer": { "@type": "Answer", "text": "SQLvanta runs natively on Windows 10/11 (x64), macOS 12 Monterey or later (Apple Silicon and Intel), and Ubuntu 20.04+ / Debian 11+. It requires no .NET or Java runtime." }
+              "name": "How are saved passwords protected?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity." }
             },
             {
               "@type": "Question",
-              "name": "Does SQLvanta support MySQL 8?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta supports MySQL 5.7, 8.0, and 8.4, as well as MariaDB 10.4+. It uses the mysql_client Dart package which supports caching_sha2_password authentication used by MySQL 8." }
+              "name": "Is it the same app as the earlier version?",
+              "acceptedAnswer": { "@type": "Answer", "text": "No. Version 2 is a full rewrite in Rust. The earlier client is only available in the git history." }
             }
           ]
         }
@@ -95,7 +97,7 @@
       "@type": "WebSite",
       "name": "SQLvanta",
       "url": "https://sqlvanta.senthilnasa.me/",
-      "description": "Free open-source MySQL desktop client for Windows, macOS and Linux."
+      "description": "Free open-source database client in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS and Linux."
     }
     </script>
 
@@ -431,38 +433,23 @@
         <!-- ── Hero ─────────────────────────────────────────────────── -->
         <section class="hero container">
             <div class="hero-content">
-                <div class="phase-badge badge-done" style="margin-bottom:1rem;">Phase 1 — Available Now</div>
+                <div class="phase-badge badge-done" style="margin-bottom:1rem;">Version 2 — Rewritten in Rust</div>
                 <h1 class="hero-title">
-                    Free Open-Source<br><span class="gradient-text">MySQL Desktop Client</span>
+                    Free Open-Source<br><span class="gradient-text">Database Client in Rust</span>
                 </h1>
                 <p class="hero-subtitle">
-                    The best free alternative to SQLyog, HeidiSQL &amp; DBeaver.
-                    Smart SQL editor with autocomplete, visual ER diagram designer,
-                    schema explorer, and query builder — native on Windows, macOS &amp; Linux.
+                    A fast, native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.
+                    SQL editor with schema-aware autocomplete, ER diagram, visual query builder,
+                    table designer and backups — a free alternative to SQLyog, Navicat and TablePlus.
                 </p>
                 <div class="hero-cta">
                     <a href="download.html" class="btn btn-primary">Download Free</a>
-                    <a href="#install" class="btn btn-secondary">Develop Locally</a>
+                    <a href="#install" class="btn btn-secondary">Build from Source</a>
                 </div>
             </div>
             <div class="hero-visual">
                 <div class="glass-card visual-card">
-                    <img src="assets/logo.png" alt="SQLvanta" class="hero-logo">
-                    <div class="ac-demo">
-                        <div class="ac-demo-bar">query_editor.sql</div>
-                        <div class="ac-demo-body">
-                            <span class="ac-kw">SELECT</span> <span class="ac-col">u.id</span>, <span class="ac-col">u.name</span>,<br>
-                            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="ac-col">o.total</span><br>
-                            <span class="ac-kw">FROM</span> <span class="ac-table">users</span> <span class="ac-kw">u</span><br>
-                            <span class="ac-kw">JOIN</span> <span class="ac-table">orders</span>&nbsp;
-                            <span class="ac-popup">
-                                <div class="ac-popup-hdr">Databases &amp; Tables</div>
-                                <div class="ac-popup-item selected"><span class="match">or</span>ders</div>
-                                <div class="ac-popup-item"><span class="match">or</span>der_items</div>
-                                <div class="ac-popup-item"><span class="match">or</span>g_settings</div>
-                            </span>
-                        </div>
-                    </div>
+                    <img src="assets/screenshots/table-data.png" alt="SQLvanta table data view: the explorer lists a MySQL and a PostgreSQL connection, and the users table is open in a paged grid with filter, Row, Save, Discard and Export controls" style="width:100%;height:auto;border-radius:10px;display:block;">
                 </div>
             </div>
         </section>
@@ -471,7 +458,7 @@
         <section id="features" class="section container">
             <div class="section-heading">
                 <h2>Everything You <span class="gradient-text">Need</span></h2>
-                <p>A complete MySQL workbench experience, built natively with Flutter.</p>
+                <p>A single native binary built with egui — no web view, and it starts in well under a second.</p>
             </div>
 
             <div class="features-grid-6">
@@ -479,324 +466,203 @@
                 <div class="glass-card feature-card-sm">
                     <div class="feature-icon">🔌</div>
                     <div>
-                        <h3>Connection Manager</h3>
-                        <p>Save multiple MySQL connections with host, port, user, and database. Passwords stored securely via OS keychain (DPAPI / Keychain / libsecret) — never in plain text.</p>
+                        <h3>Connections</h3>
+                        <p>MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, several open at once. TLS modes, SSH tunnels, read-only connections, colour tags, folders and init SQL.</p>
+                    </div>
+                </div>
+
+                <div class="glass-card feature-card-sm">
+                    <div class="feature-icon">🔐</div>
+                    <div>
+                        <h3>Encrypted Vault</h3>
+                        <p>Saved passwords live in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.</p>
                     </div>
                 </div>
 
                 <div class="glass-card feature-card-sm">
                     <div class="feature-icon">✍️</div>
                     <div>
-                        <h3>Smart SQL Editor</h3>
-                        <p>Syntax-highlighted SQL editor powered by JetBrains Mono. Context-aware autocomplete surfaces databases, tables, and columns as you type — triggered by <kbd>.</kbd> or <kbd>Ctrl+Space</kbd>.</p>
+                        <h3>SQL Editor</h3>
+                        <p>Syntax highlighting, formatting (<kbd>Ctrl+Shift+F</kbd>) and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
+                    </div>
+                </div>
+
+                <div class="glass-card feature-card-sm">
+                    <div class="feature-icon">▶️</div>
+                    <div>
+                        <h3>Run Safely</h3>
+                        <p>Run the statement at the cursor or the whole script, including <code>DELIMITER</code> blocks and <code>GO</code> batches. Confirmation before <code>DROP</code>/<code>TRUNCATE</code> and <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
                     </div>
                 </div>
 
                 <div class="glass-card feature-card-sm">
                     <div class="feature-icon">📊</div>
                     <div>
-                        <h3>Results Grid</h3>
-                        <p>High-performance data grid via <code>pluto_grid</code> with sortable columns, row cap indicator, and a live info bar showing row count, execution time, and affected rows.</p>
-                    </div>
-                </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">🌲</div>
-                    <div>
-                        <h3>Object Browser</h3>
-                        <p>Lazy-loaded database tree organized into six colour-coded categories: Tables, Views, Stored Procedures, Functions, Triggers, and Events. Click any table to inspect its columns.</p>
+                        <h3>Data Grid</h3>
+                        <p>Paged, sortable grid with filters or a raw <code>WHERE</code>. Inline edit, add and delete rows — saved in one transaction, with a SQL preview first.</p>
                     </div>
                 </div>
 
                 <div class="glass-card feature-card-sm">
                     <div class="feature-icon">🗺️</div>
                     <div>
-                        <h3>Schema Designer</h3>
-                        <p>Visual ERD canvas with draggable table cards, pan &amp; pinch-zoom, and bezier FK relationship lines. Open via <kbd>Ctrl+Alt+D</kbd>. Pick any database to generate the diagram instantly.</p>
+                        <h3>ER Diagram</h3>
+                        <p>Across databases and across connections. Layered, force-directed or grid layout, crow's-foot edges, virtual relations, export to SVG and PNG.</p>
                     </div>
                 </div>
 
                 <div class="glass-card feature-card-sm">
                     <div class="feature-icon">🏗️</div>
                     <div>
-                        <h3>Query Builder</h3>
-                        <p>Form-driven visual SQL builder. Pick columns, add WHERE conditions with AND/OR logic, set ORDER BY and LIMIT — then send the generated SQL straight to the editor with one click.</p>
+                        <h3>Query Builder &amp; Table Designer</h3>
+                        <p>Drag tables in, get joins suggested from foreign keys, and generate SQL in each engine's dialect. A visual designer previews the SQL before applying.</p>
                     </div>
                 </div>
 
                 <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">📑</div>
+                    <div class="feature-icon">💾</div>
                     <div>
-                        <h3>Multi-Tab Workspace</h3>
-                        <p>Open unlimited tabs per session — Query Editor, Schema Designer, or Query Builder. Each tab tracks its own SQL state, results, and active database independently.</p>
+                        <h3>Backup, Import &amp; Export</h3>
+                        <p>MySQL/MariaDB dump and restore to <code>.sql</code> / <code>.sql.gz</code>, scheduled backups, CSV/JSON import, and export to CSV, JSON, SQL, Markdown, HTML or XLSX.</p>
                     </div>
                 </div>
 
                 <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">⚙️</div>
+                    <div class="feature-icon">⌨️</div>
                     <div>
-                        <h3>Settings</h3>
-                        <p>Tune the result row cap (100–10 000), toggle dark/light theme, and adjust font size. Preferences are persisted locally via Drift/SQLite.</p>
-                    </div>
-                </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">💻</div>
-                    <div>
-                        <h3>Native Desktop</h3>
-                        <p>First-class Windows, macOS, and Linux support. Native window chrome via <code>window_manager</code>, custom title bar, and platform-appropriate file paths.</p>
+                        <h3>Command Line</h3>
+                        <p><code>sqlvanta-cli</code> ships next to the app: test, query, dump, restore, schema-diff and data-diff — handy for scripts and containers.</p>
                     </div>
                 </div>
 
             </div>
         </section>
 
-        <!-- ── Autocomplete Deep-Dive ─────────────────────────────────── -->
-        <section class="section container">
+        <!-- ── Screenshots ───────────────────────────────────────────── -->
+        <section id="screenshots" class="section container">
             <div class="section-heading">
-                <h2>Context-Aware <span class="gradient-text">Autocomplete</span></h2>
-                <p>SQLvanta infers what you need from the SQL context — no manual lookup required.</p>
+                <h2>See It <span class="gradient-text">In Action</span></h2>
+                <p>Dark theme shown; light and system themes are also available.</p>
             </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1.5rem;">
+                <figure class="glass-card" style="margin:0;padding:1rem;">
+                    <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, a toolbar with Run, Run all, Stop, Format, Explain and History, and Messages, Plan and History tabs below" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
+                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Query editor — run the statement at the cursor or the whole script.</figcaption>
+                </figure>
+                <figure class="glass-card" style="margin:0;padding:1rem;">
+                    <img src="assets/screenshots/er-diagram.png" alt="SQLvanta ER diagram showing the users, teams and team_sizes tables with primary and foreign key badges and a crow's-foot relationship line between users and teams" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
+                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">ER diagram — layouts, clusters per database, virtual relations.</figcaption>
+                </figure>
+                <figure class="glass-card" style="margin:0;padding:1rem;">
+                    <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
+                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Server dashboard — live queries/s, connections, traffic and hit-ratio charts.</figcaption>
+                </figure>
+                <figure class="glass-card" style="margin:0;padding:1rem;">
+                    <img src="assets/screenshots/connections.png" alt="SQLvanta Connections dialog with a list of saved connections and a form for engine, host, port, user, password saved in the vault, SSL/TLS mode, timeout, read-only, colour tag, SSH tunnel and advanced options" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
+                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Connection manager — saved connections, folders and colour tags.</figcaption>
+                </figure>
+                <figure class="glass-card" style="margin:0;padding:1rem;">
+                    <img src="assets/screenshots/login.png" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords, with master password and repeat password fields and a Create vault button" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
+                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Vault — a master password encrypts saved passwords.</figcaption>
+                </figure>
+            </div>
+        </section>
 
-            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px,1fr)); gap:1.5rem; margin-top:1rem;">
-                <div class="glass-card">
-                    <div style="font-size:1.5rem;margin-bottom:0.75rem;">🔵</div>
-                    <h3 style="font-size:1.1rem;margin-bottom:0.5rem;">Dot trigger — <code style="font-size:0.8em;">dbname.</code></h3>
-                    <p style="color:var(--text-secondary);font-size:0.9rem;">Type a database name followed by <code>.</code> and the popup instantly shows all tables in that database, fetched live from the server.</p>
-                </div>
-                <div class="glass-card">
-                    <div style="font-size:1.5rem;margin-bottom:0.75rem;">🟢</div>
-                    <h3 style="font-size:1.1rem;margin-bottom:0.5rem;">Column trigger — <code style="font-size:0.8em;">tablename.</code></h3>
-                    <p style="color:var(--text-secondary);font-size:0.9rem;">Type a table alias or name followed by <code>.</code> to get a column list for that table, resolved against the active database.</p>
-                </div>
-                <div class="glass-card">
-                    <div style="font-size:1.5rem;margin-bottom:0.75rem;">🟡</div>
-                    <h3 style="font-size:1.1rem;margin-bottom:0.5rem;">Clause trigger — <code style="font-size:0.8em;">FROM </code></h3>
-                    <p style="color:var(--text-secondary);font-size:0.9rem;">After <code>FROM</code>, <code>JOIN</code>, <code>INTO</code>, or <code>UPDATE</code> the popup offers database names, fully-qualified <code>db.table</code> pairs, and bare table names.</p>
-                </div>
-                <div class="glass-card">
-                    <div style="font-size:1.5rem;margin-bottom:0.75rem;">🟣</div>
-                    <h3 style="font-size:1.1rem;margin-bottom:0.5rem;">Keyword completion</h3>
-                    <p style="color:var(--text-secondary);font-size:0.9rem;">Auto-shows after 2+ alphabetic characters. Matches from a curated list of 130+ MySQL keywords and functions. Live-filters as you keep typing.</p>
-                </div>
+        <!-- ── Engines ────────────────────────────────────────────────── -->
+        <section id="engines" class="section container">
+            <div class="section-heading">
+                <h2>Five Engines, <span class="gradient-text">One Client</span></h2>
+                <p>Features an engine doesn't support are hidden or show a short note, rather than failing.</p>
             </div>
+            <div class="stack-grid">
+                <div class="stack-chip"><span class="concern">MySQL</span><span class="package">5.7+ / 8.x</span></div>
+                <div class="stack-chip"><span class="concern">MariaDB</span><span class="package">10.x / 11.x</span></div>
+                <div class="stack-chip"><span class="concern">PostgreSQL</span><span class="package">12+</span></div>
+                <div class="stack-chip"><span class="concern">SQL Server</span><span class="package">2017+</span></div>
+                <div class="stack-chip"><span class="concern">SQLite</span><span class="package">3</span></div>
+            </div>
+            <p style="text-align:center;margin-top:1.5rem;font-size:0.9rem;color:var(--text-secondary);">See the full <a href="docs.html#engines" style="color:var(--brand-primary)">per-engine support table</a> and <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a>.</p>
         </section>
 
         <!-- ── Keyboard Shortcuts ─────────────────────────────────────── -->
         <section id="shortcuts" class="section container">
             <div class="section-heading">
                 <h2>Keyboard <span class="gradient-text">Shortcuts</span></h2>
-                <p>Power-user workflow at your fingertips.</p>
+                <p>More are listed in Help → Keyboard shortcuts.</p>
             </div>
 
             <div class="shortcut-grid">
-                <div class="shortcut-row"><span>Run query</span>         <kbd>F5</kbd></div>
-                <div class="shortcut-row"><span>Run query (alt)</span>   <kbd>Ctrl + Enter</kbd></div>
-                <div class="shortcut-row"><span>New Query tab</span>     <kbd>Ctrl + T</kbd></div>
-                <div class="shortcut-row"><span>New Query Builder tab</span> <kbd>Ctrl + K</kbd></div>
-                <div class="shortcut-row"><span>New Schema Designer tab</span> <kbd>Ctrl + Alt + D</kbd></div>
-                <div class="shortcut-row"><span>Show autocomplete</span> <kbd>Ctrl + Space</kbd></div>
-                <div class="shortcut-row"><span>Dismiss popup</span>     <kbd>Esc</kbd></div>
-                <div class="shortcut-row"><span>Select suggestion</span> <kbd>Tab</kbd> or <kbd>↵</kbd></div>
-                <div class="shortcut-row"><span>Navigate suggestions</span> <kbd>↑</kbd> <kbd>↓</kbd></div>
-                <div class="shortcut-row"><span>Close tab</span>         <kbd>Ctrl + W</kbd></div>
-                <div class="shortcut-row"><span>Switch theme</span>      Settings → Theme</div>
-                <div class="shortcut-row"><span>Settings</span>          Menu → Settings</div>
+                <div class="shortcut-row"><span>Run statement at cursor</span> <kbd>Ctrl + Enter</kbd></div>
+                <div class="shortcut-row"><span>Run whole script</span>        <kbd>Ctrl + Shift + Enter</kbd></div>
+                <div class="shortcut-row"><span>Cancel running query</span>   <kbd>Esc</kbd></div>
+                <div class="shortcut-row"><span>Format SQL</span>             <kbd>Ctrl + Shift + F</kbd></div>
             </div>
         </section>
 
         <!-- ── Architecture ───────────────────────────────────────────── -->
         <section id="architecture" class="section container">
             <div class="section-heading">
-                <h2>Clean <span class="gradient-text">Architecture</span></h2>
-                <p>Every feature is an isolated module following the same three-layer pattern.</p>
+                <h2>A Rust <span class="gradient-text">Workspace</span></h2>
+                <p>An engine-independent core library with two front ends.</p>
             </div>
 
             <div class="glass-card" style="max-width:700px;margin:0 auto;">
                 <div class="arch-row">
-                    <div class="arch-box presentation">Presentation<br><small style="font-weight:400;font-size:0.75rem;">Riverpod · Screens · Widgets</small></div>
+                    <div class="arch-box presentation">sqlvanta-app<br><small style="font-weight:400;font-size:0.75rem;">egui / eframe desktop UI</small></div>
                     <div class="arch-arrow">→</div>
-                    <div class="arch-box domain">Domain<br><small style="font-weight:400;font-size:0.75rem;">Entities · Repos · Use Cases</small></div>
+                    <div class="arch-box domain">sqlvanta-core<br><small style="font-weight:400;font-size:0.75rem;">engines · SQL · backup · compare</small></div>
                     <div class="arch-arrow">←</div>
-                    <div class="arch-box data">Data<br><small style="font-weight:400;font-size:0.75rem;">MySQL · Drift · SecureStorage</small></div>
+                    <div class="arch-box data">sqlvanta-cli<br><small style="font-weight:400;font-size:0.75rem;">clap command-line tool</small></div>
                 </div>
-                <p class="arch-note">Domain is pure Dart — zero Flutter/framework imports. Data implements domain interfaces.</p>
-
-                <div style="margin-top:2rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:0.75rem;">
-                    <div style="font-size:0.8rem;padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
-                        <div style="color:#c084fc;font-weight:600;margin-bottom:0.25rem;">connections/</div>
-                        <div style="color:var(--text-secondary);">CRUD, test, secure password storage</div>
-                    </div>
-                    <div style="font-size:0.8rem;padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
-                        <div style="color:#60a5fa;font-weight:600;margin-bottom:0.25rem;">workspace/</div>
-                        <div style="color:var(--text-secondary);">Sessions, multi-tab IDE shell</div>
-                    </div>
-                    <div style="font-size:0.8rem;padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
-                        <div style="color:#4ec9b0;font-weight:600;margin-bottom:0.25rem;">query_editor/</div>
-                        <div style="color:var(--text-secondary);">Editor, execution, history</div>
-                    </div>
-                    <div style="font-size:0.8rem;padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
-                        <div style="color:#f97316;font-weight:600;margin-bottom:0.25rem;">object_browser/</div>
-                        <div style="color:var(--text-secondary);">DB/table tree, lazy-loaded</div>
-                    </div>
-                    <div style="font-size:0.8rem;padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
-                        <div style="color:#22d3ee;font-weight:600;margin-bottom:0.25rem;">schema_designer/</div>
-                        <div style="color:var(--text-secondary);">ERD canvas, FK lines</div>
-                    </div>
-                    <div style="font-size:0.8rem;padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
-                        <div style="color:#eab308;font-weight:600;margin-bottom:0.25rem;">query_builder/</div>
-                        <div style="color:var(--text-secondary);">Visual SQL form builder</div>
-                    </div>
-                </div>
+                <p class="arch-note">Every database call is async (Tokio) and runs off the UI thread. The UI polls task handles each frame and never blocks.</p>
             </div>
         </section>
 
         <!-- ── Tech Stack ─────────────────────────────────────────────── -->
         <section class="section container">
             <div class="section-heading">
-                <h2>Tech <span class="gradient-text">Stack</span></h2>
-                <p>Best-in-class Flutter packages, carefully chosen for each concern.</p>
+                <h2>Built <span class="gradient-text">With</span></h2>
+                <p>The drivers and libraries behind each engine.</p>
             </div>
             <div class="stack-grid">
-                <div class="stack-chip"><span class="concern">State Management</span><span class="package">flutter_riverpod ^2.6</span></div>
-                <div class="stack-chip"><span class="concern">Navigation</span><span class="package">go_router ^14</span></div>
-                <div class="stack-chip"><span class="concern">Local Database</span><span class="package">drift ^2.20</span></div>
-                <div class="stack-chip"><span class="concern">Passwords</span><span class="package">flutter_secure_storage ^9</span></div>
-                <div class="stack-chip"><span class="concern">MySQL Driver</span><span class="package">mysql_client ^0.0.27</span></div>
-                <div class="stack-chip"><span class="concern">Window Chrome</span><span class="package">window_manager ^0.4</span></div>
-                <div class="stack-chip"><span class="concern">Theming</span><span class="package">flex_color_scheme ^8</span></div>
-                <div class="stack-chip"><span class="concern">SQL Editor</span><span class="package">flutter_code_editor ^0.3</span></div>
-                <div class="stack-chip"><span class="concern">Data Grid</span><span class="package">pluto_grid ^8.1</span></div>
-                <div class="stack-chip"><span class="concern">Split Panels</span><span class="package">split_view ^3.2</span></div>
-                <div class="stack-chip"><span class="concern">Fonts</span><span class="package">google_fonts ^6</span></div>
-                <div class="stack-chip"><span class="concern">Splash Shimmer</span><span class="package">shimmer ^3.0</span></div>
+                <div class="stack-chip"><span class="concern">UI</span><span class="package">egui / eframe</span></div>
+                <div class="stack-chip"><span class="concern">Async runtime</span><span class="package">Tokio</span></div>
+                <div class="stack-chip"><span class="concern">MySQL / MariaDB</span><span class="package">mysql_async</span></div>
+                <div class="stack-chip"><span class="concern">PostgreSQL</span><span class="package">tokio-postgres + rustls</span></div>
+                <div class="stack-chip"><span class="concern">SQL Server</span><span class="package">tiberius + rustls</span></div>
+                <div class="stack-chip"><span class="concern">SQLite</span><span class="package">rusqlite (bundled)</span></div>
+                <div class="stack-chip"><span class="concern">SSH tunnels</span><span class="package">russh</span></div>
+                <div class="stack-chip"><span class="concern">CLI</span><span class="package">clap</span></div>
             </div>
         </section>
 
-        <!-- ── Roadmap ────────────────────────────────────────────────── -->
-        <section id="roadmap" class="section container">
-            <div class="section-heading">
-                <h2>Phase <span class="gradient-text">Roadmap</span></h2>
-                <p>Where we are and where we're heading.</p>
-            </div>
-
-            <div class="glass-card" style="max-width:760px;margin:0 auto;padding:2.5rem 3rem;">
-                <div class="timeline">
-
-                    <div class="timeline-item">
-                        <div class="timeline-dot done"></div>
-                        <span class="phase-badge badge-done">Phase 1 — Complete</span>
-                        <h3>Core Workbench</h3>
-                        <ul>
-                            <li>Connection Manager</li>
-                            <li>Secure password storage</li>
-                            <li>SQL Editor + syntax highlighting</li>
-                            <li>Context-aware autocomplete</li>
-                            <li>Results grid (pluto_grid)</li>
-                            <li>Object browser with 6 categories</li>
-                            <li>Schema Designer (ERD)</li>
-                            <li>Visual Query Builder</li>
-                            <li>Multi-tab workspace</li>
-                            <li>Dark &amp; light themes</li>
-                            <li>Windows / macOS / Linux</li>
-                        </ul>
-                    </div>
-
-                    <div class="timeline-item">
-                        <div class="timeline-dot next"></div>
-                        <span class="phase-badge badge-next">Phase 2 — Next</span>
-                        <h3>Power Features</h3>
-                        <ul>
-                            <li>Native MySQL C API via FFI</li>
-                            <li>Monaco editor via WebView</li>
-                            <li>Inline table data editing</li>
-                            <li>Query history browser</li>
-                        </ul>
-                    </div>
-
-                    <div class="timeline-item">
-                        <div class="timeline-dot later"></div>
-                        <span class="phase-badge badge-later">Phase 3</span>
-                        <h3>Schema Tools</h3>
-                        <ul>
-                            <li>Schema alteration wizard</li>
-                            <li>SSH tunneling</li>
-                            <li>SSL connections</li>
-                            <li>Import / export wizards</li>
-                        </ul>
-                    </div>
-
-                    <div class="timeline-item">
-                        <div class="timeline-dot later"></div>
-                        <span class="phase-badge badge-later">Phase 4</span>
-                        <h3>Advanced Analysis</h3>
-                        <ul>
-                            <li>Schema compare</li>
-                            <li>EXPLAIN visualizer</li>
-                            <li>Backup scheduler</li>
-                            <li>Sync wizard</li>
-                        </ul>
-                    </div>
-
-                    <div class="timeline-item" style="margin-bottom:0;">
-                        <div class="timeline-dot later"></div>
-                        <span class="phase-badge badge-later">Phase 5</span>
-                        <h3>Extensibility</h3>
-                        <ul>
-                            <li>Plugin system</li>
-                            <li>Automation &amp; job scheduler</li>
-                            <li>Email alerts</li>
-                            <li>PostgreSQL, SQLite, SQL Server</li>
-                        </ul>
-                    </div>
-
-                </div>
-            </div>
-        </section>
-
-        <!-- ── Develop Locally ───────────────────────────────────────── -->
+        <!-- ── Install / Build ───────────────────────────────────────── -->
         <section id="install" class="section container">
             <div class="section-heading">
-                <h2>Develop <span class="gradient-text">Locally</span></h2>
-                <p>Build from source in under 5 minutes. No special setup required.</p>
+                <h2>Build from <span class="gradient-text">Source</span></h2>
+                <p>Needs a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" style="color:var(--brand-primary)">rustup</a>, 1.85 or newer).</p>
             </div>
 
             <div style="max-width:700px;margin:0 auto;display:flex;flex-direction:column;gap:1.5rem;">
 
                 <div>
-                    <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.08em;">Prerequisites</p>
-                    <div class="install-block">
-                        <pre><span class="comment"># Flutter 3.x (stable channel)</span>
-<span class="cmd">flutter</span> doctor
-<span class="comment"># Ensure Windows / macOS / Linux desktop is enabled</span>
-<span class="cmd">flutter</span> config <span class="flag">--enable-windows-desktop</span></pre>
-                    </div>
-                </div>
-
-                <div>
                     <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.08em;">Clone &amp; Run</p>
                     <div class="install-block">
-                        <pre><span class="cmd">git</span> clone https://github.com/senthilnasa/sqlvanta
+                        <pre><span class="cmd">git</span> clone https://github.com/senthilnasa/sqlvanta.git
 <span class="cmd">cd</span> sqlvanta
-<span class="cmd">flutter</span> pub get
-<span class="cmd">flutter</span> run <span class="flag">-d windows</span>    <span class="comment"># or -d macos / -d linux</span></pre>
-                    </div>
-                </div>
-
-                <div>
-                    <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.08em;">After modifying Drift / Riverpod / Freezed</p>
-                    <div class="install-block">
-                        <pre><span class="cmd">dart</span> run build_runner build <span class="flag">--delete-conflicting-outputs</span></pre>
+<span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta               <span class="comment"># desktop app</span>
+<span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta-cli -- --help</pre>
                     </div>
                 </div>
 
                 <div>
                     <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.08em;">Tests</p>
                     <div class="install-block">
-                        <pre><span class="cmd">flutter</span> test                          <span class="comment"># unit + widget</span>
-<span class="cmd">flutter</span> test integration_test/         <span class="comment"># integration</span></pre>
+                        <pre><span class="cmd">cargo</span> test <span class="flag">--workspace</span>   <span class="comment"># integration tests skip without servers</span></pre>
                     </div>
                 </div>
+
+                <p style="color:var(--text-secondary);font-size:0.9rem;text-align:center;">On Linux you also need the usual X11/Wayland and OpenGL runtime libraries; on Windows, the MSVC build tools. Prefer a container? See the <a href="download.html#docker" style="color:var(--brand-primary)">Docker instructions</a>.</p>
 
                 <div style="text-align:center;padding-top:1rem;display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;">
                     <a href="https://github.com/senthilnasa/sqlvanta" target="_blank" class="btn btn-primary" rel="noopener">View on GitHub</a>
@@ -812,7 +678,7 @@
                 <div style="font-size:2.5rem;margin-bottom:1rem;">🤝</div>
                 <h2 style="font-size:1.8rem;margin-bottom:0.75rem;">Want to Add a Feature?</h2>
                 <p style="color:var(--text-secondary);margin-bottom:2rem;line-height:1.7;">
-                    SQLvanta is fully open-source. Fork the repo, implement your feature following the clean architecture guide, then open a pull request. Every contribution is welcome.
+                    SQLvanta is fully open-source under the MIT license. Fork the repo, run <code>cargo fmt</code>, <code>clippy</code> and the tests, then open a pull request. Every contribution is welcome.
                 </p>
                 <div style="display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;">
                     <a href="contribute.html" class="btn btn-primary">How to Create a Pull Request</a>
@@ -821,151 +687,16 @@
             </div>
         </section>
 
-        <!-- ── SQLvanta vs Competitors ───────────────────────────────── -->
+        <!-- ── Alternatives ──────────────────────────────────────────── -->
         <section class="section container" id="alternatives" aria-labelledby="alt-heading">
             <div class="section-heading">
-                <h2 id="alt-heading">Free Alternative to <span class="gradient-text">Every MySQL Client</span></h2>
-                <p>SQLvanta is a free, open-source replacement for SQLyog, HeidiSQL, DBeaver, MySQL Workbench, TablePlus, DataGrip, Navicat, Sequel Pro, and more.</p>
+                <h2 id="alt-heading">A Free Alternative to <span class="gradient-text">SQLyog, Navicat &amp; TablePlus</span></h2>
+                <p>SQLvanta is a free, open-source alternative to SQLyog, Navicat and TablePlus, with no telemetry and no account.</p>
             </div>
-
-            <!-- Alternative cards -->
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;margin-bottom:3rem;">
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">SQLyog</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">SQLyog costs $149/year. SQLvanta is free, open-source, and covers the same core feature set.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">HeidiSQL</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">HeidiSQL is Windows-only. SQLvanta runs on Windows, macOS, and Linux natively.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">MySQL Workbench</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">Workbench is slow and heavyweight. SQLvanta is a lightweight native app with a modern UI.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">TablePlus</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">TablePlus costs $89+. SQLvanta is completely free with visual ER diagram and query builder.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">DataGrip</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">DataGrip is $229/year (JetBrains). SQLvanta is free and MIT-licensed.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">Navicat</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">Navicat for MySQL costs $199+. SQLvanta is free, open-source, and cross-platform.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">Sequel Pro</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">Sequel Pro is macOS-only and no longer actively maintained. SQLvanta is cross-platform and actively developed.</p>
-                </div>
-                <div class="glass-card" style="padding:1.1rem 1.25rem;">
-                    <div style="font-size:0.7rem;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem;">Free alternative to</div>
-                    <h3 style="font-size:1rem;margin-bottom:0.3rem;">DBeaver</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);">DBeaver requires a Java runtime and is generalist. SQLvanta is focused on MySQL/MariaDB with no JRE dependency.</p>
-                </div>
-            </div>
-
-            <!-- Feature comparison table -->
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;font-size:0.875rem;" aria-label="Comparison of MySQL desktop clients">
-                    <thead>
-                        <tr style="border-bottom:2px solid rgba(255,255,255,0.12);">
-                            <th style="text-align:left;padding:0.75rem 1rem;color:var(--text-secondary);font-weight:600;min-width:160px;">Feature</th>
-                            <th style="padding:0.75rem 1rem;color:#60a5fa;font-weight:700;background:rgba(59,130,246,0.06);border-radius:8px 8px 0 0;">SQLvanta</th>
-                            <th style="padding:0.75rem 1rem;color:var(--text-secondary);font-weight:500;">SQLyog</th>
-                            <th style="padding:0.75rem 1rem;color:var(--text-secondary);font-weight:500;">HeidiSQL</th>
-                            <th style="padding:0.75rem 1rem;color:var(--text-secondary);font-weight:500;">DBeaver CE</th>
-                            <th style="padding:0.75rem 1rem;color:var(--text-secondary);font-weight:500;">TablePlus</th>
-                            <th style="padding:0.75rem 1rem;color:var(--text-secondary);font-weight:500;">Workbench</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">Price</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">Free</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">$149/yr</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">Free</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">Free</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">$89+</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">Free</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">Open Source</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓ MIT</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">Windows</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">macOS</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">Linux</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">Visual ER Diagram</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">Visual Query Builder</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#eab308;">Partial</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#eab308;">Partial</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">✗</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#eab308;">Partial</td>
-                        </tr>
-                        <tr>
-                            <td style="padding:0.65rem 1rem;color:var(--text-primary);">No Java / .NET</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;font-weight:700;background:rgba(59,130,246,0.04);">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#ef4444;">Needs JRE</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                            <td style="padding:0.65rem 1rem;text-align:center;color:#22c55e;">✓</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <!-- SEO keyword paragraph (visible but styled as secondary text) -->
-            <p style="margin-top:2rem;font-size:0.82rem;color:var(--text-secondary);text-align:center;max-width:760px;margin-left:auto;margin-right:auto;line-height:1.8;">
-                SQLvanta is a free, open-source alternative to <strong style="color:var(--text-primary);">SQLyog</strong>, <strong style="color:var(--text-primary);">HeidiSQL</strong>, <strong style="color:var(--text-primary);">DBeaver</strong>, <strong style="color:var(--text-primary);">MySQL Workbench</strong>, <strong style="color:var(--text-primary);">TablePlus</strong>, <strong style="color:var(--text-primary);">DataGrip</strong>, <strong style="color:var(--text-primary);">Navicat</strong>, <strong style="color:var(--text-primary);">Sequel Pro</strong>, <strong style="color:var(--text-primary);">Beekeeper Studio</strong>, and <strong style="color:var(--text-primary);">DBngin</strong> — supporting MySQL 5.7, 8.0, 8.4 and MariaDB 10.4+ on Windows, macOS, and Linux.
+            <p style="font-size:0.9rem;color:var(--text-secondary);text-align:center;max-width:760px;margin:0 auto;line-height:1.8;">
+                It covers MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS and Linux. It does not yet have everything the commercial tools offer —
+                Oracle, MongoDB and Redis drivers, Kerberos/LDAP or cloud IAM authentication, SSH agent forwarding and jump hosts, result charts, AI assistance and team sharing of connections are not implemented.
+                See the <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a> for details.
             </p>
         </section>
 
@@ -981,43 +712,43 @@
                         Is SQLvanta free? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        Yes. SQLvanta is completely free and open-source under the MIT license. There is no subscription, no account required, no telemetry, and no ads — ever.
+                        Yes. SQLvanta is free and open-source under the MIT license. There is no subscription, no account and no telemetry.
                     </p>
                 </details>
 
                 <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
                     <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Is SQLvanta a good free alternative to SQLyog? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
+                        Which databases does SQLvanta support? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        Yes. SQLvanta covers the core SQLyog feature set — smart SQL editor with autocomplete, visual ER diagram, schema explorer, multi-tab workspace, and query builder — completely free and open-source. SQLyog costs $149/year; SQLvanta costs nothing.
+                        MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as users and privileges, dump/restore and schema compare, are MySQL/MariaDB-only for now — see the <a href="docs.html#engines" style="color:var(--brand-primary)">engine support table</a>.
                     </p>
                 </details>
 
                 <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
                     <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        How does SQLvanta compare to HeidiSQL and DBeaver? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
+                        Which platforms does SQLvanta run on? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        HeidiSQL is Windows-only. SQLvanta runs on Windows, macOS, and Linux with native performance. DBeaver requires a Java runtime and supports many databases; SQLvanta focuses on MySQL/MariaDB with a lightweight, modern UI and no Java dependency.
+                        Windows x64, macOS (Apple silicon and Intel) and Linux x64, as a native desktop app. A command-line tool and Docker images are included too.
                     </p>
                 </details>
 
                 <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
                     <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Which platforms does SQLvanta support? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
+                        How are saved passwords protected? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        SQLvanta runs natively on <strong>Windows 10/11 (x64)</strong>, <strong>macOS 12 Monterey+</strong> (Apple Silicon and Intel), and <strong>Ubuntu 20.04+ / Debian 11+</strong>. No .NET, Java, or browser runtime required.
+                        Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, and the vault auto-locks after inactivity. Errors and logs never contain passwords.
                     </p>
                 </details>
 
                 <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
                     <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Does SQLvanta support MySQL 8 and MariaDB? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
+                        Is it the same app as the earlier version? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        Yes. SQLvanta supports MySQL 5.7, 8.0, and 8.4 including <code>caching_sha2_password</code> authentication used by MySQL 8+. MariaDB 10.4 and later is also fully supported.
+                        No. Version 2 is a full rewrite in Rust. The earlier client is only available in the git history.
                     </p>
                 </details>
 
@@ -1030,11 +761,11 @@
     <footer class="footer">
         <div class="container footer-content">
             <div class="footer-logo">
-                <img src="assets/logo.png" alt="SQLvanta — Free Open-Source MySQL Client" width="120" height="32" loading="lazy">
+                <img src="assets/logo.png" alt="SQLvanta — Free Open-Source Database Client" width="120" height="32" loading="lazy">
                 <p>&copy; 2026 SQLvanta Contributors. MIT License.</p>
             </div>
             <div class="footer-credits">
-                <p>Built with Flutter &amp; ❤️</p>
+                <p>Built with Rust &amp; ❤️</p>
                 <div class="special-thanks">
                     <p>Special thanks to <a href="https://bestbuddy.dev/"><span class="highlight-credit">Best Buudy Technology</span></a> and <span class="highlight-credit">GitHub</span> for helping build this app!</p>
                 </div>
