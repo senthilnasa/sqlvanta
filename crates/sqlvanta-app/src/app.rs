@@ -48,6 +48,7 @@ pub struct SqlVantaApp {
     manager: ConnectionManager,
     pw_prompt: PasswordPrompt,
     toasts: Toasts,
+    scheduler: crate::tabs::schedules::Scheduler,
     confirm: Option<PendingConfirm>,
     sql_tasks: Vec<Task<(String, Result<String, String>, Option<(Uuid, Option<String>)>)>>,
     close_request: Option<usize>,
@@ -103,6 +104,7 @@ impl SqlVantaApp {
             manager: ConnectionManager::default(),
             pw_prompt: PasswordPrompt::default(),
             toasts: Toasts::default(),
+            scheduler: crate::tabs::schedules::Scheduler::new(),
             confirm: None,
             sql_tasks: Vec::new(),
             close_request: None,
@@ -692,6 +694,7 @@ impl eframe::App for SqlVantaApp {
                 }
             }
         }
+        self.scheduler.tick(&ctx, &self.servers, &self.data_dir, &mut self.toasts);
         let mut actions: Vec<Action> = Vec::new();
         if let Some(target) = self.dev_open.clone() {
             if let Some(id) = self.servers.keys().next().copied() {
