@@ -7,12 +7,17 @@
 
 pub mod backup;
 pub mod compare;
+pub mod complete;
 pub mod config;
+pub mod dashboard;
+pub mod datagen;
 pub mod db;
 pub mod engine;
 pub mod error;
 pub mod io;
 pub mod profile;
+pub mod schedule;
+pub mod snippets;
 pub mod sql;
 pub mod store;
 pub mod vault;
