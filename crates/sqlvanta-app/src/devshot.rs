@@ -25,29 +25,25 @@ impl DevShot {
         Some(Self { path: path.into(), start: Instant::now(), delay: Duration::from_secs_f32(delay.max(0.2)), requested: false })
     }
 
-    /// Call every frame. Returns true once the file is written.
-    pub fn frame(&mut self, ctx: &egui::Context) -> bool {
+    /// Call every frame. The PNG is written from egui's screenshot callback,
+    /// then the window closes.
+    pub fn frame(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(100));
-        if !self.requested && self.start.elapsed() >= self.delay {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-            self.requested = true;
+        if self.requested || self.start.elapsed() < self.delay {
+            return;
         }
-        let image = ctx.input(|i| {
-            i.raw.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        if let Some(img) = image {
-            let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
-            match write_png(&self.path, img.size[0] as u32, img.size[1] as u32, &rgba) {
-                Ok(()) => tracing::info!("screenshot saved to {}", self.path.display()),
+        self.requested = true;
+        let path = self.path.clone();
+        let c = ctx.clone();
+        ctx.request_screenshot(move |img| {
+            let rgba: Vec<u8> = img.pixels().iter().flat_map(|p| p.to_array()).collect();
+            match write_png(&path, img.size()[0] as u32, img.size()[1] as u32, &rgba) {
+                Ok(()) => tracing::info!("screenshot saved to {}", path.display()),
                 Err(e) => tracing::error!("screenshot failed: {e}"),
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return true;
-        }
-        false
+            c.send_viewport_cmd(egui::ViewportCommand::Close);
+            c.request_repaint();
+        });
     }
 }
 

@@ -219,8 +219,18 @@ pub fn result_grid(
         .sense(Sense::click())
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(48.0));
-    for c in &rs.columns {
-        let w = (c.name.len() as f32 * 8.0).clamp(70.0, 260.0);
+    // Size columns from the header and the first rows (monospace ≈ 0.6 em).
+    let char_w = opts.font_size * 0.62;
+    for (i, c) in rs.columns.iter().enumerate() {
+        let longest = rs
+            .rows
+            .iter()
+            .take(200)
+            .map(|r| r.get(i).map(|v| cell_text(v).chars().count()).unwrap_or(0))
+            .max()
+            .unwrap_or(0)
+            .max(c.name.chars().count() + 2);
+        let w = (longest as f32 * char_w + 18.0).clamp(64.0, 420.0);
         table = table.column(Column::initial(w).at_least(40.0).clip(true));
     }
 

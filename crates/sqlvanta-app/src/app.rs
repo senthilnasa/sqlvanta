@@ -65,6 +65,7 @@ impl SqlVantaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf) -> Self {
         let mut settings = Settings::load(&data_dir).unwrap_or_default();
         settings.sanitize();
+        theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, settings.theme, settings.font_size);
         let mut profiles = ProfileStore::load(&data_dir).unwrap_or_else(|e| {
             tracing::error!("cannot load connections: {e}");
@@ -750,7 +751,7 @@ impl eframe::App for SqlVantaApp {
                     self.manager.open = true;
                 }
                 // Quick-connect to saved profiles.
-                ui.menu_button("▾", |ui| {
+                ui.menu_button("Saved ▾", |ui| {
                     let profiles = self.profiles.profiles.clone();
                     for p in profiles {
                         let connected = self.servers.contains_key(&p.id);

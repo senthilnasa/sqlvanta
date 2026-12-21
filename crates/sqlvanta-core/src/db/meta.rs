@@ -15,10 +15,25 @@ use crate::sql::{qualified, quote_ident};
 use crate::{Error, Result};
 
 /// System schemas that are hidden by default in the explorer.
-pub const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "mysql", "performance_schema", "sys"];
+/// Schemas/databases hidden unless "show system databases" is on: MySQL and
+/// MariaDB, PostgreSQL catalogs, SQL Server system databases and schemas.
+pub const SYSTEM_SCHEMAS: [&str; 11] = [
+    "information_schema",
+    "mysql",
+    "performance_schema",
+    "sys",
+    "pg_catalog",
+    "pg_toast",
+    "master",
+    "model",
+    "msdb",
+    "tempdb",
+    "temp",
+];
 
 pub fn is_system_schema(name: &str) -> bool {
-    SYSTEM_SCHEMAS.iter().any(|s| s.eq_ignore_ascii_case(name))
+    let l = name.to_ascii_lowercase();
+    SYSTEM_SCHEMAS.iter().any(|s| *s == l) || l.starts_with("pg_temp_") || l.starts_with("pg_toast_temp_")
 }
 
 fn s(row: &Row, idx: usize) -> String {

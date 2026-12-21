@@ -101,6 +101,48 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
     });
 }
 
+/// Use the platform's UI and code fonts when present (Segoe UI and Cascadia
+/// Mono on Windows, DejaVu/Noto on Linux, SF/Menlo on macOS), keeping egui's
+/// bundled fonts and emoji/symbol fonts as fallbacks.
+pub fn install_fonts(ctx: &egui::Context) {
+    use egui::{FontData, FontDefinitions};
+    use std::sync::Arc;
+    const UI: &[&str] = &[
+        "C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+    ];
+    const MONO: &[&str] = &[
+        "C:/Windows/Fonts/CascadiaMono.ttf",
+        "C:/Windows/Fonts/consola.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+    ];
+    const SYMBOLS: &[&str] = &["C:/Windows/Fonts/seguisym.ttf"];
+    let load = |list: &[&str]| list.iter().find_map(|p| std::fs::read(p).ok());
+    let mut fonts = FontDefinitions::default();
+    if let Some(bytes) = load(UI) {
+        fonts.font_data.insert("system-ui".into(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system-ui".into());
+    }
+    if let Some(bytes) = load(MONO) {
+        fonts.font_data.insert("system-mono".into(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "system-mono".into());
+    }
+    if let Some(bytes) = load(SYMBOLS) {
+        fonts.font_data.insert("system-symbols".into(), Arc::new(FontData::from_owned(bytes)));
+        for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(fam).or_default().push("system-symbols".into());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
 pub fn muted(ui: &egui::Ui) -> Color32 {
     ui.visuals().weak_text_color()
 }
