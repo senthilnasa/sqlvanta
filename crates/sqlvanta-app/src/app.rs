@@ -55,6 +55,9 @@ pub struct SqlVantaApp {
     applied_theme: Option<(Theme, u32)>,
     show_shortcuts: bool,
     show_about: bool,
+    devshot: Option<crate::devshot::DevShot>,
+    dev_connect: bool,
+    dev_open: Option<String>,
 }
 
 impl SqlVantaApp {
@@ -73,12 +76,20 @@ impl SqlVantaApp {
             }
             profiles.upsert(p);
         }
+        let mut vault = None;
+        if let Some(pw) = crate::devshot::dev_var("SQLVANTA_DEV_UNLOCK") {
+            vault = if sqlvanta_core::vault::exists(&data_dir) {
+                Vault::unlock(&data_dir, &pw).ok()
+            } else {
+                Vault::create(&data_dir, &pw, sqlvanta_core::vault::Cost::default()).ok()
+            };
+        }
         let history = History::load(&data_dir, settings.history_limit).unwrap_or_else(|_| History::load(&std::env::temp_dir(), 10).expect("history"));
         Self {
             data_dir,
             settings,
             settings_open: false,
-            vault: None,
+            vault,
             login: Login::default(),
             profiles,
             env_passwords,
@@ -99,6 +110,9 @@ impl SqlVantaApp {
             applied_theme: None,
             show_shortcuts: false,
             show_about: false,
+            devshot: crate::devshot::DevShot::from_env(),
+            dev_connect: crate::devshot::dev_var("SQLVANTA_DEV_CONNECT").is_some(),
+            dev_open: crate::devshot::dev_var("SQLVANTA_DEV_OPEN"),
         }
     }
 
@@ -636,6 +650,9 @@ impl SqlVantaApp {
 impl eframe::App for SqlVantaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(d) = &mut self.devshot {
+            d.frame(&ctx);
+        }
         let key = (self.settings.theme, (self.settings.font_size * 10.0) as u32);
         if self.applied_theme != Some(key) {
             theme::apply(&ctx, self.settings.theme, self.settings.font_size);
@@ -668,7 +685,24 @@ impl eframe::App for SqlVantaApp {
         }
 
         self.poll();
+        if std::mem::take(&mut self.dev_connect) {
+            for p in self.profiles.profiles.clone() {
+                if p.ephemeral {
+                    self.connect(&ctx, p, None, None);
+                }
+            }
+        }
         let mut actions: Vec<Action> = Vec::new();
+        if let Some(target) = self.dev_open.clone() {
+            if let Some(id) = self.servers.keys().next().copied() {
+                self.dev_open = None;
+                if let Some((db, table)) = target.split_once('.') {
+                    actions.push(Action::OpenTable { server: id, database: db.into(), table: table.into(), is_view: false });
+                } else {
+                    actions.push(Action::OpenQuery { server: id, database: None, sql: target });
+                }
+            }
+        }
 
         // Global shortcuts.
         let (new_conn, new_query, close, next, prev, bigger, smaller) = ctx.input_mut(|i| {

@@ -4466,6 +4466,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "flate2",
  "rfd",
  "serde",
  "serde_json",
