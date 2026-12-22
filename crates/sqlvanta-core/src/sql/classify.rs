@@ -176,6 +176,55 @@ pub fn is_allowed_read_only(sql: &str, mysql: bool) -> bool {
     }
 }
 
+/// Upper-case words of T-SQL outside strings, quoted names and comments.
+/// Unlike MySQL, `#` starts a temporary table name, a backslash is an
+/// ordinary character and block comments nest.
+fn tsql_words(sql: &str) -> Vec<String> {
+    let c: Vec<char> = sql.chars().collect();
+    let two = |i: usize, a: char, b: char| c.get(i) == Some(&a) && c.get(i + 1) == Some(&b);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        if two(i, '-', '-') {
+            while i < c.len() && c[i] != '\n' {
+                i += 1;
+            }
+        } else if two(i, '/', '*') {
+            let mut depth = 0;
+            loop {
+                if two(i, '/', '*') {
+                    depth += 1;
+                    i += 2;
+                } else if two(i, '*', '/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                if depth == 0 || i >= c.len() {
+                    break;
+                }
+            }
+        } else if let Some(end) = [('\'', '\''), ('"', '"'), ('[', ']')].iter().find(|q| q.0 == c[i]).map(|q| q.1) {
+            // A doubled closing quote just opens the next piece.
+            i += 1;
+            while i < c.len() && c[i] != end {
+                i += 1;
+            }
+            i += 1;
+        } else if c[i].is_alphanumeric() || "_#@$".contains(c[i]) {
+            let start = i;
+            while i < c.len() && (c[i].is_alphanumeric() || "_#@$".contains(c[i])) {
+                i += 1;
+            }
+            out.push(c[start..i].iter().collect::<String>().to_uppercase());
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 /// [`is_read_only`] for a whole T-SQL batch, where statements need no `;`
 /// between them: no word that changes anything may appear anywhere.
 pub fn is_batch_read_only(sql: &str) -> bool {
@@ -209,7 +258,8 @@ pub fn is_batch_read_only(sql: &str) -> bool {
         "OPENQUERY",
         "OPENDATASOURCE",
     ];
-    is_read_only(sql) && !words(sql).iter().any(|w| WRITES.contains(&w.as_str()))
+    let w = tsql_words(sql);
+    matches!(w.first().map(String::as_str), Some("SELECT" | "WITH" | "USE" | "VALUES")) && !w.iter().any(|w| WRITES.contains(&w.as_str()))
 }
 
 #[cfg(test)]
@@ -252,7 +302,17 @@ mod tests {
     #[test]
     fn read_only_batches() {
         assert!(is_batch_read_only("select a, 'delete' from t -- drop it"));
-        for q in ["select 1; delete from t", "select 1 delete from t", "select * into x from t", "select 1\nexec p", "update t set a = 1"] {
+        assert!(is_batch_read_only("select [delete], 'it''s; drop' from #tmp /* /* x */ drop */"));
+        for q in [
+            "select 1; delete from t",
+            "select 1 delete from t",
+            "select * into x from t",
+            "select 1\nexec p",
+            "select * from #t delete from t",
+            "select 'a\\' delete from t --'",
+            "select 1 /* /* */ */ drop table t",
+            "update t set a = 1",
+        ] {
             assert!(!is_batch_read_only(q), "{q}");
         }
     }
