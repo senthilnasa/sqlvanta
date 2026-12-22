@@ -955,3 +955,81 @@ async fn schema_compare_and_sync() {
     dst.drop_user().await;
     third.drop_user().await;
 }
+
+#[tokio::test]
+async fn json_and_boolean_columns() {
+    let Some(mut s) = Schema::new("json").await else { return };
+    if s.admin.info().major < 23 {
+        println!("JSON and BOOLEAN columns need Oracle 23ai: skipped");
+        return s.drop_user().await;
+    }
+    let owner = s.name.clone();
+    let cancel = CancelToken::new();
+    ok(&mut s.c, "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, doc JSON, flag BOOLEAN)").await;
+    let columns = s.c.columns(&owner, "T").await.expect("columns");
+    assert_eq!(columns.iter().map(|c| c.column_type.as_str()).collect::<Vec<_>>(), ["NUMBER(10)", "JSON", "BOOLEAN"]);
+
+    // The grid: insert, read, change and clear.
+    let text = |v: &str| Cell::Text(v.into());
+    let values = |list: &[(&str, Cell)]| list.iter().map(|(n, v)| (n.to_string(), v.clone())).collect::<Vec<_>>();
+    let insert = RowChange::Insert { values: values(&[("ID", text("1")), ("DOC", text("{\"a\":[1,\"é'\"]}")), ("FLAG", text("TRUE"))]) };
+    s.c.apply_changes(&owner, "T", &[insert], false).await.expect("insert");
+    let req = BrowseRequest { db: owner.clone(), table: "T".into(), limit: 10, ..Default::default() };
+    let row = s.c.browse(&req).await.expect("browse").result.rows.remove(0);
+    let shown: Vec<String> = row.iter().map(Cell::display).collect();
+    assert_eq!(shown[1], "{\"a\":[1,\"é'\"]}");
+    let flag = shown[2].clone();
+    assert!(flag.eq_ignore_ascii_case("true") || flag == "1", "{flag}");
+    let key = values(&[("ID", text("1"))]);
+    let change = RowChange::Update { key: key.clone(), set: values(&[("DOC", text("[true,null]")), ("FLAG", text("false"))]) };
+    s.c.apply_changes(&owner, "T", &[change], false).await.expect("update");
+    assert_eq!(table(&mut s.c, "SELECT JSON_SERIALIZE(doc), CASE WHEN flag THEN 'T' ELSE 'F' END FROM t").await, [["[true,null]", "F"]]);
+    // What the grid shows can be written back unchanged.
+    let row = s.c.browse(&req).await.unwrap().result.rows.remove(0);
+    let back = RowChange::Update { key: key.clone(), set: values(&[("DOC", row[1].clone()), ("FLAG", row[2].clone())]) };
+    s.c.apply_changes(&owner, "T", &[back], false).await.expect("write back");
+    assert_eq!(table(&mut s.c, "SELECT JSON_SERIALIZE(doc), CASE WHEN flag THEN 'T' ELSE 'F' END FROM t").await, [["[true,null]", "F"]]);
+
+    // Import, export and replay.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("in.csv");
+    let big = format!("{{\"\"s\"\":\"\"{}\"\"}}", "x".repeat(8000));
+    std::fs::write(&path, format!("id,doc,flag\n2,\"{big}\",true\n3,,0\n")).unwrap();
+    let file = FileOptions { format: ImportFormat::Csv, ..Default::default() };
+    let names = reader::open(&path, &file).unwrap().columns;
+    let job = TargetTable { name: "T".into(), ..Default::default() };
+    let opts = ImportOptions::default();
+    let rep = import_table(&mut s.c, &owner, &job, &names, reader::open(&path, &file).unwrap().into(), &opts, &cancel, &mut |_| {})
+        .await
+        .unwrap();
+    assert!(rep.ok(), "{rep:?}");
+    ok(&mut s.c, "CREATE TABLE u AS SELECT * FROM t WHERE 1 = 0").await;
+    let rs = ok(&mut s.c, "SELECT * FROM t ORDER BY id").await.remove(0).result_sets.remove(0);
+    let mut export = ExportOptions::new(ExportFormat::Sql);
+    export.dialect = s.c.dialect();
+    export.sql_table = "U".into();
+    let mut script = Vec::new();
+    export_result(&rs, &export, &mut script).unwrap();
+    ok(&mut s.c, &String::from_utf8(script).unwrap()).await;
+    let all = "SELECT id, JSON_SERIALIZE(doc RETURNING CLOB), CASE WHEN flag THEN 'T' WHEN NOT flag THEN 'F' END FROM {} ORDER BY id";
+    let want = table(&mut s.c, &all.replace("{}", "t")).await;
+    assert_eq!(want.len(), 3);
+    assert_eq!(table(&mut s.c, &all.replace("{}", "u")).await, want);
+
+    // Data synchronisation.
+    let mut other = Schema::new("json2").await.unwrap();
+    ok(&mut other.c, "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, doc JSON, flag BOOLEAN); INSERT INTO t VALUES (1, '1', TRUE)").await;
+    let job = SyncJob {
+        source: JobEnd { connection: "x".into(), database: owner.clone() },
+        target: JobEnd { connection: "x".into(), database: other.name.clone() },
+        tables: vec![TableSpec { table: "T".into(), ..Default::default() }],
+        execute: true,
+        ..Default::default()
+    };
+    let done = sync::run(&s.admin, &s.admin, &job, &cancel, |_| {}).await.unwrap();
+    assert!(done.tables[0].errors.is_empty(), "{:?}", done.tables[0].errors);
+    let name = other.name.clone();
+    assert_eq!(table(&mut other.c, &all.replace("{}", &format!("{name}.t"))).await, want);
+    other.drop_user().await;
+    s.drop_user().await;
+}

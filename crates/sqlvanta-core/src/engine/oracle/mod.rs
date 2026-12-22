@@ -18,7 +18,8 @@ mod design;
 mod exec;
 mod meta;
 pub mod script;
-pub(crate) mod split;
+pub(crate) mod serialize;
+mod split;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
