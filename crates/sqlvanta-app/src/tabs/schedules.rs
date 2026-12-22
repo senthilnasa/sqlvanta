@@ -33,7 +33,8 @@ use crate::toast::Toasts;
 const WEEKDAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat, Weekday::Sun];
 
 fn open_sessions(servers: &HashMap<uuid::Uuid, ServerHandle>) -> HashMap<String, Arc<Session>> {
-    servers.values().map(|s| (s.name.to_lowercase(), s.session.clone())).collect()
+    let sql = servers.values().filter(|s| s.session.kind().is_sql());
+    sql.map(|s| (s.name.to_lowercase(), s.session.clone())).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -875,10 +876,11 @@ impl SchedulesTab {
             Ok((jobs, problems)) => (self.jobs, self.problems) = (jobs, problems),
             Err(e) => self.problems = vec![e.to_string()],
         }
-        let mut names: Vec<String> =
-            ProfileStore::load(ctx.data_dir).map(|p| p.profiles).unwrap_or_default().into_iter().map(|p| p.name).collect();
-        names.extend(profiles_from_env().into_iter().map(|(p, _)| p.name));
-        names.extend(ctx.servers.values().map(|s| s.name.clone()));
+        // Scheduled jobs run SQL: other connections are left out.
+        let mut profiles = ProfileStore::load(ctx.data_dir).map(|p| p.profiles).unwrap_or_default();
+        profiles.extend(profiles_from_env().into_iter().map(|(p, _)| p));
+        let mut names: Vec<String> = profiles.into_iter().filter(|p| p.engine.is_sql()).map(|p| p.name).collect();
+        names.extend(ctx.servers.values().filter(|s| s.session.kind().is_sql()).map(|s| s.name.clone()));
         names.sort_by_key(|n| n.to_lowercase());
         names.dedup();
         self.connections = names;

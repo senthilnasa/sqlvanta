@@ -229,7 +229,8 @@ impl SnippetsTab {
 
     fn insert(&mut self, ctx: &mut AppCtx) {
         let Some(d) = &self.draft else { return };
-        let server = self.server.or(self.target).or_else(|| ctx.servers.keys().next().copied());
+        let first = ctx.servers.values().find(|s| s.session.kind().is_sql()).map(|s| s.id);
+        let server = self.server.or(self.target).filter(|id| ctx.server(*id).is_some_and(|s| s.session.kind().is_sql())).or(first);
         let Some(server) = server else {
             ctx.toasts.warn("Connect to a server first");
             return;
@@ -474,7 +475,7 @@ impl TabView for SnippetsTab {
         if self.server.is_none() {
             ui.horizontal(|ui| {
                 ui.label("Insert into server:");
-                let mut servers: Vec<_> = ctx.servers.values().collect();
+                let mut servers: Vec<_> = ctx.servers.values().filter(|s| s.session.kind().is_sql()).collect();
                 servers.sort_by(|a, b| a.name.cmp(&b.name));
                 let current = self.target.and_then(|t| ctx.server(t)).map(|s| s.name.clone()).unwrap_or_else(|| "(none)".into());
                 egui::ComboBox::from_id_salt(("snip-target", self.id)).selected_text(current).show_ui(ui, |ui| {
