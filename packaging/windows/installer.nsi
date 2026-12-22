@@ -35,7 +35,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${DEVELOPER}"
 !define MUI_ICON "sqlvanta.ico"
 !define MUI_UNICON "sqlvanta.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This will install ${APP} ${VERSION}, developed by ${DEVELOPER}.$\r$\n$\r$\nA database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.$\r$\n$\r$\n$_CLICK"
+!define MUI_WELCOMEPAGE_TEXT "This will install ${APP} ${VERSION}, developed by ${DEVELOPER}.$\r$\n$\r$\nA database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis.$\r$\n$\r$\n$_CLICK"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\sqlvanta.exe"
 !define MUI_FINISHPAGE_LINK "${SITE}"
 !define MUI_FINISHPAGE_LINK_LOCATION "${SITE}"

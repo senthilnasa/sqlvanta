@@ -69,8 +69,7 @@ impl DocsView {
     pub fn selected(&self) -> Vec<usize> {
         let n = self.documents.len();
         match self.mode {
-            Mode::Table if !self.grid.selected_rows.is_empty() => self.grid.selected_rows.iter().copied().filter(|r| *r < n).collect(),
-            Mode::Table => self.grid.selected.map(|s| s.0).filter(|r| *r < n).into_iter().collect(),
+            Mode::Table => self.grid.chosen_rows(n),
             _ => self.picked.filter(|r| *r < n).into_iter().collect(),
         }
     }
@@ -92,12 +91,8 @@ impl DocsView {
 
     /// Save the documents to a JSON, JSON Lines or CSV file.
     pub fn export(&mut self, ctx: &mut AppCtx, name: &str) {
-        let dialog = rfd::FileDialog::new()
-            .add_filter("JSON", &["json"])
-            .add_filter("JSON Lines", &["jsonl"])
-            .add_filter("CSV", &["csv"])
-            .set_file_name(format!("{name}.json"));
-        let Some(path) = dialog.save_file() else { return };
+        let dialog = rfd::FileDialog::new().add_filter("JSON", &["json"]).add_filter("JSON Lines", &["jsonl"]).add_filter("CSV", &["csv"]);
+        let Some(path) = crate::devshot::save_dialog(dialog, &format!("{name}.json")) else { return };
         let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let out = match extension.as_str() {
             "csv" => {

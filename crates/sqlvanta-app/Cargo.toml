@@ -1,6 +1,6 @@
 [package]
 name = "sqlvanta"
-description = "SQLvanta - a fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite"
+description = "SQLvanta - a fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -49,9 +49,11 @@ section = "database"
 priority = "optional"
 extended-description = """\
 SQLvanta is a free, open-source client for MySQL, MariaDB, PostgreSQL, \
-SQL Server and SQLite: SQL editor, data grid, table designer, ER diagram, \
-query builder, backups and synchronization. The package contains the \
-desktop application and the command line tool sqlvanta-cli."""
+SQL Server, SQLite, Oracle, MongoDB and Redis. SQL databases get a SQL \
+editor, data grid, table designer, ER diagram, query builder, backups and \
+synchronization; MongoDB and Redis get browsers and editors of their own. \
+The package contains the desktop application and the command line tool \
+sqlvanta-cli."""
 depends = "$auto, libgl1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1"
 recommends = "xdg-desktop-portal"
 assets = [

@@ -330,7 +330,15 @@ impl KeyTab {
             Shape::Hex => {
                 let dump = hex_dump(&value[..value.len().min(64 * 1024)]);
                 let mut shown = dump.as_str();
-                ui.add(egui::TextEdit::multiline(&mut shown).font(font).desired_width(f32::INFINITY));
+                // A dump line has 76 characters.
+                let width = (ui.fonts_mut(|f| f.glyph_width(&font, '0')) * 77.0).max(ui.available_width() - 8.0);
+                // Wrapped lines would break the columns; the area around scrolls sideways.
+                let mut no_wrap = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
+                    let job =
+                        egui::text::LayoutJob::simple(text.as_str().to_owned(), font.clone(), ui.visuals().text_color(), f32::INFINITY);
+                    ui.fonts_mut(|f| f.layout_job(job))
+                };
+                ui.add(egui::TextEdit::multiline(&mut shown).layouter(&mut no_wrap).clip_text(false).desired_width(width));
             }
         });
     }
@@ -432,11 +440,7 @@ impl KeyTab {
 
     fn chosen(&self) -> Vec<usize> {
         let n = self.table.as_ref().map_or(0, |t| t.rows.len());
-        if self.grid.selected_rows.is_empty() {
-            self.grid.selected.map(|s| s.0).filter(|r| *r < n).into_iter().collect()
-        } else {
-            self.grid.selected_rows.iter().copied().filter(|r| *r < n).collect()
-        }
+        self.grid.chosen_rows(n)
     }
 
     /// Ask, then remove the selected elements.

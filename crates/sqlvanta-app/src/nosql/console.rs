@@ -193,7 +193,9 @@ impl ConsoleTab {
                 .hint_text("A command, for example: scan 0 match user:*  (Enter runs, Up and Down walk the history)");
             let r = ui.add(edit);
             // Also when the tab is shown again and nothing else has the keys.
-            if std::mem::take(&mut self.focus) || ui.memory(|m| m.focused().is_none()) {
+            // Never from behind a dialog, where typing would end up here.
+            let idle = ui.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none());
+            if std::mem::take(&mut self.focus) || idle {
                 r.request_focus();
             }
         });

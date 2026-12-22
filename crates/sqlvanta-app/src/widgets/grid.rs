@@ -205,6 +205,16 @@ impl<'a> GridOptions<'a> {
 }
 
 impl GridState {
+    /// The rows an action of a document grid works on: the ticked ones, else
+    /// the selected ones, else the row of the current cell. `n` rows exist.
+    pub fn chosen_rows(&self, n: usize) -> Vec<usize> {
+        let marked = if self.checked.is_empty() { &self.selected_rows } else { &self.checked };
+        if marked.is_empty() {
+            return self.selected.map(|s| s.0).filter(|r| *r < n).into_iter().collect();
+        }
+        marked.iter().copied().filter(|r| *r < n).collect()
+    }
+
     /// For a grid of documents or key elements: nothing in it is SQL.
     pub fn for_documents() -> Self {
         Self { document_mode: true, ..Default::default() }

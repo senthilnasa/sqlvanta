@@ -2,11 +2,11 @@
 Type=Application
 Name=SQLvanta
 GenericName=Database Client
-Comment=Client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite
+Comment=Client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis
 Exec=sqlvanta %F
 Icon=sqlvanta
 Terminal=false
 Categories=Development;Database;
-Keywords=sql;mysql;mariadb;postgresql;sqlite;mssql;database;
+Keywords=sql;mysql;mariadb;postgresql;sqlite;mssql;oracle;mongodb;redis;valkey;database;
 MimeType=application/sql;
 StartupWMClass=sqlvanta

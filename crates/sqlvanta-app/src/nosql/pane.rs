@@ -58,7 +58,7 @@ impl ScriptPane {
             Some(p) => p,
             None => {
                 let name = format!("{}.{extension}", self.title.to_lowercase().replace(' ', "-"));
-                let Some(p) = rfd::FileDialog::new().set_file_name(name).save_file() else { return };
+                let Some(p) = crate::devshot::save_dialog(rfd::FileDialog::new(), &name) else { return };
                 p
             }
         };
@@ -74,7 +74,7 @@ impl ScriptPane {
     }
 
     fn open(&mut self, ctx: &mut AppCtx, insert: bool) {
-        let Some(path) = rfd::FileDialog::new().pick_file() else { return };
+        let Some(path) = crate::devshot::open_dialog(rfd::FileDialog::new()) else { return };
         match std::fs::read_to_string(&path) {
             Ok(t) if insert => self.editor.insert(&mut self.text, &t),
             Ok(t) => {

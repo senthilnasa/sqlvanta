@@ -1108,7 +1108,8 @@ impl SqlVantaApp {
                 _ => self.manager.open = true,
             },
             Do::OpenFile => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("SQL", &["sql", "txt"]).pick_files() {
+                let dialog = rfd::FileDialog::new().add_filter("SQL", &["sql", "txt"]);
+                if let Some(p) = crate::devshot::open_files_dialog(dialog) {
                     self.open_files(p);
                 }
             }
@@ -1756,46 +1757,54 @@ impl SqlVantaApp {
         let w = self.spaces.get(self.cur);
         let st: TabStatus = w.and_then(|w| w.tabs.get(w.active)).map(|t| t.status()).unwrap_or_default();
         let secs = |d: std::time::Duration| format!("{:.3} sec", d.as_secs_f64());
-        ui.horizontal(|ui| {
-            if !self.connecting.is_empty() {
-                ui.spinner();
-                ui.label(format!("Connecting to {}…", self.connecting.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", ")));
-            } else if let Some(s) = w.and_then(|w| w.server.as_ref()) {
-                let info = s.session.info();
-                if s.session.profile().read_only {
-                    ui.label(RichText::new("READ-ONLY").strong().color(theme::WARNING));
-                    ui.separator();
-                }
-                if let Some((_, t)) = w.and_then(|w| w.tabs.get(w.active)).and_then(|t| t.transaction()) {
-                    let mut state = Vec::new();
-                    if t.open {
-                        state.push("TRANSACTION OPEN");
-                    }
-                    if !t.autocommit {
-                        state.push("AUTOCOMMIT OFF");
-                    }
-                    if !state.is_empty() {
-                        let isolation = t.isolation.map_or("Server default", |i| i.label());
-                        let points = if t.savepoints.is_empty() { "none".to_string() } else { t.savepoints.join(", ") };
-                        ui.label(RichText::new(state.join(" · ")).strong().color(theme::WARNING))
-                            .on_hover_text(format!("Isolation level: {isolation}\nSavepoints: {points}"));
+        egui::Sides::new().shrink_left().truncate().show(
+            ui,
+            |ui| {
+                if !self.connecting.is_empty() {
+                    ui.spinner();
+                    ui.label(format!("Connecting to {}…", self.connecting.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", ")));
+                } else if let Some(s) = w.and_then(|w| w.server.as_ref()) {
+                    let info = s.session.info();
+                    if s.session.profile().read_only {
+                        ui.label(RichText::new("READ-ONLY").strong().color(theme::WARNING));
                         ui.separator();
                     }
+                    if let Some((_, t)) = w.and_then(|w| w.tabs.get(w.active)).and_then(|t| t.transaction()) {
+                        let mut state = Vec::new();
+                        if t.open {
+                            state.push("TRANSACTION OPEN");
+                        }
+                        if !t.autocommit {
+                            state.push("AUTOCOMMIT OFF");
+                        }
+                        if !state.is_empty() {
+                            let isolation = t.isolation.map_or("Server default", |i| i.label());
+                            let points = if t.savepoints.is_empty() { "none".to_string() } else { t.savepoints.join(", ") };
+                            ui.label(RichText::new(state.join(" · ")).strong().color(theme::WARNING))
+                                .on_hover_text(format!("Isolation level: {isolation}\nSavepoints: {points}"));
+                            ui.separator();
+                        }
+                    }
+                    let text = if st.message.is_empty() { format!("{} — {}", s.name, info.label()) } else { st.message.clone() };
+                    let net = s.session.profile().engine.is_networked();
+                    let enc = match (net, info.tls, s.session.profile().ssh.enabled) {
+                        (false, ..) => "Local file",
+                        (_, _, true) => "Connected through an SSH tunnel",
+                        (_, true, _) => "Encrypted connection (TLS)",
+                        _ => "The connection is not encrypted",
+                    };
+                    ui.add(egui::Label::new(text).truncate()).on_hover_text(format!("{}\n{enc}", s.session.profile().display_target()));
+                } else {
+                    ui.label(RichText::new("Not connected").color(theme::muted(ui)));
                 }
-                let text = if st.message.is_empty() { format!("{} — {}", s.name, info.label()) } else { st.message.clone() };
-                let net = s.session.profile().engine.is_networked();
-                let enc = match (net, info.tls, s.session.profile().ssh.enabled) {
-                    (false, ..) => "Local file",
-                    (_, _, true) => "Connected through an SSH tunnel",
-                    (_, true, _) => "Encrypted connection (TLS)",
-                    _ => "The connection is not encrypted",
-                };
-                ui.label(text).on_hover_text(format!("{}\n{enc}", s.session.profile().display_target()));
-            } else {
-                ui.label(RichText::new("Not connected").color(theme::muted(ui)));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            },
+            |ui| {
+                // In a narrow window empty fields give their room to the server name.
+                let narrow = ui.ctx().content_rect().width() < 1100.0;
                 let mut seg = |t: String, w: f32| {
+                    if narrow && t.is_empty() {
+                        return;
+                    }
                     ui.add_sized([w, 16.0], egui::Label::new(t).truncate());
                     ui.separator();
                 };
@@ -1804,8 +1813,8 @@ impl SqlVantaApp {
                 seg(st.rows.map(|n| format!("{n} row(s)")).unwrap_or_default(), 90.0);
                 seg(st.total.map(|d| format!("Total: {}", secs(d))).unwrap_or_default(), 120.0);
                 seg(st.exec.map(|d| format!("Exec: {}", secs(d))).unwrap_or_default(), 120.0);
-            });
-        });
+            },
+        );
     }
 
     fn start_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, out: &mut Vec<Do>) {
@@ -1989,7 +1998,7 @@ impl SqlVantaApp {
             egui::Window::new("About").open(&mut self.show_about).collapsible(false).resizable(false).show(ctx, |ui| {
                 ui.heading("SQLvanta");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis / Valkey, written in Rust.");
+                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis / Valkey, written in Rust.");
                 ui.label("Developed by Senthil Nasa. MIT licensed.");
                 ui.hyperlink("https://sqlvanta.senthilnasa.me");
             });
