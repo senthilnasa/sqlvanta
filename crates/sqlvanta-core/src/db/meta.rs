@@ -438,6 +438,19 @@ pub async fn check_constraints(conn: &mut Conn, db: &str, table: &str) -> Result
     }
 }
 
+/// Indexes the optimizer ignores. Empty on servers without that feature
+/// (MySQL before 8.0, MariaDB before 10.6).
+pub async fn invisible_indexes(conn: &mut Conn, db: &str, table: &str, mariadb: bool) -> Result<std::collections::BTreeSet<String>> {
+    let cond = if mariadb { "IGNORED = 'YES'" } else { "IS_VISIBLE = 'NO'" };
+    let sql = format!("SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND {cond}");
+    match conn.exec::<String, _, _>(sql, (db, table)).await {
+        Ok(v) => Ok(v.into_iter().collect()),
+        // 1054: unknown column
+        Err(mysql_async::Error::Server(e)) if e.code == 1054 => Ok(Default::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// The `CREATE` statement of an object, as returned by `SHOW CREATE ...`.
 pub async fn show_create(conn: &mut Conn, kind: ObjectKind, db: &str, name: &str) -> Result<String> {
     let sql = format!("SHOW CREATE {} {}", kind.keyword(), qualified(db, name));
