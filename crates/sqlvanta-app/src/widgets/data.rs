@@ -11,6 +11,7 @@ use sqlvanta_core::engine::Session;
 use sqlvanta_core::io::export::{export_result, ExportOptions};
 
 use super::cells::{self, Popup};
+use super::chart::{self, ChartView};
 use super::grid::{self, GridAction, GridEdits, GridOptions, GridState, Local, Rows, TableCtx};
 use super::prefs;
 use crate::icons::{self, Icon};
@@ -23,6 +24,7 @@ pub enum ViewMode {
     Grid,
     Form,
     Text,
+    Chart,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +59,8 @@ pub struct DataView {
     form_edit: Option<(usize, usize, String)>,
     form_focus: Option<usize>,
     last_row: Option<usize>,
+    /// Choices and picture of the chart view.
+    chart: ChartView,
 }
 
 #[derive(Default)]
@@ -81,6 +85,8 @@ pub enum DataAct {
     ExportAll,
     /// Stop loading.
     Stop,
+    /// Tell the user how an export went.
+    Notice(chart::Notice),
 }
 
 /// Sort order and filters applied by the server.
@@ -120,8 +126,17 @@ impl DataView {
             meta_for: old.meta_for,
             meta_task: old.meta_task,
             find: old.find,
+            chart: old.chart,
             ..Default::default()
         };
+    }
+
+    /// Take over the chart of the result this one replaces.
+    pub fn carry_chart(&mut self, old: DataView) {
+        self.chart = old.chart;
+        if old.mode == ViewMode::Chart {
+            self.mode = ViewMode::Chart;
+        }
     }
 
     /// Ctrl+F opens the find bar, F3 (`next`) goes to the next match.
@@ -155,7 +170,7 @@ impl DataView {
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
-        rs: &ResultSet,
+        rs: &Arc<ResultSet>,
         o: &DataOpts,
         copy_menu: &mut dyn FnMut(&mut egui::Ui, &GridState),
     ) -> Vec<DataAct> {
@@ -206,6 +221,7 @@ impl DataView {
             }
             ViewMode::Form => self.form(ui, rs, &opts, o.id, &mut action),
             ViewMode::Text => self.text_view(ui, rs, &opts, &mut action),
+            ViewMode::Chart => self.chart_view(ui, rs, o, &mut acts),
         }
         grid::overlays(ui, rs, &mut self.grid, &mut self.edits, &opts);
         match action {
@@ -258,6 +274,33 @@ impl DataView {
         }
         self.last_row = row;
         acts
+    }
+
+    /// The chart of the rows as the grid sorts and filters them.
+    fn chart_view(&mut self, ui: &mut egui::Ui, rs: &Arc<ResultSet>, o: &DataOpts, acts: &mut Vec<DataAct>) {
+        let order = (self.grid.client_sort.clone(), self.grid.client_filters.clone());
+        let mut notes = Vec::new();
+        let loaded = rs.rows.len() as u64;
+        if o.total.is_some_and(|t| t > loaded) {
+            notes.push(format!("Charts the {loaded} rows of this page, not all {} of the table.", o.total.unwrap_or(0)));
+        }
+        if self.dirty() {
+            notes.push("Unsaved changes are not in the chart.".into());
+        }
+        let grid = &mut self.grid;
+        let edits = GridEdits::default();
+        let rows = move || {
+            if grid.client_sort.is_empty() && grid.client_filters.is_empty() {
+                return None;
+            }
+            grid.update_order(rs);
+            let rows = Rows::new(rs, grid, &edits);
+            Some((0..rows.total).map(|v| rows.at(grid, v)).collect())
+        };
+        let source = chart::Source { rs, order, notes };
+        if let Some(n) = self.chart.ui(ui, o.id.with("chart"), source, rows) {
+            acts.push(DataAct::Notice(n));
+        }
     }
 
     fn load_meta(&mut self, ctx: &egui::Context) {
@@ -433,7 +476,7 @@ impl DataView {
                 acts.push(DataAct::ExportAll);
             }
             ui.menu_button("Copy ⏷", |ui| copy_menu(ui, &self.grid));
-            if !o.sources.is_empty() {
+            if !o.sources.is_empty() && self.mode != ViewMode::Chart {
                 let label = o.source.and_then(|i| o.sources.get(i)).map(String::as_str).unwrap_or("(Read only)");
                 egui::ComboBox::from_id_salt(o.id.with("source")).selected_text(label).width(150.0).show_ui(ui, |ui| {
                     if ui.selectable_label(o.source.is_none(), "(Read only)").clicked() {
@@ -446,33 +489,37 @@ impl DataView {
                     }
                 });
             }
-            ui.separator();
-            if icons::button(ui, Icon::RowAdd, 16.0, editable, false, "Insert a new row").clicked() {
-                grid::add_row(rs, &mut self.grid, &mut self.edits);
-            }
-            if icons::button(ui, Icon::RowCopy, 16.0, editable && has_row, false, "Duplicate the current row").clicked() {
-                if let Some((r, _)) = self.grid.selected {
-                    grid::duplicate_row(rs, &mut self.grid, &mut self.edits, opts, r);
+            // Row editing belongs to the views that show rows.
+            if self.mode != ViewMode::Chart {
+                ui.separator();
+                if icons::button(ui, Icon::RowAdd, 16.0, editable, false, "Insert a new row").clicked() {
+                    grid::add_row(rs, &mut self.grid, &mut self.edits);
                 }
-            }
-            if icons::button(ui, Icon::Save, 16.0, dirty && !o.busy, false, "Save changes in one transaction (Ctrl+S)").clicked() {
-                acts.push(DataAct::Save);
-            }
-            if icons::button(ui, Icon::Trash, 16.0, editable && has_row, false, "Delete the selected rows (Del)").clicked() {
-                let r = self.grid.selected.map(|s| s.0).unwrap_or(usize::MAX);
-                grid::delete_rows(rs, &mut self.grid, &mut self.edits, r);
-            }
-            if icons::button(ui, Icon::Undo, 16.0, dirty, false, "Cancel all changes").clicked() {
-                self.edits.clear();
-            }
-            if dirty && ui.small_button("SQL").on_hover_text("Show the statements that Save will run").clicked() {
-                acts.push(DataAct::PreviewSql);
+                if icons::button(ui, Icon::RowCopy, 16.0, editable && has_row, false, "Duplicate the current row").clicked() {
+                    if let Some((r, _)) = self.grid.selected {
+                        grid::duplicate_row(rs, &mut self.grid, &mut self.edits, opts, r);
+                    }
+                }
+                if icons::button(ui, Icon::Save, 16.0, dirty && !o.busy, false, "Save changes in one transaction (Ctrl+S)").clicked() {
+                    acts.push(DataAct::Save);
+                }
+                if icons::button(ui, Icon::Trash, 16.0, editable && has_row, false, "Delete the selected rows (Del)").clicked() {
+                    let r = self.grid.selected.map(|s| s.0).unwrap_or(usize::MAX);
+                    grid::delete_rows(rs, &mut self.grid, &mut self.edits, r);
+                }
+                if icons::button(ui, Icon::Undo, 16.0, dirty, false, "Cancel all changes").clicked() {
+                    self.edits.clear();
+                }
+                if dirty && ui.small_button("SQL").on_hover_text("Show the statements that Save will run").clicked() {
+                    acts.push(DataAct::PreviewSql);
+                }
             }
             ui.separator();
             for (m, i, t) in [
                 (ViewMode::Grid, Icon::Grid, "Grid view (Ctrl+L)"),
                 (ViewMode::Form, Icon::Form, "Form view (Ctrl+L)"),
                 (ViewMode::Text, Icon::Text, "Text view (Ctrl+L)"),
+                (ViewMode::Chart, Icon::Chart, "Chart view (Ctrl+Shift+G)"),
             ] {
                 if icons::button(ui, i, 16.0, true, self.mode == m, t).clicked() {
                     self.mode = m;
