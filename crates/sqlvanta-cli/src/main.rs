@@ -231,6 +231,17 @@ enum JobCommand {
 }
 
 fn main() -> ExitCode {
+    // Debug builds need more than Windows' 1 MB main stack to connect.
+    match std::thread::Builder::new().stack_size(8 << 20).spawn(start) {
+        Ok(t) => t.join().unwrap_or(ExitCode::FAILURE),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| "warn".into()))
         .with_writer(io::stderr)
