@@ -95,6 +95,11 @@ pub enum Action {
     ShowInfo {
         server: Uuid,
     },
+    /// Run an object browser command on the current selection.
+    Command {
+        server: Uuid,
+        cmd: crate::explorer::ObjCmd,
+    },
     /// Set the colour of a connection (tab and object browser).
     SetColor {
         server: Uuid,
@@ -164,6 +169,8 @@ pub struct Selection {
     pub database: Option<String>,
     /// Table or view name, and whether it is a view.
     pub table: Option<(String, bool)>,
+    /// A selected routine, trigger or event.
+    pub object: Option<(sqlvanta_core::db::meta::ObjectKind, String)>,
 }
 
 /// Which parts of the window are visible (Ctrl+Shift+1/2/3).

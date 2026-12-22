@@ -517,6 +517,13 @@ impl SqlVantaApp {
                     self.query_command(&Cmd::ShowInfo, ctx, &mut more);
                 }
                 Action::SetColor { server, color } => self.set_color(server, color),
+                Action::Command { server, cmd } => {
+                    if let Some(w) = self.workspace(server) {
+                        if let Some(s) = w.server.clone() {
+                            w.explorer.exec(cmd, ctx, &s, &mut more);
+                        }
+                    }
+                }
                 Action::Refresh { server, database } => {
                     if let Some(w) = self.workspace(server) {
                         w.explorer.refresh(database.as_deref());
@@ -1592,6 +1599,12 @@ impl SqlVantaApp {
                         return self.perform(obj(c), ctx, actions);
                     }
                     match view {
+                        "dbinfo" => {
+                            if let Some(w) = self.workspace(id) {
+                                w.explorer.reveal(explorer::Node::Database(database));
+                            }
+                            self.perform(Do::Tab(Cmd::ShowInfo), ctx, actions)
+                        }
                         "tree" => {
                             if let Some(w) = self.workspace(id) {
                                 w.explorer.reveal(explorer::Node::Index(database, table, "PRIMARY".into()));
@@ -1615,6 +1628,11 @@ fn selection_of(e: &Explorer) -> Selection {
     Selection {
         database: e.selected.database().filter(|d| !d.is_empty()).map(str::to_string),
         table: e.selected.table().map(|t| (t.1.to_string(), t.2)),
+        object: match &e.selected {
+            explorer::Node::Object(_, k, n) if !matches!(k, ObjectKind::Table | ObjectKind::View) => Some((*k, n.clone())),
+            explorer::Node::TableTrigger(_, _, n) => Some((ObjectKind::Trigger, n.clone())),
+            _ => None,
+        },
     }
 }
 
