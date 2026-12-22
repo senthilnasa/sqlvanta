@@ -118,7 +118,8 @@ pub async fn run(job: &Job, data_dir: &Path, opts: RunOptions) -> RunReport {
     let outcome = match job.validate() {
         Err(e) => Err(e),
         Ok(()) => match &job.task {
-            Task::Backup(t) => backup_task(&mut run, &job.name, t).await,
+            // Boxed: a large future, and Windows gives the main thread 1 MB.
+            Task::Backup(t) => Box::pin(backup_task(&mut run, &job.name, t)).await,
             Task::DataSync(t) => data_sync(&mut run, t).await,
             Task::SchemaSync(t) => schema_sync(&mut run, t).await,
             Task::Import(t) => import_task(&mut run, t).await,
