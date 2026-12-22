@@ -379,7 +379,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     .apply(
                         backup::mysql_session(&b)?,
                         None,
-                        sqlvanta_core::compare::schema::SyncOptions { include_drops: drops, stop_on_error: true },
+                        sqlvanta_core::compare::schema::SyncOptions { include_drops: drops, ..Default::default() },
                         &CancelToken::default(),
                     )
                     .await?;

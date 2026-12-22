@@ -365,6 +365,11 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
         format!("DROP TRIGGER `{b}`.trg_child_bi"),
         format!("DROP EVENT `{b}`.ev_cleanup"),
         format!("ALTER TABLE `{b}`.child DROP FOREIGN KEY fk_child_parent"),
+        // Only in the target: must survive a sync without drops.
+        format!(
+            "ALTER TABLE `{b}`.child ADD COLUMN mine INT NULL AFTER qty, ADD KEY ix_mine (mine), ADD CONSTRAINT ck_mine CHECK (mine > 0)"
+        ),
+        format!("ALTER TABLE `{b}`.child ADD CONSTRAINT fk_mine FOREIGN KEY (mine) REFERENCES `{b}`.parent (id)"),
     ];
     for m in &mutations {
         exec(s, m).await;
@@ -390,6 +395,9 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
     assert_eq!(status("EVENT", "ev_cleanup"), DiffStatus::OnlyInSource);
     let no_drops = d.sync_script(false);
     assert!(!no_drops.contains("DROP TABLE") && !no_drops.contains("p_extra"), "{no_drops}");
+    for gone in ["DROP COLUMN", "DROP INDEX", "DROP FOREIGN KEY", "DROP CONSTRAINT", "DROP PRIMARY"] {
+        assert!(!no_drops.contains(gone), "{label}: {gone} without drops:\n{no_drops}");
+    }
     assert!(d.sync_script(true).contains("DROP TABLE"));
 
     // 1) apply without drops through the script text (exercises DELIMITER)
@@ -397,26 +405,44 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
     assert!(r.ok(), "{label}: script failed: {:?}\n{no_drops}", r.failed);
     let d2 = compare_schemas(s, a, s, b, &opts).await.unwrap();
     let c = d2.counts();
+    // What differs now is only what the target has on top (parent.extra, child.mine...).
     assert_eq!(
         (c.only_in_source, c.different),
-        (0, 0),
+        (0, 2),
         "{label}: {:#?}",
         d2.items.iter().filter(|i| i.status != DiffStatus::Same).collect::<Vec<_>>()
     );
+    assert!(d2.items.iter().all(|i| i.statements.is_empty() || i.status == DiffStatus::Same), "{:#?}", d2.items);
+    assert_eq!(
+        scalar(s, &format!("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{b}' AND COLUMN_NAME IN ('mine','extra')"))
+            .await,
+        "2"
+    );
     assert_eq!(c.only_in_target, 2, "extra table and procedure remain");
     // 2) apply the drops with `apply`
-    let rep = d2.apply(s, None, SyncOptions { include_drops: true, stop_on_error: true }, &CancelToken::new()).await.unwrap();
+    let rep = d2.apply(s, None, SyncOptions { include_drops: true, ..Default::default() }, &CancelToken::new()).await.unwrap();
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     let d3 = compare_schemas(s, a, s, b, &opts).await.unwrap();
     assert!(d3.is_identical(), "{label}: {:#?}", d3.items.iter().filter(|i| i.status != DiffStatus::Same).collect::<Vec<_>>());
     assert_eq!(names(s, a).await, names(s, b).await);
+
+    // ignore options
+    exec(s, &format!("ALTER TABLE `{b}`.parent COMMENT='other', AUTO_INCREMENT=500")).await;
+    let strict = compare_schemas(s, a, s, b, &SchemaCompareOptions { ignore_auto_increment: false, ..opts }).await.unwrap();
+    assert_eq!(strict.counts().different, 1);
+    let lax = compare_schemas(s, a, s, b, &SchemaCompareOptions { ignore_comments: true, ..opts }).await.unwrap();
+    assert!(lax.is_identical(), "{:#?}", lax.items.iter().filter(|i| i.status != DiffStatus::Same).collect::<Vec<_>>());
+    exec(s, &format!("ALTER TABLE `{b}`.parent COMMENT='parents'")).await;
 
     // selective apply: only one item
     exec(s, &format!("ALTER TABLE `{b}`.parent ADD COLUMN z INT")).await;
     exec(s, &format!("ALTER TABLE `{b}`.child ADD COLUMN z INT")).await;
     let d4 = compare_schemas(s, a, s, b, &opts).await.unwrap();
     let idx = d4.items.iter().position(|i| i.name == "child" && i.status == DiffStatus::Different).unwrap();
-    d4.apply(s, Some(&[idx]), SyncOptions::default(), &CancelToken::new()).await.unwrap();
+    // z exists only in the target, so nothing happens without drops.
+    let none = d4.apply(s, Some(&[idx]), SyncOptions::default(), &CancelToken::new()).await.unwrap();
+    assert_eq!(none.statements_executed, 0);
+    d4.apply(s, Some(&[idx]), SyncOptions { include_drops: true, ..Default::default() }, &CancelToken::new()).await.unwrap();
     let d5 = compare_schemas(s, a, s, b, &opts).await.unwrap();
     assert_eq!(d5.counts().different, 1);
 }

@@ -295,15 +295,11 @@ impl CompareTab {
             return;
         }
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut self.include_drops, "Include DROPs of objects only in the target").changed() {
-                for (i, it) in diff.items.iter().enumerate() {
-                    if it.destructive {
-                        self.checked[i] = self.include_drops && it.status != DiffStatus::Same;
-                    }
-                }
+            if ui.checkbox(&mut self.include_drops, "Include DROPs of everything that is only in the target").changed() {
+                self.checked = default_selection(&diff, self.include_drops);
             }
             if ui.small_button("Select all").clicked() {
-                self.checked = default_selection(&diff, true);
+                self.checked = default_selection(&diff, self.include_drops);
             }
             if ui.small_button("Select none").clicked() {
                 self.checked.iter_mut().for_each(|c| *c = false);
@@ -329,7 +325,7 @@ impl CompareTab {
                         egui::CollapsingHeader::new(format!("{} {} — {}", it.kind.keyword(), it.name, it.summary))
                             .id_salt(("cmp_item", i))
                             .show(ui, |ui| {
-                                for s in &it.statements {
+                                for s in it.sql(self.include_drops) {
                                     ui.add(egui::Label::new(RichText::new(s).monospace()).wrap());
                                 }
                             });
@@ -433,7 +429,7 @@ impl CompareTab {
                     self.confirm_apply = false;
                     if let Some((_, t)) = self.sessions(ctx) {
                         let sel = selected_indices(&self.checked);
-                        let opts = SyncOptions { include_drops: self.include_drops, stop_on_error: true };
+                        let opts = SyncOptions { include_drops: self.include_drops, ..Default::default() };
                         self.apply_report = None;
                         self.apply_task = runtime::spawn(&egui_ctx, async move {
                             let tm = backup::mysql_session(&t).map_err(|e| e.to_string())?;
@@ -731,7 +727,7 @@ pub fn group_indices(diff: &SchemaDiff, status: DiffStatus) -> Vec<usize> {
 }
 
 fn default_checked(it: &DiffItem, include_drops: bool) -> bool {
-    it.status != DiffStatus::Same && !it.statements.is_empty() && (include_drops || !it.destructive)
+    it.status != DiffStatus::Same && !it.sql(include_drops).is_empty() && (include_drops || !it.destructive)
 }
 
 /// Which items start out ticked.
@@ -811,9 +807,13 @@ mod tests {
             kind: ObjectKind::Table,
             name: name.into(),
             status,
-            statements: if status == DiffStatus::Same { vec![] } else { vec![format!("-- {name}")] },
+            statements: if status == DiffStatus::Same || destructive { vec![] } else { vec![format!("-- {name}")] },
+            with_drops: if status == DiffStatus::Same { vec![] } else { vec![format!("-- {name}")] },
             destructive,
             summary: String::new(),
+            source_sql: None,
+            target_sql: None,
+            children: Vec::new(),
         }
     }
 

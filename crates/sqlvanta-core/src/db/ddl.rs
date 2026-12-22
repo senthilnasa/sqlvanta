@@ -470,7 +470,7 @@ impl ForeignKeyDef {
 }
 
 impl CheckDef {
-    fn clause(&self) -> Result<String> {
+    pub fn clause(&self) -> Result<String> {
         if self.clause.trim().is_empty() {
             return Err(Error::invalid("CHECK constraint expression is empty"));
         }
