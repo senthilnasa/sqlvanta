@@ -24,7 +24,7 @@ use sqlvanta_core::db::{CancelToken, ExecOptions};
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::io::export::{export_result, ExportFormat, ExportOptions};
 use sqlvanta_core::jobs::{self, run::RunOptions};
-use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile};
+use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile, EngineKind};
 use sqlvanta_core::store::ProfileStore;
 use sqlvanta_core::vault::{self, Vault};
 
@@ -85,11 +85,10 @@ enum Command {
         #[arg(long)]
         read_only: bool,
     },
-    /// SQL dump of MySQL/MariaDB databases.
+    /// SQL dump of databases (schemas on PostgreSQL).
     Dump {
         target: String,
-        /// Databases to dump.
-        #[arg(required = true)]
+        /// Databases (PostgreSQL: schemas) to dump. SQLite: none needed.
         databases: Vec<String>,
         /// Output file (.sql or .sql.gz). Default: generated name.
         #[arg(short, long)]
@@ -125,7 +124,7 @@ enum Command {
         /// No CREATE DATABASE statement.
         #[arg(long)]
         no_create_db: bool,
-        /// No USE statement: restore into the current database.
+        /// No USE statement: restore into the current database (MySQL, SQL Server).
         #[arg(long)]
         no_use: bool,
     },
@@ -134,11 +133,11 @@ enum Command {
         #[command(subcommand)]
         command: JobCommand,
     },
-    /// Replay a .sql or .sql.gz dump (MySQL/MariaDB), or restore an SQLite file.
+    /// Replay a .sql, .sql.gz or .zip dump, or restore an SQLite database file.
     Restore {
         target: String,
         input: PathBuf,
-        /// Restore into this database (one-database dumps).
+        /// Restore into this database, or PostgreSQL schema (one-database dumps).
         #[arg(short, long)]
         database: Option<String>,
         #[arg(long)]
@@ -374,7 +373,14 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             no_use,
         } => {
             let s = connect(&target).await?;
-            let my = backup::mysql_session(&s)?;
+            let mut databases = databases;
+            if databases.is_empty() {
+                if s.kind() != EngineKind::Sqlite {
+                    let what = if s.kind() == EngineKind::Postgres { "schemas" } else { "databases" };
+                    bail!("name the {what} to dump (see `sqlvanta-cli databases`)");
+                }
+                databases.push("main".into());
+            }
             let mut opts = DumpOptions::for_database(databases[0].clone());
             opts.databases = databases.clone();
             opts.tables = tables;
@@ -398,8 +404,8 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             opts.zip = zip || path.extension().is_some_and(|e| e == "zip");
             opts.gzip = gzip || path.extension().is_some_and(|e| e == "gz");
             let mut last = String::new();
-            let stats = backup::dump_to_file(
-                my,
+            let stats = backup::dump_session_to_file(
+                &s,
                 &opts,
                 &path,
                 &mut |p| {
@@ -436,14 +442,16 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             }
             let what = database.as_deref().map(|d| format!("database {d} on ")).unwrap_or_default();
             confirm(yes, &format!("Restore {} into {what}{}?", input.display(), s.profile().display_target()))?;
+            // A SQLite database file replaces the database; anything else is a script.
             if let Some(lite) = s.as_sqlite() {
-                lite.restore_from(&input).await?;
-                println!("Restored {}", input.display());
-                return Ok(ExitCode::SUCCESS);
+                if is_sqlite_file(&input) {
+                    lite.restore_from(&input).await?;
+                    println!("Restored {}", input.display());
+                    return Ok(ExitCode::SUCCESS);
+                }
             }
-            let my = backup::mysql_session(&s)?;
             let opts = RestoreOptions { target_database: database, continue_on_error, error_log, ..Default::default() };
-            let stats = backup::restore_file(my, &input, opts, &mut |_| {}, &CancelToken::default()).await?;
+            let stats = backup::restore_session_file(&s, &input, opts, &mut |_| {}, &CancelToken::default()).await?;
             for f in &stats.failed {
                 eprintln!("statement {}: {}\n  {}", f.index, f.error, f.sql);
             }
@@ -454,6 +462,9 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 stats.error_count,
                 stats.duration.as_secs_f64()
             );
+            if stats.rolled_back {
+                println!("The script's transaction was rolled back: nothing was changed.");
+            }
             Ok(if stats.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         Command::SchemaDiff { source, source_db, target, target_db, drops, apply, yes } => {
@@ -598,6 +609,12 @@ async fn job(command: JobCommand) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Whether `path` is a SQLite database file rather than a script.
+fn is_sqlite_file(path: &std::path::Path) -> bool {
+    let mut magic = [0u8; 16];
+    std::fs::File::open(path).and_then(|mut f| io::Read::read_exact(&mut f, &mut magic)).is_ok() && &magic == b"SQLite format 3\0"
 }
 
 /// A password typed at the terminal, or read from standard input.

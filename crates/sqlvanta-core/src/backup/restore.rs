@@ -81,9 +81,7 @@ impl Redirect {
                     let source = sql.split_once('=').and_then(|(_, v)| read_quoted(v.trim_start()));
                     if let Some(found) = source {
                         if self.source.as_ref().is_some_and(|s| *s != found) {
-                            return Err(Error::invalid(
-                                "The script holds several schemas, so it cannot be restored into one other schema",
-                            ));
+                            return Err(Error::invalid("The script holds several schemas, so it cannot be restored into one other schema"));
                         }
                         self.source = Some(found);
                         return Ok(Some(format!("SET search_path = {}", pg_ident(target))));

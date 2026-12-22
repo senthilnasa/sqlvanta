@@ -7,9 +7,7 @@
 
 use std::path::Path;
 
-use sqlvanta_core::backup::{
-    self, DumpObject, DumpOptions, DumpStats, RestoreOptions, RestoreStats,
-};
+use sqlvanta_core::backup::{self, DumpObject, DumpOptions, DumpStats, RestoreOptions, RestoreStats};
 use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::db::{CancelToken, ExecOptions};
 use sqlvanta_core::engine::{Connection, Session};
@@ -557,7 +555,9 @@ async fn sql_server_round_trip() {
     let (src, dst) = (format!("sv_backup_src_{id}"), format!("sv_backup_dst ' {id}"));
     let drop = |db: &str| {
         let lit = db.replace('\'', "''");
-        format!("IF DB_ID(N'{lit}') IS NOT NULL BEGIN ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}] END")
+        format!(
+            "IF DB_ID(N'{lit}') IS NOT NULL BEGIN ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}] END"
+        )
     };
     for db in [&src, &dst] {
         run(&mut c, &drop(db)).await;
@@ -681,15 +681,23 @@ async fn lite_content(c: &mut Connection) -> Vec<String> {
     let mut out = lines(c, "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY 1, 2").await;
     for t in ["teams", "\"Odd \"\"table\"\".x\"", "keyed", "strict_one", "notes", "a_top"] {
         let rowid = if t == "keyed" || t == "a_top" { "" } else { "rowid, " };
-        out.extend(lines(c, &format!("SELECT {rowid}*, typeof({}) FROM {t} ORDER BY 1, 2", match t {
-            "teams" => "name",
-            "keyed" => "a",
-            "strict_one" => "b",
-            "notes" => "title",
-            "a_top" => "name",
-            _ => "\"select\"",
-        }))
-        .await);
+        out.extend(
+            lines(
+                c,
+                &format!(
+                    "SELECT {rowid}*, typeof({}) FROM {t} ORDER BY 1, 2",
+                    match t {
+                        "teams" => "name",
+                        "keyed" => "a",
+                        "strict_one" => "b",
+                        "notes" => "title",
+                        "a_top" => "name",
+                        _ => "\"select\"",
+                    }
+                ),
+            )
+            .await,
+        );
     }
     out.extend(lines(c, "SELECT * FROM sqlite_sequence").await);
     out.extend(lines(c, "SELECT rowid FROM notes WHERE notes MATCH 'second'").await);

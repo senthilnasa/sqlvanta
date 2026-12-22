@@ -297,7 +297,8 @@ mod tests {
 
     #[test]
     fn go_batches() {
-        let s = split(Flavor::SqlServer, "-- head\nSELECT 'a\nGO\nb', [it's]\nGO\n\n-- only a comment\nGO\nSELECT 1; SELECT 2\ngo 2\nSELECT 3");
+        let s =
+            split(Flavor::SqlServer, "-- head\nSELECT 'a\nGO\nb', [it's]\nGO\n\n-- only a comment\nGO\nSELECT 1; SELECT 2\ngo 2\nSELECT 3");
         assert_eq!(s, ["-- head\nSELECT 'a\nGO\nb', [it's]", "SELECT 1; SELECT 2", "SELECT 1; SELECT 2", "SELECT 3"]);
     }
 

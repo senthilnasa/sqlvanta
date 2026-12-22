@@ -652,8 +652,7 @@ async fn read_schema(c: &Client, major: u16, schema: &str, cat: &mut Catalog, du
         let (table, name) = (text(r, 1), text(r, 2));
         let roles: Vec<String> = r.get(4);
         let roles: Vec<String> = roles.iter().map(|x| if x == "public" { "PUBLIC".into() } else { q(x) }).collect();
-        let mut sql =
-            format!("CREATE POLICY {} ON {} AS {} FOR {} TO {}", q(&name), q(&table), text(r, 3), text(r, 5), roles.join(", "));
+        let mut sql = format!("CREATE POLICY {} ON {} AS {} FOR {} TO {}", q(&name), q(&table), text(r, 3), text(r, 5), roles.join(", "));
         if let Some(e) = opt(r, 6) {
             sql.push_str(&format!(" USING ({e})"));
         }
@@ -996,15 +995,11 @@ async fn write(c: &Client, major: u16, dump: &mut Dump<'_, '_>) -> Result<()> {
     if opts.data {
         let list: Vec<&Table> =
             order.iter().filter_map(|i| cat.tables.iter().find(|t| ('c', t.oid) == cat.nodes[*i].key && t.has_rows)).collect();
-        let references = c
-            .query("SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f' AND confrelid <> 0", &[])
-            .await
-            .map_err(map_err)?;
+        let references =
+            c.query("SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f' AND confrelid <> 0", &[]).await.map_err(map_err)?;
         let position: HashMap<u32, usize> = list.iter().enumerate().map(|(i, t)| (t.oid, i)).collect();
-        let fk_edges: Vec<(usize, usize)> = references
-            .iter()
-            .filter_map(|r| Some((*position.get(&r.get::<_, u32>(0))?, *position.get(&r.get::<_, u32>(1))?)))
-            .collect();
+        let fk_edges: Vec<(usize, usize)> =
+            references.iter().filter_map(|r| Some((*position.get(&r.get::<_, u32>(0))?, *position.get(&r.get::<_, u32>(1))?))).collect();
         let total = list.len();
         for (done, i) in dependency_order(total, &fk_edges).into_iter().enumerate() {
             dump.check()?;
@@ -1099,11 +1094,7 @@ async fn write_rows(c: &Client, dump: &mut Dump<'_, '_>, t: &Table, done: usize,
     let cols: Vec<&Column> = t.columns.iter().filter(|col| !col.generated).collect();
     let list = cols.iter().map(|col| q(&col.name)).collect::<Vec<_>>().join(", ");
     let always = cols.iter().any(|col| col.identity == "a");
-    let head = format!(
-        "INSERT INTO {} ({list}){} VALUES",
-        q(&t.name),
-        if always { " OVERRIDING SYSTEM VALUE" } else { "" }
-    );
+    let head = format!("INSERT INTO {} ({list}){} VALUES", q(&t.name), if always { " OVERRIDING SYSTEM VALUE" } else { "" });
     // Whole numbers need no quotes.
     let plain: Vec<bool> = cols.iter().map(|col| matches!(col.type_name.as_str(), "smallint" | "integer" | "bigint")).collect();
     let mut inserts = Inserts::new(dump.opts, head, ";\n", 1_000_000);

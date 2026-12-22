@@ -250,10 +250,7 @@ fn value_of(column: &str, base: &str, type_name: &str, clr: bool) -> (Vec<String
 async fn read_catalog(c: &mut MsConn, dump: &mut Dump<'_, '_>) -> Result<Catalog> {
     let mut cat = Catalog::default();
 
-    for r in c
-        .rows("SELECT name, USER_NAME(principal_id) FROM sys.schemas WHERE schema_id BETWEEN 5 AND 16383 ORDER BY name")
-        .await?
-    {
+    for r in c.rows("SELECT name, USER_NAME(principal_id) FROM sys.schemas WHERE schema_id BETWEEN 5 AND 16383 ORDER BY name").await? {
         cat.schemas.push((s(&r, 0), s(&r, 1)));
     }
 
@@ -291,8 +288,7 @@ async fn read_catalog(c: &mut MsConn, dump: &mut Dump<'_, '_>) -> Result<Catalog
         .await?;
     let mut table_types: BTreeMap<(String, String), (Vec<String>, Vec<String>)> = BTreeMap::new();
     for r in &table_type_columns {
-        let ty =
-            if b(r, 6) { full(&s(r, 4), &s(r, 5)) } else { format_type(&s(r, 5), n(r, 7), n(r, 8), n(r, 9)) };
+        let ty = if b(r, 6) { full(&s(r, 4), &s(r, 5)) } else { format_type(&s(r, 5), n(r, 7), n(r, 8), n(r, 9)) };
         let entry = table_types.entry((s(r, 1), s(r, 2))).or_default();
         let identity = if b(r, 11) { " IDENTITY(1,1)" } else { "" };
         let null = if b(r, 10) { "NULL" } else { "NOT NULL" };
@@ -477,15 +473,7 @@ async fn read_catalog(c: &mut MsConn, dump: &mut Dump<'_, '_>) -> Result<Catalog
         let definition = definition.trim().to_string();
         let (ansi_nulls, quoted_identifier) = (b(&r, 5), b(&r, 6));
         if kind == "TR" {
-            cat.triggers.push(Trigger {
-                table: n(&r, 7),
-                schema,
-                name,
-                definition,
-                disabled: b(&r, 8),
-                ansi_nulls,
-                quoted_identifier,
-            });
+            cat.triggers.push(Trigger { table: n(&r, 7), schema, name, definition, disabled: b(&r, 8), ansi_nulls, quoted_identifier });
             continue;
         }
         let kind = match kind.as_str() {
@@ -705,9 +693,7 @@ async fn write(c: &mut MsConn, cat: &Catalog, db: &str, collation: &str, dump: &
 
     // ---- what is chosen
     if let Some(list) = &opts.tables {
-        let found = |t: &String| {
-            cat.nodes.iter().any(|x| matches!(x.kind, Kind::Table | Kind::View) && display(&x.schema, &x.name) == *t)
-        };
+        let found = |t: &String| cat.nodes.iter().any(|x| matches!(x.kind, Kind::Table | Kind::View) && display(&x.schema, &x.name) == *t);
         if let Some(t) = list.iter().find(|t| !found(t)) {
             return Err(Error::invalid(format!("Table '{t}' does not exist in '{db}'")));
         }
@@ -717,25 +703,24 @@ async fn write(c: &mut MsConn, cat: &Catalog, db: &str, collation: &str, dump: &
         Kind::View => opts.views,
         Kind::Function | Kind::Procedure => opts.routines,
     };
-    let mut on: Vec<bool> = cat
-        .nodes
-        .iter()
-        .map(|x| allowed(x) && wanted(opts, x.kind.object_kind(), &display(&x.schema, &x.name), None))
-        .collect();
+    let mut on: Vec<bool> =
+        cat.nodes.iter().map(|x| allowed(x) && wanted(opts, x.kind.object_kind(), &display(&x.schema, &x.name), None)).collect();
     let whole = opts.tables.is_none() && opts.objects.is_none();
     // Add the functions the chosen objects need.
-    while !whole {
-        let more: Vec<usize> = edges
-            .iter()
-            .filter(|(item, needs)| on[*item] && !on[*needs])
-            .map(|(_, needs)| *needs)
-            .filter(|i| cat.nodes[*i].kind == Kind::Function && allowed(&cat.nodes[*i]))
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        for i in more {
-            on[i] = true;
+    if !whole {
+        loop {
+            let more: Vec<usize> = edges
+                .iter()
+                .filter(|(item, needs)| on[*item] && !on[*needs])
+                .map(|(_, needs)| *needs)
+                .filter(|i| cat.nodes[*i].kind == Kind::Function && allowed(&cat.nodes[*i]))
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            for i in more {
+                on[i] = true;
+            }
         }
     }
     let order: Vec<usize> = dependency_order(cat.nodes.len(), &edges).into_iter().filter(|i| on[*i]).collect();
@@ -749,12 +734,9 @@ async fn write(c: &mut MsConn, cat: &Catalog, db: &str, collation: &str, dump: &
     }
     let ids: HashSet<i64> = order.iter().map(|i| cat.nodes[*i].id).collect();
     let tables: Vec<&Node> = order.iter().map(|i| &cat.nodes[*i]).filter(|x| x.kind == Kind::Table).collect();
-    let used_types: BTreeSet<&str> =
-        cat.table_types.iter().filter(|(t, _)| ids.contains(t)).map(|(_, name)| name.as_str()).collect();
-    let types: Vec<_> =
-        cat.types.iter().filter(|(s, name, _, _)| whole || used_types.contains(format!("{s}.{name}").as_str())).collect();
-    let sequences: Vec<_> =
-        cat.sequences.iter().filter(|q| whole || cat.edges.iter().any(|(a, b)| *b == q.4 && ids.contains(a))).collect();
+    let used_types: BTreeSet<&str> = cat.table_types.iter().filter(|(t, _)| ids.contains(t)).map(|(_, name)| name.as_str()).collect();
+    let types: Vec<_> = cat.types.iter().filter(|(s, name, _, _)| whole || used_types.contains(format!("{s}.{name}").as_str())).collect();
+    let sequences: Vec<_> = cat.sequences.iter().filter(|q| whole || cat.edges.iter().any(|(a, b)| *b == q.4 && ids.contains(a))).collect();
     let synonyms: &[_] = if whole { &cat.synonyms } else { &[] };
     let schemas: Vec<&(String, String)> = cat
         .schemas
@@ -908,9 +890,7 @@ async fn write(c: &mut MsConn, cat: &Catalog, db: &str, collation: &str, dump: &
             let list: Vec<&Trigger> = cat
                 .triggers
                 .iter()
-                .filter(|t| {
-                    parents.get(&t.table).is_some_and(|p| wanted(opts, ObjectKind::Trigger, &display(&t.schema, &t.name), Some(p)))
-                })
+                .filter(|t| parents.get(&t.table).is_some_and(|p| wanted(opts, ObjectKind::Trigger, &display(&t.schema, &t.name), Some(p))))
                 .collect();
             for (done, t) in list.iter().enumerate() {
                 dump.progress(DumpPhase::Triggers, &display(&t.schema, &t.name), done, list.len());
@@ -957,8 +937,8 @@ fn literal(value: &Value, parts: &[ColumnData<'static>]) -> Result<String> {
             let (precision, scale, length) = (text(2).unwrap_or("0"), text(3).unwrap_or("0"), text(4).unwrap_or("0"));
             let ty = format_type(base, length.parse().unwrap_or(0), precision.parse().unwrap_or(0), scale.parse().unwrap_or(0));
             let value = match base {
-                "binary" | "varbinary" | "bigint" | "int" | "smallint" | "tinyint" | "bit" | "decimal" | "numeric" | "float"
-                | "real" | "money" | "smallmoney" => v.to_string(),
+                "binary" | "varbinary" | "bigint" | "int" | "smallint" | "tinyint" | "bit" | "decimal" | "numeric" | "float" | "real"
+                | "money" | "smallmoney" => v.to_string(),
                 _ => data_literal(v),
             };
             format!("CAST(CAST({value} AS {ty}) AS sql_variant)")

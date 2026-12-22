@@ -1,5 +1,5 @@
-//! Backup as SQL dump and "Execute SQL script" (MySQL / MariaDB), SQLite file
-//! copies. The object tree and the dump options are also used by the copy
+//! Backup as SQL dump and "Execute SQL script" for every engine, and SQLite
+//! file copies. The object tree and the dump options are also used by the copy
 //! dialog and the job editor.
 
 use std::collections::BTreeSet;
@@ -159,8 +159,12 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-/// Every option of a dump, in SQLyog's groups.
-pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions) {
+/// Every option of a dump, in SQLyog's groups. Only those that `engine` knows
+/// are shown; `None` (not connected yet) shows all of them.
+pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineKind>) {
+    let mysql = matches!(engine, None | Some(EngineKind::MySql));
+    let postgres = engine == Some(EngineKind::Postgres);
+    let sqlite = engine == Some(EngineKind::Sqlite);
     heading(ui, "Export as SQL");
     ui.horizontal_wrapped(|ui| {
         for (label, s, d) in [("Structure and data", true, true), ("Structure only", true, false), ("Data only", false, true)] {
@@ -172,26 +176,36 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions) {
 
     heading(ui, "Options having effect on source");
     ui.horizontal_wrapped(|ui| {
-        if ui.checkbox(&mut o.single_transaction, "Single transaction").changed() && o.single_transaction {
+        let snapshot = ui.checkbox(&mut o.single_transaction, "Single transaction");
+        if snapshot.on_hover_text("Read every table from one consistent snapshot").changed() && o.single_transaction {
             o.lock_tables = false;
         }
-        if ui.checkbox(&mut o.lock_tables, "Lock all tables for read").changed() && o.lock_tables {
-            o.single_transaction = false;
+        if mysql {
+            if ui.checkbox(&mut o.lock_tables, "Lock all tables for read").changed() && o.lock_tables {
+                o.single_transaction = false;
+            }
+            ui.checkbox(&mut o.flush_logs, "Flush logs before dump");
+            ui.checkbox(&mut o.flush_master_logs, "Flush master log");
+            ui.checkbox(&mut o.flush_slave_logs, "Flush slave logs");
         }
-        ui.checkbox(&mut o.flush_logs, "Flush logs before dump");
-        ui.checkbox(&mut o.flush_master_logs, "Flush master log");
-        ui.checkbox(&mut o.flush_slave_logs, "Flush slave logs");
     });
 
     heading(ui, "Options written to file");
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut o.use_database, "Include \"USE database\"");
-        ui.checkbox(&mut o.create_database, "Include \"CREATE DATABASE\"");
+        if !postgres && !sqlite {
+            ui.checkbox(&mut o.use_database, "Include \"USE database\"");
+        }
+        if !sqlite {
+            let create = if postgres { "Include \"CREATE SCHEMA\"" } else { "Include \"CREATE DATABASE\"" };
+            ui.checkbox(&mut o.create_database, create);
+        }
         ui.checkbox(&mut o.add_drop, "Include \"DROP\" for tables and objects");
-        ui.checkbox(&mut o.fk_checks_off, "Set FOREIGN_KEY_CHECKS=0");
-        ui.checkbox(&mut o.lock_inserts, "Add lock around INSERT statements");
-        ui.checkbox(&mut o.disable_keys, "Disable keys around INSERT statements");
-        ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
+        if mysql {
+            ui.checkbox(&mut o.fk_checks_off, "Set FOREIGN_KEY_CHECKS=0");
+            ui.checkbox(&mut o.lock_inserts, "Add lock around INSERT statements");
+            ui.checkbox(&mut o.disable_keys, "Disable keys around INSERT statements");
+            ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
+        }
         ui.checkbox(&mut o.version_comment, "Write version and date comment");
     });
     ui.horizontal(|ui| {
@@ -205,9 +219,12 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions) {
             }
         });
     });
-    ui.checkbox(&mut o.drop_database, "Include \"DROP DATABASE\"");
-    if o.drop_database {
-        ui.colored_label(theme::DANGER, "Running the script deletes the whole database first, with everything in it.");
+    if !sqlite {
+        let (label, what) = if postgres { ("Include \"DROP SCHEMA\"", "schema") } else { ("Include \"DROP DATABASE\"", "database") };
+        ui.checkbox(&mut o.drop_database, label);
+        if o.drop_database {
+            ui.colored_label(theme::DANGER, format!("Running the script deletes the whole {what} first, with everything in it."));
+        }
     }
 
     heading(ui, "Advanced");
@@ -260,6 +277,8 @@ fn with_extension(path: &str, o: &DumpOptions) -> String {
 enum Sub {
     Backup,
     Script,
+    /// SQLite: copy of the database file.
+    File,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -380,13 +399,20 @@ impl BackupTab {
         }
     }
 
+    fn kind(&self) -> EngineKind {
+        self.server.session.kind()
+    }
+
     fn load_databases(&mut self, ctx: &egui::Context) {
         let sess = self.server.session.clone();
+        let kind = self.kind();
         self.db_loaded = true;
         self.db_task = runtime::spawn(ctx, async move {
             let mut c = sess.conn().await.map_err(|e| e.to_string())?;
             let list = c.list_databases().await.map_err(|e| e.to_string())?;
-            Ok(list.into_iter().map(|d| d.name).filter(|n| !is_system_schema(n)).collect())
+            // A SQLite dump covers the file of the connection.
+            let own = |n: &String| !backup::is_system_database_for(kind, n) && (kind != EngineKind::Sqlite || n == "main");
+            Ok(list.into_iter().map(|d| d.name).filter(own).collect())
         });
     }
 
@@ -394,10 +420,11 @@ impl BackupTab {
         if let Some(r) = self.db_task.take() {
             match r {
                 Ok(list) => {
+                    let only = self.server.session.kind() == EngineKind::Sqlite;
                     self.dbs = list
                         .into_iter()
                         .map(|n| {
-                            let on = self.database.as_deref() == Some(n.as_str());
+                            let on = only || self.database.as_deref() == Some(n.as_str());
                             (n, on)
                         })
                         .collect();
@@ -435,14 +462,13 @@ impl BackupTab {
         let (p2, c2, rctx) = (progress.clone(), cancel.clone(), ctx.clone());
         self.result = None;
         let task = runtime::spawn(ctx, async move {
-            let my = backup::mysql_session(&sess).map_err(|e| e.to_string())?;
             let mut cb = move |p: DumpProgress| {
                 if let Ok(mut g) = p2.lock() {
                     *g = Some(p);
                 }
                 rctx.request_repaint();
             };
-            backup::dump_to_file(my, &opts, &path, &mut cb, &c2).await.map_err(|e| match e {
+            backup::dump_session_to_file(&sess, &opts, &path, &mut cb, &c2).await.map_err(|e| match e {
                 sqlvanta_core::Error::Cancelled => "Cancelled".to_string(),
                 e => e.to_string(),
             })
@@ -452,6 +478,7 @@ impl BackupTab {
 
     fn start_restore(&mut self, ctx: &egui::Context) {
         let target = match &self.restore_target {
+            _ if self.kind() == EngineKind::Sqlite => None,
             RestoreTarget::FromFile => None,
             RestoreTarget::Existing(d) => Some(d.clone()),
             RestoreTarget::New => Some(self.new_db.trim().to_string()),
@@ -474,14 +501,13 @@ impl BackupTab {
         let (p2, c2, rctx) = (progress.clone(), cancel.clone(), ctx.clone());
         self.restore_result = None;
         let task = runtime::spawn(ctx, async move {
-            let my = backup::mysql_session(&sess).map_err(|e| e.to_string())?;
             let mut cb = move |p: RestoreProgress| {
                 if let Ok(mut g) = p2.lock() {
                     *g = Some(p);
                 }
                 rctx.request_repaint();
             };
-            backup::restore_file(my, &path, opts, &mut cb, &c2).await.map_err(|e| e.to_string())
+            backup::restore_session_file(&sess, &path, opts, &mut cb, &c2).await.map_err(|e| e.to_string())
         });
         self.restore_run = Some(RestoreRun { task, progress, cancel });
     }
@@ -509,7 +535,8 @@ impl BackupTab {
             ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(300.0);
-                    ui.label(RichText::new("Databases").strong());
+                    let what = if self.server.session.kind() == EngineKind::Postgres { "Schemas" } else { "Databases" };
+                    ui.label(RichText::new(what).strong());
                     ui.horizontal(|ui| {
                         if ui.small_button("All").clicked() {
                             self.dbs.iter_mut().for_each(|d| d.1 = true);
@@ -533,14 +560,15 @@ impl BackupTab {
                     if self.selected_dbs().len() == 1 {
                         self.tree.ui(ui, "bk_objects", (height - 210.0).max(140.0));
                     } else {
-                        ui.label(RichText::new("Every object. Select one database to choose objects.").color(theme::muted(ui)));
+                        let one = if self.server.session.kind() == EngineKind::Postgres { "schema" } else { "database" };
+                        ui.label(RichText::new(format!("Every object. Select one {one} to choose objects.")).color(theme::muted(ui)));
                     }
                 });
                 ui.separator();
                 ui.vertical(|ui| {
                     egui::ScrollArea::vertical().id_salt("bk_options").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
                         let before = extension(&self.opts);
-                        options_ui(ui, &mut self.opts);
+                        options_ui(ui, &mut self.opts, Some(self.server.session.kind()));
                         if extension(&self.opts) != before {
                             self.out_path = with_extension(&self.out_path, &self.opts);
                         }
@@ -560,7 +588,8 @@ impl BackupTab {
 
         let options = self.build_options();
         let problem = if options.databases.is_empty() {
-            Some("Select at least one database".to_string())
+            let what = if self.kind() == EngineKind::Postgres { "schema" } else { "database" };
+            Some(format!("Select at least one {what}"))
         } else if options.objects.as_ref().is_some_and(Vec::is_empty) {
             Some("Select at least one object".to_string())
         } else {
@@ -676,22 +705,29 @@ impl BackupTab {
                     }
                 });
                 ui.end_row();
-                ui.label("Target database");
+                let kind = self.server.session.kind();
+                let what = if kind == EngineKind::Postgres { "schema" } else { "database" };
+                ui.label(format!("Target {what}"));
                 ui.horizontal(|ui| {
+                    if kind == EngineKind::Sqlite {
+                        ui.label("The database file of this connection");
+                        return;
+                    }
+                    let new = format!("New {what}…");
                     let text = match &self.restore_target {
                         RestoreTarget::FromFile => "As named in the file".to_string(),
                         RestoreTarget::Existing(d) => d.clone(),
-                        RestoreTarget::New => "New database…".to_string(),
+                        RestoreTarget::New => new.clone(),
                     };
                     egui::ComboBox::from_id_salt("rs_target").selected_text(text).show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.restore_target, RestoreTarget::FromFile, "As named in the file");
                         for (d, _) in &self.dbs {
                             ui.selectable_value(&mut self.restore_target, RestoreTarget::Existing(d.clone()), d);
                         }
-                        ui.selectable_value(&mut self.restore_target, RestoreTarget::New, "New database…");
+                        ui.selectable_value(&mut self.restore_target, RestoreTarget::New, &new);
                     });
                     if self.restore_target == RestoreTarget::New {
-                        ui.add(egui::TextEdit::singleline(&mut self.new_db).hint_text("database name").desired_width(160.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.new_db).hint_text(format!("{what} name")).desired_width(160.0));
                     }
                 });
                 ui.end_row();
@@ -748,6 +784,9 @@ impl BackupTab {
                 } else {
                     "Finished"
                 };
+                if s.rolled_back {
+                    ui.colored_label(theme::WARNING, "The script's transaction was rolled back: nothing was changed.");
+                }
                 ui.colored_label(
                     colour,
                     format!(
@@ -785,10 +824,12 @@ impl BackupTab {
         }
 
         if self.confirm_restore {
+            let what = if self.kind() == EngineKind::Postgres { "schema" } else { "database" };
             let target = match &self.restore_target {
-                RestoreTarget::FromFile => "the databases named in the file".to_string(),
-                RestoreTarget::Existing(d) => format!("database '{d}'"),
-                RestoreTarget::New => format!("the new database '{}'", self.new_db.trim()),
+                _ if self.kind() == EngineKind::Sqlite => "its database file".to_string(),
+                RestoreTarget::FromFile => format!("the {what}s named in the file"),
+                RestoreTarget::Existing(d) => format!("{what} '{d}'"),
+                RestoreTarget::New => format!("the new {what} '{}'", self.new_db.trim()),
             };
             let mut decision = None;
             egui::Modal::new(egui::Id::unique("rs_confirm")).show(ui.ctx(), |ui| {
@@ -823,7 +864,7 @@ impl BackupTab {
 
     fn sqlite_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let read_only = self.server.session.profile().read_only;
-        ui.label("SQLite backups are file-level copies of the database (online backup API).");
+        ui.label("A file-level copy of the database (online backup API).");
         ui.add_space(6.0);
         let busy = self.lite_task.is_running();
         ui.horizontal(|ui| {
@@ -949,20 +990,6 @@ impl TabView for BackupTab {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        match self.server.session.kind() {
-            EngineKind::MySql => {}
-            EngineKind::Sqlite => {
-                ui.heading("Backup and restore");
-                self.poll_lite();
-                self.sqlite_ui(ui, ctx);
-                return;
-            }
-            _ => {
-                ui.add_space(20.0);
-                ui.label(RichText::new("Backup is available for MySQL, MariaDB and SQLite").color(theme::muted(ui)));
-                return;
-            }
-        }
         let egui_ctx = ui.ctx().clone();
         if !self.db_loaded {
             self.load_databases(&egui_ctx);
@@ -974,24 +1001,20 @@ impl TabView for BackupTab {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.sub, Sub::Backup, "Backup as SQL dump");
             ui.selectable_value(&mut self.sub, Sub::Script, "Execute SQL script");
+            if self.server.session.kind() == EngineKind::Sqlite {
+                ui.selectable_value(&mut self.sub, Sub::File, "Database file copy");
+            }
         });
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.sub {
             Sub::Backup => self.backup_ui(ui, ctx),
             Sub::Script => self.script_ui(ui, ctx),
+            Sub::File => self.sqlite_ui(ui, ctx),
         });
     }
 
     fn dirty(&self) -> bool {
         self.run.is_some() || self.restore_run.is_some()
-    }
-}
-
-impl BackupTab {
-    fn poll_lite(&mut self) {
-        if let Some(r) = self.lite_task.take() {
-            self.lite_message = Some(r);
-        }
     }
 }
 

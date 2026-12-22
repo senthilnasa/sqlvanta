@@ -100,9 +100,8 @@ fn table_type(c: &Connection, db: &str, name: &str) -> Result<(String, bool)> {
 
 fn table_columns(c: &Connection, db: &str, name: &str, without_rowid: bool, virtual_table: bool) -> Result<Vec<String>> {
     let mut stmt = c.prepare("SELECT name, type, pk, hidden FROM pragma_table_xinfo(?1, ?2) ORDER BY cid")?;
-    let rows = stmt.query_map([name, db], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
-    })?;
+    let rows =
+        stmt.query_map([name, db], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
     let all: Vec<_> = rows.collect::<std::result::Result<_, _>>()?;
     // An INTEGER PRIMARY KEY is the rowid itself.
     let pk: Vec<_> = all.iter().filter(|c| c.2 > 0).collect();
@@ -213,10 +212,8 @@ pub(super) async fn dump(session: &Session, dump: &mut Dump<'_, '_>) -> Result<(
     let total = tables.len();
     if opts.data {
         let (tx, mut rx) = mpsc::channel(512);
-        let list: Vec<Table> = tables
-            .iter()
-            .map(|t| Table { name: t.name.clone(), sql: String::new(), columns: t.columns.clone() })
-            .collect();
+        let list: Vec<Table> =
+            tables.iter().map(|t| Table { name: t.name.clone(), sql: String::new(), columns: t.columns.clone() }).collect();
         let name = db.clone();
         let reader = tokio::task::spawn_blocking(move || {
             if let Err(e) = read(&conn, &name, &list, &tx) {

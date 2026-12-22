@@ -18,7 +18,7 @@ use sqlvanta_core::jobs::{
     self, BackupTask, DataSyncTask, DbSelect, Endpoint, ImportTask, Job, QueryTask, RunBy, Saved, SchemaSyncTask, Task as JobTask,
 };
 use sqlvanta_core::mail::{Mail, MailSettings, NotifyWhen, Security, SubjectDate};
-use sqlvanta_core::profile::profiles_from_env;
+use sqlvanta_core::profile::{profiles_from_env, EngineKind};
 use sqlvanta_core::schedule::Schedule;
 use sqlvanta_core::store::ProfileStore;
 
@@ -286,8 +286,21 @@ impl Editor {
             self.endpoint(ui, ctx, "Source", &mut t.source, false, connections);
             ui.label("Databases");
             ui.vertical(|ui| {
-                ui.radio_value(&mut t.databases, DbSelect::AllUser, "All user data (without mysql), including new databases");
-                ui.radio_value(&mut t.databases, DbSelect::All, "All databases, including new ones");
+                let engine = ctx.servers.values().find(|s| s.name.eq_ignore_ascii_case(&t.source.connection)).map(|s| s.session.kind());
+                match engine {
+                    // Only MySQL tells user data and the `mysql` database apart.
+                    Some(EngineKind::Postgres | EngineKind::SqlServer | EngineKind::Sqlite) => {
+                        let all = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
+                        if t.databases == DbSelect::All {
+                            t.databases = DbSelect::AllUser;
+                        }
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, format!("All {all}, including new ones"));
+                    }
+                    _ => {
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, "All user data (without mysql), including new databases");
+                        ui.radio_value(&mut t.databases, DbSelect::All, "All databases, including new ones");
+                    }
+                }
                 let named = matches!(t.databases, DbSelect::Named(_));
                 if ui.radio(named, "Selected databases").clicked() && !named {
                     t.databases = DbSelect::Named(comma_list(&self.databases_text));
@@ -379,7 +392,8 @@ impl Editor {
                 }
             },
         }
-        egui::CollapsingHeader::new("Export options").id_salt("job_dump_options").show(ui, |ui| options_ui(ui, &mut t.options));
+        let engine = server.map(|s| s.session.kind());
+        egui::CollapsingHeader::new("Export options").id_salt("job_dump_options").show(ui, |ui| options_ui(ui, &mut t.options, engine));
     }
 
     fn data_sync_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut DataSyncTask, connections: &[String]) {
