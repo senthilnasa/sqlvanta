@@ -118,6 +118,99 @@ pub struct TableDesign {
     pub foreign_keys: Vec<ForeignKeyDef>,
     pub checks: Vec<CheckDef>,
     pub original_name: Option<String>,
+    /// MySQL / MariaDB only settings (empty for other engines).
+    #[serde(default)]
+    pub options: TableOptions,
+}
+
+/// Advanced table options and index visibility. Empty strings mean "not set".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TableOptions {
+    pub auto_increment: String,
+    pub row_format: String,
+    pub avg_row_length: String,
+    pub max_rows: String,
+    pub min_rows: String,
+    pub checksum: bool,
+    pub delay_key_write: bool,
+    /// Names of indexes the optimizer ignores (MySQL `INVISIBLE`, MariaDB
+    /// `IGNORED`).
+    pub invisible: std::collections::BTreeSet<String>,
+    /// Use the MariaDB spelling for index visibility.
+    pub mariadb: bool,
+}
+
+pub const ROW_FORMATS: [&str; 6] = ["DEFAULT", "DYNAMIC", "FIXED", "COMPRESSED", "REDUNDANT", "COMPACT"];
+
+impl TableOptions {
+    /// Read the options from the last line(s) of `SHOW CREATE TABLE`.
+    pub fn from_create(ddl: &str) -> Self {
+        let tail = ddl.rfind("\n)").map(|p| &ddl[p + 2..]).unwrap_or("");
+        let tail = tail.split(" COMMENT=").next().unwrap_or("");
+        let mut o = TableOptions::default();
+        for word in tail.split_whitespace() {
+            let Some((k, v)) = word.split_once('=') else { continue };
+            let v = v.trim_matches('\'').to_string();
+            match k {
+                "AUTO_INCREMENT" => o.auto_increment = v,
+                "ROW_FORMAT" => o.row_format = v.to_ascii_uppercase(),
+                "AVG_ROW_LENGTH" => o.avg_row_length = v,
+                "MAX_ROWS" => o.max_rows = v,
+                "MIN_ROWS" => o.min_rows = v,
+                "CHECKSUM" => o.checksum = v == "1",
+                "DELAY_KEY_WRITE" => o.delay_key_write = v == "1",
+                _ => {}
+            }
+        }
+        o
+    }
+
+    fn invisible_word(&self) -> &'static str {
+        if self.mariadb {
+            "IGNORED"
+        } else {
+            "INVISIBLE"
+        }
+    }
+
+    /// `NAME=value` options that differ from `old`.
+    fn changed(&self, old: &TableOptions) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let numbers = [
+            ("AUTO_INCREMENT", &self.auto_increment, &old.auto_increment),
+            ("AVG_ROW_LENGTH", &self.avg_row_length, &old.avg_row_length),
+            ("MAX_ROWS", &self.max_rows, &old.max_rows),
+            ("MIN_ROWS", &self.min_rows, &old.min_rows),
+        ];
+        for (name, new, old) in numbers {
+            let (new, old) = (new.trim(), old.trim());
+            if new == old || (new.is_empty() && name == "AUTO_INCREMENT") {
+                continue;
+            }
+            let v = if new.is_empty() { "0" } else { new };
+            if !v.chars().all(|c| c.is_ascii_digit()) {
+                return Err(Error::invalid(format!("{name} must be a whole number")));
+            }
+            out.push(format!("{name}={v}"));
+        }
+        if self.row_format != old.row_format {
+            let v = if self.row_format.is_empty() { "DEFAULT" } else { &self.row_format };
+            check_word(v, "row format")?;
+            out.push(format!("ROW_FORMAT={v}"));
+        }
+        for (name, new, old) in [("CHECKSUM", self.checksum, old.checksum), ("DELAY_KEY_WRITE", self.delay_key_write, old.delay_key_write)]
+        {
+            if new != old {
+                out.push(format!("{name}={}", u8::from(new)));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Engines that enforce foreign keys; others accept and ignore them.
+pub fn engine_has_foreign_keys(engine: &str) -> bool {
+    engine.is_empty() || ["innodb", "ndb", "ndbcluster", "pbxt", "soliddb"].iter().any(|e| engine.eq_ignore_ascii_case(e))
 }
 
 /// Interpret `information_schema.COLUMNS.COLUMN_DEFAULT`, whose format
@@ -512,6 +605,7 @@ impl TableDesign {
                 .map(|c| CheckDef { name: c.name.clone(), clause: c.clause.clone(), original_name: Some(c.name.clone()) })
                 .collect(),
             original_name: Some(info.name.clone()),
+            options: TableOptions::default(),
         }
     }
 
@@ -543,6 +637,16 @@ impl TableDesign {
                     "AUTO_INCREMENT column '{}' must be the first column of an index (usually the primary key)",
                     c.name
                 )));
+            }
+        }
+        for c in &self.columns {
+            let ty = c.data_type.trim().to_ascii_lowercase();
+            if ty == "varchar" || ty == "varbinary" {
+                return Err(Error::invalid(format!("Column '{}': {ty} needs a length", c.name)));
+            }
+            let numeric = ["int", "serial", "float", "double", "real", "decimal", "numeric"].iter().any(|t| ty.contains(t));
+            if c.auto_increment && !numeric && !ty.starts_with("bool") {
+                return Err(Error::invalid(format!("Column '{}': only numeric columns can be AUTO_INCREMENT", c.name)));
             }
         }
         if !self.engine.is_empty() {
@@ -577,7 +681,8 @@ pub fn create_table_sql(db: &str, t: &TableDesign) -> Result<String> {
         lines.push(format!("  {} {}", quote_ident(&c.name), c.definition(&t.collation)?));
     }
     for i in &t.indexes {
-        lines.push(format!("  {}", i.clause()?));
+        let hide = if t.options.invisible.contains(&i.name) { format!(" {}", t.options.invisible_word()) } else { String::new() };
+        lines.push(format!("  {}{hide}", i.clause()?));
     }
     for f in &t.foreign_keys {
         lines.push(format!("  {}", f.clause()?));
@@ -585,7 +690,12 @@ pub fn create_table_sql(db: &str, t: &TableDesign) -> Result<String> {
     for c in &t.checks {
         lines.push(format!("  {}", c.clause()?));
     }
-    Ok(format!("CREATE TABLE {} (\n{}\n){}", qualified(db, &t.name), lines.join(",\n"), t.table_options()))
+    let mut options = t.table_options();
+    for o in t.options.changed(&TableOptions::default())? {
+        options.push(' ');
+        options.push_str(&o);
+    }
+    Ok(format!("CREATE TABLE {} (\n{}\n){options}", qualified(db, &t.name), lines.join(",\n")))
 }
 
 /// Statements turning `old` into `new`. Returns an empty list when nothing
@@ -644,17 +754,27 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
                 format!("DROP INDEX {}", quote_ident(&ix.name))
             }
         };
+        let hidden = |d: &TableDesign, n: &str| d.options.invisible.contains(n);
         match kept {
-            Some(n) if n.same(oix) => {}
+            Some(n) if n.same(oix) => {
+                if hidden(old, &oix.name) != hidden(new, &n.name) {
+                    let word = match (hidden(new, &n.name), new.options.mariadb) {
+                        (true, _) => new.options.invisible_word(),
+                        (false, true) => "NOT IGNORED",
+                        (false, false) => "VISIBLE",
+                    };
+                    clauses.push(format!("ALTER INDEX {} {word}", quote_ident(&n.name)));
+                }
+            }
             Some(n) => {
                 clauses.push(drop(oix));
-                add_ix.push(format!("ADD {}", n.clause()?));
+                add_ix.push(add_index(new, n)?);
             }
             None => clauses.push(drop(oix)),
         }
     }
     for nix in new.indexes.iter().filter(|n| n.original_name.as_ref().map(|o| !old.indexes.iter().any(|i| &i.name == o)).unwrap_or(true)) {
-        add_ix.push(format!("ADD {}", nix.clause()?));
+        add_ix.push(add_index(new, nix)?);
     }
 
     // Checks.
@@ -740,6 +860,7 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
     if new.comment != old.comment {
         opts.push(format!("COMMENT={}", quote_literal(&new.comment)));
     }
+    opts.extend(new.options.changed(&old.options)?);
     clauses.extend(opts);
 
     if !clauses.is_empty() {
@@ -749,6 +870,12 @@ pub fn alter_table_sql(db: &str, old: &TableDesign, new: &TableDesign) -> Result
         stmts.push(format!("ALTER TABLE {} {}", qualified(db, &table_name), add_fk.join(", ")));
     }
     Ok(stmts)
+}
+
+/// `ADD ...` clause of an index, with its visibility.
+fn add_index(design: &TableDesign, ix: &IndexDef) -> Result<String> {
+    let hide = if design.options.invisible.contains(&ix.name) { format!(" {}", design.options.invisible_word()) } else { String::new() };
+    Ok(format!("ADD {}{hide}", ix.clause()?))
 }
 
 /// Load the full design of an existing MySQL / MariaDB table.
@@ -765,7 +892,12 @@ pub async fn load_design(conn: &mut mysql_async::Conn, db: &str, table: &str) ->
     let checks = meta::check_constraints(conn, db, table).await?;
     let version: Option<String> = mysql_async::prelude::Queryable::query_first(conn, "SELECT @@version").await?;
     let (flavor, ..) = super::session::ServerInfo::parse_version(&version.unwrap_or_default());
-    Ok(TableDesign::from_meta(flavor, db, &info, &cols, &ix, &fks, &checks))
+    let mut design = TableDesign::from_meta(flavor, db, &info, &cols, &ix, &fks, &checks);
+    let ddl = meta::show_create(conn, meta::ObjectKind::Table, db, table).await?;
+    design.options = TableOptions::from_create(&ddl);
+    design.options.mariadb = flavor == Flavor::MariaDb;
+    design.options.invisible = meta::invisible_indexes(conn, db, table, design.options.mariadb).await?;
+    Ok(design)
 }
 
 /// Statements creating or replacing a design in a database where the table

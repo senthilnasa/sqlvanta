@@ -6,18 +6,30 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{pos2, vec2, Key, Rect, RichText, Sense};
-use sqlvanta_core::db::admin::{self, TableMaintenance};
-use sqlvanta_core::db::meta::{self, ColumnInfo, DatabaseInfo, DbObjects, IndexInfo, ObjectKind};
+use regex::{Regex, RegexBuilder};
+use sqlvanta_core::db::admin;
+use sqlvanta_core::db::data::BrowseRequest;
+use sqlvanta_core::db::ddl::{IndexKind, TableDesign};
+use sqlvanta_core::db::meta::{self, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexInfo, ObjectKind};
+use sqlvanta_core::db::ops::{self, Diagnostic};
 use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
 use crate::icons::{self, menu_item, Icon};
+use crate::objects::{self, Dialog, Job};
 use crate::runtime::{self, Task};
 use crate::tabs::{self, Action, ServerHandle};
 use crate::theme;
 
-/// Builds the action for a prompt from (input, extra input).
-type MakeAction = Box<dyn Fn(&str, &str) -> Result<Action, String>>;
+/// What a prompt leads to: an action now, or one computed in the background.
+enum Done {
+    Now(Action),
+    Later(SqlTask),
+    Job(Job),
+}
+
+/// Builds the result of a prompt from its input.
+type MakeAction = Box<dyn Fn(&str, &egui::Context) -> Result<Done, String>>;
 /// A follow-up action computed in the background.
 type SqlTask = Task<Result<Pending, String>>;
 
@@ -25,10 +37,25 @@ type SqlTask = Task<Result<Pending, String>>;
 enum Pending {
     Query { database: String, sql: String },
     Insert(String),
+    Confirm { database: String, title: String, message: String, confirm: String, statements: Vec<String>, success: String },
 }
 
-/// Columns and indexes of a table.
-type TableParts = (Vec<ColumnInfo>, Vec<IndexInfo>);
+/// Columns, indexes and foreign keys of a table.
+#[derive(Clone, Default)]
+struct TableParts {
+    columns: Vec<ColumnInfo>,
+    indexes: Vec<IndexInfo>,
+    keys: Vec<ForeignKeyInfo>,
+}
+
+/// The folders under a table.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Part {
+    Columns,
+    Indexes,
+    ForeignKeys,
+    Triggers,
+}
 
 /// A node of the tree; also the key of the expanded set and the selection.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -37,10 +64,13 @@ pub enum Node {
     Database(String),
     Folder(String, ObjectKind),
     Object(String, ObjectKind, String),
-    /// Columns / indexes folder of a table: (database, table, is_index).
-    Parts(String, String, bool),
+    /// A folder under a table: (database, table, which).
+    Parts(String, String, Part),
     Column(String, String, String),
     Index(String, String, String),
+    ForeignKey(String, String, String),
+    /// A trigger listed under its table.
+    TableTrigger(String, String, String),
     Note(String, String),
 }
 
@@ -54,6 +84,8 @@ impl Node {
             | Node::Parts(d, _, _)
             | Node::Column(d, _, _)
             | Node::Index(d, _, _)
+            | Node::ForeignKey(d, _, _)
+            | Node::TableTrigger(d, _, _)
             | Node::Note(d, _) => Some(d),
         }
     }
@@ -61,11 +93,75 @@ impl Node {
     /// (database, table or view, is_view) when the node belongs to one.
     pub fn table(&self) -> Option<(&str, &str, bool)> {
         match self {
-            Node::Object(d, ObjectKind::Table, t) | Node::Parts(d, t, _) | Node::Column(d, t, _) | Node::Index(d, t, _) => {
-                Some((d, t, false))
-            }
+            Node::Object(d, ObjectKind::Table, t)
+            | Node::Parts(d, t, _)
+            | Node::Column(d, t, _)
+            | Node::Index(d, t, _)
+            | Node::ForeignKey(d, t, _)
+            | Node::TableTrigger(d, t, _) => Some((d, t, false)),
             Node::Object(d, ObjectKind::View, t) => Some((d, t, true)),
             _ => None,
+        }
+    }
+
+    /// Name of the thing the node stands for.
+    fn name(&self) -> Option<&str> {
+        match self {
+            Node::Database(n)
+            | Node::Object(_, _, n)
+            | Node::Column(_, _, n)
+            | Node::Index(_, _, n)
+            | Node::ForeignKey(_, _, n)
+            | Node::TableTrigger(_, _, n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+/// An object name being dragged from the tree into the SQL editor.
+pub struct DragName(pub String);
+
+/// What a filter narrows: the databases, or one kind of object in a database.
+type Scope = (String, Option<ObjectKind>);
+
+fn scope_of(n: &Node) -> Scope {
+    let kind = match n {
+        Node::Server => None,
+        Node::Folder(_, k) | Node::Object(_, k, _) => Some(*k),
+        _ => Some(ObjectKind::Table),
+    };
+    (n.database().unwrap_or_default().to_string(), kind)
+}
+
+/// A remembered filter.
+#[derive(Clone, Default, PartialEq)]
+struct Filter {
+    text: String,
+    regex: bool,
+}
+
+enum Matcher {
+    All,
+    Plain(String),
+    Regex(Regex),
+}
+
+impl Matcher {
+    fn new(f: Option<&Filter>) -> Self {
+        match f {
+            Some(f) if !f.text.is_empty() && f.regex => {
+                RegexBuilder::new(&f.text).case_insensitive(true).build().map_or(Matcher::All, Matcher::Regex)
+            }
+            Some(f) if !f.text.is_empty() => Matcher::Plain(f.text.to_lowercase()),
+            _ => Matcher::All,
+        }
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        match self {
+            Matcher::All => true,
+            Matcher::Plain(p) => name.to_lowercase().contains(p),
+            Matcher::Regex(r) => r.is_match(name),
         }
     }
 }
@@ -90,19 +186,31 @@ pub enum ObjCmd {
     AlterDatabase,
     RenameDatabase,
     TruncateDatabase,
+    EmptyDatabase,
     DropDatabase,
     Create(ObjectKind),
+    /// Add a column, index or foreign key.
+    Add,
     Alter,
+    ManageColumns,
     ManageIndexes,
     ForeignKeys,
     Rename,
     Duplicate,
+    ReorderColumns,
+    ChangeType,
+    ViewProperties,
+    Optimizer,
     Truncate,
     Drop,
-    Maintenance(TableMaintenance),
+    Diagnostics(Diagnostic),
+    Flush,
     ShowCreate,
     Backup,
     Restore,
+    ExportData,
+    ScheduledBackup,
+    SchemaDoc,
     Import,
     DataGen,
     Compare,
@@ -112,6 +220,8 @@ pub enum ObjCmd {
     Processes,
     Dashboard,
     CopyName,
+    ChangeColour,
+    CollapseAll,
     Disconnect,
 }
 
@@ -130,8 +240,6 @@ struct Prompt {
     title: String,
     label: String,
     value: String,
-    extra_label: Option<String>,
-    extra: String,
     make: MakeAction,
     error: Option<String>,
 }
@@ -145,14 +253,26 @@ struct Row {
     expandable: bool,
 }
 
+impl Row {
+    fn new(depth: usize, node: Node, icon: Option<Icon>, label: String, expandable: bool) -> Self {
+        Self { depth, node, icon, label, detail: String::new(), expandable }
+    }
+}
+
 pub struct Explorer {
-    pub filter: String,
     pub show_system: bool,
     pub selected: Node,
+    /// Objects picked with Ctrl or Shift for a bulk operation.
+    marked: Vec<Node>,
+    filters: HashMap<Scope, Filter>,
     expanded: HashSet<Node>,
     tree: Tree,
     prompt: Option<Prompt>,
+    dialogs: Vec<Box<dyn Dialog>>,
+    jobs: Vec<Job>,
     edit_tasks: Vec<SqlTask>,
+    /// A command waiting for its database's object list.
+    pending: Option<ObjCmd>,
     pub focus_tree: bool,
     pub focus_filter: bool,
     scroll_to_selected: bool,
@@ -160,32 +280,29 @@ pub struct Explorer {
     pub paste_names: bool,
     /// Preference: generated statements quote names only where needed.
     pub plain_names: bool,
-    /// Colour picked in the server node's menu, for the shell to store.
-    pub picked_color: Option<Option<[u8; 3]>>,
 }
 
 impl Default for Explorer {
     fn default() -> Self {
         Self {
-            filter: String::new(),
             show_system: true,
             selected: Node::Server,
+            marked: Vec::new(),
+            filters: HashMap::new(),
             expanded: [Node::Server].into(),
             tree: Tree::default(),
             prompt: None,
+            dialogs: Vec::new(),
+            jobs: Vec::new(),
             edit_tasks: Vec::new(),
+            pending: None,
             focus_tree: false,
             focus_filter: false,
             scroll_to_selected: false,
             paste_names: false,
             plain_names: false,
-            picked_color: None,
         }
     }
-}
-
-fn matches(filter: &str, name: &str) -> bool {
-    filter.is_empty() || name.to_lowercase().contains(&filter.to_lowercase())
 }
 
 const FOLDERS: [(ObjectKind, Icon); 6] = [
@@ -211,6 +328,10 @@ fn names(o: &DbObjects, kind: ObjectKind) -> Vec<String> {
 /// SQL template for a table's columns.
 pub fn paste_sql(kind: Paste, dialect: Dialect, db: &str, table: &str, cols: &[ColumnInfo]) -> String {
     let t = dialect.qualified(db, table);
+    // Generated columns cannot be written.
+    let writes = matches!(kind, Paste::Insert | Paste::Update);
+    let writable: Vec<ColumnInfo> = cols.iter().filter(|c| !(writes && c.is_generated())).cloned().collect();
+    let cols = &writable[..];
     let q: Vec<String> = cols.iter().map(|c| dialect.quote_ident(&c.name)).collect();
     let keys: Vec<&ColumnInfo> = cols.iter().filter(|c| c.key == "PRI").collect();
     let keys = if keys.is_empty() { cols.iter().collect() } else { keys };
@@ -265,6 +386,10 @@ impl Explorer {
         }
     }
 
+    pub fn has_dialog(&self) -> bool {
+        self.prompt.is_some() || !self.dialogs.is_empty()
+    }
+
     pub fn select_database(&mut self, db: &str) {
         if self.selected.database() != Some(db) {
             self.selected = Node::Database(db.to_string());
@@ -281,7 +406,21 @@ impl Explorer {
                 self.expanded.insert(Node::Folder(d.clone(), *k));
             }
         }
+        // Under a table: open the table and the folder the node sits in.
+        let part = match &n {
+            Node::Column(..) => Some(Part::Columns),
+            Node::Index(..) => Some(Part::Indexes),
+            Node::ForeignKey(..) => Some(Part::ForeignKeys),
+            Node::TableTrigger(..) => Some(Part::Triggers),
+            _ => None,
+        };
+        if let (Some(part), Some((d, t, _))) = (part, n.table()) {
+            self.expanded.insert(Node::Folder(d.into(), ObjectKind::Table));
+            self.expanded.insert(Node::Object(d.into(), ObjectKind::Table, t.into()));
+            self.expanded.insert(Node::Parts(d.into(), t.into(), part));
+        }
         self.selected = n;
+        self.marked.clear();
         self.scroll_to_selected = true;
     }
 
@@ -340,9 +479,11 @@ impl Explorer {
         t.part_tasks.insert(
             key,
             runtime::spawn(ctx, async move {
-                match session.conn().await {
-                    Ok(mut c) => (c.columns(&d, &n).await.unwrap_or_default(), c.indexes(&d, &n).await.unwrap_or_default()),
-                    Err(_) => Default::default(),
+                let Ok(mut c) = session.conn().await else { return TableParts::default() };
+                TableParts {
+                    columns: c.columns(&d, &n).await.unwrap_or_default(),
+                    indexes: c.indexes(&d, &n).await.unwrap_or_default(),
+                    keys: c.foreign_keys(&d, &n).await.unwrap_or_default(),
                 }
             }),
         );
@@ -350,25 +491,13 @@ impl Explorer {
 
     /// Flatten the expanded part of the tree into rows.
     fn rows(&mut self, ctx: &egui::Context, s: &ServerHandle) -> Vec<Row> {
-        let mut out = vec![Row {
-            depth: 0,
-            node: Node::Server,
-            icon: Some(Icon::Server),
-            label: s.session.profile().display_target(),
-            detail: s.session.info().version.clone(),
-            expandable: true,
-        }];
+        let mut server = Row::new(0, Node::Server, Some(Icon::Server), s.session.profile().display_target(), true);
+        server.detail = s.session.info().version.clone();
+        let mut out = vec![server];
         if !self.expanded.contains(&Node::Server) {
             return out;
         }
-        let note = |depth, db: &str, text: &str| Row {
-            depth,
-            node: Node::Note(db.into(), text.into()),
-            icon: None,
-            label: text.into(),
-            detail: String::new(),
-            expandable: false,
-        };
+        let note = |depth, db: &str, text: &str| Row::new(depth, Node::Note(db.into(), text.into()), None, text.into(), false);
         let dbs: Vec<String> = match &self.tree.dbs {
             None => {
                 out.push(note(1, "", "Loading…"));
@@ -381,21 +510,15 @@ impl Explorer {
             Some(Ok(d)) => d.iter().map(|d| d.name.clone()).filter(|d| self.show_system || !meta::is_system_schema(d)).collect(),
         };
         let caps = s.session.capabilities();
-        // The filter narrows the tables of the current database.
-        let filter = self.filter.clone();
-        let current = self.selected.database().map(str::to_string);
-        for db in dbs {
+        let current = scope_of(&self.selected);
+        let by_name = Matcher::new(self.filters.get(&(String::new(), None)));
+        for db in dbs.into_iter().filter(|d| by_name.matches(d)) {
             let node = Node::Database(db.clone());
-            let filtering = !filter.is_empty() && current.as_deref() == Some(db.as_str());
-            out.push(Row {
-                depth: 1,
-                node: node.clone(),
-                icon: Some(Icon::Database),
-                label: db.clone(),
-                detail: String::new(),
-                expandable: true,
-            });
-            if !self.expanded.contains(&node) && !filtering {
+            // A filter on something inside opens the way to it.
+            let filtered = |k: ObjectKind| self.filters.get(&(db.clone(), Some(k))).is_some_and(|f| !f.text.is_empty());
+            let forced = current.0 == db && current.1.is_some_and(filtered);
+            out.push(Row::new(1, node.clone(), Some(Icon::Database), db.clone(), true));
+            if !self.expanded.contains(&node) && !forced {
                 continue;
             }
             self.need_objects(ctx, s, &db);
@@ -421,90 +544,32 @@ impl Explorer {
                 if !supported {
                     continue;
                 }
+                let filter = self.filters.get(&(db.clone(), Some(kind))).filter(|f| !f.text.is_empty());
+                let matcher = Matcher::new(filter);
+                let filtering = filter.is_some();
                 let all = names(&o, kind);
-                let shown: Vec<String> = all.iter().filter(|n| !filtering || matches(&filter, n)).cloned().collect();
-                if filtering && shown.is_empty() {
-                    continue;
-                }
+                let total = all.len();
+                let shown: Vec<String> = all.into_iter().filter(|n| matcher.matches(n)).collect();
                 let folder = Node::Folder(db.clone(), kind);
-                out.push(Row {
-                    depth: 2,
-                    node: folder.clone(),
-                    icon: Some(icon),
-                    label: kind.plural().into(),
-                    detail: shown.len().to_string(),
-                    expandable: !shown.is_empty(),
-                });
-                if !self.expanded.contains(&folder) && !filtering {
+                let mut row = Row::new(2, folder.clone(), Some(icon), kind.plural().into(), !shown.is_empty());
+                row.detail = if filtering { format!("{} of {total}", shown.len()) } else { total.to_string() };
+                out.push(row);
+                if !self.expanded.contains(&folder) && !(forced && current.1 == Some(kind)) {
                     continue;
                 }
                 for n in shown {
                     let is_table = matches!(kind, ObjectKind::Table | ObjectKind::View);
                     let node = Node::Object(db.clone(), kind, n.clone());
-                    let detail = o
+                    let mut row = Row::new(3, node.clone(), Some(icon), n.clone(), is_table);
+                    row.detail = o
                         .tables
                         .iter()
                         .find(|t| kind == ObjectKind::Table && t.name == n)
                         .map(|t| format!("{} · ~{} rows · {}", t.engine, t.rows, human_bytes(t.data_length + t.index_length)))
                         .unwrap_or_default();
-                    out.push(Row { depth: 3, node: node.clone(), icon: Some(icon), label: n.clone(), detail, expandable: is_table });
-                    if !is_table || !self.expanded.contains(&node) {
-                        continue;
-                    }
-                    self.need_parts(ctx, s, &db, &n);
-                    let Some((cols, idx)) = self.tree.parts.get(&(db.clone(), n.clone())).cloned() else {
-                        out.push(note(4, &db, "Loading…"));
-                        continue;
-                    };
-                    let cnode = Node::Parts(db.clone(), n.clone(), false);
-                    out.push(Row {
-                        depth: 4,
-                        node: cnode.clone(),
-                        icon: Some(Icon::Folder),
-                        label: "Columns".into(),
-                        detail: cols.len().to_string(),
-                        expandable: !cols.is_empty(),
-                    });
-                    if self.expanded.contains(&cnode) {
-                        for c in &cols {
-                            out.push(Row {
-                                depth: 5,
-                                node: Node::Column(db.clone(), n.clone(), c.name.clone()),
-                                icon: Some(if c.key == "PRI" { Icon::Key } else { Icon::Column }),
-                                label: format!("{}, {}{}", c.name, c.column_type, if c.nullable { ", Nullable" } else { "" }),
-                                detail: c.comment.clone(),
-                                expandable: false,
-                            });
-                        }
-                    }
-                    if kind == ObjectKind::Table {
-                        let inode = Node::Parts(db.clone(), n.clone(), true);
-                        out.push(Row {
-                            depth: 4,
-                            node: inode.clone(),
-                            icon: Some(Icon::Folder),
-                            label: "Indexes".into(),
-                            detail: idx.len().to_string(),
-                            expandable: !idx.is_empty(),
-                        });
-                        if self.expanded.contains(&inode) {
-                            for i in &idx {
-                                let c: Vec<&str> = i.columns.iter().map(|c| c.name.as_str()).collect();
-                                out.push(Row {
-                                    depth: 5,
-                                    node: Node::Index(db.clone(), n.clone(), i.name.clone()),
-                                    icon: Some(if i.is_primary() { Icon::Key } else { Icon::Index }),
-                                    label: format!(
-                                        "{} ({}){}",
-                                        i.name,
-                                        c.join(", "),
-                                        if i.unique && !i.is_primary() { ", Unique" } else { "" }
-                                    ),
-                                    detail: i.index_type.clone(),
-                                    expandable: false,
-                                });
-                            }
-                        }
+                    out.push(row);
+                    if is_table && self.expanded.contains(&node) {
+                        self.table_rows(ctx, s, &db, &n, kind, &o, &mut out);
                     }
                 }
             }
@@ -512,34 +577,91 @@ impl Explorer {
         out
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, s: &ServerHandle, actions: &mut Vec<Action>, toasts: &mut crate::toast::Toasts) {
-        let ctx = ui.ctx().clone();
-        self.poll(&ctx, s);
-        let mut i = 0;
-        while i < self.edit_tasks.len() {
-            if let Some(r) = self.edit_tasks[i].take() {
-                match r {
-                    Ok(Pending::Query { database, sql }) => actions.push(Action::OpenQuery { server: s.id, database: Some(database), sql }),
-                    Ok(Pending::Insert(sql)) => actions.push(Action::InsertSql { server: s.id, sql }),
-                    Err(e) => toasts.error(e),
-                }
-                self.edit_tasks.remove(i);
-            } else {
-                i += 1;
+    /// The folders under an opened table or view.
+    #[allow(clippy::too_many_arguments)]
+    fn table_rows(
+        &mut self,
+        ctx: &egui::Context,
+        s: &ServerHandle,
+        db: &str,
+        table: &str,
+        kind: ObjectKind,
+        o: &DbObjects,
+        out: &mut Vec<Row>,
+    ) {
+        self.need_parts(ctx, s, db, table);
+        let Some(p) = self.tree.parts.get(&(db.to_string(), table.to_string())).cloned() else {
+            out.push(Row::new(4, Node::Note(db.into(), "Loading…".into()), None, "Loading…".into(), false));
+            return;
+        };
+        let (d, t) = (db.to_string(), table.to_string());
+        let columns = p
+            .columns
+            .iter()
+            .map(|c| {
+                let label = format!("{}, {}{}", c.name, c.column_type, if c.nullable { ", Nullable" } else { "" });
+                let icon = if c.key == "PRI" { Icon::Key } else { Icon::Column };
+                let mut row = Row::new(5, Node::Column(d.clone(), t.clone(), c.name.clone()), Some(icon), label, false);
+                row.detail = c.comment.clone();
+                row
+            })
+            .collect();
+        let mut folders = vec![(Part::Columns, "Columns", columns)];
+        if kind == ObjectKind::Table {
+            let indexes = p
+                .indexes
+                .iter()
+                .map(|i| {
+                    let cols: Vec<&str> = i.columns.iter().map(|c| c.name.as_str()).collect();
+                    let unique = if i.unique && !i.is_primary() { ", Unique" } else { "" };
+                    let label = format!("{} ({}){unique}", i.name, cols.join(", "));
+                    let icon = if i.is_primary() { Icon::Key } else { Icon::Index };
+                    let mut row = Row::new(5, Node::Index(d.clone(), t.clone(), i.name.clone()), Some(icon), label, false);
+                    row.detail = i.index_type.clone();
+                    row
+                })
+                .collect();
+            folders.push((Part::Indexes, "Indexes", indexes));
+            let keys = p
+                .keys
+                .iter()
+                .map(|f| {
+                    let label = format!("{} ({}) ➡ {}({})", f.name, f.columns.join(", "), f.ref_table, f.ref_columns.join(", "));
+                    let mut row = Row::new(5, Node::ForeignKey(d.clone(), t.clone(), f.name.clone()), Some(Icon::TableKey), label, false);
+                    row.detail = format!("ON DELETE {} · ON UPDATE {}", f.on_delete, f.on_update);
+                    row
+                })
+                .collect();
+            folders.push((Part::ForeignKeys, "Foreign Keys", keys));
+        }
+        if s.session.capabilities().triggers {
+            let triggers = o
+                .triggers
+                .iter()
+                .filter(|g| g.table == table)
+                .map(|g| {
+                    let label = format!("{} ({} {})", g.name, g.timing, g.event);
+                    Row::new(5, Node::TableTrigger(d.clone(), t.clone(), g.name.clone()), Some(Icon::Trigger), label, false)
+                })
+                .collect();
+            folders.push((Part::Triggers, "Triggers", triggers));
+        }
+        for (part, label, rows) in folders {
+            let rows: Vec<Row> = rows;
+            let node = Node::Parts(d.clone(), t.clone(), part);
+            let mut folder = Row::new(4, node.clone(), Some(Icon::Folder), label.into(), !rows.is_empty());
+            folder.detail = rows.len().to_string();
+            out.push(folder);
+            if self.expanded.contains(&node) {
+                out.extend(rows);
             }
         }
+    }
 
-        let what =
-            self.selected.database().map(|d| format!("Filter tables in {d}")).unwrap_or_else(|| "Select a database to filter".into());
-        ui.add(egui::Label::new(RichText::new(what).small()).truncate());
-        let f = ui.add_enabled(
-            self.selected.database().is_some(),
-            egui::TextEdit::singleline(&mut self.filter).hint_text("Filter (Ctrl+Shift+B)").desired_width(f32::INFINITY),
-        );
-        if std::mem::take(&mut self.focus_filter) {
-            f.request_focus();
-        }
-        ui.add_space(2.0);
+    pub fn ui(&mut self, ui: &mut egui::Ui, s: &ServerHandle, actions: &mut Vec<Action>) {
+        let ctx = ui.ctx().clone();
+        self.poll(&ctx, s);
+        self.filter_box(ui);
 
         let rows = self.rows(&ctx, s);
         let tree_id = ui.scope_id().with("tree");
@@ -561,10 +683,95 @@ impl Explorer {
         ui.spacing_mut().item_spacing.y = 0.0;
         area.show_rows(ui, row_h, rows.len(), |ui, range| {
             for r in &rows[range] {
-                self.row_ui(ui, tree_id, r, row_h, dark, current_db.as_deref(), s, actions);
+                self.row_ui(ui, tree_id, r, row_h, dark, current_db.as_deref(), s, &rows, actions);
             }
         });
-        self.prompt_ui(&ctx, actions);
+    }
+
+    /// Open dialogs and finished background jobs. Drawn even when the tree is hidden.
+    pub fn dialogs_ui(&mut self, ctx: &egui::Context, s: &ServerHandle, actions: &mut Vec<Action>, toasts: &mut crate::toast::Toasts) {
+        // Loads and lookups finish even while the tree is hidden.
+        self.poll(ctx, s);
+        let mut i = 0;
+        while i < self.edit_tasks.len() {
+            if let Some(r) = self.edit_tasks[i].take() {
+                match r {
+                    Ok(Pending::Query { database, sql }) => actions.push(Action::OpenQuery { server: s.id, database: Some(database), sql }),
+                    Ok(Pending::Insert(sql)) => actions.push(Action::InsertSql { server: s.id, sql }),
+                    Ok(Pending::Confirm { database, title, message, confirm, statements, success }) => actions.push(Action::Confirm {
+                        title,
+                        message,
+                        confirm_label: confirm,
+                        danger: true,
+                        then: Box::new(run(s.id, Some(database), statements, success)),
+                    }),
+                    Err(e) => toasts.error(e),
+                }
+                self.edit_tasks.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        // Run the command that waited for an object list.
+        if let Some(db) = self.selected.database().filter(|_| self.pending.is_some()) {
+            match self.tree.objects.get(db) {
+                Some(Ok(_)) => {
+                    let cmd = self.pending.take().expect("checked");
+                    self.exec(cmd, ctx, s, actions);
+                }
+                Some(Err(e)) => {
+                    toasts.error(e.clone());
+                    self.pending = None;
+                }
+                None => {}
+            }
+        }
+        self.prompt_ui(ctx, actions);
+        let mut i = 0;
+        while i < self.jobs.len() {
+            if let Some(r) = self.jobs[i].task.take() {
+                let job = self.jobs.remove(i);
+                match r {
+                    Ok(m) => toasts.success(m),
+                    Err(e) => toasts.error(e),
+                }
+                if job.reload.is_some() {
+                    actions.push(Action::Refresh { server: s.id, database: job.reload });
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let jobs = &mut self.jobs;
+        self.dialogs.retain_mut(|d| d.ui(ctx, &mut objects::Out { actions, jobs }));
+    }
+
+    /// The filter of whatever is selected: databases, tables, views…
+    fn filter_box(&mut self, ui: &mut egui::Ui) {
+        let scope = scope_of(&self.selected);
+        let what = match &scope {
+            (_, None) => "Filter databases".to_string(),
+            (db, Some(k)) => format!("Filter {} in {db}", k.plural().to_lowercase()),
+        };
+        ui.add(egui::Label::new(RichText::new(what).small()).truncate());
+        let mut f = self.filters.get(&scope).cloned().unwrap_or_default();
+        let before = f.clone();
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.toggle_value(&mut f.regex, ".*").on_hover_text("Regular expression");
+                let r = ui.add(egui::TextEdit::singleline(&mut f.text).hint_text("Filter (Ctrl+Shift+B)").desired_width(f32::INFINITY));
+                if std::mem::take(&mut self.focus_filter) {
+                    r.request_focus();
+                }
+            });
+        });
+        if f.regex && RegexBuilder::new(&f.text).build().is_err() {
+            ui.add(egui::Label::new(RichText::new("Not a regular expression yet").small().color(theme::DANGER)).truncate());
+        }
+        if f != before {
+            self.filters.insert(scope, f);
+        }
+        ui.add_space(2.0);
     }
 
     fn keyboard(&mut self, ui: &mut egui::Ui, id: egui::Id, rows: &[Row], s: &ServerHandle, actions: &mut Vec<Action>) {
@@ -602,19 +809,23 @@ impl Explorer {
         if enter && self.selected.table().is_some() {
             self.exec(ObjCmd::OpenTable, ui.ctx(), s, actions);
         }
-        let (rename, drop, empty, collapse) = ui.input_mut(|i| {
+        let (rename, drop, empty, collapse, create) = ui.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, Key::F2),
                 i.consume_key(egui::Modifiers::NONE, Key::Delete),
                 i.consume_key(egui::Modifiers::SHIFT, Key::Delete),
                 i.consume_key(egui::Modifiers::SHIFT, Key::Minus),
+                i.consume_key(egui::Modifiers::NONE, Key::Insert),
             )
         });
         let is_db = matches!(self.selected, Node::Database(_));
+        // Shift+Del empties only what is itself selected, never a column's table.
+        let empty = empty && matches!(self.selected, Node::Database(_) | Node::Object(..));
         for (on, db, other) in [
             (rename, ObjCmd::RenameDatabase, ObjCmd::Rename),
             (drop, ObjCmd::DropDatabase, ObjCmd::Drop),
             (empty, ObjCmd::TruncateDatabase, ObjCmd::Truncate),
+            (create, ObjCmd::Create(ObjectKind::Table), ObjCmd::Create(ObjectKind::Table)),
         ] {
             if on {
                 self.exec(if is_db { db } else { other }, ui.ctx(), s, actions);
@@ -635,6 +846,7 @@ impl Explorer {
         dark: bool,
         current_db: Option<&str>,
         s: &ServerHandle,
+        rows: &[Row],
         actions: &mut Vec<Action>,
     ) {
         let indent = r.depth as f32 * 16.0;
@@ -647,8 +859,8 @@ impl Explorer {
         }
         let galley = ui.painter().layout_no_wrap(label, font, if bold { ui.visuals().strong_text_color() } else { color });
         let want = indent + 40.0 + galley.size().x + 8.0;
-        let (rect, resp) = ui.allocate_exact_size(vec2(want.max(ui.available_width()), row_h), Sense::click());
-        let selected = self.selected == r.node;
+        let (rect, resp) = ui.allocate_exact_size(vec2(want.max(ui.available_width()), row_h), Sense::click_and_drag());
+        let selected = self.selected == r.node || self.marked.contains(&r.node);
         if selected {
             ui.painter().rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
         } else if bold || resp.hovered() {
@@ -679,11 +891,38 @@ impl Explorer {
         ui.painter().galley(pos, galley, color);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, true, selected, &r.label));
 
+        // Drag a name into the SQL editor.
+        if let Some(name) = r.node.name() {
+            if resp.drag_started() {
+                resp.dnd_set_drag_payload(DragName(s.session.dialect().quote_ident(name)));
+            }
+            if resp.dragged() {
+                if let Some(p) = ui.ctx().pointer_interact_pos() {
+                    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drag-name"));
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let painter = ui.ctx().layer_painter(layer);
+                    painter.text(p + vec2(12.0, 12.0), egui::Align2::LEFT_TOP, name, font, ui.visuals().strong_text_color());
+                }
+            }
+        }
+
         let on_toggle = resp.interact_pointer_pos().is_some_and(|p| toggle.expand(4.0).contains(p));
         if resp.clicked() || resp.secondary_clicked() {
             ui.memory_mut(|m| m.request_focus(tree_id));
             if !matches!(r.node, Node::Note(..)) {
-                self.selected = r.node.clone();
+                let m = ui.input(|i| i.modifiers);
+                // A right-click inside the picked objects keeps them.
+                let keep = resp.secondary_clicked() && self.marked.contains(&r.node);
+                if resp.clicked() && m.command && matches!(r.node, Node::Object(..)) {
+                    self.mark(r.node.clone());
+                } else if resp.clicked() && m.shift && matches!(r.node, Node::Object(..)) {
+                    self.mark_to(&r.node, rows);
+                } else {
+                    if !keep {
+                        self.marked.clear();
+                    }
+                    self.selected = r.node.clone();
+                }
             }
         }
         if r.expandable
@@ -699,10 +938,9 @@ impl Explorer {
             match &r.node {
                 Node::Object(_, ObjectKind::Table | ObjectKind::View, _) => self.exec(ObjCmd::OpenTable, ui.ctx(), s, actions),
                 Node::Object(..) => self.exec(ObjCmd::Alter, ui.ctx(), s, actions),
-                Node::Parts(..) if !self.expanded.remove(&r.node) => {
-                    self.expanded.insert(r.node.clone());
+                Node::Column(..) | Node::Index(..) | Node::ForeignKey(..) | Node::TableTrigger(..) => {
+                    self.exec(ObjCmd::Alter, ui.ctx(), s, actions)
                 }
-                Node::Index(..) => self.exec(ObjCmd::ManageIndexes, ui.ctx(), s, actions),
                 _ => {}
             }
         }
@@ -724,116 +962,212 @@ impl Explorer {
         Some(if self.plain_names { sqlvanta_core::sql::ident::unquote_plain(&quoted) } else { quoted })
     }
 
-    /// Context menu of the selected node.
-    fn node_menu(&mut self, ui: &mut egui::Ui, s: &ServerHandle) -> Option<ObjCmd> {
+    /// Ctrl+click: add an object to the picked ones, or take it out.
+    fn mark(&mut self, node: Node) {
+        if self.marked.is_empty() && matches!(self.selected, Node::Object(..)) {
+            self.marked.push(self.selected.clone());
+        }
+        match self.marked.iter().position(|n| *n == node) {
+            Some(i) => {
+                self.marked.remove(i);
+                if let Some(last) = self.marked.last() {
+                    self.selected = last.clone();
+                }
+            }
+            None => {
+                self.marked.push(node.clone());
+                self.selected = node;
+            }
+        }
+    }
+
+    /// Shift+click: pick the objects from the selected one to `node`.
+    fn mark_to(&mut self, node: &Node, rows: &[Row]) {
+        let at = |n: &Node| rows.iter().position(|r| r.node == *n);
+        let (Some(a), Some(b)) = (at(&self.selected), at(node)) else { return };
+        self.marked = rows[a.min(b)..=a.max(b)].iter().filter(|r| matches!(r.node, Node::Object(..))).map(|r| r.node.clone()).collect();
+    }
+
+    /// The objects a bulk command works on: the picked ones, else the selection.
+    fn targets(&self) -> Vec<(String, ObjectKind, String)> {
+        if self.marked.len() > 1 {
+            let object = |n: &Node| match n {
+                Node::Object(d, k, n) => Some((d.clone(), *k, n.clone())),
+                _ => None,
+            };
+            self.marked.iter().filter_map(object).collect()
+        } else {
+            self.target().into_iter().collect()
+        }
+    }
+
+    /// Tables among the targets that are in the selected database.
+    fn target_tables(&self) -> Vec<String> {
+        let db = self.selected.database().unwrap_or_default();
+        self.targets().into_iter().filter(|t| t.0 == db && t.1 == ObjectKind::Table).map(|t| t.2).collect()
+    }
+
+    /// Context menu of the selected node, in the order SQLyog users know.
+    fn node_menu(&self, ui: &mut egui::Ui, s: &ServerHandle) -> Option<ObjCmd> {
+        use ObjCmd as C;
         let mut cmd = None;
+        macro_rules! items {
+            ($ui:expr, $($c:expr),+) => { $( item($ui, self, s, &mut cmd, $c); )+ };
+        }
+        macro_rules! named {
+            ($c:expr, $label:expr) => {
+                item_as(ui, self, s, &mut cmd, $c, $label)
+            };
+        }
+        if self.marked.len() > 1 {
+            ui.label(RichText::new(format!("{} objects picked", self.marked.len())).color(theme::muted(ui)));
+            named!(C::Drop, "Drop selected objects…");
+            named!(C::Truncate, "Truncate selected tables…");
+            ui.separator();
+            items!(ui, C::Backup, C::ExportData, C::Diagnostics(Diagnostic::Analyze), C::ChangeType, C::SchemaDoc);
+            ui.separator();
+            named!(C::CopyName, "Copy names");
+            return cmd;
+        }
         match &self.selected {
             Node::Server => {
-                item(ui, self, s, &mut cmd, ObjCmd::CreateDatabase);
+                items!(ui, C::CreateDatabase, C::Restore);
                 ui.separator();
-                for c in [ObjCmd::Users, ObjCmd::Processes, ObjCmd::Dashboard] {
-                    item(ui, self, s, &mut cmd, c);
-                }
+                items!(ui, C::Users, C::Processes, C::Dashboard, C::Flush);
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare] {
-                    item(ui, self, s, &mut cmd, c);
-                }
+                items!(ui, C::Backup, C::ScheduledBackup, C::Compare);
                 ui.separator();
-                item(ui, self, s, &mut cmd, ObjCmd::Refresh);
-                item(ui, self, s, &mut cmd, ObjCmd::Disconnect);
-                ui.separator();
-                ui.menu_button("      Change object browser colour", |ui| {
-                    if let Some(c) = theme::color_swatches(ui, s.color) {
-                        self.picked_color = Some(c);
-                        ui.close();
-                    }
-                });
+                items!(ui, C::Refresh, C::CollapseAll, C::ChangeColour, C::Disconnect);
             }
-            Node::Database(_) | Node::Folder(_, ObjectKind::Table) => {
-                item(ui, self, s, &mut cmd, ObjCmd::Create(ObjectKind::Table));
-                ui.menu_button("      Create other object", |ui| {
-                    for k in [ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event] {
-                        item(ui, self, s, &mut cmd, ObjCmd::Create(k));
+            Node::Database(_) => {
+                items!(ui, C::CreateDatabase, C::AlterDatabase);
+                ui.menu_button("      Create", |ui| {
+                    for k in [ObjectKind::Table, ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function] {
+                        item(ui, self, s, &mut cmd, C::Create(k));
                     }
+                    items!(ui, C::Create(ObjectKind::Trigger), C::Create(ObjectKind::Event));
                 });
-                ui.separator();
-                for c in [ObjCmd::CreateDatabase, ObjCmd::AlterDatabase] {
-                    item(ui, self, s, &mut cmd, c);
-                }
                 ui.menu_button("      More database operations", |ui| {
-                    for c in [ObjCmd::RenameDatabase, ObjCmd::TruncateDatabase, ObjCmd::DropDatabase, ObjCmd::CopyName] {
-                        item(ui, self, s, &mut cmd, c);
-                    }
+                    items!(ui, C::DropDatabase, C::TruncateDatabase, C::EmptyDatabase, C::RenameDatabase, C::CopyName);
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare] {
-                    item(ui, self, s, &mut cmd, c);
-                }
+                ui.menu_button("      Backup / Export", |ui| {
+                    items!(ui, C::Backup, C::ExportData, C::ScheduledBackup);
+                });
+                ui.menu_button("      Import", |ui| {
+                    items!(ui, C::Restore);
+                });
                 ui.separator();
-                for c in [ObjCmd::QueryBuilder, ObjCmd::ErDiagram] {
-                    item(ui, self, s, &mut cmd, c);
-                }
+                items!(ui, C::Diagnostics(Diagnostic::Analyze), C::Compare, C::QueryBuilder, C::ErDiagram);
                 ui.separator();
-                item(ui, self, s, &mut cmd, ObjCmd::Refresh);
+                items!(ui, C::SchemaDoc, C::Refresh, C::CollapseAll, C::ChangeColour);
+            }
+            Node::Folder(_, ObjectKind::Table) => {
+                items!(ui, C::Create(ObjectKind::Table), C::Diagnostics(Diagnostic::Analyze));
+                ui.separator();
+                items!(ui, C::Backup, C::ExportData, C::SchemaDoc, C::Refresh);
             }
             Node::Folder(_, k) => {
-                item(ui, self, s, &mut cmd, ObjCmd::Create(*k));
-                item(ui, self, s, &mut cmd, ObjCmd::Refresh);
+                items!(ui, C::Create(*k), C::Refresh);
             }
-            Node::Object(_, ObjectKind::Table, _) | Node::Parts(..) | Node::Column(..) | Node::Index(..) => {
+            Node::Object(_, ObjectKind::Table, _) => {
                 ui.menu_button("      Paste SQL statement", |ui| {
                     for p in [Paste::Insert, Paste::Update, Paste::Delete, Paste::Select] {
-                        item(ui, self, s, &mut cmd, ObjCmd::Paste(p));
+                        item(ui, self, s, &mut cmd, C::Paste(p));
                     }
                 });
                 ui.separator();
-                for c in [
-                    ObjCmd::OpenTable,
-                    ObjCmd::OpenTableNewTab,
-                    ObjCmd::Create(ObjectKind::Table),
-                    ObjCmd::Alter,
-                    ObjCmd::ManageIndexes,
-                    ObjCmd::ForeignKeys,
-                ] {
-                    item(ui, self, s, &mut cmd, c);
-                }
+                items!(ui, C::OpenTable, C::OpenTableNewTab, C::Create(ObjectKind::Table), C::Alter);
+                items!(ui, C::ManageIndexes, C::ForeignKeys);
                 ui.menu_button("      More table operations", |ui| {
-                    for c in [
-                        ObjCmd::Rename,
-                        ObjCmd::Duplicate,
-                        ObjCmd::Truncate,
-                        ObjCmd::Drop,
-                        ObjCmd::ShowCreate,
-                        ObjCmd::DataGen,
-                        ObjCmd::CopyName,
-                    ] {
-                        item(ui, self, s, &mut cmd, c);
-                    }
-                    ui.separator();
-                    for m in [TableMaintenance::Analyze, TableMaintenance::Check, TableMaintenance::Optimize, TableMaintenance::Repair] {
-                        item(ui, self, s, &mut cmd, ObjCmd::Maintenance(m));
+                    items!(ui, C::Rename, C::Truncate, C::Drop, C::ReorderColumns, C::Duplicate);
+                    items!(ui, C::ViewProperties, C::ChangeType, C::Optimizer, C::DataGen, C::ShowCreate, C::CopyName);
+                });
+                ui.menu_button("      Table diagnostics", |ui| {
+                    for d in Diagnostic::ALL {
+                        item(ui, self, s, &mut cmd, C::Diagnostics(d));
                     }
                 });
                 ui.separator();
-                item(ui, self, s, &mut cmd, ObjCmd::Backup);
-                item(ui, self, s, &mut cmd, ObjCmd::Import);
+                ui.menu_button("      Backup / Export", |ui| {
+                    items!(ui, C::Backup, C::ExportData, C::ScheduledBackup, C::SchemaDoc);
+                });
+                ui.menu_button("      Import", |ui| {
+                    items!(ui, C::Import, C::Restore);
+                });
                 ui.separator();
-                item(ui, self, s, &mut cmd, ObjCmd::Create(ObjectKind::Trigger));
-                item(ui, self, s, &mut cmd, ObjCmd::Refresh);
+                items!(ui, C::Create(ObjectKind::Trigger), C::Refresh);
+            }
+            Node::Object(_, ObjectKind::View, _) => {
+                named!(C::OpenTable, "View data");
+                named!(C::OpenTableNewTab, "View data in new tab");
+                items!(ui, C::Paste(Paste::Select));
+                ui.separator();
+                items!(ui, C::Create(ObjectKind::View));
+                named!(C::Alter, "Alter view");
+                named!(C::Drop, "Drop view…");
+                named!(C::Rename, "Rename view…");
+                ui.separator();
+                items!(ui, C::ExportData, C::ShowCreate, C::CopyName, C::Refresh);
             }
             Node::Object(_, k, _) => {
-                if *k == ObjectKind::View {
-                    item(ui, self, s, &mut cmd, ObjCmd::OpenTable);
-                    item(ui, self, s, &mut cmd, ObjCmd::OpenTableNewTab);
-                    item(ui, self, s, &mut cmd, ObjCmd::Paste(Paste::Select));
-                    ui.separator();
+                let word = k.keyword().to_lowercase();
+                items!(ui, C::Create(*k));
+                named!(C::Alter, &format!("Alter {word}"));
+                if matches!(k, ObjectKind::Trigger | ObjectKind::Event) {
+                    named!(C::Rename, &format!("Rename {word}…"));
                 }
-                for c in [ObjCmd::Create(*k), ObjCmd::Alter, ObjCmd::Rename, ObjCmd::Drop, ObjCmd::CopyName, ObjCmd::Refresh] {
-                    item(ui, self, s, &mut cmd, c);
-                }
+                named!(C::Drop, &format!("Drop {word}…"));
+                ui.separator();
+                items!(ui, C::ShowCreate, C::CopyName, C::Refresh);
+            }
+            Node::TableTrigger(..) => {
+                items!(ui, C::Create(ObjectKind::Trigger));
+                named!(C::Alter, "Alter trigger");
+                named!(C::Rename, "Rename trigger…");
+                named!(C::Drop, "Drop trigger…");
+                ui.separator();
+                items!(ui, C::ShowCreate, C::CopyName, C::Refresh);
+            }
+            Node::Parts(_, _, Part::Triggers) => {
+                items!(ui, C::Create(ObjectKind::Trigger), C::Refresh);
+            }
+            Node::Parts(_, _, part) => {
+                let (add, manage, m) = match part {
+                    Part::Columns => ("Add column…", "Manage columns", C::ManageColumns),
+                    Part::Indexes => ("Add index…", "Manage indexes", C::ManageIndexes),
+                    _ => ("Add foreign key…", "Manage foreign keys", C::ForeignKeys),
+                };
+                named!(C::Add, add);
+                named!(m, manage);
+                items!(ui, C::Refresh);
+            }
+            Node::Column(..) => {
+                named!(C::Add, "Add column…");
+                named!(C::Alter, "Alter column…");
+                named!(C::ManageColumns, "Manage columns");
+                named!(C::Drop, "Drop column…");
+                ui.separator();
+                items!(ui, C::ReorderColumns, C::CopyName, C::Refresh);
+            }
+            Node::Index(..) => {
+                named!(C::Add, "Add index…");
+                named!(C::Alter, "Alter index…");
+                items!(ui, C::ManageIndexes);
+                named!(C::Drop, "Drop index…");
+                ui.separator();
+                items!(ui, C::CopyName, C::Refresh);
+            }
+            Node::ForeignKey(..) => {
+                named!(C::Add, "Add foreign key…");
+                named!(C::Alter, "Alter foreign key…");
+                named!(C::ForeignKeys, "Manage foreign keys");
+                named!(C::Drop, "Drop foreign key…");
+                ui.separator();
+                items!(ui, C::CopyName, C::Refresh);
             }
             Node::Note(..) => {
-                item(ui, self, s, &mut cmd, ObjCmd::Refresh);
+                items!(ui, C::Refresh);
             }
         }
         cmd
@@ -847,32 +1181,44 @@ impl Explorer {
         let db = self.selected.database().is_some_and(|d| !d.is_empty());
         let table = self.selected.table().is_some_and(|t| !t.2);
         let object = matches!(self.selected, Node::Object(..));
+        let part = matches!(self.selected, Node::Column(..) | Node::Index(..) | Node::ForeignKey(..));
+        let trigger = matches!(self.selected, Node::TableTrigger(..));
+        let tables = !self.target_tables().is_empty();
         match cmd {
             ObjCmd::Refresh | ObjCmd::Disconnect | ObjCmd::Dashboard => true,
-            ObjCmd::OpenTable | ObjCmd::OpenTableNewTab => self.selected.table().is_some(),
+            ObjCmd::CollapseAll | ObjCmd::ChangeColour | ObjCmd::ScheduledBackup => true,
+            ObjCmd::OpenTable | ObjCmd::OpenTableNewTab | ObjCmd::ViewProperties => self.selected.table().is_some(),
             ObjCmd::Paste(Paste::Select) => self.selected.table().is_some(),
             ObjCmd::Paste(_) => table,
             ObjCmd::CreateDatabase => caps.create_database && !ro,
             ObjCmd::DropDatabase => caps.create_database && db && !ro,
-            ObjCmd::AlterDatabase | ObjCmd::RenameDatabase | ObjCmd::TruncateDatabase => mysql && db && !ro,
+            ObjCmd::AlterDatabase | ObjCmd::RenameDatabase | ObjCmd::TruncateDatabase | ObjCmd::EmptyDatabase => mysql && db && !ro,
             ObjCmd::Create(ObjectKind::Table) => caps.table_designer && db && !ro,
             ObjCmd::Create(_) => mysql && db && !ro,
-            ObjCmd::Alter => (table && caps.table_designer || object) && !ro,
-            ObjCmd::ManageIndexes | ObjCmd::ForeignKeys => table && caps.table_designer && !ro,
-            ObjCmd::Rename => {
-                !ro && matches!(self.selected, Node::Object(..))
-                    && (table || (mysql && matches!(self.selected, Node::Object(_, ObjectKind::View, _))))
-            }
-            ObjCmd::Duplicate | ObjCmd::Maintenance(_) => mysql && table && !ro,
-            ObjCmd::Truncate | ObjCmd::Import | ObjCmd::DataGen => table && !ro,
-            ObjCmd::Drop => (object || table) && !ro,
+            ObjCmd::Add => !ro && caps.table_designer && table && (part || matches!(self.selected, Node::Parts(..))),
+            ObjCmd::Alter => (table && caps.table_designer || object || trigger) && !ro,
+            ObjCmd::ManageColumns | ObjCmd::ManageIndexes | ObjCmd::ForeignKeys => table && caps.table_designer && !ro,
+            ObjCmd::Rename => match &self.selected {
+                Node::Object(_, ObjectKind::Table, _) => !ro,
+                Node::Object(_, ObjectKind::View | ObjectKind::Trigger | ObjectKind::Event, _) | Node::TableTrigger(..) => mysql && !ro,
+                _ => false,
+            },
+            ObjCmd::Duplicate => table && !ro,
+            ObjCmd::ReorderColumns | ObjCmd::Optimizer => mysql && table && !ro,
+            ObjCmd::ChangeType => mysql && tables && !ro,
+            ObjCmd::Diagnostics(_) => mysql && db && !ro,
+            ObjCmd::Flush => mysql && !ro,
+            ObjCmd::Truncate => tables && !ro,
+            ObjCmd::Import | ObjCmd::DataGen => table && !ro,
+            ObjCmd::Drop => (object || trigger || part && table) && !ro,
             ObjCmd::ShowCreate => object || table,
             ObjCmd::Backup | ObjCmd::Restore => caps.backup,
+            ObjCmd::ExportData | ObjCmd::SchemaDoc => db,
             ObjCmd::Compare => caps.schema_compare,
             ObjCmd::ErDiagram | ObjCmd::QueryBuilder => db,
             ObjCmd::Users => caps.users,
             ObjCmd::Processes => caps.processlist,
-            ObjCmd::CopyName => self.selected != Node::Server,
+            ObjCmd::CopyName => self.selected.name().is_some(),
         }
     }
 
@@ -880,8 +1226,49 @@ impl Explorer {
     fn target(&self) -> Option<(String, ObjectKind, String)> {
         match &self.selected {
             Node::Object(d, k, n) => Some((d.clone(), *k, n.clone())),
+            Node::TableTrigger(d, _, n) => Some((d.clone(), ObjectKind::Trigger, n.clone())),
             n => n.table().map(|(d, t, _)| (d.to_string(), ObjectKind::Table, t.to_string())),
         }
+    }
+
+    /// The object list of the selected database. When it is not loaded yet,
+    /// `cmd` runs again as soon as it is.
+    fn objects_for(&mut self, cmd: ObjCmd, ctx: &egui::Context, s: &ServerHandle) -> Option<DbObjects> {
+        let db = self.selected.database()?.to_string();
+        match self.tree.objects.get(&db) {
+            Some(Ok(o)) => Some(o.clone()),
+            _ => {
+                self.tree.objects.remove(&db);
+                self.need_objects(ctx, s, &db);
+                self.pending = Some(cmd);
+                None
+            }
+        }
+    }
+
+    fn designer(s: &ServerHandle, db: String, table: String) -> tabs::designer::DesignerTab {
+        tabs::designer::DesignerTab::open(s.clone(), db, Some(table))
+    }
+
+    /// Drop a column, index or foreign key, after saying what else changes.
+    fn drop_part(&mut self, ctx: &egui::Context, s: &ServerHandle) {
+        let (node, session) = (self.selected.clone(), s.session.clone());
+        let Some((db, table, _)) = node.table().map(|(d, t, v)| (d.to_string(), t.to_string(), v)) else { return };
+        self.edit_tasks.push(runtime::spawn(ctx, async move {
+            let mut c = session.conn().await.map_err(|e| e.to_string())?;
+            let old = c.table_design(&db, &table).await.map_err(|e| e.to_string())?;
+            let (new, word, name, warning) = without_part(&old, &node)?;
+            let statements = c.design_sql(&db, Some(&old), &new).map_err(|e| e.to_string())?;
+            let message = format!("Drop {word} “{name}” of “{db}.{table}”?{warning}\n\nThis runs:\n{}", statements.join(";\n"));
+            Ok(Pending::Confirm {
+                database: db,
+                title: format!("Drop {word}"),
+                message,
+                confirm: "Drop".into(),
+                statements,
+                success: format!("Dropped {name}"),
+            })
+        }));
     }
 
     /// Run a command on the selection. Disabled commands do nothing.
@@ -902,6 +1289,7 @@ impl Explorer {
                     actions.push(Action::OpenTable { server: sid, database, table, is_view: v, new_tab: cmd == ObjCmd::OpenTableNewTab });
                 }
             }
+            ObjCmd::ViewProperties => actions.push(Action::ShowInfo { server: sid }),
             ObjCmd::Paste(kind) => {
                 if let Some((d, t, _)) = self.selected.table() {
                     let (session, d, t) = (s.session.clone(), d.to_string(), t.to_string());
@@ -914,71 +1302,32 @@ impl Explorer {
                     }));
                 }
             }
-            ObjCmd::CreateDatabase => self.prompt_create_database(s),
+            ObjCmd::CreateDatabase => self.dialogs.push(Box::new(objects::DatabaseDialog::new(ctx, s.clone(), None))),
             ObjCmd::AlterDatabase => {
-                self.prompt = Some(Prompt {
-                    title: format!("Alter database {db}"),
-                    label: "Collation (the character set follows from it)".into(),
-                    value: match &self.tree.dbs {
-                        Some(Ok(v)) => v.iter().find(|x| x.name == db).map(|x| x.collation.clone()).unwrap_or_default(),
-                        _ => String::new(),
-                    },
-                    extra_label: None,
-                    extra: String::new(),
-                    make: Box::new(move |coll, _| {
-                        let sql = admin::alter_database_sql(&db, "", coll).map_err(|e| e.to_string())?;
-                        Ok(run(sid, None, vec![sql], "Database altered".into()))
-                    }),
-                    error: None,
-                });
-            }
-            ObjCmd::RenameDatabase => {
-                let session = s.session.clone();
-                self.prompt = Some(Prompt {
-                    title: format!("Rename database {db}"),
-                    label: "New name".into(),
-                    value: db.clone(),
-                    extra_label: None,
-                    extra: String::new(),
-                    make: Box::new(move |to, _| {
-                        let (d, to2, session) = (db.clone(), to.to_string(), session.clone());
-                        // Planning needs the server: done synchronously on the runtime.
-                        let plan = runtime::handle().block_on(async move {
-                            let mut c = session.conn().await.map_err(|e| e.to_string())?;
-                            let m = c.as_mysql().map_err(|e| e.to_string())?;
-                            admin::rename_database_plan(m, &d, &to2).await.map_err(|e| e.to_string())
-                        })?;
-                        Ok(Action::Confirm {
-                            title: "Rename database".into(),
-                            message: format!("This will run:\n\n{}", plan.join(";\n")),
-                            confirm_label: "Rename".into(),
-                            danger: true,
-                            then: Box::new(run(sid, None, plan, "Database renamed".into())),
-                        })
-                    }),
-                    error: None,
-                });
-            }
-            ObjCmd::TruncateDatabase => {
-                let Some(Ok(o)) = self.tree.objects.get(&db) else {
-                    self.need_objects(ctx, s, &db);
-                    self.expanded.insert(Node::Database(db));
-                    return;
+                let current = match &self.tree.dbs {
+                    Some(Ok(v)) => v.iter().find(|x| x.name == db).map(|x| (db.clone(), x.charset.clone(), x.collation.clone())),
+                    _ => None,
                 };
-                // FK checks are per session, and all statements share one.
-                let mut st = vec!["SET FOREIGN_KEY_CHECKS = 0".to_string()];
-                for (kind, _) in FOLDERS.iter().rev() {
-                    st.extend(names(o, *kind).iter().map(|n| admin::drop_object_sql(*kind, &db, n)));
+                if current.is_some() {
+                    self.dialogs.push(Box::new(objects::DatabaseDialog::new(ctx, s.clone(), current)));
                 }
-                let count = st.len() - 1;
-                st.push("SET FOREIGN_KEY_CHECKS = 1".into());
+            }
+            ObjCmd::RenameDatabase => self.prompt_rename_database(s, db),
+            ObjCmd::TruncateDatabase => {
+                let Some(o) = self.objects_for(cmd, ctx, s) else { return };
+                let tables = names(&o, ObjectKind::Table);
                 actions.push(Action::Confirm {
-                    title: "Empty database".into(),
-                    message: format!("Drop all {count} objects in “{db}”, including every table and its data? The empty database is kept.\n\nThis cannot be undone. Consider taking a backup first."),
-                    confirm_label: "Drop all objects".into(),
+                    title: "Truncate database".into(),
+                    message: format!("Delete ALL rows of all {} tables in “{db}”?\n\nThis cannot be undone.", tables.len()),
+                    confirm_label: "Truncate all tables".into(),
                     danger: true,
-                    then: Box::new(run(sid, Some(db.clone()), st, format!("Emptied {db}"))),
+                    then: Box::new(run(sid, Some(db.clone()), ops::truncate_database_sql(&db, &tables), format!("Truncated {db}"))),
                 });
+            }
+            ObjCmd::EmptyDatabase => {
+                let Some(o) = self.objects_for(cmd, ctx, s) else { return };
+                let lists = FOLDERS.iter().map(|(k, _)| (*k, names(&o, *k))).collect();
+                self.dialogs.push(Box::new(objects::EmptyDialog::new(s.clone(), db, lists)));
             }
             ObjCmd::DropDatabase => {
                 let sql = match dialect {
@@ -996,83 +1345,97 @@ impl Explorer {
             }
             ObjCmd::Create(ObjectKind::Table) => actions.push(tab(Box::new(tabs::designer::DesignerTab::open(s.clone(), db, None)))),
             ObjCmd::Create(k) => {
-                let sql = admin::create_template(k, &db);
-                actions.push(Action::OpenQuery { server: sid, database: Some(db), sql });
+                let Some(o) = self.objects_for(cmd, ctx, s) else { return };
+                let table = self.selected.table().filter(|t| !t.2).map(|t| t.1.to_string());
+                let tables = names(&o, ObjectKind::Table);
+                self.dialogs.push(Box::new(objects::NewObjectDialog::new(s.clone(), db, k, tables, table)));
             }
-            ObjCmd::Alter => match target {
-                Some((d, ObjectKind::Table, t)) => actions.push(tab(Box::new(tabs::designer::DesignerTab::open(s.clone(), d, Some(t))))),
-                Some((d, k, n)) => self.open_definition(ctx, s, &d, &n, k),
+            ObjCmd::Add => {
+                if let Some((d, t, _)) = self.selected.table() {
+                    let tab_ = Self::designer(s, d.to_string(), t.to_string());
+                    let tab_ = match self.selected {
+                        Node::Index(..) | Node::Parts(_, _, Part::Indexes) => tab_.on_indexes(),
+                        Node::ForeignKey(..) | Node::Parts(_, _, Part::ForeignKeys) => tab_.on_foreign_keys(),
+                        _ => tab_,
+                    };
+                    actions.push(tab(Box::new(tab_.adding())));
+                }
+            }
+            ObjCmd::Alter => match (&self.selected, target) {
+                (Node::Index(..), Some((d, _, _))) | (Node::ForeignKey(..), Some((d, _, _))) => {
+                    let t = self.selected.table().map(|t| t.1.to_string()).unwrap_or_default();
+                    let tab_ = Self::designer(s, d, t);
+                    let tab_ = if matches!(self.selected, Node::Index(..)) { tab_.on_indexes() } else { tab_.on_foreign_keys() };
+                    actions.push(tab(Box::new(tab_)));
+                }
+                (_, Some((d, ObjectKind::Table, t))) => actions.push(tab(Box::new(Self::designer(s, d, t)))),
+                (_, Some((d, k, n))) => self.open_definition(ctx, s, &d, &n, k),
+                _ => {}
+            },
+            ObjCmd::ManageColumns | ObjCmd::ManageIndexes | ObjCmd::ForeignKeys => {
+                if let Some((d, t, _)) = self.selected.table() {
+                    let tab_ = Self::designer(s, d.to_string(), t.to_string());
+                    let tab_ = match cmd {
+                        ObjCmd::ManageIndexes => tab_.on_indexes(),
+                        ObjCmd::ForeignKeys => tab_.on_foreign_keys(),
+                        _ => tab_,
+                    };
+                    actions.push(tab(Box::new(tab_)));
+                }
+            }
+            ObjCmd::Rename => match target {
+                Some((d, ObjectKind::Trigger, n)) => self.prompt_rename_trigger(s, d, n),
+                Some((d, ObjectKind::Event, n)) => self.prompt_rename_event(sid, d, n),
+                Some((d, _, t)) => self.prompt_rename(sid, dialect, d, t),
                 None => {}
             },
-            ObjCmd::ManageIndexes => {
-                if let Some((d, _, t)) = target {
-                    actions.push(tab(Box::new(tabs::designer::DesignerTab::open(s.clone(), d, Some(t)).on_indexes())));
-                }
-            }
-            ObjCmd::ForeignKeys => {
-                if let Some((d, _, t)) = target {
-                    actions.push(tab(Box::new(tabs::designer::DesignerTab::open(s.clone(), d, Some(t)).on_foreign_keys())));
-                }
-            }
-            ObjCmd::Rename => {
-                if let Some((d, _, t)) = target {
-                    self.prompt_rename(sid, dialect, d, t);
-                }
-            }
             ObjCmd::Duplicate => {
                 if let Some((d, _, t)) = target {
-                    self.prompt = Some(Prompt {
-                        title: format!("Duplicate {t}"),
-                        label: "New table name".into(),
-                        value: format!("{t}_copy"),
-                        extra_label: Some("Copy data? (yes/no)".into()),
-                        extra: "yes".into(),
-                        make: Box::new(move |to, data| {
-                            let st = admin::duplicate_table_sql(&d, &t, to, data.eq_ignore_ascii_case("yes")).map_err(|e| e.to_string())?;
-                            Ok(run(sid, Some(d.clone()), st, "Table duplicated".into()))
-                        }),
-                        error: None,
-                    });
+                    self.dialogs.push(Box::new(objects::DuplicateDialog::new(ctx, s.clone(), d, t)));
+                }
+            }
+            ObjCmd::ReorderColumns => {
+                if let Some((d, _, _)) = target {
+                    let t = self.selected.table().map(|t| t.1.to_string()).unwrap_or_default();
+                    self.dialogs.push(Box::new(objects::ReorderDialog::new(ctx, s.clone(), d, t)));
+                }
+            }
+            ObjCmd::ChangeType => {
+                let tables = self.target_tables();
+                self.dialogs.push(Box::new(objects::EngineDialog::new(ctx, s.clone(), db, tables)));
+            }
+            ObjCmd::Optimizer => {
+                if let Some((d, t, _)) = self.selected.table() {
+                    self.dialogs.push(Box::new(objects::OptimizerDialog::new(ctx, s.clone(), d.to_string(), t.to_string())));
                 }
             }
             ObjCmd::Truncate => {
-                if let Some((d, _, t)) = target {
-                    let sql = match dialect {
-                        Dialect::MySql => admin::truncate_table_sql(&d, &t),
-                        Dialect::Sqlite => format!("DELETE FROM {}", dialect.qualified(&d, &t)),
-                        _ => format!("TRUNCATE TABLE {}", dialect.qualified(&d, &t)),
-                    };
-                    actions.push(Action::Confirm {
-                        title: "Empty table".into(),
-                        message: format!("Delete ALL rows of “{d}.{t}”?\n\nThis cannot be undone."),
-                        confirm_label: "Empty table".into(),
-                        danger: true,
-                        then: Box::new(run(sid, Some(d), vec![sql], format!("{t} emptied"))),
-                    });
-                }
+                let tables = self.target_tables();
+                let statements: Vec<String> = tables
+                    .iter()
+                    .map(|t| match dialect {
+                        Dialect::MySql => admin::truncate_table_sql(&db, t),
+                        Dialect::Sqlite => format!("DELETE FROM {}", dialect.qualified(&db, t)),
+                        _ => format!("TRUNCATE TABLE {}", dialect.qualified(&db, t)),
+                    })
+                    .collect();
+                let what = tables.join(", ");
+                actions.push(Action::Confirm {
+                    title: "Truncate table".into(),
+                    message: format!("Delete ALL rows of “{what}” in “{db}”?\n\nThis cannot be undone."),
+                    confirm_label: "Truncate".into(),
+                    danger: true,
+                    then: Box::new(run(sid, Some(db.clone()), statements, format!("{what} emptied"))),
+                });
             }
-            ObjCmd::Drop => {
-                if let Some((d, k, n)) = target {
-                    let word = k.keyword().to_lowercase();
-                    let sql = match dialect {
-                        Dialect::MySql => admin::drop_object_sql(k, &d, &n),
-                        _ => format!("DROP {} IF EXISTS {}", k.keyword(), dialect.qualified(&d, &n)),
-                    };
-                    actions.push(Action::Confirm {
-                        title: format!("Drop {word}"),
-                        message: format!("Permanently drop {word} “{d}.{n}”?\n\nThis cannot be undone."),
-                        confirm_label: "Drop".into(),
-                        danger: true,
-                        then: Box::new(run(sid, Some(d), vec![sql], format!("Dropped {n}"))),
-                    });
-                }
+            ObjCmd::Drop if matches!(self.selected, Node::Column(..) | Node::Index(..) | Node::ForeignKey(..)) => self.drop_part(ctx, s),
+            ObjCmd::Drop => self.confirm_drop(sid, dialect, actions),
+            ObjCmd::Diagnostics(op) => {
+                let dbs = self.databases();
+                let tables = self.target_tables();
+                self.dialogs.push(Box::new(objects::DiagnosticsDialog::new(ctx, s.clone(), dbs, db, tables, op)));
             }
-            ObjCmd::Maintenance(m) => {
-                if let Some((d, _, t)) = target {
-                    let sql = format!("{};\n", m.sql(&d, &t));
-                    actions.push(Action::OpenQuery { server: sid, database: Some(d), sql });
-                }
-            }
+            ObjCmd::Flush => self.dialogs.push(Box::new(objects::FlushDialog::new(s.clone()))),
             ObjCmd::ShowCreate => {
                 if let Some((d, k, n)) = target {
                     self.open_definition(ctx, s, &d, &n, k);
@@ -1080,19 +1443,28 @@ impl Explorer {
             }
             ObjCmd::Backup | ObjCmd::Restore => {
                 let mut b = tabs::backup::BackupTab::new(s.clone(), (!db.is_empty()).then_some(db));
-                if let (ObjCmd::Backup, Some((_, ObjectKind::Table, t))) = (cmd, target) {
-                    b.select_tables(vec![t]);
+                let tables = self.target_tables();
+                if cmd == ObjCmd::Backup && !tables.is_empty() {
+                    b.select_tables(tables);
                 }
                 actions.push(tab(Box::new(b)));
             }
+            ObjCmd::ExportData => self.export_data(cmd, ctx, s, actions),
+            ObjCmd::ScheduledBackup => actions.push(tab(Box::<tabs::schedules::SchedulesTab>::default())),
+            ObjCmd::SchemaDoc => {
+                let Some(o) = self.objects_for(cmd, ctx, s) else { return };
+                let chosen = self.target_tables();
+                let tables = names(&o, ObjectKind::Table);
+                self.dialogs.push(Box::new(objects::SchemaDocDialog::new(s.clone(), db, tables, &chosen)));
+            }
             ObjCmd::Import => {
-                if let Some((d, _, t)) = target {
-                    actions.push(tab(Box::new(tabs::import::ImportTab::new(s.clone(), d, t))));
+                if let Some((d, t, _)) = self.selected.table() {
+                    actions.push(tab(Box::new(tabs::import::ImportTab::new(s.clone(), d.to_string(), t.to_string()))));
                 }
             }
             ObjCmd::DataGen => {
-                if let Some((d, _, t)) = target {
-                    actions.push(tab(Box::new(tabs::datagen::DataGenTab::new(s.clone(), d, t))));
+                if let Some((d, t, _)) = self.selected.table() {
+                    actions.push(tab(Box::new(tabs::datagen::DataGenTab::new(s.clone(), d.to_string(), t.to_string()))));
                 }
             }
             ObjCmd::Compare => actions.push(tab(Box::new(tabs::compare::CompareTab::new(s.clone(), (!db.is_empty()).then_some(db))))),
@@ -1102,48 +1474,144 @@ impl Explorer {
             ObjCmd::Processes => actions.push(tab(Box::new(tabs::processes::ProcessTab::new(s.clone())))),
             ObjCmd::Dashboard => actions.push(tab(Box::new(tabs::dashboard::DashboardTab::new(s.clone())))),
             ObjCmd::CopyName => {
-                let n = match &self.selected {
-                    Node::Column(_, _, c) | Node::Index(_, _, c) => c.clone(),
-                    _ => target.map(|t| t.2).unwrap_or(db),
+                let names: Vec<String> = if self.marked.len() > 1 {
+                    self.targets().into_iter().map(|t| t.2).collect()
+                } else {
+                    self.selected.name().map(str::to_string).into_iter().collect()
                 };
-                ctx.copy_text(n);
+                ctx.copy_text(names.join("\n"));
             }
+            ObjCmd::ChangeColour => self.dialogs.push(Box::new(objects::ColourDialog { server: s.clone() })),
+            ObjCmd::CollapseAll => self.collapse_all(),
             ObjCmd::Disconnect => actions.push(Action::Disconnect(sid)),
         }
     }
 
-    fn prompt_create_database(&mut self, s: &ServerHandle) {
-        let dialect = s.session.dialect();
-        let mysql = matches!(dialect, Dialect::MySql);
-        let sid = s.id;
-        self.prompt = Some(Prompt {
-            title: "Create database".into(),
-            label: "Name".into(),
-            value: String::new(),
-            extra_label: mysql.then(|| "Collation (optional)".to_string()),
-            extra: String::new(),
-            make: Box::new(move |name, coll| {
-                let sql = if mysql {
-                    admin::create_database_sql(name, "", coll).map_err(|e| e.to_string())?
-                } else {
-                    sqlvanta_core::sql::ident::validate_ident(name)?;
-                    let word = if matches!(dialect, Dialect::Postgres) { "SCHEMA" } else { "DATABASE" };
-                    format!("CREATE {word} {}", dialect.quote_ident(name))
-                };
-                Ok(run(sid, None, vec![sql], format!("Created {name}")))
-            }),
-            error: None,
+    fn confirm_drop(&self, sid: Uuid, dialect: Dialect, actions: &mut Vec<Action>) {
+        let objects = self.targets();
+        let Some((db, kind, name)) = objects.first().cloned() else { return };
+        let drop = |k: ObjectKind, d: &str, n: &str| match dialect {
+            Dialect::MySql => admin::drop_object_sql(k, d, n),
+            _ => format!("DROP {} IF EXISTS {}", k.keyword(), dialect.qualified(d, n)),
+        };
+        let (title, message, statements, success) = if objects.len() == 1 {
+            let word = kind.keyword().to_lowercase();
+            (
+                format!("Drop {word}"),
+                format!("Permanently drop {word} “{db}.{name}”?"),
+                vec![drop(kind, &db, &name)],
+                format!("Dropped {name}"),
+            )
+        } else {
+            let list: Vec<String> = objects.iter().map(|(d, _, n)| format!("{d}.{n}")).collect();
+            let mut st: Vec<String> = objects.iter().map(|(d, k, n)| drop(*k, d, n)).collect();
+            if dialect == Dialect::MySql {
+                // The tables may reference each other.
+                st.insert(0, "SET FOREIGN_KEY_CHECKS = 0".into());
+                st.push("SET FOREIGN_KEY_CHECKS = 1".into());
+            }
+            (
+                "Drop objects".into(),
+                format!("Permanently drop these {} objects?\n\n{}", list.len(), list.join("\n")),
+                st,
+                format!("Dropped {} objects", list.len()),
+            )
+        };
+        actions.push(Action::Confirm {
+            title,
+            message: format!("{message}\n\nThis cannot be undone."),
+            confirm_label: "Drop".into(),
+            danger: true,
+            then: Box::new(run(sid, Some(db), statements, success)),
         });
     }
 
+    /// One table opens the export dialog; several go to a folder, a file each.
+    fn export_data(&mut self, cmd: ObjCmd, ctx: &egui::Context, s: &ServerHandle, actions: &mut Vec<Action>) {
+        let db = self.selected.database().unwrap_or_default().to_string();
+        let one = self.selected.table().map(|t| t.1.to_string()).filter(|_| self.marked.len() < 2);
+        if let Some(table) = one {
+            let req = BrowseRequest { db, table: table.clone(), ..Default::default() };
+            let source = crate::export::ExportSource::Table { session: s.session.clone(), req };
+            let job = crate::export::ExportJob::new(source, None, &table, s.session.dialect());
+            actions.push(Action::Export(Box::new(job)));
+            return;
+        }
+        let tables = if self.marked.len() > 1 {
+            self.target_tables()
+        } else {
+            let Some(o) = self.objects_for(cmd, ctx, s) else { return };
+            names(&o, ObjectKind::Table)
+        };
+        self.dialogs.push(Box::new(objects::ExportTablesDialog::new(s.clone(), db, tables)));
+    }
+
+    fn prompt(&mut self, title: String, value: String, make: MakeAction) {
+        self.prompt = Some(Prompt { title, label: "New name".into(), value, make, error: None });
+    }
+
+    fn prompt_rename_database(&mut self, s: &ServerHandle, db: String) {
+        let session = s.session.clone();
+        let title = format!("Rename database {db}");
+        let value = db.clone();
+        self.prompt(
+            title,
+            value,
+            Box::new(move |to, ctx| {
+                let (d, to, session) = (db.clone(), to.to_string(), session.clone());
+                Ok(Done::Later(runtime::spawn(ctx, async move {
+                    let mut c = session.conn().await.map_err(|e| e.to_string())?;
+                    let m = c.as_mysql().map_err(|e| e.to_string())?;
+                    let plan = admin::rename_database_plan(m, &d, &to).await.map_err(|e| e.to_string())?;
+                    Ok(Pending::Confirm {
+                        message: format!("This will run:\n\n{}", plan.join(";\n")),
+                        database: d,
+                        title: "Rename database".into(),
+                        confirm: "Rename".into(),
+                        statements: plan,
+                        success: "Database renamed".into(),
+                    })
+                })))
+            }),
+        );
+    }
+
+    fn prompt_rename_trigger(&mut self, s: &ServerHandle, db: String, name: String) {
+        let server = s.clone();
+        self.prompt(
+            format!("Rename trigger {name}"),
+            name.clone(),
+            Box::new(move |to, ctx| {
+                sqlvanta_core::sql::ident::validate_ident(to)?;
+                let (d, from, to) = (db.clone(), name.clone(), to.to_string());
+                let task = objects::with_conn(ctx, &server, |c| {
+                    Box::pin(async move {
+                        let m = c.as_mysql().map_err(|e| e.to_string())?;
+                        ops::rename_trigger(m, &d, &from, &to).await.map_err(|e| e.to_string())?;
+                        Ok(format!("Renamed to {to}"))
+                    })
+                });
+                Ok(Done::Job(Job { task, reload: Some(db.clone()) }))
+            }),
+        );
+    }
+
+    fn prompt_rename_event(&mut self, sid: Uuid, db: String, name: String) {
+        self.prompt(
+            format!("Rename event {name}"),
+            name.clone(),
+            Box::new(move |to, _| {
+                let sql = ops::rename_event_sql(&db, &name, to).map_err(|e| e.to_string())?;
+                Ok(Done::Now(run(sid, Some(db.clone()), vec![sql], format!("Renamed to {to}"))))
+            }),
+        );
+    }
+
     fn prompt_rename(&mut self, sid: Uuid, dialect: Dialect, d: String, t: String) {
-        self.prompt = Some(Prompt {
-            title: format!("Rename {t}"),
-            label: "New name".into(),
-            value: t.clone(),
-            extra_label: None,
-            extra: String::new(),
-            make: Box::new(move |to, _| {
+        self.prompt(
+            format!("Rename {t}"),
+            t.clone(),
+            Box::new(move |to, _| {
                 sqlvanta_core::sql::ident::validate_ident(to)?;
                 let sql = match dialect {
                     Dialect::MySql => admin::rename_table_sql(&d, &t, to).map_err(|e| e.to_string())?,
@@ -1157,10 +1625,9 @@ impl Explorer {
                     }
                     _ => format!("ALTER TABLE {} RENAME TO {}", dialect.qualified(&d, &t), dialect.quote_ident(to)),
                 };
-                Ok(run(sid, Some(d.clone()), vec![sql], format!("Renamed to {to}")))
+                Ok(Done::Now(run(sid, Some(d.clone()), vec![sql], format!("Renamed to {to}"))))
             }),
-            error: None,
-        });
+        );
     }
 
     /// Load an object's definition and open it in a query tab for editing.
@@ -1185,19 +1652,19 @@ impl Explorer {
             ui.label(&p.label);
             let r = ui.text_edit_singleline(&mut p.value);
             r.request_focus();
-            if let Some(l) = &p.extra_label {
-                ui.label(l);
-                ui.text_edit_singleline(&mut p.extra);
-            }
             if let Some(e) = &p.error {
                 ui.colored_label(theme::DANGER, e);
             }
             ui.horizontal(|ui| {
                 let ok = ui.button("OK").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ok {
-                    match (p.make)(p.value.trim(), p.extra.trim()) {
-                        Ok(a) => {
-                            actions.push(a);
+                    match (p.make)(p.value.trim(), ui.ctx()) {
+                        Ok(done) => {
+                            match done {
+                                Done::Now(a) => actions.push(a),
+                                Done::Later(t) => self.edit_tasks.push(t),
+                                Done::Job(j) => self.jobs.push(j),
+                            }
                             close = true;
                         }
                         Err(e) => p.error = Some(e),
@@ -1230,8 +1697,9 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Paste(Paste::Select) => ("SELECT <columns>…", None, "Alt+Shift+S"),
         ObjCmd::CreateDatabase => ("Create database…", Some(Icon::Database), "Ctrl+D"),
         ObjCmd::AlterDatabase => ("Alter database…", None, "F6"),
-        ObjCmd::RenameDatabase => ("Rename database…", None, ""),
-        ObjCmd::TruncateDatabase => ("Empty database…", None, "Shift+Del"),
+        ObjCmd::RenameDatabase => ("Rename database…", None, "F2"),
+        ObjCmd::TruncateDatabase => ("Truncate database…", None, "Shift+Del"),
+        ObjCmd::EmptyDatabase => ("Empty database…", None, ""),
         ObjCmd::DropDatabase => ("Drop database…", Some(Icon::Trash), "Del"),
         ObjCmd::Create(ObjectKind::Table) => ("Create table", Some(Icon::TableAdd), "F4"),
         ObjCmd::Create(ObjectKind::View) => ("Create view…", Some(Icon::View), ""),
@@ -1239,20 +1707,30 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Create(ObjectKind::Function) => ("Create function…", Some(Icon::Function), ""),
         ObjCmd::Create(ObjectKind::Trigger) => ("Create trigger…", Some(Icon::Trigger), ""),
         ObjCmd::Create(ObjectKind::Event) => ("Create event…", Some(Icon::Event), ""),
+        ObjCmd::Add => ("Add…", None, ""),
         ObjCmd::Alter => ("Alter selected object", Some(Icon::TableEdit), "F6"),
+        ObjCmd::ManageColumns => ("Manage columns", Some(Icon::Column), ""),
         ObjCmd::ManageIndexes => ("Manage indexes", Some(Icon::Index), "F7"),
         ObjCmd::ForeignKeys => ("Relationships / foreign keys", Some(Icon::TableKey), "F10"),
         ObjCmd::Rename => ("Rename…", None, "F2"),
-        ObjCmd::Duplicate => ("Duplicate table…", Some(Icon::Copy), ""),
-        ObjCmd::Truncate => ("Empty table (truncate)…", None, "Shift+Del"),
+        ObjCmd::Duplicate => ("Duplicate table structure / data…", Some(Icon::Copy), ""),
+        ObjCmd::ReorderColumns => ("Reorder columns…", None, "Ctrl+Alt+R"),
+        ObjCmd::ChangeType => ("Change table type…", None, ""),
+        ObjCmd::ViewProperties => ("View advanced properties", Some(Icon::Info), ""),
+        ObjCmd::Optimizer => ("Calculate optimal data types…", None, ""),
+        ObjCmd::Truncate => ("Truncate table…", None, "Shift+Del"),
         ObjCmd::Drop => ("Drop from database…", Some(Icon::Trash), "Del"),
-        ObjCmd::Maintenance(TableMaintenance::Analyze) => ("Analyze table", None, ""),
-        ObjCmd::Maintenance(TableMaintenance::Check) => ("Check table", None, ""),
-        ObjCmd::Maintenance(TableMaintenance::Optimize) => ("Optimize table", None, ""),
-        ObjCmd::Maintenance(TableMaintenance::Repair) => ("Repair table", None, ""),
+        ObjCmd::Diagnostics(Diagnostic::Analyze) => ("Table diagnostics…", None, "Ctrl+Alt+T"),
+        ObjCmd::Diagnostics(Diagnostic::Check) => ("Check table…", None, ""),
+        ObjCmd::Diagnostics(Diagnostic::Optimize) => ("Optimize table…", None, ""),
+        ObjCmd::Diagnostics(Diagnostic::Repair) => ("Repair table…", None, ""),
+        ObjCmd::Flush => ("Flush…", None, "Ctrl+Alt+F"),
         ObjCmd::ShowCreate => ("Show CREATE statement", None, ""),
         ObjCmd::Backup => ("Backup as SQL dump…", Some(Icon::DbExport), "Ctrl+Alt+E"),
-        ObjCmd::Restore => ("Restore from SQL dump…", Some(Icon::DbImport), "Ctrl+Shift+Q"),
+        ObjCmd::Restore => ("Execute SQL script…", Some(Icon::DbImport), "Ctrl+Shift+Q"),
+        ObjCmd::ExportData => ("Export table data as…", Some(Icon::Export), "Ctrl+Alt+C"),
+        ObjCmd::ScheduledBackup => ("Scheduled backups…", Some(Icon::Clock), "Ctrl+Alt+S"),
+        ObjCmd::SchemaDoc => ("Create schema for database in HTML…", None, "Ctrl+Alt+Shift+S"),
         ObjCmd::Import => ("Import CSV / JSON data…", Some(Icon::DbImport), "Ctrl+Shift+M"),
         ObjCmd::DataGen => ("Generate test data…", None, ""),
         ObjCmd::Compare => ("Compare and synchronize…", Some(Icon::DbSync), "Ctrl+Q"),
@@ -1262,6 +1740,8 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Processes => ("Process list", None, ""),
         ObjCmd::Dashboard => ("Server dashboard", Some(Icon::Chart), ""),
         ObjCmd::CopyName => ("Copy name", None, ""),
+        ObjCmd::ChangeColour => ("Change object browser colour…", None, ""),
+        ObjCmd::CollapseAll => ("Collapse all", None, "Shift+-"),
         ObjCmd::Disconnect => ("Disconnect", Some(Icon::Plug), "Ctrl+W"),
     };
     (l.to_string(), i, k)
@@ -1269,11 +1749,64 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
 
 /// A menu entry for `cmd`; sets `out` when chosen.
 pub fn item(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option<ObjCmd>, cmd: ObjCmd) {
-    let (label, icon, key) = describe(cmd);
+    item_as(ui, ex, s, out, cmd, &describe(cmd).0);
+}
+
+/// [`item`] with its own label.
+fn item_as(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option<ObjCmd>, cmd: ObjCmd, label: &str) {
+    let (_, icon, key) = describe(cmd);
     let key = if cmd == ObjCmd::Refresh && theme::execute_f5() { "F9" } else { key };
-    if menu_item(ui, ex.enabled(cmd, s), icon, &label, key) {
+    let why = if s.session.dialect() != Dialect::MySql && mysql_only(cmd) { " (MySQL only)" } else { "" };
+    if menu_item(ui, ex.enabled(cmd, s), icon, &format!("{label}{why}"), key) {
         *out = Some(cmd);
     }
+}
+
+fn mysql_only(cmd: ObjCmd) -> bool {
+    use ObjCmd as C;
+    matches!(
+        cmd,
+        C::AlterDatabase
+            | C::RenameDatabase
+            | C::TruncateDatabase
+            | C::EmptyDatabase
+            | C::ReorderColumns
+            | C::ChangeType
+            | C::Optimizer
+            | C::Diagnostics(_)
+            | C::Flush
+    ) || matches!(cmd, C::Create(k) if k != ObjectKind::Table)
+}
+
+/// `old` without the column, index or foreign key of `node`, with the word
+/// for it, its name and a warning about what else uses it.
+fn without_part(old: &TableDesign, node: &Node) -> Result<(TableDesign, &'static str, String, String), String> {
+    let mut new = old.clone();
+    let mut warning = String::new();
+    let name = node.name().unwrap_or_default().to_string();
+    let word = match node {
+        Node::Column(..) => {
+            let users = tabs::designer::column_users(old, std::slice::from_ref(&name));
+            if !users.is_empty() {
+                warning = format!("\n\nIt is used by {}, which will change or be removed.", users.join(", "));
+            }
+            new.columns.retain(|c| c.name != name);
+            tabs::designer::remove_column_refs(&mut new, &name);
+            "column"
+        }
+        Node::Index(..) => {
+            new.indexes.retain(|i| i.name != name && !(name == "PRIMARY" && i.kind == IndexKind::Primary));
+            "index"
+        }
+        _ => {
+            new.foreign_keys.retain(|f| f.name != name);
+            "foreign key"
+        }
+    };
+    if new == *old {
+        return Err(format!("The {word} {name} was not found. Refresh the object browser."));
+    }
+    Ok((new, word, name, warning))
 }
 
 pub fn human_bytes(b: u64) -> String {
@@ -1307,6 +1840,30 @@ mod tests {
         assert!(u.contains("`na``me` = 'na`me'"), "{u}");
         assert!(paste_sql(Paste::Select, Dialect::MySql, "d", "t", &cols).ends_with("LIMIT 0, 1000;\n"));
         assert!(paste_sql(Paste::Select, Dialect::SqlServer, "d", "t", &cols).starts_with("SELECT TOP 1000"));
+    }
+
+    #[test]
+    fn filters_follow_the_selected_node() {
+        assert_eq!(scope_of(&Node::Server), (String::new(), None));
+        assert_eq!(scope_of(&Node::Database("d".into())), ("d".into(), Some(ObjectKind::Table)));
+        assert_eq!(scope_of(&Node::Folder("d".into(), ObjectKind::View)), ("d".into(), Some(ObjectKind::View)));
+        let m = |text: &str, regex| Matcher::new(Some(&Filter { text: text.into(), regex }));
+        assert!(m("SER", false).matches("users"));
+        assert!(m("^u.*s$", true).matches("Users") && !m("^s", true).matches("users"));
+        assert!(m("(", true).matches("anything"));
+    }
+
+    #[test]
+    fn dropping_a_column_names_its_users() {
+        use sqlvanta_core::db::ddl::{ColumnDef, IndexDef, IndexPart};
+        let column = |n: &str| ColumnDef { name: n.into(), ..Default::default() };
+        let part = IndexPart { column: "a".into(), ..Default::default() };
+        let index = IndexDef { name: "ix".into(), parts: vec![part], ..Default::default() };
+        let old = TableDesign { columns: vec![column("a"), column("b")], indexes: vec![index], ..Default::default() };
+        let (new, word, _, warning) = without_part(&old, &Node::Column("d".into(), "t".into(), "a".into())).unwrap();
+        assert_eq!((word, new.columns.len(), new.indexes.len()), ("column", 1, 0));
+        assert!(warning.contains("ix"), "{warning}");
+        assert!(without_part(&old, &Node::Index("d".into(), "t".into(), "nope".into())).is_err());
     }
 
     #[test]

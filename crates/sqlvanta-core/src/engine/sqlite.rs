@@ -1751,6 +1751,7 @@ fn table_design_impl(c: &Connection, db: &str, table: &str) -> Result<TableDesig
             .map(|c| CheckDef { original_name: Some(c.name.clone()), name: c.name, clause: c.clause })
             .collect(),
         original_name: Some(table.to_string()),
+        options: Default::default(),
     })
 }
 

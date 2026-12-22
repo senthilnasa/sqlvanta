@@ -1539,6 +1539,7 @@ impl PgConn {
                 .map(|c| CheckDef { name: c.name.clone(), clause: c.clause.clone(), original_name: Some(c.name.clone()) })
                 .collect(),
             original_name: Some(table.to_string()),
+            options: Default::default(),
         })
     }
 

@@ -223,6 +223,8 @@ pub async fn execute_script(
     let statements = split_statements(script);
     let total = statements.len();
     let mut out = Vec::with_capacity(total);
+    // Definition of a routine, trigger or event the script has just dropped.
+    let mut saved: Option<super::ops::Saved> = None;
     for (idx, st) in statements.into_iter().enumerate() {
         if cancel.is_cancelled() {
             break;
@@ -254,6 +256,9 @@ pub async fn execute_script(
             refuse_infile(conn);
             r
         } else {
+            if let Some(s) = super::ops::Saved::before(conn, &st.sql).await {
+                saved = Some(s);
+            }
             run_statement(conn, &st.sql, opts.row_limit, cancel).await
         };
         outcome.duration = started.elapsed();
@@ -277,6 +282,14 @@ pub async fn execute_script(
                     e.to_string()
                 });
                 let lost = e.is_connection_lost();
+                // Put the old definition back when its replacement failed.
+                if let Some(s) = saved.take_if(|s| s.is_replaced_by(&outcome.sql)) {
+                    let note = match s.restore(conn).await {
+                        Ok(()) => "The previous definition was restored.".to_string(),
+                        Err(e) => format!("The previous definition could not be restored: {e}"),
+                    };
+                    outcome.error = outcome.error.map(|m| format!("{m}\n{note}"));
+                }
                 out.push(outcome);
                 on_progress(idx + 1, total);
                 if opts.stop_on_error || lost {

@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, KeyboardShortcut, Modifiers, RichText};
 use sqlvanta_core::config::{Settings, Theme};
-use sqlvanta_core::db::admin::TableMaintenance;
 use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile, EngineKind};
@@ -33,6 +32,7 @@ use crate::theme;
 use crate::toast::Toasts;
 use crate::transfer::Transfer;
 use crate::widgets::strip::{strip, strip_with, StripEvent, StripTab};
+use sqlvanta_core::db::ops::Diagnostic;
 
 type ConnectTask = Task<Result<(ConnectionProfile, Session), String>>;
 /// A task running at least this long is worth a signal when it ends.
@@ -273,7 +273,12 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
         (NONE, Key::F7, o(ObjCmd::ManageIndexes), "Manage indexes"),
         (NONE, Key::F10, o(ObjCmd::ForeignKeys), "Relationships / foreign keys"),
         (ca, Key::E, o(ObjCmd::Backup), "Backup as SQL dump"),
-        (cs, Key::Q, o(ObjCmd::Restore), "Restore from SQL dump"),
+        (ca, Key::C, o(ObjCmd::ExportData), "Export table data"),
+        (ca, Key::T, o(ObjCmd::Diagnostics(Diagnostic::Analyze)), "Table diagnostics"),
+        (ca, Key::F, o(ObjCmd::Flush), "Flush"),
+        (ca, Key::R, o(ObjCmd::ReorderColumns), "Reorder columns"),
+        (ca | SHIFT, Key::S, o(ObjCmd::SchemaDoc), "Create the schema of a database in HTML"),
+        (cs, Key::Q, o(ObjCmd::Restore), "Execute an SQL script"),
         (cs, Key::M, o(ObjCmd::Import), "Import CSV or JSON data"),
         (CTRL, Key::Q, o(ObjCmd::Compare), "Schema synchronization"),
         (ca, Key::W, o(ObjCmd::Compare), "Data synchronization"),
@@ -484,12 +489,13 @@ impl SqlVantaApp {
 
     /// Give the current connection another object browser colour and keep it
     /// with its profile.
-    fn set_color(&mut self, color: Option<[u8; 3]>) {
-        let Some(w) = self.spaces.get_mut(self.cur) else { return };
+    fn set_color(&mut self, server: Uuid, color: Option<[u8; 3]>) {
+        let Some(w) = self.workspace(server) else { return };
         let Some(s) = w.server.as_mut() else { return };
         s.color = color;
-        self.servers.insert(s.id, s.clone());
-        let origin = self.session.origin(s.id);
+        let s = s.clone();
+        self.servers.insert(s.id, s);
+        let origin = self.session.origin(server);
         let Some(mut p) = self.profiles.profiles.iter().find(|p| p.id == origin).cloned() else { return };
         p.color = color;
         let keep = !p.ephemeral;
@@ -595,6 +601,24 @@ impl SqlVantaApp {
                     self.query_command(&Cmd::Insert(sql), ctx, &mut more);
                 }
                 Action::Export(job) => self.export = Some(job),
+                Action::Reveal { server, node } => {
+                    if let Some(w) = self.workspace(server) {
+                        w.explorer.reveal(node);
+                    }
+                }
+                Action::ShowInfo { server } => {
+                    self.goto_server(server);
+                    self.panes.results = true;
+                    self.query_command(&Cmd::ShowInfo, ctx, &mut more);
+                }
+                Action::SetColor { server, color } => self.set_color(server, color),
+                Action::Command { server, cmd } => {
+                    if let Some(w) = self.workspace(server) {
+                        if let Some(s) = w.server.clone() {
+                            w.explorer.exec(cmd, ctx, &s, &mut more);
+                        }
+                    }
+                }
                 Action::Refresh { server, database } => {
                     if let Some(w) = self.workspace(server) {
                         w.explorer.refresh(database.as_deref());
@@ -1270,16 +1294,18 @@ impl SqlVantaApp {
                     }
                 });
                 ui.menu_button("      More database operations", |ui| {
-                    for c in [ObjCmd::RenameDatabase, ObjCmd::TruncateDatabase, ObjCmd::DropDatabase] {
+                    for c in [ObjCmd::DropDatabase, ObjCmd::TruncateDatabase, ObjCmd::EmptyDatabase, ObjCmd::RenameDatabase] {
                         obj(ui, c);
                     }
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore] {
+                for c in [ObjCmd::Backup, ObjCmd::ExportData, ObjCmd::ScheduledBackup, ObjCmd::Restore] {
                     obj(ui, c);
                 }
                 ui.separator();
-                obj(ui, ObjCmd::ErDiagram);
+                for c in [ObjCmd::SchemaDoc, ObjCmd::ErDiagram, ObjCmd::ChangeColour] {
+                    obj(ui, c);
+                }
             });
             ui.menu_button("Table", |ui| {
                 ui.menu_button("      Paste SQL statement", |ui| {
@@ -1299,33 +1325,73 @@ impl SqlVantaApp {
                     obj(ui, c);
                 }
                 ui.menu_button("      More table operations", |ui| {
-                    for c in [ObjCmd::Rename, ObjCmd::Duplicate, ObjCmd::Truncate, ObjCmd::Drop, ObjCmd::ShowCreate] {
+                    for c in [
+                        ObjCmd::Rename,
+                        ObjCmd::Truncate,
+                        ObjCmd::Drop,
+                        ObjCmd::ReorderColumns,
+                        ObjCmd::Duplicate,
+                        ObjCmd::ViewProperties,
+                        ObjCmd::ChangeType,
+                        ObjCmd::Optimizer,
+                        ObjCmd::ShowCreate,
+                    ] {
                         obj(ui, c);
                     }
                 });
                 ui.menu_button("      Table diagnostics", |ui| {
-                    for m in [TableMaintenance::Analyze, TableMaintenance::Check, TableMaintenance::Optimize, TableMaintenance::Repair] {
-                        obj(ui, ObjCmd::Maintenance(m));
+                    for d in Diagnostic::ALL {
+                        obj(ui, ObjCmd::Diagnostics(d));
                     }
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Import, ObjCmd::DataGen] {
+                for c in [ObjCmd::Backup, ObjCmd::ExportData, ObjCmd::Import, ObjCmd::DataGen] {
                     obj(ui, c);
                 }
                 ui.separator();
                 obj(ui, ObjCmd::Create(ObjectKind::Trigger));
             });
             ui.menu_button("Others", |ui| {
-                for k in [ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event] {
-                    obj(ui, ObjCmd::Create(k));
+                // Follows the selection: its own entries, then the rest.
+                let selected = ex.map(|e| e.selected.clone());
+                let kinds = [ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event];
+                for k in kinds {
+                    let mine = matches!(&selected, Some(explorer::Node::Object(_, o, _) | explorer::Node::Folder(_, o)) if *o == k)
+                        || k == ObjectKind::Trigger && matches!(selected, Some(explorer::Node::TableTrigger(..)));
+                    let word = match k {
+                        ObjectKind::Procedure => "Stored procedure",
+                        ObjectKind::View => "View",
+                        ObjectKind::Function => "Function",
+                        ObjectKind::Trigger => "Trigger",
+                        _ => "Event",
+                    };
+                    ui.menu_button(format!("      {word}"), |ui| {
+                        obj(ui, ObjCmd::Create(k));
+                        if mine {
+                            for c in [ObjCmd::Alter, ObjCmd::Rename, ObjCmd::Drop, ObjCmd::ShowCreate, ObjCmd::CopyName] {
+                                obj(ui, c);
+                            }
+                        }
+                    });
                 }
-                ui.separator();
-                for c in [ObjCmd::Alter, ObjCmd::Rename, ObjCmd::Drop, ObjCmd::ShowCreate, ObjCmd::CopyName] {
-                    obj(ui, c);
+                let part = match selected {
+                    Some(explorer::Node::Column(..)) => Some("Column"),
+                    Some(explorer::Node::Index(..)) => Some("Index"),
+                    Some(explorer::Node::ForeignKey(..)) => Some("Foreign key"),
+                    _ => None,
+                };
+                if let Some(word) = part {
+                    ui.menu_button(format!("      {word}"), |ui| {
+                        for c in [ObjCmd::Add, ObjCmd::Alter, ObjCmd::Drop, ObjCmd::CopyName] {
+                            obj(ui, c);
+                        }
+                    });
                 }
             });
             ui.menu_button("Tools", |ui| {
                 obj(ui, ObjCmd::Users);
+                obj(ui, ObjCmd::Flush);
+                obj(ui, ObjCmd::Diagnostics(Diagnostic::Analyze));
                 ui.separator();
                 add(ui, on, Some(Icon::Info), "Info", Do::Tab(Cmd::ShowInfo));
                 add(ui, on, Some(Icon::Clock), "History", Do::Tab(Cmd::ShowHistory));
@@ -1826,6 +1892,7 @@ impl SqlVantaApp {
     /// True while a dialog should receive the keyboard instead.
     fn modal_open(&self) -> bool {
         self.confirm.is_some()
+            || self.spaces.get(self.cur).is_some_and(|w| w.explorer.has_dialog())
             || self.closing.is_some()
             || self.rename.is_some()
             || self.export.is_some()
@@ -1884,7 +1951,30 @@ impl SqlVantaApp {
                     if let Some(w) = self.workspace(id) {
                         w.explorer.reveal(node);
                     }
+                    let cmd = match view {
+                        "newdb" => Some(ObjCmd::CreateDatabase),
+                        "event" => Some(ObjCmd::Create(ObjectKind::Event)),
+                        "duplicate" => Some(ObjCmd::Duplicate),
+                        "diag" => Some(ObjCmd::Diagnostics(Diagnostic::Analyze)),
+                        "flush" => Some(ObjCmd::Flush),
+                        "optimizer" => Some(ObjCmd::Optimizer),
+                        _ => None,
+                    };
+                    if let Some(c) = cmd {
+                        return self.perform(obj(c), ctx, actions);
+                    }
                     match view {
+                        "dbinfo" => {
+                            if let Some(w) = self.workspace(id) {
+                                w.explorer.reveal(explorer::Node::Database(database));
+                            }
+                            self.perform(Do::Tab(Cmd::ShowInfo), ctx, actions)
+                        }
+                        "tree" => {
+                            if let Some(w) = self.workspace(id) {
+                                w.explorer.reveal(explorer::Node::Index(database, table, "PRIMARY".into()));
+                            }
+                        }
                         "alter" => self.perform(obj(ObjCmd::Alter), ctx, actions),
                         "info" => self.perform(Do::Tab(Cmd::ShowInfo), ctx, actions),
                         _ => actions.push(Action::OpenTable { server: id, database, table, is_view: false, new_tab: false }),
@@ -1941,6 +2031,11 @@ fn selection_of(e: &Explorer) -> Selection {
     Selection {
         database: e.selected.database().filter(|d| !d.is_empty()).map(str::to_string),
         table: e.selected.table().map(|t| (t.1.to_string(), t.2)),
+        object: match &e.selected {
+            explorer::Node::Object(_, k, n) if !matches!(k, ObjectKind::Table | ObjectKind::View) => Some((*k, n.clone())),
+            explorer::Node::TableTrigger(_, _, n) => Some((ObjectKind::Trigger, n.clone())),
+            _ => None,
+        },
     }
 }
 
@@ -2084,7 +2179,6 @@ impl eframe::App for SqlVantaApp {
             egui::Panel::top("connections").frame(egui::Frame::new()).show(ui, |ui| self.connection_tabs(ui, &mut todo));
         }
         let dark = theme::is_dark(self.settings.theme, &ctx);
-        let mut color = None;
         if let Some(w) = self.spaces.get_mut(self.cur).filter(|_| self.panes.browser) {
             if let Some(s) = w.server.clone() {
                 w.explorer.paste_names = self.settings.dblclick_pastes_name;
@@ -2094,12 +2188,13 @@ impl eframe::App for SqlVantaApp {
                     .resizable(true)
                     .default_size(270.0)
                     .min_size(150.0)
-                    .show(ui, |ui| w.explorer.ui(ui, &s, &mut actions, &mut self.toasts));
-                color = w.explorer.picked_color.take();
+                    .show(ui, |ui| w.explorer.ui(ui, &s, &mut actions));
             }
         }
-        if let Some(c) = color {
-            self.set_color(c);
+        if let Some(w) = self.spaces.get_mut(self.cur) {
+            if let Some(s) = w.server.clone() {
+                w.explorer.dialogs_ui(&ctx, &s, &mut actions, &mut self.toasts);
+            }
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(ctx.global_style().visuals.panel_fill)).show(ui, |ui| {
             if self.spaces.is_empty() {

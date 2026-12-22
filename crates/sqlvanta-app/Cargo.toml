@@ -13,6 +13,7 @@ name = "sqlvanta"
 path = "src/main.rs"
 
 [dependencies]
+regex = "1"
 sqlvanta-core.workspace = true
 tokio.workspace = true
 eframe.workspace = true

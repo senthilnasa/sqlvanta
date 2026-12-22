@@ -5,6 +5,8 @@ pub mod admin;
 pub mod data;
 pub mod ddl;
 pub mod meta;
+pub mod ops;
+pub mod optimize;
 pub mod query;
 pub mod session;
 pub mod users;

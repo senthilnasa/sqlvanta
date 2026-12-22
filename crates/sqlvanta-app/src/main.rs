@@ -11,6 +11,7 @@ mod export;
 mod help;
 mod icons;
 mod login;
+mod objects;
 mod plan_view;
 mod prefs;
 mod runtime;

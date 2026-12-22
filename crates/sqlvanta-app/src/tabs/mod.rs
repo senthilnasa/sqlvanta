@@ -87,6 +87,25 @@ pub enum Action {
         then: Box<Action>,
     },
     Disconnect(Uuid),
+    /// Select a node in a server's object browser.
+    Reveal {
+        server: Uuid,
+        node: crate::explorer::Node,
+    },
+    /// Show the Info tab for the selected object.
+    ShowInfo {
+        server: Uuid,
+    },
+    /// Run an object browser command on the current selection.
+    Command {
+        server: Uuid,
+        cmd: crate::explorer::ObjCmd,
+    },
+    /// Set the colour of a connection (tab and object browser).
+    SetColor {
+        server: Uuid,
+        color: Option<[u8; 3]>,
+    },
 }
 
 /// Commands from the menus, toolbar and shortcuts to the current tab.
@@ -157,6 +176,8 @@ pub struct Selection {
     pub database: Option<String>,
     /// Table or view name, and whether it is a view.
     pub table: Option<(String, bool)>,
+    /// A selected routine, trigger or event.
+    pub object: Option<(sqlvanta_core::db::meta::ObjectKind, String)>,
 }
 
 /// Which parts of the window are visible (Ctrl+Shift+1/2/3).
