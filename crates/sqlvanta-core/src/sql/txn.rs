@@ -212,8 +212,7 @@ impl TxnState {
             "END" if matches!(d, Dialect::Postgres | Dialect::Sqlite) => self.close(),
             "ABORT" if d == Dialect::Postgres => self.close(),
             "ROLLBACK" => {
-                let to = w.iter().any(|x| x == "TO")
-                    || d == Dialect::SqlServer && w.len() > 2 && self.position(&name()).is_some();
+                let to = w.iter().any(|x| x == "TO") || d == Dialect::SqlServer && w.len() > 2 && self.position(&name()).is_some();
                 if to {
                     if let Some(i) = self.position(&name()) {
                         self.savepoints.truncate(i + 1);
@@ -268,7 +267,8 @@ impl TxnState {
         if d == Dialect::MySql {
             let global = w.iter().any(|x| x == "GLOBAL" || x.starts_with("@@GLOBAL"));
             let var = w.iter().position(|x| x == "AUTOCOMMIT" || x.ends_with("@AUTOCOMMIT"));
-            let var = var.or_else(|| w.windows(3).position(|x| x[0].starts_with("@@") && x[1] == "." && x[2] == "AUTOCOMMIT").map(|i| i + 2));
+            let var =
+                var.or_else(|| w.windows(3).position(|x| x[0].starts_with("@@") && x[1] == "." && x[2] == "AUTOCOMMIT").map(|i| i + 2));
             if let Some(i) = var.filter(|_| !global) {
                 let value = w[i + 1..].iter().find(|x| *x != "=" && *x != ":").map(String::as_str).unwrap_or("");
                 match value {

@@ -520,9 +520,7 @@ fn select_aliases(sql: &str, stmt: &[&Token]) -> Vec<String> {
             break;
         }
         // An alias ends its item: it is followed by `,`, FROM or nothing.
-        let ends = list
-            .get(i + 1)
-            .is_none_or(|n| n.kind == Tk::Punct(b',') || n.kind == Tk::Word && word_upper(sql, n) == "FROM");
+        let ends = list.get(i + 1).is_none_or(|n| n.kind == Tk::Punct(b',') || n.kind == Tk::Word && word_upper(sql, n) == "FROM");
         if !ends || i == 0 || !is_ident_tok(t) || t.kind == Tk::Word && is_stop_word(sql, t) && word_upper(sql, t) != "AS" {
             continue;
         }

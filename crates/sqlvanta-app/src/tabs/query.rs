@@ -1,18 +1,29 @@
 //! SQL query tab: editor on top; numbered tabs below with the results,
 //! profiler, messages, table data, info and history.
 
+mod dialogs;
+mod profile;
+mod txn;
+
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, RichText};
+use sqlvanta_core::complete::routine_params_sql;
 use sqlvanta_core::complete::{complete, SchemaCatalog, SuggestionKind};
 use sqlvanta_core::db::data::RowChange;
+use sqlvanta_core::db::query::ProfileSection;
 use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet, StatementOutcome};
 use sqlvanta_core::engine::Connection;
 use sqlvanta_core::engine::Dialect;
 use sqlvanta_core::profile::EngineKind;
 use sqlvanta_core::snippets::{self, SnippetStore};
+use sqlvanta_core::sql::encoding::{decode, encode, Encoding};
+use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
+use sqlvanta_core::sql::text::one_line;
+use sqlvanta_core::sql::txn::TxnState;
 use sqlvanta_core::sql::{classify, split_statements, StatementKind};
 use sqlvanta_core::store::HistoryEntry;
 use tokio::sync::Mutex;
@@ -20,14 +31,18 @@ use uuid::Uuid;
 
 use super::info::InfoPane;
 use super::table::{copy_menu, footer_strip, next_view, TableTab};
+use super::{self as tabs};
 use super::{Action, AppCtx, Cmd, ServerHandle, TabStatus, TabView};
 use crate::export::{ExportJob, ExportSource};
 use crate::icons::Icon;
+use crate::plan_view::{profile_html, profile_ui, Profile};
 use crate::runtime::{self, Task};
 use crate::theme;
 use crate::widgets::data::{self, DataAct, DataOpts, DataView, Paging};
-use crate::widgets::editor::{self, CompletionItem, Completions, EditorState};
+use crate::widgets::editor::{self, CompletionItem, Completions, EditorOptions, EditorState};
+use crate::widgets::highlight;
 use crate::widgets::strip::{strip, StripEvent, StripTab};
+pub use txn::transaction_menu;
 
 type SharedConn = Arc<Mutex<Option<Connection>>>;
 
@@ -36,12 +51,15 @@ struct RunResult {
     database: Option<String>,
     reconnected: bool,
     elapsed: Duration,
+    /// The connection dropped and its state is gone.
+    lost: bool,
+    profile: Option<Profile>,
 }
 
 #[derive(PartialEq, Clone, Copy)]
 enum Bottom {
     Result(usize),
-    Plan,
+    Profiler,
     Messages,
     TableData,
     Info,
@@ -52,9 +70,22 @@ enum Bottom {
 #[derive(PartialEq, Clone, Copy)]
 enum MessageFilter {
     All,
+    WithResults,
+    WithoutResults,
     Errors,
     Warnings,
     Success,
+}
+
+impl MessageFilter {
+    const ALL: [(Self, &'static str); 6] = [
+        (Self::All, "All"),
+        (Self::WithResults, "With results"),
+        (Self::WithoutResults, "Without results"),
+        (Self::Errors, "Errors"),
+        (Self::Warnings, "Warnings"),
+        (Self::Success, "Success"),
+    ];
 }
 
 /// A table some result columns come from, with all of its key columns found.
@@ -162,12 +193,24 @@ pub struct QueryTab {
     preview: Option<String>,
     focus_results: bool,
     bottom: Bottom,
-    plan: Option<Result<ResultSet, String>>,
-    plan_json: Option<String>,
-    plan_task: Task<(Result<ResultSet, String>, Option<String>)>,
+    profile: Option<Profile>,
+    profile_task: Task<Profile>,
+    /// Profile every single SELECT; `None` follows the settings.
+    profile_auto: Option<bool>,
     file: Option<PathBuf>,
+    encoding: Encoding,
     saved_sql: String,
-    confirm: Option<(String, Vec<String>)>,
+    /// Statements waiting for confirmation: the script, what destroys data and
+    /// what would commit the open transaction.
+    confirm: Option<(String, Vec<String>, Vec<String>)>,
+    txn: TxnState,
+    txn_task: Task<txn::TxnRun>,
+    /// Name being typed for a new savepoint.
+    savepoint: Option<String>,
+    templates: Option<dialogs::TemplatePicker>,
+    favorite: Option<dialogs::Favorite>,
+    msg_search: String,
+    routines: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
     history_filter: String,
     split: f32,
     catalog: Arc<std::sync::Mutex<SchemaCatalog>>,
@@ -180,13 +223,16 @@ pub struct QueryTab {
 
 impl QueryTab {
     pub fn new(server: ServerHandle, database: Option<String>, sql: String, n: usize) -> Self {
+        let words = highlight::KEYWORDS.iter().map(|w| (*w, "keyword")).chain(highlight::FUNCTIONS.iter().map(|w| (*w, "function")));
+        let mut editor = EditorState::default();
+        editor.words = Arc::new(words.collect());
         Self {
             id: Uuid::new_v4(),
             title: format!("Query {n}"),
             server,
             saved_sql: sql.clone(),
             sql,
-            editor: EditorState::default(),
+            editor,
             conn: Arc::new(Mutex::new(None)),
             conn_id: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             database,
@@ -205,11 +251,19 @@ impl QueryTab {
             preview: None,
             focus_results: false,
             bottom: Bottom::Messages,
-            plan: None,
-            plan_json: None,
-            plan_task: Task::idle(),
+            profile: None,
+            profile_task: Task::idle(),
+            profile_auto: None,
             file: None,
+            encoding: Encoding::default(),
             confirm: None,
+            txn: TxnState::default(),
+            txn_task: Task::idle(),
+            savepoint: None,
+            templates: None,
+            favorite: None,
+            msg_search: String::new(),
+            routines: Arc::default(),
             history_filter: String::new(),
             split: 0.45,
             catalog: Arc::default(),
@@ -221,7 +275,9 @@ impl QueryTab {
         }
     }
 
-    pub fn with_file(mut self, path: PathBuf, sql: String) -> Self {
+    pub fn with_file(mut self, path: PathBuf, bytes: &[u8]) -> Self {
+        let (sql, encoding) = decode(bytes);
+        self.encoding = encoding;
         self.title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.title.clone());
         self.sql = sql.clone();
         self.saved_sql = sql;
@@ -263,16 +319,17 @@ impl QueryTab {
         if sql.trim().is_empty() {
             return;
         }
+        let statements = split_statements(&sql);
+        let mut dangers: Vec<String> = Vec::new();
         if ctx.settings.confirm_destructive {
-            let dangers: Vec<String> = split_statements(&sql)
-                .iter()
-                .filter_map(|s| classify(&s.sql).1.map(|d| format!("{} — {}", first_line(&s.sql), d.reason)))
-                .collect();
-            if !dangers.is_empty() {
-                self.confirm = Some((sql, dangers));
-                let _ = offset;
-                return;
-            }
+            dangers =
+                statements.iter().filter_map(|s| classify(&s.sql).1.map(|d| format!("{} — {}", first_line(&s.sql), d.reason))).collect();
+        }
+        let risks = self.txn.commit_risks(statements.iter().map(|s| s.sql.as_str()), self.server.session.dialect());
+        let commits: Vec<String> = risks.into_iter().map(first_line).collect();
+        if !dangers.is_empty() || !commits.is_empty() {
+            self.confirm = Some((sql, dangers, commits));
+            return;
         }
         self.start_run(ctx, egui_ctx, sql, offset);
     }
@@ -294,6 +351,8 @@ impl QueryTab {
         self.editor.error_range = None;
         let first = split_statements(&sql).first().map(|s| classify(&s.sql).0);
         let safe_retry = !self.stateful && first == Some(StatementKind::Query);
+        let auto = self.profile_auto.unwrap_or(ctx.settings.query_profiler);
+        let profiled = auto.then(|| profile::single_select(&sql)).flatten();
         self.run = runtime::spawn(egui_ctx, async move {
             let t0 = Instant::now();
             let mut guard = conn.lock().await;
@@ -313,17 +372,24 @@ impl QueryTab {
                             database: db,
                             reconnected,
                             elapsed: t0.elapsed(),
+                            lost: false,
+                            profile: None,
                         }
                     }
                 }
             }
             let c = guard.as_mut().unwrap();
+            let start = match &profiled {
+                Some(_) => profile::before_run(c).await,
+                None => None,
+            };
             let mut outcomes = c.execute_script(&sql, &opts, &cancel, |_, _| {}).await;
             // Retry once on a dropped connection, but only when that cannot
             // repeat a change or silently lose a transaction or settings.
             let lost = outcomes
                 .first()
                 .map(|o| o.error.as_deref().map(|e| e.contains("connection was lost") || e.contains("Not connected")).unwrap_or(false));
+            let dropped = lost == Some(true) && !safe_retry;
             if lost == Some(true) && !safe_retry {
                 *guard = None;
                 if let Some(o) = outcomes.first_mut() {
@@ -343,6 +409,12 @@ impl QueryTab {
                     *guard = None;
                 }
             }
+            let elapsed = t0.elapsed();
+            // Right after the statement, before anything else uses the session.
+            let profile = match (profiled, guard.as_mut()) {
+                (Some(q), Some(c)) if !reconnected && outcomes.iter().all(|o| o.ok()) => Some(profile::after_run(c, &q, start).await),
+                _ => None,
+            };
             for o in &mut outcomes {
                 o.start += offset;
                 o.end += offset;
@@ -351,7 +423,7 @@ impl QueryTab {
                 Some(c) => c.current_database().await.ok().flatten().or(db),
                 None => db,
             };
-            RunResult { outcomes, database, reconnected, elapsed: t0.elapsed() }
+            RunResult { outcomes, database, reconnected, elapsed, lost: dropped, profile }
         });
     }
 
@@ -360,12 +432,13 @@ impl QueryTab {
         self.last_elapsed = Some(r.elapsed);
         if r.reconnected {
             ctx.toasts.warn("The connection was lost and has been re-established.");
-            self.stateful = false;
+            self.session_lost("Reconnected after the connection was lost");
         }
         if r.database != self.database {
             self.database = r.database.clone();
         }
         let conn_name = self.server.name.clone();
+        tabs::drain_log(ctx.history);
         for o in &r.outcomes {
             let rows = if o.result_sets.is_empty() { o.affected_rows } else { o.result_sets.iter().map(|s| s.total_rows).sum() };
             let _ = ctx.history.push(HistoryEntry {
@@ -391,6 +464,22 @@ impl QueryTab {
             let up = o.sql.trim_start().to_ascii_uppercase();
             classify(&o.sql).0 == StatementKind::Transaction || up.starts_with("SET ") || up.contains("TEMPORARY")
         });
+        let dialect = self.server.session.dialect();
+        for o in &r.outcomes {
+            self.txn.apply(&o.sql, dialect, o.error.as_deref());
+            if o.ok() && txn::releases(&o.sql) {
+                // The server has closed the session.
+                let conn = self.conn.clone();
+                runtime::detach(async move { *conn.lock().await = None });
+                self.session_lost("Disconnected by RELEASE; the next statement connects again");
+            }
+        }
+        if r.lost {
+            self.session_lost("The connection was lost");
+        }
+        if let Some(p) = r.profile {
+            self.profile = Some(p);
+        }
         self.outcomes = r.outcomes;
         let rows = ctx.settings.page_size as u64;
         self.results.clear();
@@ -409,6 +498,7 @@ impl QueryTab {
         self.edit_next = false;
         let has_error = self.outcomes.iter().any(|o| !o.ok());
         self.bottom = if !has_error && !self.results.is_empty() { Bottom::Result(0) } else { Bottom::Messages };
+        self.focus_results = !ctx.settings.keep_editor_focus && matches!(self.bottom, Bottom::Result(_));
     }
 
     fn cancel_run(&mut self) {
@@ -424,28 +514,74 @@ impl QueryTab {
         }
     }
 
-    fn explain(&mut self, egui_ctx: &egui::Context) {
+    /// Fill the Profiler tab for the current statement. `run` executes a
+    /// single SELECT to measure it; other statements are only explained.
+    fn explain(&mut self, egui_ctx: &egui::Context, run: bool) {
         let (sql, _) = self.target_sql(true);
         let sql = sql.trim().trim_end_matches(';').to_string();
-        if sql.is_empty() {
+        if sql.is_empty() || self.profile_task.is_running() || self.running() {
             return;
         }
+        let run = run && profile::single_select(&sql).is_some();
         let session = self.server.session.clone();
-        let db = self.database.clone();
-        self.bottom = Bottom::Plan;
-        self.plan = None;
-        self.plan_task = runtime::spawn(egui_ctx, async move {
-            let mut c = match session.conn().await {
-                Ok(c) => c,
-                Err(e) => return (Err(e.to_string()), None),
-            };
-            if let Some(d) = &db {
-                let _ = c.use_database(d).await;
+        let (conn, db) = (self.conn.clone(), self.database.clone());
+        let opts = ExecOptions { row_limit: 1, stop_on_error: true, read_only: session.profile().read_only };
+        self.bottom = Bottom::Profiler;
+        self.profile = None;
+        self.profile_task = runtime::spawn(egui_ctx, async move {
+            // The tab's session sees its temporary tables and uncommitted rows.
+            let mut guard = conn.lock().await;
+            if let Some(c) = guard.as_mut() {
+                return profile::profile(c, &sql, run, &opts).await;
             }
-            let table = c.explain(&sql).await.map_err(|e| e.to_string());
-            let json = c.explain_json(&sql).await.ok();
-            (table, json)
+            drop(guard);
+            match session.conn().await {
+                Ok(mut c) => {
+                    if let Some(d) = &db {
+                        let _ = c.use_database(d).await;
+                    }
+                    profile::profile(&mut c, &sql, run, &opts).await
+                }
+                Err(e) => Profile { sql, sections: vec![ProfileSection::note("Profiler", e.to_string())], json: None },
+            }
         });
+    }
+
+    fn profiler_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+        let egui = ui.ctx().clone();
+        let mut save = false;
+        ui.horizontal(|ui| {
+            let idle = !self.profile_task.is_running() && !self.running();
+            let tip = "Explains the statement at the cursor. A single SELECT is also run again to measure it.";
+            if ui.add_enabled(idle, egui::Button::new("Profile current query")).on_hover_text(tip).clicked() {
+                self.explain(&egui, true);
+            }
+            let mut auto = self.profile_auto.unwrap_or(ctx.settings.query_profiler);
+            if ui.checkbox(&mut auto, "Profile every single SELECT").changed() {
+                self.profile_auto = Some(auto);
+            }
+            save = ui.add_enabled(self.profile.is_some(), egui::Button::new("Save to file…")).clicked();
+            if self.profile_task.is_running() {
+                ui.spinner();
+            }
+        });
+        ui.separator();
+        match &self.profile {
+            Some(p) => save |= profile_ui(ui, egui::Id::unique(self.id).with("profile"), p, ctx.settings.font_size),
+            None => {
+                let t = "Shows how the server executes a statement: the plan, the optimizer's rewrite, timings and status counters.";
+                ui.label(RichText::new(t).color(theme::muted(ui)));
+            }
+        }
+        if let (true, Some(p)) = (save, &self.profile) {
+            let file = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name("profile.html").save_file();
+            if let Some(f) = file {
+                match std::fs::write(f, profile_html(p)) {
+                    Ok(()) => ctx.toasts.success("Profiler saved"),
+                    Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+                }
+            }
+        }
     }
 
     /// Load the schema of the current database and of any database the SQL
@@ -478,12 +614,25 @@ impl QueryTab {
         self.catalog_loaded.lock().unwrap().insert(db.clone());
         let session = self.server.session.clone();
         let target = self.catalog.clone();
+        let routines = self.routines.clone();
+        let params = routine_params_sql(session.dialect(), &db);
         self.catalog_task = runtime::spawn(egui_ctx, async move {
             if let Ok(mut c) = session.conn().await {
                 let objects = c.list_objects(&db).await;
                 let columns = c.all_columns(&db).await.unwrap_or_default();
                 if let Ok(objects) = objects {
                     target.lock().unwrap().add_objects(&db, &objects, &columns);
+                }
+                if let Some(sql) = params {
+                    let opts = ExecOptions { row_limit: 0, stop_on_error: true, read_only: false };
+                    let out = c.execute_script(&sql, &opts, &CancelToken::new(), |_, _| {}).await;
+                    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                    for row in out.iter().flat_map(|o| &o.result_sets).flat_map(|r| &r.rows) {
+                        if let [name, param] = row.as_slice() {
+                            found.entry(name.display().to_lowercase()).or_default().extend(param.as_text());
+                        }
+                    }
+                    routines.lock().unwrap().extend(found.into_iter().map(|(n, p)| (n, p.join(", "))));
                 }
             }
         });
@@ -495,6 +644,8 @@ impl QueryTab {
         let mut cat = self.catalog.lock().unwrap();
         *cat = SchemaCatalog::new();
         self.catalog_names_added = false;
+        self.routines.lock().unwrap().clear();
+        self.editor.routines = Arc::default();
     }
 
     fn save(&mut self, ctx: &mut AppCtx, save_as: bool) {
@@ -507,8 +658,16 @@ impl QueryTab {
             self.file.clone()
         };
         if let Some(p) = path {
-            match std::fs::write(&p, &self.sql) {
+            let (bytes, encoding) = match encode(&self.sql, self.encoding) {
+                Some(b) => (b, self.encoding),
+                None => {
+                    ctx.toasts.warn("The text has characters ANSI cannot hold, so it was saved as UTF-8.");
+                    (self.sql.clone().into_bytes(), Encoding::Utf8)
+                }
+            };
+            match std::fs::write(&p, bytes) {
                 Ok(()) => {
+                    self.encoding = encoding;
                     self.title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     self.file = Some(p);
                     self.saved_sql = self.sql.clone();
@@ -516,6 +675,26 @@ impl QueryTab {
                 }
                 Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
             }
+        }
+    }
+}
+
+/// Files above this size make the editor slow.
+const LARGE_FILE: usize = 2_000_000;
+
+/// Bytes of an SQL file, with a warning when it is very large.
+pub fn read_sql_file(path: &std::path::Path, toasts: &mut crate::toast::Toasts) -> Option<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(b) => {
+            if b.len() > LARGE_FILE {
+                let mb = b.len() as f64 / 1_000_000.0;
+                toasts.warn(format!("This file is large ({mb:.0} MB): the editor will be slow. To run a dump, use Restore."));
+            }
+            Some(b)
+        }
+        Err(e) => {
+            toasts.error(format!("Cannot open {}: {e}", path.display()));
+            None
         }
     }
 }
@@ -543,6 +722,8 @@ fn error_outcome(sql: &str, err: &str) -> StatementOutcome {
         info: String::new(),
         error: Some(err.to_string()),
         error_code: None,
+        warning_list: vec![],
+        transfer: Duration::ZERO,
     }
 }
 
@@ -673,23 +854,24 @@ impl QueryTab {
 
     fn open_file(&mut self, ctx: &mut AppCtx, insert: bool) {
         let Some(p) = rfd::FileDialog::new().add_filter("SQL", &["sql", "txt"]).pick_file() else { return };
-        match std::fs::read(&p).map(|b| String::from_utf8(b).unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect())) {
-            Ok(t) if insert => self.editor.insert(&mut self.sql, &t),
-            Ok(t) => {
-                self.sql = t.clone();
-                self.saved_sql = t;
-                self.title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                self.file = Some(p);
-            }
-            Err(e) => ctx.toasts.error(format!("Cannot open file: {e}")),
+        let Some(bytes) = read_sql_file(&p, ctx.toasts) else { return };
+        let (t, encoding) = decode(&bytes);
+        if insert {
+            self.editor.insert(&mut self.sql, &t);
+        } else {
+            self.sql = t.clone();
+            self.saved_sql = t;
+            self.encoding = encoding;
+            self.title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            self.file = Some(p);
         }
     }
 
-    fn format_current(&mut self) {
+    fn format_current(&mut self, style: &FormatStyle) {
         if let Some(st) = sqlvanta_core::sql::splitter::statement_at(&self.sql, self.editor.cursor) {
             let end = (st.start + st.sql.len()).min(self.sql.len());
             if let Some(old) = self.sql.get(st.start..end) {
-                let new = sqlvanta_core::sql::format_sql(old).trim_end().trim_end_matches(';').to_string();
+                let new = format_sql_with(old, style).trim_end().trim_end_matches(';').to_string();
                 self.sql.replace_range(st.start..end, &new);
                 self.editor.set_cursor(st.start + new.len());
             }
@@ -704,7 +886,7 @@ impl QueryTab {
             v.push((Bottom::Result(i), Icon::Grid, name));
         }
         let errors = self.outcomes.iter().filter(|o| !o.ok()).count();
-        v.push((Bottom::Plan, Icon::Chart, "Profiler".into()));
+        v.push((Bottom::Profiler, Icon::Chart, "Profiler".into()));
         v.push((Bottom::Messages, Icon::Message, if errors > 0 { format!("Messages ({errors} error)") } else { "Messages".into() }));
         v.push((Bottom::TableData, Icon::Table, "Table Data".into()));
         v.push((Bottom::Info, Icon::Info, "Info".into()));
@@ -754,19 +936,25 @@ impl QueryTab {
         }
         let db = if src.schema.is_empty() { self.database.clone().unwrap_or_default() } else { src.schema.clone() };
         let (t, conn) = (src.table.clone(), self.conn.clone());
+        let numeric: Vec<String> = it.rs.columns.iter().filter(|c| c.numeric).map(|c| c.org_name.clone()).collect();
+        // Inside a transaction the save must not commit it.
+        let nested = self.txn.open || !self.txn.autocommit;
+        let server = self.server.name.clone();
         // Saved on the tab's own connection, so it sees the same data.
-        let session = self.server.session.clone();
-        let stateful = self.stateful;
         it.save_task = runtime::spawn(egui, async move {
-            let r = if stateful {
-                let mut c = session.conn().await.map_err(|e| e.to_string())?;
-                c.apply_changes(&db, &t, &changes, false).await
+            let started = Instant::now();
+            let mut g = conn.lock().await;
+            let c = g.as_mut().ok_or("The connection was closed. Run the query again.")?;
+            let sql = c.preview_changes(&db, &t, &changes, false, &numeric);
+            let r = if nested {
+                c.apply_changes_nested(&db, &t, &changes, false).await
             } else {
-                let mut g = conn.lock().await;
-                g.as_mut().ok_or("The connection was closed.")?.apply_changes(&db, &t, &changes, false).await
+                c.apply_changes(&db, &t, &changes, false).await
             };
+            tabs::log_sql(&server, &db, &sql, r.is_ok(), started.elapsed());
             let r = r.map_err(|e| e.to_string())?;
-            Ok(format!("Saved: {} inserted, {} updated, {} deleted", r.inserted, r.updated, r.deleted))
+            let pending = if nested { " (not committed yet)" } else { "" };
+            Ok(format!("Saved: {} inserted, {} updated, {} deleted{pending}", r.inserted, r.updated, r.deleted))
         });
     }
 
@@ -814,6 +1002,8 @@ impl QueryTab {
         if let Some(r) = it.save_task.take() {
             match r {
                 Ok(m) => {
+                    // With autocommit off the write opened a transaction.
+                    self.txn.open |= !self.txn.autocommit;
                     ctx.toasts.success(m);
                     it.view.edits.clear();
                     reload = true;
@@ -894,23 +1084,15 @@ impl QueryTab {
 
     fn messages_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt((self.id, "msg-filter"))
-                .selected_text(match self.messages {
-                    MessageFilter::All => "All",
-                    MessageFilter::Errors => "Errors",
-                    MessageFilter::Warnings => "Warnings",
-                    MessageFilter::Success => "Success",
-                })
-                .show_ui(ui, |ui| {
-                    for (m, l) in [
-                        (MessageFilter::All, "All"),
-                        (MessageFilter::Errors, "Errors"),
-                        (MessageFilter::Warnings, "Warnings"),
-                        (MessageFilter::Success, "Success"),
-                    ] {
-                        ui.selectable_value(&mut self.messages, m, l);
-                    }
-                });
+            let current = MessageFilter::ALL.iter().find(|f| f.0 == self.messages).map_or("All", |f| f.1);
+            egui::ComboBox::from_id_salt((self.id, "msg-filter")).selected_text(current).width(130.0).show_ui(ui, |ui| {
+                for (m, l) in MessageFilter::ALL {
+                    ui.selectable_value(&mut self.messages, m, l);
+                }
+            });
+            let search_id = self.pane_search_id();
+            let search = egui::TextEdit::singleline(&mut self.msg_search).hint_text("Find in messages");
+            ui.add(search.id(search_id).desired_width(180.0));
             if !self.outcomes.is_empty() {
                 let bad = self.outcomes.iter().filter(|o| !o.ok()).count();
                 let warn: u64 = self.outcomes.iter().map(|o| o.warnings as u64).sum();
@@ -920,18 +1102,25 @@ impl QueryTab {
         });
         ui.separator();
         let mut jump = None;
+        let needle = self.msg_search.to_lowercase();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.outcomes.is_empty() {
                 ui.label(RichText::new("Messages from the server appear here after you run a statement.").color(theme::muted(ui)));
             }
             for (n, o) in self.outcomes.iter().enumerate() {
+                let sets: Vec<&ResultItem> = self.results.iter().filter(|r| r.stmt == n).collect();
                 let show = match self.messages {
                     MessageFilter::All => true,
+                    MessageFilter::WithResults => !sets.is_empty(),
+                    MessageFilter::WithoutResults => sets.is_empty(),
                     MessageFilter::Errors => !o.ok(),
                     MessageFilter::Warnings => o.warnings > 0,
                     MessageFilter::Success => o.ok(),
                 };
-                if !show {
+                let found = needle.is_empty()
+                    || [&o.sql, &o.info].into_iter().chain(&o.error).any(|t| t.to_lowercase().contains(&needle))
+                    || o.warning_list.iter().any(|w| w.2.to_lowercase().contains(&needle));
+                if !show || !found {
                     continue;
                 }
                 ui.push_id(n, |ui| {
@@ -941,30 +1130,38 @@ impl QueryTab {
                         }
                         ui.add(egui::Label::new(RichText::new(format!("Query: {}", first_line(&o.sql))).monospace()).selectable(true));
                     });
+                    let text = |ui: &mut egui::Ui, t: RichText| ui.add(egui::Label::new(t.monospace()).selectable(true));
                     match &o.error {
                         Some(e) => {
                             let code = o.error_code.as_ref().map(|c| format!("Error Code: {c}\n")).unwrap_or_default();
-                            let t = RichText::new(format!("{code}{e}")).monospace().color(theme::DANGER);
-                            ui.add(egui::Label::new(t).selectable(true));
+                            text(ui, RichText::new(format!("{code}{e}")).color(theme::DANGER));
                         }
                         None => {
-                            let sets: Vec<&ResultItem> = self.results.iter().filter(|r| r.stmt == n).collect();
                             let line = if sets.is_empty() {
                                 format!("{} row(s) affected", o.affected_rows)
                             } else {
                                 format!("{} row(s) returned", sets.iter().map(|r| r.rs.total_rows).sum::<u64>())
                             };
-                            ui.label(RichText::new(line).monospace());
+                            text(ui, RichText::new(line));
                             if o.warnings > 0 {
                                 ui.colored_label(theme::WARNING, format!("{} warning(s)", o.warnings));
                             }
                         }
                     }
-                    if !o.info.is_empty() {
-                        ui.label(RichText::new(&o.info).monospace().color(theme::muted(ui)));
+                    for (level, code, message) in &o.warning_list {
+                        text(ui, RichText::new(format!("{level} {code}: {message}")).color(theme::WARNING));
                     }
-                    let t = format!("Execution Time : {:.3} sec", o.duration.as_secs_f64());
-                    ui.label(RichText::new(t).monospace().color(theme::muted(ui)));
+                    if !o.info.is_empty() {
+                        text(ui, RichText::new(&o.info).color(theme::muted(ui)));
+                    }
+                    let secs = |d: Duration| format!("{:.3} sec", d.as_secs_f64());
+                    let t = format!(
+                        "Execution Time : {}\nTransfer Time  : {}\nTotal Time     : {}",
+                        secs(o.duration),
+                        secs(o.transfer),
+                        secs(o.duration + o.transfer)
+                    );
+                    text(ui, RichText::new(t).color(theme::muted(ui)));
                     ui.add_space(8.0);
                 });
             }
@@ -974,10 +1171,17 @@ impl QueryTab {
         }
     }
 
+    /// Search box of the Messages or History pane.
+    fn pane_search_id(&self) -> egui::Id {
+        egui::Id::unique(self.id).with(("pane-search", self.bottom == Bottom::History))
+    }
+
     fn history_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.horizontal(|ui| {
             crate::icons::show(ui, Icon::Search, 15.0);
-            ui.add(egui::TextEdit::singleline(&mut self.history_filter).hint_text("Search history").desired_width(260.0));
+            let search_id = self.pane_search_id();
+            let search = egui::TextEdit::singleline(&mut self.history_filter).hint_text("Search history");
+            ui.add(search.id(search_id).desired_width(260.0));
             if ui.button("Clear history").clicked() {
                 let _ = ctx.history.clear();
             }
@@ -993,11 +1197,13 @@ impl QueryTab {
                     let color = if e.ok { theme::muted(ui) } else { theme::DANGER };
                     ui.label(RichText::new(format!("/*[{at}][{} ms]*/", e.duration_ms)).monospace().color(color));
                     let line = e.sql.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let line: String = line.chars().take(300).collect();
+                    let mut line: String = line.chars().take(300).collect();
+                    let note = line.starts_with("/*") && line.ends_with("*/");
+                    if !note {
+                        line.push(';');
+                    }
                     let r = ui.add(
-                        egui::Label::new(RichText::new(format!("{line};")).monospace())
-                            .sense(egui::Sense::click())
-                            .wrap_mode(egui::TextWrapMode::Extend),
+                        egui::Label::new(RichText::new(line).monospace()).sense(egui::Sense::click()).wrap_mode(egui::TextWrapMode::Extend),
                     );
                     let r = r.on_hover_text(format!("{}\n\n{}", e.connection, e.sql));
                     if r.double_clicked() {
@@ -1058,6 +1264,8 @@ impl QueryTab {
         add(ui, idle, Some(Icon::RunAll), "Execute all queries", "Shift+F9", Cmd::RunAll);
         add(ui, idle, Some(Icon::RunEdit), "Execute and edit result", "F8", Cmd::RunEdit);
         add(ui, true, Some(Icon::Chart), "Explain query", "", Cmd::Explain);
+        add(ui, true, None, "Insert template…", "Ctrl+Shift+T", Cmd::Template);
+        add(ui, true, None, "Add to favorites…", "Ctrl+Shift+F", Cmd::AddFavorite);
         ui.separator();
         let editor = self.editor.widget_id();
         for (label, key, req) in [
@@ -1075,6 +1283,7 @@ impl QueryTab {
         if item(ui, true, None, "Select all", "Ctrl+A") {
             self.editor.select(0..self.sql.len());
         }
+        add(ui, true, None, "Copy as one line", "Alt+C", Cmd::CopyOneLine);
         ui.separator();
         ui.menu_button("      Format", |ui| {
             add(ui, true, Some(Icon::Format), "Format current query", "F12", Cmd::FormatCurrent);
@@ -1102,14 +1311,19 @@ impl QueryTab {
         if let Some(r) = self.run.take() {
             self.finish_run(ctx, r);
         }
-        if let Some((t, j)) = self.plan_task.take() {
-            self.plan = Some(t);
-            self.plan_json = j;
+        if let Some(p) = self.profile_task.take() {
+            self.profile = Some(p);
         }
-        let _ = self.catalog_task.take();
+        if let Some(r) = self.txn_task.take() {
+            self.finish_txn(r, ctx);
+        }
+        if self.catalog_task.take().is_some() {
+            self.editor.routines = Arc::new(self.routines.lock().unwrap().clone());
+        }
         if let Some(dbs) = self.db_task.take() {
             self.databases = dbs;
         }
+        self.editor.opts = EditorOptions::from(ctx.settings);
         if self.databases.is_empty() && !self.db_task.is_running() {
             let session = self.server.session.clone();
             self.db_task = runtime::spawn(egui_ctx, async move {
@@ -1127,9 +1341,16 @@ impl QueryTab {
     }
 }
 
+impl QueryTab {
+    fn edited(&self) -> bool {
+        let text = if self.file.is_some() { self.sql != self.saved_sql } else { !self.sql.trim().is_empty() && self.sql != self.saved_sql };
+        text || self.results.iter().any(|r| r.view.dirty()) || self.table.as_ref().is_some_and(|t| t.dirty())
+    }
+}
+
 impl TabView for QueryTab {
     fn title(&self) -> String {
-        if self.dirty() {
+        if self.edited() {
             format!("{} •", self.title)
         } else {
             self.title.clone()
@@ -1145,9 +1366,14 @@ impl TabView for QueryTab {
         Some(self.server.id)
     }
     fn dirty(&self) -> bool {
-        let edited =
-            if self.file.is_some() { self.sql != self.saved_sql } else { !self.sql.trim().is_empty() && self.sql != self.saved_sql };
-        edited || self.results.iter().any(|r| r.view.dirty()) || self.table.as_ref().is_some_and(|t| t.dirty())
+        // Closing also rolls an open transaction back.
+        self.edited() || self.txn.open
+    }
+    fn transaction(&self) -> Option<(Dialect, TxnState)> {
+        Some((self.server.session.dialect(), self.txn.clone()))
+    }
+    fn schema_changed(&mut self) {
+        self.refresh_catalog();
     }
     fn database(&self) -> Option<String> {
         self.database.clone()
@@ -1193,10 +1419,20 @@ impl TabView for QueryTab {
                 self.request_run(ctx, egui, true);
             }
             Cmd::Stop => self.cancel_run(),
-            Cmd::Explain => self.explain(egui),
-            Cmd::FormatAll => *sql = sqlvanta_core::sql::format_sql(sql),
-            Cmd::FormatSelected => self.editor.map_selection(sql, sqlvanta_core::sql::format_sql),
-            Cmd::FormatCurrent => self.format_current(),
+            Cmd::Explain => self.explain(egui, false),
+            Cmd::FormatAll => *sql = format_sql_with(sql, &ctx.settings.format),
+            Cmd::FormatSelected => self.editor.map_selection(sql, |s| format_sql_with(s, &ctx.settings.format)),
+            Cmd::FormatCurrent => self.format_current(&ctx.settings.format),
+            Cmd::Txn(c) => self.run_txn(c.clone(), ctx, egui),
+            Cmd::CopyOneLine => {
+                let text = one_line(&self.current_text());
+                if !text.is_empty() {
+                    egui.copy_text(text);
+                    ctx.toasts.success("Copied as one line");
+                }
+            }
+            Cmd::Template => self.templates = Some(Default::default()),
+            Cmd::AddFavorite => self.add_favorite(ctx),
             Cmd::Save => match self.bottom {
                 // Ctrl+S saves the grid being edited, else the file.
                 Bottom::Result(i) if self.results.get(i).is_some_and(|r| r.view.dirty()) => self.save_result(i, egui),
@@ -1212,6 +1448,13 @@ impl TabView for QueryTab {
             Cmd::Lower => self.editor.map_selection(sql, |s| s.to_lowercase()),
             Cmd::Comment => self.editor.map_lines(sql, comment),
             Cmd::Uncomment => self.editor.map_lines(sql, uncomment),
+            // Away from the editor, Ctrl+F searches the pane on screen.
+            Cmd::Find
+                if matches!(self.bottom, Bottom::Messages | Bottom::History) && egui.memory(|m| m.focused()) != self.editor.widget_id() =>
+            {
+                let id = self.pane_search_id();
+                egui.memory_mut(|m| m.request_focus(id));
+            }
             Cmd::Find | Cmd::Replace => {
                 let mut f = self.editor.find.take().unwrap_or_default();
                 if let Some(s) = self.editor.selection.clone().and_then(|r| sql.get(r)).filter(|s| !s.contains('\n')) {
@@ -1302,6 +1545,9 @@ impl TabView for QueryTab {
         }
         ui.advance_cursor_after_rect(full);
         self.confirm_ui(ctx, &egui_ctx);
+        self.savepoint_ui(ctx, &egui_ctx);
+        self.template_ui(ctx, &egui_ctx);
+        self.favorite_ui(ctx, &egui_ctx);
     }
 }
 
@@ -1310,7 +1556,7 @@ impl QueryTab {
         let egui_ctx = ui.ctx().clone();
         let mut sql = std::mem::take(&mut self.sql);
         self.editor.bars(ui, &mut sql);
-        let hint = "Autocomplete: Tab moves on, Ctrl+Space lists tables, columns and functions.  F9 runs the statement at the cursor.";
+        let hint = "Ctrl+Space lists tables, columns and functions, Ctrl+J keywords, Ctrl+Shift+Space parameters.  F9 runs the statement at the cursor.";
         egui::Frame::new().fill(theme::tree_bg(ctx.dark)).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(hint).small().color(theme::muted(ui))).truncate());
@@ -1368,63 +1614,47 @@ impl QueryTab {
         }
         egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin { left: 4, right: 4, top: 3, bottom: 0 }).show(
             ui,
-            |ui| {
-                let font = ctx.settings.font_size;
-                match self.bottom {
-                    Bottom::Result(i) => self.result_ui(ui, ctx, i),
-                    Bottom::Messages => self.messages_ui(ui),
-                    Bottom::TableData => self.table_ui(ui, ctx),
-                    Bottom::Info => {
-                        let s = self.server.clone();
-                        self.info.ui(ui, ctx, &s);
-                    }
-                    Bottom::History => self.history_ui(ui, ctx),
-                    Bottom::Plan => {
-                        ui.horizontal(|ui| {
-                            if ui.button("Explain current query").clicked() {
-                                let c = ui.ctx().clone();
-                                self.explain(&c);
-                            }
-                            if self.plan_task.is_running() {
-                                ui.spinner();
-                            }
-                        });
-                        match &self.plan {
-                            None => {
-                                let t = "Shows how the server will execute the statement at the cursor.";
-                                ui.label(RichText::new(t).color(theme::muted(ui)));
-                            }
-                            Some(Err(e)) => {
-                                ui.colored_label(theme::DANGER, e);
-                            }
-                            Some(Ok(rs)) => {
-                                let id = egui::Id::unique(self.id).with("plan");
-                                crate::plan_view::plan_ui(ui, id, rs, self.plan_json.as_deref(), font);
-                            }
-                        }
-                    }
+            |ui| match self.bottom {
+                Bottom::Result(i) => self.result_ui(ui, ctx, i),
+                Bottom::Messages => self.messages_ui(ui),
+                Bottom::TableData => self.table_ui(ui, ctx),
+                Bottom::Info => {
+                    let s = self.server.clone();
+                    self.info.ui(ui, ctx, &s);
                 }
+                Bottom::History => self.history_ui(ui, ctx),
+                Bottom::Profiler => self.profiler_ui(ui, ctx),
             },
         );
     }
 
-    /// Destructive statement confirmation.
+    /// Confirmation of destructive statements and of an implicit commit.
     fn confirm_ui(&mut self, ctx: &mut AppCtx, egui_ctx: &egui::Context) {
-        let Some((sql, dangers)) = self.confirm.clone() else { return };
+        let Some((sql, dangers, commits)) = self.confirm.clone() else { return };
         let mut decision = None;
         egui::Modal::new(egui::Id::unique(self.id).with("confirm")).show(egui_ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(RichText::new("⚠ Confirm destructive statements").color(theme::WARNING));
-            ui.label("The script contains statements that can destroy data:");
-            for d in &dangers {
-                ui.label(RichText::new(format!("• {d}")).monospace());
-            }
-            ui.add_space(6.0);
+            let title = if dangers.is_empty() { "⚠ This commits your transaction" } else { "⚠ Confirm destructive statements" };
+            ui.heading(RichText::new(title).color(theme::WARNING));
+            let list = |ui: &mut egui::Ui, intro: &str, items: &[String]| {
+                if !items.is_empty() {
+                    ui.label(intro);
+                    for d in items.iter().take(12) {
+                        ui.label(RichText::new(format!("• {d}")).monospace());
+                    }
+                    if items.len() > 12 {
+                        ui.label(format!("… and {} more", items.len() - 12));
+                    }
+                    ui.add_space(6.0);
+                }
+            };
+            list(ui, "The script contains statements that can destroy data:", &dangers);
+            list(ui, "A transaction is open. The server commits it before these statements, so it can no longer be rolled back:", &commits);
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("Run anyway").color(theme::DANGER)).clicked() {
                     decision = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     decision = Some(false);
                 }
             });

@@ -153,19 +153,6 @@ impl History {
         Ok(())
     }
 
-    /// Record an event, such as a reconnect, as a comment.
-    pub fn note(&mut self, connection: &str, database: &str, text: &str) -> Result<()> {
-        self.push(HistoryEntry {
-            at: Utc::now(),
-            connection: connection.to_string(),
-            database: database.to_string(),
-            sql: format!("/* {} */", text.replace("*/", "* /")),
-            duration_ms: 0,
-            ok: true,
-            rows: 0,
-        })
-    }
-
     pub fn clear(&mut self) -> Result<()> {
         self.entries.clear();
         self.rewrite()

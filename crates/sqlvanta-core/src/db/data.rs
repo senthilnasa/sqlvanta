@@ -305,13 +305,7 @@ pub async fn apply_changes(conn: &mut Conn, db: &str, table: &str, changes: &[Ro
 
 /// [`apply_changes`] inside the transaction the user has open: a savepoint
 /// undoes a failed save, and committing stays with the user.
-pub async fn apply_changes_nested(
-    conn: &mut Conn,
-    db: &str,
-    table: &str,
-    changes: &[RowChange],
-    whole_row: bool,
-) -> Result<ApplyReport> {
+pub async fn apply_changes_nested(conn: &mut Conn, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
     conn.query_drop("SAVEPOINT sqlvanta_grid").await?;
     let r = write_changes(conn, db, table, changes, whole_row).await;
     let end = if r.is_ok() { "RELEASE SAVEPOINT sqlvanta_grid" } else { "ROLLBACK TO SAVEPOINT sqlvanta_grid" };

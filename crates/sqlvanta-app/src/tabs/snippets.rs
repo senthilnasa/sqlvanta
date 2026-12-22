@@ -93,6 +93,51 @@ pub fn parse_tags(s: &str) -> Vec<String> {
     out
 }
 
+/// Tags that make a snippet a favorite, in `folder` if one is given.
+pub fn favorite_tags(folder: &str) -> Vec<String> {
+    let folder = folder.trim().replace(',', " ");
+    let mut tags = vec!["favorite".to_string()];
+    if !folder.is_empty() {
+        tags.push(format!("folder:{folder}"));
+    }
+    tags
+}
+
+/// The entries of the Favorites menu, grouped by folder; returns the SQL of
+/// the one clicked.
+pub fn favorites_menu(ui: &mut egui::Ui, data_dir: &std::path::Path, engine: Option<EngineKind>) -> Option<String> {
+    let store = SnippetStore::load(data_dir).ok()?;
+    let mut folders: BTreeMap<&str, Vec<&Snippet>> = BTreeMap::new();
+    for s in store.user.iter().filter(|s| s.applies_to(engine) && s.tags.iter().any(|t| t == "favorite")) {
+        let folder = s.tags.iter().find_map(|t| t.strip_prefix("folder:")).unwrap_or("");
+        folders.entry(folder).or_default().push(s);
+    }
+    if folders.is_empty() {
+        ui.add_enabled(false, egui::Button::new("      No favorites yet"));
+    }
+    let mut picked = None;
+    let mut entry = |ui: &mut egui::Ui, s: &Snippet| {
+        if ui.button(format!("      {}", s.name)).on_hover_text(&s.sql).clicked() {
+            picked = Some(expand_with(&s.sql, &[]));
+            ui.close();
+        }
+    };
+    for (folder, list) in folders {
+        if folder.is_empty() {
+            for s in list {
+                entry(ui, s);
+            }
+        } else {
+            ui.menu_button(format!("      {folder}"), |ui| {
+                for s in list {
+                    entry(ui, s);
+                }
+            });
+        }
+    }
+    picked
+}
+
 /// Expand `sql` with the values typed into the variable form.
 pub fn expand_with(sql: &str, vars: &[(String, String)]) -> String {
     let map: BTreeMap<String, String> = vars.iter().cloned().collect();

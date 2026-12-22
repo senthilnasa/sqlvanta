@@ -146,10 +146,14 @@ impl TableTab {
             return;
         }
         let session = self.server.session.clone();
-        let (db, t) = (self.database.clone(), self.table.clone());
+        let (db, t, server) = (self.database.clone(), self.table.clone(), self.server.name.clone());
         self.save_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
-            let r = c.apply_changes(&db, &t, &changes, whole_row).await.map_err(|e| e.to_string())?;
+            let started = std::time::Instant::now();
+            let sql = c.preview_changes(&db, &t, &changes, whole_row, &[]);
+            let r = c.apply_changes(&db, &t, &changes, whole_row).await;
+            crate::tabs::log_sql(&server, &db, &sql, r.is_ok(), started.elapsed());
+            let r = r.map_err(|e| e.to_string())?;
             Ok(format!("Saved: {} inserted, {} updated, {} deleted", r.inserted, r.updated, r.deleted))
         });
     }

@@ -3,13 +3,15 @@
 //! Shows the tabular `EXPLAIN` output and, when the engine provides a JSON
 //! plan (MySQL/MariaDB `FORMAT=JSON`, PostgreSQL `FORMAT JSON`), a tree of
 //! plan operations with cost/row bars and warnings for full scans.
+//!
+//! The Profiler tab shows these plans with the other profile sections.
 
 use egui::{Color32, RichText};
 use serde_json::Value;
+use sqlvanta_core::db::query::ProfileSection;
 use sqlvanta_core::db::ResultSet;
 
 use crate::theme;
-use crate::widgets::grid::{self, GridState};
 
 /// One operation in the plan tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -184,44 +186,110 @@ fn node_ui(ui: &mut egui::Ui, n: &PlanNode, depth: usize, max: f64, path: &mut V
         });
 }
 
-pub fn plan_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, json: Option<&str>, font: f32) {
-    let tree = json.and_then(parse_plan);
-    let mut show_tree = ui.data_mut(|d| *d.get_temp_mut_or(id.with("tree"), tree.is_some()));
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut show_tree, true, "Visual plan");
-        ui.selectable_value(&mut show_tree, false, "Table");
-        if let Some(j) = json {
-            if ui.button("📋 Copy JSON").clicked() {
-                ui.ctx().copy_text(j.to_string());
-            }
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id.with("tree"), show_tree));
-    if show_tree {
-        match &tree {
-            Some(t) => {
-                let max = max_cost(t);
-                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                    node_ui(ui, t, 0, max, &mut Vec::new());
-                });
-            }
-            None => {
-                ui.label(RichText::new("This engine did not return a JSON plan; showing the table form.").color(theme::muted(ui)));
-                table_ui(ui, id, table, font);
-            }
-        }
-    } else {
-        table_ui(ui, id, table, font);
-    }
+/// What the Profiler tab shows.
+pub struct Profile {
+    pub sql: String,
+    pub sections: Vec<ProfileSection>,
+    /// JSON plan for the visual tree.
+    pub json: Option<String>,
 }
 
-fn table_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, font: f32) {
-    let mut st = ui.data_mut(|d| d.remove_temp::<std::sync::Arc<std::sync::Mutex<GridState>>>(id.with("grid"))).unwrap_or_default();
-    {
-        let mut g = st.lock().unwrap();
-        grid::simple_grid(ui, id.with("g"), table, &mut g, font);
+fn section_grid(ui: &mut egui::Ui, id: egui::Id, t: &ResultSet, font: f32) {
+    let head = if ui.visuals().dark_mode { Color32::from_rgb(0x2b, 0x4f, 0x76) } else { Color32::from_rgb(0xb7, 0xd7, 0xf5) };
+    let header = ui.painter().add(egui::Shape::Noop);
+    let grid = egui::Grid::new(id).striped(true).spacing([14.0, 2.0]).show(ui, |ui| {
+        let mut bottom = 0.0f32;
+        for c in &t.columns {
+            bottom = bottom.max(ui.label(RichText::new(&c.name).strong().size(font)).rect.bottom());
+        }
+        ui.end_row();
+        for row in &t.rows {
+            for cell in row {
+                let text = if cell.is_null() { "(NULL)".to_string() } else { cell.display() };
+                ui.add(egui::Label::new(RichText::new(text).monospace().size(font)).wrap_mode(egui::TextWrapMode::Extend).selectable(true));
+            }
+            ui.end_row();
+        }
+        bottom
+    });
+    let mut band = grid.response.rect.expand2(egui::vec2(3.0, 1.0));
+    band.max.y = grid.inner + 1.0;
+    ui.painter().set(header, egui::Shape::rect_filled(band, 0.0, head));
+}
+
+/// Draw the profile; returns true when "Save Profiler to File" was chosen.
+pub fn profile_ui(ui: &mut egui::Ui, id: egui::Id, p: &Profile, font: f32) -> bool {
+    let mut save = false;
+    let rect = ui.available_rect_before_wrap();
+    let back = ui.interact(rect, id.with("menu"), egui::Sense::click());
+    egui::ScrollArea::both().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        for (i, s) in p.sections.iter().enumerate() {
+            ui.add_space(if i == 0 { 2.0 } else { 14.0 });
+            ui.label(RichText::new(&s.title).strong().size(font + 2.0));
+            ui.add_space(4.0);
+            if !s.note.is_empty() {
+                ui.label(RichText::new(&s.note).color(theme::muted(ui)));
+            } else if s.table.rows.is_empty() {
+                ui.label(RichText::new("Nothing to show.").color(theme::muted(ui)));
+            } else {
+                section_grid(ui, id.with(("section", i)), &s.table, font);
+            }
+        }
+        if let Some(tree) = p.json.as_deref().and_then(parse_plan) {
+            ui.add_space(14.0);
+            egui::CollapsingHeader::new(RichText::new("Visual plan").strong().size(font + 2.0)).id_salt(id.with("tree")).show(ui, |ui| {
+                node_ui(ui, &tree, 0, max_cost(&tree), &mut Vec::new());
+                if ui.button("Copy JSON").clicked() {
+                    ui.ctx().copy_text(p.json.clone().unwrap_or_default());
+                }
+            });
+        }
+    });
+    back.context_menu(|ui| {
+        if ui.button("Save Profiler to File…").clicked() {
+            save = true;
+            ui.close();
+        }
+    });
+    save
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// The profile as a self-contained HTML page.
+pub fn profile_html(p: &Profile) -> String {
+    let mut h = String::from(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Query profile</title><style>\n\
+         body{font-family:sans-serif;margin:24px}table{border-collapse:collapse}\n\
+         th,td{border:1px solid #ccc;padding:3px 8px;text-align:left;font-family:monospace}th{background:#b7d7f5}\n\
+         pre{background:#f4f4f4;padding:10px;white-space:pre-wrap}</style></head><body>\n",
+    );
+    h.push_str(&format!("<h1>Query profile</h1>\n<pre>{}</pre>\n", escape(&p.sql)));
+    for s in &p.sections {
+        h.push_str(&format!("<h2>{}</h2>\n", escape(&s.title)));
+        if !s.note.is_empty() {
+            h.push_str(&format!("<p>{}</p>\n", escape(&s.note)));
+            continue;
+        }
+        h.push_str("<table><tr>");
+        for c in &s.table.columns {
+            h.push_str(&format!("<th>{}</th>", escape(&c.name)));
+        }
+        h.push_str("</tr>\n");
+        for row in &s.table.rows {
+            h.push_str("<tr>");
+            for cell in row {
+                let text = if cell.is_null() { "(NULL)".to_string() } else { cell.display() };
+                h.push_str(&format!("<td>{}</td>", escape(&text)));
+            }
+            h.push_str("</tr>\n");
+        }
+        h.push_str("</table>\n");
     }
-    ui.data_mut(|d| d.insert_temp(id.with("grid"), std::mem::take(&mut st)));
+    h.push_str("</body></html>\n");
+    h
 }
 
 #[cfg(test)]
@@ -236,6 +304,13 @@ mod tests {
         assert_eq!(t.children[0].label, "Seq Scan on users");
         assert!(t.children[0].warning.is_some());
         assert_eq!(max_cost(&t), 12.5);
+    }
+
+    #[test]
+    fn profile_page_escapes_text() {
+        let sections = vec![ProfileSection::table("A <b>", &["x"], vec![vec!["a&b".into()]]), ProfileSection::note("N", "none")];
+        let h = profile_html(&Profile { sql: "select '<'".into(), sections, json: None });
+        assert!(h.contains("A &lt;b&gt;") && h.contains("<td>a&amp;b</td>") && h.contains("select '&lt;'") && h.contains("<p>none</p>"));
     }
 
     #[test]

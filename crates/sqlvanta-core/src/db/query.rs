@@ -413,7 +413,13 @@ pub fn status_changes(before: &[(String, String)], after: &[(String, String)], g
             (Ok(a), Ok(b)) => (b - a).to_string(),
             _ => String::new(),
         };
-        let mark = if global { " (global)" } else if point_in_time(name) { " (current value)" } else { "" };
+        let mark = if global {
+            " (global)"
+        } else if point_in_time(name) {
+            " (current value)"
+        } else {
+            ""
+        };
         out.push(vec![format!("{name}{mark}"), was.to_string(), now.clone(), change]);
     }
     out

@@ -12,6 +12,9 @@ pub enum Icon {
     RunAll,
     RunEdit,
     Stop,
+    TxnStart,
+    Commit,
+    Rollback,
     Refresh,
     User,
     DbImport,
@@ -268,6 +271,19 @@ pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, dark: bool, tint: Option
         Icon::RowCopy | Icon::Copy => {
             frame(2.0, 2.0, 9.5, 10.0, ink);
             fill(6.0, 6.0, 13.5, 14.0, c(BLUE));
+        }
+        Icon::TxnStart => {
+            frame(2.0, 2.0, 14.0, 14.0, ink);
+            play(5.5, 8.0, 3.5, GREEN);
+        }
+        Icon::Commit => {
+            frame(2.0, 2.0, 14.0, 14.0, ink);
+            path(vec![at(4.5, 8.0), at(7.0, 11.0), at(11.5, 5.0)], c(GREEN));
+        }
+        Icon::Rollback => {
+            frame(2.0, 2.0, 14.0, 14.0, ink);
+            arc(8.0, 8.5, 3.2, -std::f32::consts::PI, std::f32::consts::FRAC_PI_2, RED);
+            poly(vec![at(2.8, 7.8), at(6.8, 7.8), at(4.8, 10.8)], c(RED));
         }
         Icon::Save => {
             fill(2.0, 2.0, 14.0, 14.0, c(BLUE));

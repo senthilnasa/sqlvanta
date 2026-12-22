@@ -1,10 +1,112 @@
 //! SQL code editor: syntax highlighting, line numbers, current-statement
 //! detection and an autocomplete popup.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::Arc;
+
 use egui::text::{CCursor, CCursorRange};
 use egui::{FontId, Key, Modifiers, RichText, TextEdit};
+use sqlvanta_core::complete::{builtin_signature, call_at};
+use sqlvanta_core::config::Settings;
+use sqlvanta_core::sql::format::{format_sql_with, KeywordCase};
 
 use crate::theme;
+use crate::widgets::highlight::{self, Marks};
+
+/// Editor preferences in effect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditorOptions {
+    pub wrap: bool,
+    pub tab_width: usize,
+    pub spaces: bool,
+    pub auto_indent: bool,
+    pub autocomplete: bool,
+}
+
+impl Default for EditorOptions {
+    fn default() -> Self {
+        Self::from(&Settings::default())
+    }
+}
+
+impl From<&Settings> for EditorOptions {
+    fn from(s: &Settings) -> Self {
+        Self {
+            wrap: s.word_wrap,
+            tab_width: s.tab_width.clamp(1, 8),
+            spaces: s.spaces_for_tabs,
+            auto_indent: s.auto_indent,
+            autocomplete: s.autocomplete,
+        }
+    }
+}
+
+impl EditorOptions {
+    /// Text of one indent step.
+    fn unit(&self) -> String {
+        if self.spaces {
+            " ".repeat(self.tab_width)
+        } else {
+            "\t".to_string()
+        }
+    }
+}
+
+/// The editor, formatter, execution and profiler preferences. Returns true
+/// when something changed.
+#[allow(dead_code)] // shown by the Preferences dialog
+pub fn editor_settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
+    let before = s.clone();
+    ui.strong("SQL editor");
+    ui.checkbox(&mut s.word_wrap, "Word wrap");
+    ui.checkbox(&mut s.show_line_numbers, "Line numbers");
+    ui.checkbox(&mut s.auto_indent, "Auto-indent new lines");
+    ui.checkbox(&mut s.autocomplete, "Autocomplete while typing (Ctrl+Space always works)");
+    ui.horizontal(|ui| {
+        ui.label("Tab width");
+        ui.add(egui::DragValue::new(&mut s.tab_width).range(1..=8));
+        ui.checkbox(&mut s.spaces_for_tabs, "Insert spaces for tabs");
+    });
+    ui.add_space(8.0);
+    ui.strong("Query execution");
+    ui.checkbox(&mut s.keep_editor_focus, "Keep focus on SQL editor after query execution");
+    ui.checkbox(&mut s.execute_with_f5, "Execute the query with F5 instead of refreshing the object browser");
+    ui.checkbox(&mut s.stop_on_error, "Halt execution of queries on error");
+    ui.checkbox(&mut s.query_profiler, "Query profiler: profile every single SELECT");
+    ui.add_space(8.0);
+    ui.strong("SQL formatter");
+    let f = &mut s.format;
+    ui.horizontal(|ui| {
+        ui.label("Keywords");
+        for (v, l) in [(KeywordCase::Upper, "UPPER"), (KeywordCase::Lower, "lower"), (KeywordCase::Unchanged, "As typed")] {
+            ui.radio_value(&mut f.keyword_case, v, l);
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Indent");
+        ui.add_enabled(!f.tabs, egui::DragValue::new(&mut f.indent).range(1..=8).suffix(" spaces"));
+        ui.checkbox(&mut f.tabs, "Use tabs");
+    });
+    ui.horizontal(|ui| {
+        ui.label("Column and table lists");
+        ui.radio_value(&mut f.stacked, true, "Stacked");
+        ui.radio_value(&mut f.stacked, false, "Not stacked");
+    });
+    ui.horizontal(|ui| {
+        ui.label("Line breaks between queries");
+        ui.add(egui::DragValue::new(&mut f.lines_between).range(1..=4));
+    });
+    ui.label("Preview");
+    let sample = "select id, name, count(*) as total from users u join teams t on t.id = u.team_id where u.active = 1 and t.id > 2 group by id, name order by total desc; select 1;";
+    let preview = format_sql_with(sample, f);
+    egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(6.0).show(ui, |ui| {
+        let colors = theme::syntax(ui.visuals().dark_mode);
+        let job = highlight::layout(&preview, FontId::monospace(s.font_size), &colors);
+        egui::ScrollArea::vertical().id_salt("format-preview").max_height(220.0).show(ui, |ui| ui.label(job));
+    });
+    *s != before
+}
 
 /// One completion candidate.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +163,83 @@ pub struct EditorState {
     pub find: Option<FindBar>,
     pub goto: Option<String>,
     id: Option<egui::Id>,
+    pub opts: EditorOptions,
+    /// Parameter list of stored routines, by lower-case name.
+    pub routines: Arc<BTreeMap<String, String>>,
+    /// Keywords and functions listed by Ctrl+J, with their kind.
+    pub words: Arc<Vec<(&'static str, &'static str)>>,
+    hint_open: bool,
+    /// First lines of the folded blocks.
+    folded: BTreeSet<usize>,
+    lines: usize,
+}
+
+/// Start byte of the line holding `at`.
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// Add or remove one indent step on the lines of `r`; returns the new range.
+fn indent_lines(text: &mut String, r: Range<usize>, o: &EditorOptions, outdent: bool) -> Range<usize> {
+    let start = line_start(text, r.start);
+    // A selection ending at a line start does not include that line.
+    let last = if r.end > r.start && text[..r.end].ends_with('\n') { r.end - 1 } else { r.end };
+    let end = text[last..].find('\n').map_or(text.len(), |i| i + last);
+    let unit = o.unit();
+    let lines: Vec<String> = text[start..end]
+        .split('\n')
+        .map(|l| {
+            if outdent {
+                let spaces = l.len() - l.trim_start_matches(' ').len();
+                let cut = if l.starts_with('\t') { 1 } else { spaces.min(o.tab_width) };
+                l[cut..].to_string()
+            } else if l.is_empty() {
+                String::new()
+            } else {
+                format!("{unit}{l}")
+            }
+        })
+        .collect();
+    let new = lines.join("\n");
+    text.replace_range(start..end, &new);
+    start..start + new.len()
+}
+
+/// Text Tab inserts at `at`: a tab, or spaces up to the next tab stop.
+fn tab_text(text: &str, at: usize, o: &EditorOptions) -> String {
+    if !o.spaces {
+        return "\t".into();
+    }
+    let col = text[line_start(text, at)..at].chars().count();
+    " ".repeat(o.tab_width - col % o.tab_width)
+}
+
+/// What Enter inserts at `at`: a new line with the same indentation, one step
+/// deeper after an opening bracket or BEGIN.
+fn newline_text(text: &str, at: usize, o: &EditorOptions) -> String {
+    let line = &text[line_start(text, at)..at];
+    let indent: String = line.chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
+    let last = line.split_whitespace().last().unwrap_or("");
+    let deeper = line.trim_end().ends_with('(') || last.eq_ignore_ascii_case("BEGIN");
+    format!("\n{indent}{}", if deeper { o.unit() } else { String::new() })
+}
+
+/// Parameters of a signature, split at the top level commas.
+fn params(list: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut from) = (Vec::new(), 0i32, 0);
+    for (i, c) in list.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(list[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(list[from..].trim());
+    out
 }
 
 /// Find / replace bar.
@@ -197,6 +376,70 @@ impl EditorState {
         }
     }
 
+    /// Tab, Shift+Tab and Enter, handled before the text field sees them.
+    fn indent_keys(&mut self, ui: &mut egui::Ui, id: egui::Id, text: &mut String) {
+        let o = self.opts;
+        let back = ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab));
+        let tab = !back && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+        let enter = o.auto_indent && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        if !(back || tab || enter) {
+            return;
+        }
+        let at = self.cursor.min(text.len());
+        let sel = self.selection.clone().filter(|r| r.end <= text.len());
+        let multiline = sel.as_ref().is_some_and(|r| text[r.clone()].contains('\n'));
+        let new = if back || tab && multiline {
+            indent_lines(text, sel.clone().unwrap_or(at..at), &o, back)
+        } else {
+            let r = sel.clone().unwrap_or(at..at);
+            let s = if enter { newline_text(text, r.start, &o) } else { tab_text(text, r.start, &o) };
+            text.replace_range(r.clone(), &s);
+            r.start + s.len()..r.start + s.len()
+        };
+        // Without a selection the cursor stays behind its text.
+        let new = if back && sel.is_none() { new.end..new.end } else { new };
+        self.cursor = new.end;
+        self.selection = (new.start != new.end).then(|| new.clone());
+        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+            let c = CCursorRange::two(CCursor::new(byte_to_char(text, new.start)), CCursor::new(byte_to_char(text, new.end)));
+            st.cursor.set_char_range(Some(c));
+            st.store(ui.ctx(), id);
+        }
+    }
+
+    /// The parameter list of the call around the cursor, current one marked.
+    fn parameter_hint(&mut self, ui: &mut egui::Ui, id: egui::Id, text: &str, cursor: egui::Rect) {
+        let Some((name, arg)) = call_at(text, self.cursor) else {
+            self.hint_open = false;
+            return;
+        };
+        let Some(list) = self.routines.get(&name.to_lowercase()).map(String::as_str).or_else(|| builtin_signature(&name)) else {
+            return;
+        };
+        let all = params(list);
+        let current = if all.last().is_some_and(|p| p.contains("...")) { arg.min(all.len() - 1) } else { arg };
+        egui::Area::new(id.with("signature"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(cursor.left_top() - egui::vec2(0.0, 3.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.label(RichText::new(format!("{name}(")).monospace());
+                        for (i, p) in all.iter().enumerate() {
+                            if i > 0 {
+                                ui.label(RichText::new(", ").monospace());
+                            }
+                            let t = RichText::new(*p).monospace();
+                            ui.label(if i == current { t.strong().underline().color(theme::ACCENT) } else { t });
+                        }
+                        ui.label(RichText::new(")").monospace());
+                    });
+                });
+            });
+    }
+
     /// Draw the find / replace and go-to-line bars, if open.
     pub fn bars(&mut self, ui: &mut egui::Ui, text: &mut String) {
         let esc = ui.input(|i| i.key_pressed(Key::Escape));
@@ -309,7 +552,10 @@ pub fn code_editor(
             }
         });
     }
+    let sig_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space));
     let ctrl_space = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space));
+    let focused = ui.memory(|m| m.has_focus(id));
+    let list_words = focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::J));
 
     if accept {
         if let Some(item) = state.completions.items.get(state.popup_selected).cloned() {
@@ -319,30 +565,60 @@ pub fn code_editor(
             state.set_cursor(start + item.insert.len());
         }
         state.popup_open = false;
+    } else if focused {
+        state.indent_keys(ui, id, text);
     }
 
+    // Folding.
+    let regions = highlight::fold_regions(text);
+    state.folded.retain(|l| regions.iter().any(|r| r.0 == *l));
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    let hidden_of = |r: &(usize, usize)| starts[r.0 + 1]..starts[r.1];
+    // Moving into a fold opens it.
+    let cursor = state.pending_select.as_ref().map_or(state.cursor, |r| r.start);
+    for r in &regions {
+        if state.folded.contains(&r.0) && hidden_of(r).contains(&cursor) {
+            state.folded.remove(&r.0);
+        }
+    }
+    let mut hidden: Vec<Range<usize>> = Vec::new();
+    for r in regions.iter().filter(|r| state.folded.contains(&r.0)) {
+        let h = hidden_of(r);
+        match hidden.last_mut() {
+            Some(last) if h.start < last.end => last.end = last.end.max(h.end),
+            _ => hidden.push(h),
+        }
+    }
+
+    let space = ui.fonts_mut(|f| f.glyph_width(&font, ' '));
+    let match_back = ui.visuals().selection.bg_fill.gamma_multiply(0.8);
+    let brackets = focused.then(|| highlight::matching_bracket(text, state.cursor)).flatten().map(|p| (p, match_back));
+    let mut marks = Marks { brackets, hidden, tab_extra: (state.opts.tab_width as f32 - 4.0) * space };
+    let wrap = state.opts.wrap;
+    let typed_from = text.len();
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-        let mut job = crate::widgets::highlight::layout(buf.as_str(), font.clone(), &colors);
-        job.wrap.max_width = wrap_width;
+        // Byte positions of the marks are stale once the text was edited.
+        if buf.as_str().len() != typed_from {
+            marks.brackets = None;
+            marks.hidden.clear();
+        }
+        let mut job = highlight::layout_marked(buf.as_str(), font.clone(), &colors, &marks);
+        job.wrap.max_width = if wrap { wrap_width } else { f32::INFINITY };
         ui.fonts_mut(|f| f.layout_job(job))
     };
 
     let mut changed = false;
-    let rows = text.lines().count().max(1);
+    let rows = starts.len();
+    let number_width = if show_line_numbers { (rows.to_string().len().max(2) as f32) * space } else { 0.0 };
+    let gutter = number_width + 16.0;
+    let mut toggle = None;
     let out = egui::ScrollArea::both()
         .id_salt(id.with("scroll"))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                if show_line_numbers {
-                    let mut nums = String::with_capacity(rows * 4);
-                    for n in 1..=rows {
-                        nums.push_str(&format!("{n}\n"));
-                    }
-                    ui.add(
-                        egui::Label::new(RichText::new(nums).font(FontId::monospace(font_size)).color(theme::muted(ui))).selectable(false),
-                    );
-                }
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let (gutter_rect, _) = ui.allocate_exact_size(egui::vec2(gutter, 0.0), egui::Sense::hover());
                 let te = TextEdit::multiline(text)
                     .id(id)
                     .code_editor()
@@ -352,11 +628,60 @@ pub fn code_editor(
                     .lock_focus(true)
                     .frame(egui::Frame::NONE)
                     .layouter(&mut layouter);
-                te.show(ui)
+                let out = te.show(ui);
+                // Line numbers and fold markers follow the drawn rows.
+                let muted = theme::muted(ui);
+                let (mut line, mut first) = (0, true);
+                for row in &out.galley.rows {
+                    let top = out.galley_pos.y + row.pos.y;
+                    let height = row.row.size.y;
+                    if first && height > 1.0 {
+                        if show_line_numbers {
+                            let at = egui::pos2(gutter_rect.left() + number_width, top);
+                            ui.painter().text(at, egui::Align2::RIGHT_TOP, line + 1, font.clone(), muted);
+                        }
+                        if regions.iter().any(|r| r.0 == line) {
+                            let folded = state.folded.contains(&line);
+                            let cell = egui::Rect::from_min_size(
+                                egui::pos2(gutter_rect.left() + number_width + 2.0, top),
+                                egui::vec2(12.0, height),
+                            );
+                            let r = ui.interact(cell, id.with(("fold", line)), egui::Sense::click());
+                            let c = cell.center();
+                            let color = if r.hovered() { ui.visuals().strong_text_color() } else { muted };
+                            let points = if folded {
+                                vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(3.0, 0.0), c + egui::vec2(-2.0, 4.0)]
+                            } else {
+                                vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
+                            };
+                            ui.painter().add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+                            if r.on_hover_text(if folded { "Unfold" } else { "Fold" }).clicked() {
+                                toggle = Some(line);
+                            }
+                            if folded {
+                                let at = egui::pos2(out.galley_pos.x + row.pos.x + row.row.size.x + 6.0, top);
+                                ui.painter().text(at, egui::Align2::LEFT_TOP, "…", font.clone(), muted);
+                            }
+                        }
+                    }
+                    first = row.ends_with_newline;
+                    line += usize::from(row.ends_with_newline);
+                }
+                out
             })
             .inner
         })
         .inner;
+    if let Some(line) = toggle {
+        if !state.folded.remove(&line) {
+            state.folded.insert(line);
+            // Keep the cursor out of the fold, or it opens again.
+            if regions.iter().any(|r| r.0 == line && hidden_of(r).contains(&state.cursor)) {
+                state.set_cursor(starts[line]);
+            }
+        }
+        ui.ctx().request_repaint();
+    }
 
     changed |= out.response.response.changed();
 
@@ -378,8 +703,45 @@ pub fn code_editor(
         state.selection = if a != b { Some(a.min(b)..a.max(b)) } else { None };
     }
 
+    // Folded blocks below an edit move with their lines.
+    let lines = text.matches('\n').count();
+    if out.response.changed() && lines != state.lines {
+        let at = text[..state.cursor.min(text.len())].matches('\n').count();
+        let delta = lines as isize - state.lines as isize;
+        state.folded = state
+            .folded
+            .iter()
+            .map(|&l| if l > at.saturating_add_signed(-delta.max(0)) { l.saturating_add_signed(delta) } else { l })
+            .collect();
+    }
+    state.lines = lines;
+
+    // Parameter hints open on "(" or Ctrl+Shift+Space.
+    if out.response.changed() && state.opts.autocomplete && text[..state.cursor.min(text.len())].ends_with('(') {
+        state.hint_open = true;
+    }
+    state.hint_open |= sig_key;
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        state.hint_open = false;
+    }
+
+    if list_words {
+        let before = &text[..state.cursor.min(text.len())];
+        let start = before
+            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+        let prefix = before[start..].to_ascii_uppercase();
+        let items = state
+            .words
+            .iter()
+            .filter(|w| w.0.starts_with(&prefix))
+            .map(|(w, kind)| CompletionItem { label: w.to_string(), insert: w.to_string(), detail: String::new(), kind })
+            .collect();
+        state.open_completions(Completions { replace_start: start, items });
+    }
+
     // Auto-trigger completion after typing a dot or a few word characters.
-    if out.response.changed() || ctrl_space {
+    if (out.response.changed() && state.opts.autocomplete) || ctrl_space {
         let before = &text[..state.cursor.min(text.len())];
         let last = before.chars().last();
         let word_len = before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').count();
@@ -391,13 +753,17 @@ pub fn code_editor(
         }
     }
 
+    let cursor_rect = out
+        .cursor_range
+        .map(|r| out.galley.pos_from_cursor(r.primary))
+        .map(|r| r.translate(out.galley_pos.to_vec2()))
+        .unwrap_or(out.response.rect);
+    if state.hint_open && out.response.has_focus() {
+        state.parameter_hint(ui, id, text, cursor_rect);
+    }
+
     // Popup under the cursor.
     if state.popup_open && out.response.has_focus() {
-        let cursor_rect = out
-            .cursor_range
-            .map(|r| out.galley.pos_from_cursor(r.primary))
-            .map(|r| r.translate(out.galley_pos.to_vec2()))
-            .unwrap_or(out.response.rect);
         let mut clicked = None;
         egui::Area::new(id.with("completion"))
             .order(egui::Order::Foreground)
@@ -462,6 +828,21 @@ mod tests {
         e.map_lines(&mut t, |l| format!("-- {l}"));
         assert_eq!(t, "a\n-- b\nc");
         assert_eq!(EditorState { cursor: 3, ..Default::default() }.line_col("ab\ncd"), (2, 1));
+    }
+
+    #[test]
+    fn indenting() {
+        let o = EditorOptions { spaces: true, tab_width: 2, ..Default::default() };
+        let mut t = "a\n  b\nc".to_string();
+        assert_eq!(indent_lines(&mut t, 0..5, &o, false), 0..9);
+        assert_eq!(t, "  a\n    b\nc");
+        let all = 0..t.len();
+        indent_lines(&mut t, all, &o, true);
+        assert_eq!(t, "a\n  b\nc");
+        assert_eq!(tab_text("abc", 3, &o), " ");
+        assert_eq!(newline_text("  select (", 10, &o), "\n    ");
+        assert_eq!(newline_text("\tbegin", 6, &o), "\n\t  ");
+        assert_eq!(params("a, DECIMAL(10,2) b"), ["a", "DECIMAL(10,2) b"]);
     }
 
     #[test]

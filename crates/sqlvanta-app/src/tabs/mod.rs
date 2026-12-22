@@ -24,8 +24,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sqlvanta_core::config::Settings;
-use sqlvanta_core::engine::Session;
-use sqlvanta_core::store::History;
+use sqlvanta_core::engine::{Dialect, Session};
+use sqlvanta_core::sql::txn::{TxnCommand, TxnState};
+use sqlvanta_core::store::{History, HistoryEntry};
 use uuid::Uuid;
 
 use crate::icons::Icon;
@@ -132,6 +133,12 @@ pub enum Cmd {
     ReloadCompletion,
     Rename(String),
     SetDatabase(String),
+    Txn(TxnCommand),
+    /// Copy the current statement or selection without line breaks.
+    CopyOneLine,
+    /// Pick a statement template to insert.
+    Template,
+    AddFavorite,
 }
 
 /// What the status bar shows about the current tab.
@@ -208,6 +215,12 @@ pub trait TabView {
     fn database(&self) -> Option<String> {
         None
     }
+    /// Transaction state of the tab's own session, if it has one.
+    fn transaction(&self) -> Option<(Dialect, TxnState)> {
+        None
+    }
+    /// Names of database objects changed, so cached ones are stale.
+    fn schema_changed(&mut self) {}
     /// Server this tab belongs to, so tabs can be closed on disconnect.
     fn server(&self) -> Option<Uuid> {
         None
@@ -220,5 +233,35 @@ pub trait TabView {
     /// Stable key so the same object is not opened twice.
     fn key(&self) -> Option<String> {
         None
+    }
+}
+
+/// Statements the application ran itself, waiting to be written to the history.
+static SQL_LOG: std::sync::Mutex<Vec<HistoryEntry>> = std::sync::Mutex::new(Vec::new());
+
+/// Record a statement run by the application (grid saves, DDL, admin). Safe to
+/// call from background tasks.
+pub fn log_sql(connection: &str, database: &str, sql: &str, ok: bool, duration: std::time::Duration) {
+    let entry = HistoryEntry {
+        at: chrono::Utc::now(),
+        connection: connection.to_string(),
+        database: database.to_string(),
+        sql: sql.trim().trim_end_matches(';').to_string(),
+        duration_ms: duration.as_millis() as u64,
+        ok,
+        rows: 0,
+    };
+    SQL_LOG.lock().unwrap().push(entry);
+}
+
+/// Record an event, such as a reconnect, as a comment.
+pub fn log_note(connection: &str, database: &str, text: &str) {
+    log_sql(connection, database, &format!("/* {} */", text.replace("*/", "* /")), true, Default::default());
+}
+
+/// Move the recorded statements into the history.
+pub fn drain_log(history: &mut History) {
+    for entry in std::mem::take(&mut *SQL_LOG.lock().unwrap()) {
+        let _ = history.push(entry);
     }
 }

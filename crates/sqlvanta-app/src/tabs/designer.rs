@@ -541,6 +541,7 @@ impl DesignerTab {
         let old = self.original.clone();
         let db = self.database.clone();
         let session = self.server.session.clone();
+        let server = self.server.name.clone();
         self.save_name = new.name.clone();
         self.save_error = None;
         self.save_task = runtime::spawn(ctx, async move {
@@ -549,7 +550,10 @@ impl DesignerTab {
             if stmts.is_empty() {
                 return Ok(0);
             }
-            c.apply_ddl(&stmts).await.map_err(|e| e.to_string())?;
+            let started = std::time::Instant::now();
+            let r = c.apply_ddl(&stmts).await;
+            crate::tabs::log_sql(&server, &db, &stmts.join(";\n"), r.is_ok(), started.elapsed());
+            r.map_err(|e| e.to_string())?;
             Ok(stmts.len())
         });
     }
