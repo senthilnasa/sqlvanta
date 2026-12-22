@@ -1767,7 +1767,7 @@ impl eframe::App for SqlVantaApp {
                     .resizable(true)
                     .default_size(270.0)
                     .min_size(150.0)
-                    .show(ui, |ui| w.explorer.ui(ui, &s, &mut actions, &mut self.toasts));
+                    .show(ui, |ui| w.explorer.ui(ui, &s, &mut actions));
             }
         }
         if let Some(w) = self.spaces.get_mut(self.cur) {

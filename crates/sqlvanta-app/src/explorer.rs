@@ -649,36 +649,9 @@ impl Explorer {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, s: &ServerHandle, actions: &mut Vec<Action>, toasts: &mut crate::toast::Toasts) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, s: &ServerHandle, actions: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx, s);
-        let mut i = 0;
-        while i < self.edit_tasks.len() {
-            if let Some(r) = self.edit_tasks[i].take() {
-                match r {
-                    Ok(Pending::Query { database, sql }) => actions.push(Action::OpenQuery { server: s.id, database: Some(database), sql }),
-                    Ok(Pending::Insert(sql)) => actions.push(Action::InsertSql { server: s.id, sql }),
-                    Ok(Pending::Confirm { database, title, message, confirm, statements, success }) => actions.push(Action::Confirm {
-                        title,
-                        message,
-                        confirm_label: confirm,
-                        danger: true,
-                        then: Box::new(run(s.id, Some(database), statements, success)),
-                    }),
-                    Err(e) => toasts.error(e),
-                }
-                self.edit_tasks.remove(i);
-            } else {
-                i += 1;
-            }
-        }
-        // Run the command that waited for an object list.
-        if let Some(db) = self.selected.database().filter(|_| self.pending.is_some()) {
-            if self.tree.objects.contains_key(db) {
-                let cmd = self.pending.take().expect("checked");
-                self.exec(cmd, &ctx, s, actions);
-            }
-        }
         self.filter_box(ui);
 
         let rows = self.rows(&ctx, s);
@@ -703,11 +676,47 @@ impl Explorer {
                 self.row_ui(ui, tree_id, r, row_h, dark, current_db.as_deref(), s, &rows, actions);
             }
         });
-        self.prompt_ui(&ctx, actions);
     }
 
     /// Open dialogs and finished background jobs. Drawn even when the tree is hidden.
     pub fn dialogs_ui(&mut self, ctx: &egui::Context, s: &ServerHandle, actions: &mut Vec<Action>, toasts: &mut crate::toast::Toasts) {
+        // Loads and lookups finish even while the tree is hidden.
+        self.poll(ctx, s);
+        let mut i = 0;
+        while i < self.edit_tasks.len() {
+            if let Some(r) = self.edit_tasks[i].take() {
+                match r {
+                    Ok(Pending::Query { database, sql }) => actions.push(Action::OpenQuery { server: s.id, database: Some(database), sql }),
+                    Ok(Pending::Insert(sql)) => actions.push(Action::InsertSql { server: s.id, sql }),
+                    Ok(Pending::Confirm { database, title, message, confirm, statements, success }) => actions.push(Action::Confirm {
+                        title,
+                        message,
+                        confirm_label: confirm,
+                        danger: true,
+                        then: Box::new(run(s.id, Some(database), statements, success)),
+                    }),
+                    Err(e) => toasts.error(e),
+                }
+                self.edit_tasks.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        // Run the command that waited for an object list.
+        if let Some(db) = self.selected.database().filter(|_| self.pending.is_some()) {
+            match self.tree.objects.get(db) {
+                Some(Ok(_)) => {
+                    let cmd = self.pending.take().expect("checked");
+                    self.exec(cmd, ctx, s, actions);
+                }
+                Some(Err(e)) => {
+                    toasts.error(e.clone());
+                    self.pending = None;
+                }
+                None => {}
+            }
+        }
+        self.prompt_ui(ctx, actions);
         let mut i = 0;
         while i < self.jobs.len() {
             if let Some(r) = self.jobs[i].task.take() {
