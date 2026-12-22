@@ -1082,6 +1082,8 @@ impl MsConn {
                     info: String::new(),
                     error: None,
                     error_code: None,
+                    warning_list: Vec::new(),
+                    transfer: Duration::ZERO,
                 };
                 let (sets, affected, err) = if opts.read_only && !is_read_only(&b.sql) {
                     (
@@ -1392,12 +1394,34 @@ impl MsConn {
     /// Apply changes atomically. If any UPDATE/DELETE does not match exactly
     /// one row everything is rolled back.
     pub async fn apply_changes(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
+        self.apply_changes_with(db, table, changes, whole_row, false).await
+    }
+
+    /// `nested`: inside the user's open transaction, using a savepoint.
+    pub async fn apply_changes_with(
+        &mut self,
+        db: &str,
+        table: &str,
+        changes: &[RowChange],
+        whole_row: bool,
+        nested: bool,
+    ) -> Result<ApplyReport> {
         // Build everything first so that invalid input never opens a transaction.
         let mut built = Vec::with_capacity(changes.len());
         for ch in changes {
             built.push(change_sql(db, table, ch, whole_row)?);
         }
-        self.exec("BEGIN TRANSACTION").await?;
+        // With IMPLICIT_TRANSACTIONS on, BEGIN can count twice.
+        let (begin, commit, rollback) = if nested {
+            (
+                "IF @@TRANCOUNT = 0 BEGIN BEGIN TRANSACTION; IF @@TRANCOUNT > 1 COMMIT TRANSACTION END; SAVE TRANSACTION sqlvanta_grid",
+                None,
+                "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION sqlvanta_grid",
+            )
+        } else {
+            ("BEGIN TRANSACTION", Some("COMMIT TRANSACTION"), "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
+        };
+        self.exec(begin).await?;
         let mut report = ApplyReport::default();
         for (ch, (sql, params, _)) in changes.iter().zip(built) {
             let is_insert = matches!(ch, RowChange::Insert { .. });
@@ -1409,7 +1433,7 @@ impl MsConn {
             let rows = match self.fetch(&full, &params).await {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = self.exec("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await;
+                    let _ = self.exec(rollback).await;
                     return Err(e);
                 }
             };
@@ -1423,7 +1447,7 @@ impl MsConn {
             } else {
                 let n = u(&r, 0);
                 if n != 1 {
-                    let _ = self.exec("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await;
+                    let _ = self.exec(rollback).await;
                     return Err(Error::invalid(format!(
                         "A row to {} matched {n} rows instead of 1 — it was probably changed or deleted by someone else. Nothing was saved; reload the data and try again.",
                         if matches!(ch, RowChange::Update { .. }) { "update" } else { "delete" }
@@ -1436,7 +1460,9 @@ impl MsConn {
                 }
             }
         }
-        self.exec("COMMIT TRANSACTION").await?;
+        if let Some(commit) = commit {
+            self.exec(commit).await?;
+        }
         Ok(report)
     }
 

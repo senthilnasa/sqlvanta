@@ -35,7 +35,7 @@ use crate::db::meta::{
 use crate::db::value::looks_numeric;
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
 use crate::profile::{ConnectionProfile, EngineKind, SslMode};
-use crate::sql::classify::is_read_only;
+use crate::sql::classify::is_allowed_read_only;
 use crate::{Error, Result};
 
 // ---------------------------------------------------------------------------
@@ -792,8 +792,10 @@ impl PgConn {
                 info: String::new(),
                 error: None,
                 error_code: None,
+                warning_list: Vec::new(),
+                transfer: Duration::ZERO,
             };
-            let res = if opts.read_only && !is_read_only(&st.sql) {
+            let res = if opts.read_only && !is_allowed_read_only(&st.sql, false) {
                 Err(Error::invalid("This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed"))
             } else {
                 self.run(&st.sql, opts.row_limit).await
@@ -1294,6 +1296,18 @@ impl PgConn {
     }
 
     pub async fn apply_changes(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
+        self.apply_changes_with(db, table, changes, whole_row, false).await
+    }
+
+    /// `nested`: inside the user's open transaction, using a savepoint.
+    pub async fn apply_changes_with(
+        &mut self,
+        db: &str,
+        table: &str,
+        changes: &[RowChange],
+        whole_row: bool,
+        nested: bool,
+    ) -> Result<ApplyReport> {
         let cols = self.columns(db, table).await?;
         let types = Self::type_map(&cols);
         let mut built = Vec::with_capacity(changes.len());
@@ -1306,11 +1320,24 @@ impl PgConn {
             })?;
             built.push((sql, params));
         }
-        let tx = self.client.transaction().await.map_err(map_err)?;
+        let (begin, commit, rollback) = if nested {
+            ("SAVEPOINT sqlvanta_grid", "RELEASE SAVEPOINT sqlvanta_grid", "ROLLBACK TO SAVEPOINT sqlvanta_grid")
+        } else {
+            ("BEGIN", "COMMIT", "ROLLBACK")
+        };
+        self.client.batch_execute(begin).await.map_err(map_err)?;
+        let written = self.write_changes(changes, built).await;
+        let ended = self.client.batch_execute(if written.is_ok() { commit } else { rollback }).await;
+        let report = written?;
+        ended.map_err(map_err)?;
+        Ok(report)
+    }
+
+    async fn write_changes(&self, changes: &[RowChange], built: Vec<(String, Vec<Option<String>>)>) -> Result<ApplyReport> {
         let mut report = ApplyReport::default();
         for (ch, (sql, params)) in changes.iter().zip(built) {
             let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
-            let n = tx.execute(&sql, &refs).await.map_err(map_err)?;
+            let n = self.client.execute(sql.as_str(), &refs).await.map_err(map_err)?;
             match ch {
                 RowChange::Insert { .. } => {
                     report.inserted += n;
@@ -1318,7 +1345,6 @@ impl PgConn {
                 }
                 RowChange::Update { .. } | RowChange::Delete { .. } => {
                     if n != 1 {
-                        tx.rollback().await.map_err(map_err)?;
                         return Err(Error::invalid(format!(
                             "A row to {} matched {n} rows instead of 1 — it was probably changed or deleted by someone else. Nothing was saved; reload the data and try again.",
                             if matches!(ch, RowChange::Update { .. }) { "update" } else { "delete" }
@@ -1332,7 +1358,6 @@ impl PgConn {
                 }
             }
         }
-        tx.commit().await.map_err(map_err)?;
         Ok(report)
     }
 

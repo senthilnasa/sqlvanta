@@ -490,6 +490,18 @@ impl Connection {
         }
     }
 
+    /// [`Connection::apply_changes`] inside the user's open transaction: a
+    /// failed save is undone to a savepoint and nothing is committed.
+    pub async fn apply_changes_nested(&mut self, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
+        match self {
+            Connection::MySql(c) => crate::db::data::apply_changes_nested(c, db, table, changes, whole_row).await,
+            Connection::Postgres(c) => c.apply_changes_with(db, table, changes, whole_row, true).await,
+            Connection::SqlServer(c) => c.apply_changes_with(db, table, changes, whole_row, true).await,
+            // Already a savepoint.
+            Connection::Sqlite(c) => c.apply_changes(db, table, changes, whole_row).await,
+        }
+    }
+
     /// Preview of the statements `apply_changes` would run.
     pub fn preview_changes(&self, db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
         match self {

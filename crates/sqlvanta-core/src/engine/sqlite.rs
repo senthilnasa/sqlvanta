@@ -1791,6 +1791,8 @@ impl LiteConn {
                 info: String::new(),
                 error: None,
                 error_code: None,
+                warning_list: Vec::new(),
+                transfer: Duration::ZERO,
             };
             let (db, sql, cancel2) = (self.db.clone(), st.sql.clone(), cancel.clone());
             let (row_limit, read_only) = (opts.row_limit, opts.read_only);

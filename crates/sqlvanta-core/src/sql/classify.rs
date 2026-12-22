@@ -1,6 +1,8 @@
 //! Lightweight statement classification used to decide how to execute a
 //! statement and whether to ask the user for confirmation first.
 
+use super::text::words;
+
 /// What kind of statement this is, by its leading keyword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatementKind {
@@ -129,11 +131,49 @@ fn is_word(c: u8) -> bool {
 /// True for statements that never modify data or schema. Used by read-only
 /// connections.
 pub fn is_read_only(sql: &str) -> bool {
-    let kws = leading_keywords(sql, 1);
-    matches!(
-        kws.first().map(String::as_str),
-        Some("SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "TABLE" | "HELP" | "USE")
-    ) && !strip_leading_comments(sql).to_ascii_uppercase().contains(" INTO OUTFILE")
+    let w = words(sql);
+    let has = |x: &str| w.iter().any(|y| y == x);
+    let writes = || ["INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE"].iter().any(|k| has(k));
+    let outfile = w.windows(2).any(|x| x[0] == "INTO" && (x[1] == "OUTFILE" || x[1] == "DUMPFILE"));
+    match w.first().map(String::as_str) {
+        // EXPLAIN ANALYZE runs the statement.
+        Some("EXPLAIN" | "DESCRIBE" | "DESC") => !has("ANALYZE") || has("SELECT") && !writes(),
+        // A CTE may belong to a writing statement.
+        Some("WITH") => !writes() && !outfile,
+        Some("SELECT" | "SHOW" | "VALUES" | "TABLE" | "HELP" | "USE") => !outfile,
+        _ => false,
+    }
+}
+
+/// [`is_read_only`] plus the statements that only touch the session:
+/// transaction control, `SET` (not global, not switching read-only off),
+/// `CHECK` / `ANALYZE TABLE`, `HANDLER` and MySQL's `DO`. For engines that
+/// send one statement at a time.
+pub fn is_allowed_read_only(sql: &str, mysql: bool) -> bool {
+    if is_read_only(sql) {
+        return true;
+    }
+    let w = words(sql);
+    let at = |i: usize| w.get(i).map(String::as_str).unwrap_or("");
+    let read_write = w.windows(2).any(|x| x[0] == "READ" && x[1] == "WRITE");
+    match at(0) {
+        "BEGIN" | "START" => !read_write && (at(0) == "BEGIN" || at(1) == "TRANSACTION"),
+        "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" => true,
+        "SET" => {
+            !read_write
+                && !w.iter().any(|x| {
+                    x == "GLOBAL" || x.starts_with("@@GLOBAL") || x.starts_with("PERSIST") || x.ends_with("READ_ONLY") || x == "PASSWORD"
+                })
+                && !w.windows(2).any(|x| x[0] == "DEFAULT" && x[1] == "ROLE")
+        }
+        "CHECK" => at(1) == "TABLE",
+        "CHECKSUM" => true,
+        // MariaDB's ANALYZE <statement> runs it.
+        "ANALYZE" => matches!(at(1), "TABLE" | "LOCAL" | "NO_WRITE_TO_BINLOG") || at(1) == "SELECT",
+        "HANDLER" => mysql,
+        "DO" => mysql && !w.windows(2).any(|x| x[0] == "INTO"),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -168,5 +208,42 @@ mod tests {
         assert!(is_read_only("select 1"));
         assert!(!is_read_only("update t set a=1"));
         assert!(!is_read_only("select * from t into outfile '/tmp/x'"));
+        assert!(!is_read_only("explain analyze delete from t"));
+        assert!(!is_read_only("with a as (select 1) delete from t"));
+        assert!(is_read_only("explain analyze select 1"));
+    }
+
+    #[test]
+    fn read_only_session_statements() {
+        for q in [
+            "SET SESSION sql_mode = ''",
+            "set @x = 1",
+            "set names utf8mb4",
+            "START TRANSACTION",
+            "rollback",
+            "CHECK TABLE t",
+            "analyze table t",
+            "HANDLER t OPEN",
+            "DO SLEEP(0)",
+        ] {
+            assert!(is_allowed_read_only(q, true), "{q}");
+        }
+        for q in [
+            "SET GLOBAL max_connections = 1",
+            "set @@global.read_only = 0",
+            "SET SESSION TRANSACTION READ WRITE",
+            "set transaction_read_only = 0",
+            "SET PASSWORD = 'x'",
+            "START TRANSACTION READ WRITE",
+            "start replica",
+            "ANALYZE DELETE FROM t",
+            "OPTIMIZE TABLE t",
+            "FLUSH TABLES",
+            "CALL p()",
+            "insert into t values (1)",
+        ] {
+            assert!(!is_allowed_read_only(q, true), "{q}");
+        }
+        assert!(!is_allowed_read_only("DO $$ begin end $$", false));
     }
 }

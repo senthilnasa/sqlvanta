@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mysql_async::prelude::*;
-use mysql_async::Conn;
+use mysql_async::{Conn, LocalInfileError, WhiteListFsHandler};
 use serde::{Deserialize, Serialize};
 
 use super::value::{Cell, ColumnMeta};
-use crate::sql::classify::is_read_only;
+use crate::sql::classify::is_allowed_read_only;
 use crate::sql::split_statements;
+use crate::sql::text::local_infile_path;
 use crate::{Error, Result};
 
 /// Rows and columns returned by a statement.
@@ -59,6 +60,10 @@ pub struct StatementOutcome {
     pub info: String,
     pub error: Option<String>,
     pub error_code: Option<u16>,
+    /// Level, code and text of the server's warnings.
+    pub warning_list: Vec<(String, u32, String)>,
+    /// Part of `duration` spent receiving the rows.
+    pub transfer: Duration,
 }
 
 impl StatementOutcome {
@@ -124,14 +129,14 @@ impl CancelToken {
     }
 }
 
+/// Result sets, affected rows, last insert id, warning count, server info and
+/// the time it took to receive the rows.
+pub type Ran = (Vec<ResultSet>, u64, Option<u64>, u16, String, Duration);
+
 /// Run one statement with the text protocol and collect all result sets.
-pub async fn run_statement(
-    conn: &mut Conn,
-    sql: &str,
-    row_limit: usize,
-    cancel: &CancelToken,
-) -> Result<(Vec<ResultSet>, u64, Option<u64>, u16, String)> {
+pub async fn run_statement(conn: &mut Conn, sql: &str, row_limit: usize, cancel: &CancelToken) -> Result<Ran> {
     let mut result = conn.query_iter(sql).await?;
+    let answered = Instant::now();
     let mut sets = Vec::new();
     let mut affected = 0;
     let mut last_id = None;
@@ -183,7 +188,26 @@ pub async fn run_statement(
         }
     }
     drop(result);
-    Ok((sets, affected, last_id, warnings, info))
+    Ok((sets, affected, last_id, warnings, info, answered.elapsed()))
+}
+
+/// Let the server read the file named in the user's `LOAD DATA LOCAL INFILE`
+/// statement, and only that one. Any other request for a local file is refused.
+async fn allow_infile(conn: &mut Conn, path: &str) -> Result<()> {
+    use mysql_async::prelude::GlobalHandler;
+    let file = WhiteListFsHandler::new(&[path][..]).handle(path.as_bytes()).await;
+    let data = file.map_err(|e| Error::invalid(format!("Cannot read {path}: {e}")))?;
+    // The handler must be shareable; the file stream is taken out once.
+    let data = std::sync::Mutex::new(Some(data));
+    conn.set_infile_handler(async move {
+        data.into_inner().ok().flatten().ok_or_else(|| mysql_async::Error::from(LocalInfileError::NoHandler))
+    });
+    Ok(())
+}
+
+/// Forget the handler, in case the server never asked for the file.
+fn refuse_infile(conn: &mut Conn) {
+    conn.set_infile_handler(async { Err(LocalInfileError::NoHandler.into()) });
 }
 
 /// Execute every statement of `script` in order on `conn`.
@@ -217,15 +241,28 @@ pub async fn execute_script(
             info: String::new(),
             error: None,
             error_code: None,
+            warning_list: Vec::new(),
+            transfer: Duration::ZERO,
         };
-        let res = if opts.read_only && !is_read_only(&st.sql) {
-            Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"))
+        let res = if opts.read_only && !is_allowed_read_only(&st.sql, true) {
+            Err(Error::invalid("This connection is read-only: statements that change data or the server are not sent"))
+        } else if let Some(path) = local_infile_path(&st.sql) {
+            let r = match allow_infile(conn, &path).await {
+                Ok(()) => run_statement(conn, &st.sql, opts.row_limit, cancel).await,
+                Err(e) => Err(e),
+            };
+            refuse_infile(conn);
+            r
         } else {
             run_statement(conn, &st.sql, opts.row_limit, cancel).await
         };
         outcome.duration = started.elapsed();
         match res {
-            Ok((sets, affected, last_id, warnings, info)) => {
+            Ok((sets, affected, last_id, warnings, info, transfer)) => {
+                outcome.transfer = transfer;
+                if warnings > 0 {
+                    outcome.warning_list = fetch_warnings(conn).await.unwrap_or_default();
+                }
                 outcome.result_sets = sets;
                 outcome.affected_rows = affected;
                 outcome.last_insert_id = last_id;
@@ -282,4 +319,191 @@ pub async fn explain(conn: &mut Conn, sql: &str) -> Result<ResultSet> {
 pub async fn explain_json(conn: &mut Conn, sql: &str) -> Result<String> {
     let row: Option<String> = conn.query_first(format!("EXPLAIN FORMAT=JSON {sql}")).await?;
     row.ok_or_else(|| Error::invalid("EXPLAIN returned no plan"))
+}
+
+// ---------------------------------------------------------------------------
+// Query profiler
+// ---------------------------------------------------------------------------
+
+/// One table of the profiler tab.
+#[derive(Debug, Clone, Default)]
+pub struct ProfileSection {
+    pub title: String,
+    /// Shown under the title, e.g. why the section is empty.
+    pub note: String,
+    pub table: ResultSet,
+}
+
+impl ProfileSection {
+    pub fn note(title: &str, note: impl Into<String>) -> Self {
+        Self { title: title.into(), note: note.into(), table: ResultSet::default() }
+    }
+
+    /// A section of text cells.
+    pub fn table(title: &str, headers: &[&str], rows: Vec<Vec<String>>) -> Self {
+        let column = |name: &&str| ColumnMeta {
+            name: name.to_string(),
+            org_name: String::new(),
+            table: String::new(),
+            org_table: String::new(),
+            schema: String::new(),
+            type_name: String::new(),
+            numeric: false,
+            binary: false,
+            primary_key: false,
+            not_null: false,
+            auto_increment: false,
+            unsigned: false,
+        };
+        let total_rows = rows.len() as u64;
+        let rows = rows.into_iter().map(|r| r.into_iter().map(Cell::Text).collect()).collect();
+        let table = ResultSet { columns: headers.iter().map(column).collect(), rows, truncated: false, total_rows };
+        Self { title: title.into(), note: String::new(), table }
+    }
+
+    fn result(title: &str, result: Result<ResultSet>) -> Self {
+        match result {
+            Ok(table) => Self { title: title.into(), note: String::new(), table },
+            Err(e) => Self::note(title, e.to_string()),
+        }
+    }
+}
+
+/// Status counters before the profiled statement.
+pub struct ProfileStart {
+    profiling: bool,
+    session: Vec<(String, String)>,
+    global: Vec<(String, String)>,
+}
+
+async fn status(conn: &mut Conn, sql: &str) -> Vec<(String, String)> {
+    conn.query(sql).await.unwrap_or_default()
+}
+
+const SESSION_STATUS: &str = "SHOW SESSION STATUS";
+const GLOBAL_STATUS: &str = "SHOW GLOBAL STATUS LIKE 'Innodb\\_%'";
+
+/// Switch profiling on and note the status counters. Run the statement next,
+/// then [`profile_finish`].
+pub async fn profile_start(conn: &mut Conn) -> ProfileStart {
+    let profiling = conn.query_drop("SET SESSION profiling = 1").await.is_ok();
+    let global = status(conn, GLOBAL_STATUS).await;
+    let session = status(conn, SESSION_STATUS).await;
+    ProfileStart { profiling, session, global }
+}
+
+/// Counters that show the current value rather than a running total.
+fn point_in_time(name: &str) -> bool {
+    name.starts_with("Qcache_") || name.starts_with("Last_query_") || name.starts_with("Threads_")
+}
+
+/// The counters that differ, as `[name, before, after, change]`. Global and
+/// point-in-time values are marked.
+pub fn status_changes(before: &[(String, String)], after: &[(String, String)], global: bool) -> Vec<Vec<String>> {
+    let old: std::collections::HashMap<&str, &str> = before.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut out = Vec::new();
+    for (name, now) in after {
+        let was = old.get(name.as_str()).copied().unwrap_or("");
+        // The profiler's own statements.
+        if was == now || matches!(name.as_str(), "Com_show_status" | "Com_set_option" | "Com_show_profile") {
+            continue;
+        }
+        let change = match (was.parse::<f64>(), now.parse::<f64>()) {
+            _ if point_in_time(name) => now.clone(),
+            (Ok(a), Ok(b)) => (b - a).to_string(),
+            _ => String::new(),
+        };
+        let mark = if global { " (global)" } else if point_in_time(name) { " (current value)" } else { "" };
+        out.push(vec![format!("{name}{mark}"), was.to_string(), now.clone(), change]);
+    }
+    out
+}
+
+/// `SHOW PROFILE` rows summed by state, the longest first, as
+/// `[state, seconds, percent]`.
+pub fn profile_by_state(rows: &[(String, f64)]) -> Vec<Vec<String>> {
+    let mut sums: Vec<(&str, f64)> = Vec::new();
+    for (state, secs) in rows {
+        match sums.iter_mut().find(|s| s.0 == state) {
+            Some(s) => s.1 += secs,
+            None => sums.push((state, *secs)),
+        }
+    }
+    sums.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let total: f64 = sums.iter().map(|s| s.1).sum();
+    sums.iter()
+        .map(|(state, secs)| {
+            let pct = if total > 0.0 { secs * 100.0 / total } else { 0.0 };
+            vec![state.to_string(), format!("{secs:.6}"), format!("{pct:.1}")]
+        })
+        .collect()
+}
+
+/// `EXPLAIN` and the optimizer's rewritten statement.
+pub async fn explain_sections(conn: &mut Conn, sql: &str) -> Vec<ProfileSection> {
+    // MySQL 8 dropped EXTENDED, older servers and MariaDB need it for the note.
+    let explained = match run_statement(conn, &format!("EXPLAIN EXTENDED {sql}"), 0, &CancelToken::new()).await {
+        Ok(r) => Ok(r),
+        Err(_) => run_statement(conn, &format!("EXPLAIN {sql}"), 0, &CancelToken::new()).await,
+    };
+    match explained {
+        Err(e) => vec![ProfileSection::note("EXPLAIN Result", e.to_string())],
+        Ok((mut sets, ..)) => {
+            let notes = fetch_warnings(conn).await.unwrap_or_default();
+            let notes = notes.into_iter().map(|(level, code, text)| vec![level, code.to_string(), text]).collect();
+            vec![
+                ProfileSection::result("EXPLAIN Result", Ok(sets.pop().unwrap_or_default())),
+                ProfileSection::table("EXPLAIN EXTENDED Information", &["Level", "Code", "Message"], notes),
+            ]
+        }
+    }
+}
+
+/// Collect the profile of the statement that ran after [`profile_start`].
+pub async fn profile_finish(conn: &mut Conn, sql: &str, start: ProfileStart) -> Vec<ProfileSection> {
+    // SHOW PROFILE first: it reports the last statement.
+    let states: Result<Vec<(String, String)>> = conn.query("SHOW PROFILE").await.map_err(Error::from);
+    let session = status(conn, SESSION_STATUS).await;
+    let global = status(conn, GLOBAL_STATUS).await;
+    if start.profiling {
+        let _ = conn.query_drop("SET SESSION profiling = 0").await;
+    }
+    let mut changes = status_changes(&start.session, &session, false);
+    changes.extend(status_changes(&start.global, &global, true));
+    let mut out = explain_sections(conn, sql).await;
+    out.push(ProfileSection::table(
+        "Change of status variables due to execution of the query",
+        &["Variable", "Before", "After", "Change"],
+        changes,
+    ));
+    const TITLE: &str = "SHOW PROFILE Result";
+    out.push(match states {
+        Ok(rows) if start.profiling => {
+            let rows: Vec<(String, f64)> = rows.into_iter().map(|(s, d)| (s, d.parse().unwrap_or(0.0))).collect();
+            ProfileSection::table(TITLE, &["State", "Seconds", "%"], profile_by_state(&rows))
+        }
+        Ok(_) => ProfileSection::note(TITLE, "This server does not support query profiling."),
+        Err(e) => ProfileSection::note(TITLE, e.to_string()),
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_are_summed_and_sorted() {
+        let rows = [("a".to_string(), 0.1), ("b".to_string(), 0.5), ("a".to_string(), 0.6)];
+        let out = profile_by_state(&rows);
+        assert_eq!(out[0], ["a", "0.700000", "58.3"]);
+        assert_eq!(out[1][0], "b");
+    }
+
+    #[test]
+    fn only_changed_counters_are_listed() {
+        let k = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let out = status_changes(&[k("Sort_rows", "1"), k("X", "5")], &[k("Sort_rows", "4"), k("X", "5")], false);
+        assert_eq!(out, vec![vec!["Sort_rows", "1", "4", "3"]]);
+    }
 }

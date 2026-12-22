@@ -132,7 +132,9 @@ impl History {
         Ok(Self { path, limit, entries })
     }
 
-    pub fn push(&mut self, entry: HistoryEntry) -> Result<()> {
+    /// Passwords of account statements are replaced before anything is kept.
+    pub fn push(&mut self, mut entry: HistoryEntry) -> Result<()> {
+        entry.sql = crate::sql::text::redact_secrets(&entry.sql);
         self.entries.push_back(entry.clone());
         if self.entries.len() > self.limit * 2 {
             // Compact the file occasionally.
@@ -149,6 +151,19 @@ impl History {
         line.push('\n');
         f.write_all(line.as_bytes())?;
         Ok(())
+    }
+
+    /// Record an event, such as a reconnect, as a comment.
+    pub fn note(&mut self, connection: &str, database: &str, text: &str) -> Result<()> {
+        self.push(HistoryEntry {
+            at: Utc::now(),
+            connection: connection.to_string(),
+            database: database.to_string(),
+            sql: format!("/* {} */", text.replace("*/", "* /")),
+            duration_ms: 0,
+            ok: true,
+            rows: 0,
+        })
     }
 
     pub fn clear(&mut self) -> Result<()> {

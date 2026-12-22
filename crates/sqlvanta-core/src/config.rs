@@ -56,6 +56,24 @@ pub struct Settings {
     /// Auto-lock the vault after this many idle minutes (0 = never).
     pub auto_lock_minutes: u64,
     pub show_line_numbers: bool,
+    /// Wrap long lines in the SQL editor.
+    pub word_wrap: bool,
+    /// Columns per indent step.
+    pub tab_width: usize,
+    /// Tab inserts spaces instead of a tab character.
+    pub spaces_for_tabs: bool,
+    /// New lines keep the indentation.
+    pub auto_indent: bool,
+    /// Suggest names while typing.
+    pub autocomplete: bool,
+    /// Profile every single SELECT run from the editor.
+    pub query_profiler: bool,
+    /// Stay in the editor after a query, instead of going to the result.
+    pub keep_editor_focus: bool,
+    /// F5 executes the current query (F9 still works).
+    pub execute_with_f5: bool,
+    /// SQL formatter preferences.
+    pub format: crate::sql::format::FormatStyle,
     /// Window layout the settings were saved with (see [`Settings::load`]).
     #[serde(default)]
     pub layout_version: u32,
@@ -77,6 +95,15 @@ impl Default for Settings {
             stop_on_error: true,
             auto_lock_minutes: 0,
             show_line_numbers: true,
+            word_wrap: true,
+            tab_width: 4,
+            spaces_for_tabs: false,
+            auto_indent: true,
+            autocomplete: true,
+            query_profiler: false,
+            keep_editor_focus: true,
+            execute_with_f5: false,
+            format: Default::default(),
             layout_version: LAYOUT_VERSION,
         }
     }
@@ -111,6 +138,7 @@ impl Settings {
         self.font_size = self.font_size.clamp(8.0, 32.0);
         self.page_size = self.page_size.clamp(10, 100_000);
         self.history_limit = self.history_limit.clamp(10, 100_000);
+        self.tab_width = self.tab_width.clamp(1, 8);
     }
 }
 

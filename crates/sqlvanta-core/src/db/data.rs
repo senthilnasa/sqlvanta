@@ -295,20 +295,45 @@ pub struct ApplyReport {
 /// one row (the row was changed or deleted by someone else), everything is
 /// rolled back.
 pub async fn apply_changes(conn: &mut Conn, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
-    let mut tx = conn.start_transaction(mysql_async::TxOpts::default()).await?;
+    conn.query_drop("START TRANSACTION").await?;
+    let r = write_changes(conn, db, table, changes, whole_row).await;
+    let ended = conn.query_drop(if r.is_ok() { "COMMIT" } else { "ROLLBACK" }).await;
+    let report = r?;
+    ended?;
+    Ok(report)
+}
+
+/// [`apply_changes`] inside the transaction the user has open: a savepoint
+/// undoes a failed save, and committing stays with the user.
+pub async fn apply_changes_nested(
+    conn: &mut Conn,
+    db: &str,
+    table: &str,
+    changes: &[RowChange],
+    whole_row: bool,
+) -> Result<ApplyReport> {
+    conn.query_drop("SAVEPOINT sqlvanta_grid").await?;
+    let r = write_changes(conn, db, table, changes, whole_row).await;
+    let end = if r.is_ok() { "RELEASE SAVEPOINT sqlvanta_grid" } else { "ROLLBACK TO SAVEPOINT sqlvanta_grid" };
+    let ended = conn.query_drop(end).await;
+    let report = r?;
+    ended?;
+    Ok(report)
+}
+
+async fn write_changes(conn: &mut Conn, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
     let mut report = ApplyReport::default();
     for ch in changes {
         let (sql, p) = change_sql(db, table, ch, whole_row)?;
-        tx.exec_drop(sql, params(p)).await?;
-        let n = tx.affected_rows();
+        conn.exec_drop(sql, params(p)).await?;
+        let n = conn.affected_rows();
         match ch {
             RowChange::Insert { .. } => {
                 report.inserted += n;
-                report.insert_ids.push(tx.last_insert_id());
+                report.insert_ids.push(conn.last_insert_id());
             }
             RowChange::Update { .. } | RowChange::Delete { .. } => {
                 if n != 1 {
-                    tx.rollback().await?;
                     return Err(Error::invalid(format!(
                         "A row to {} matched {n} rows instead of 1 — it was probably changed or deleted by someone else. Nothing was saved; reload the data and try again.",
                         if matches!(ch, RowChange::Update { .. }) { "update" } else { "delete" }
@@ -322,7 +347,6 @@ pub async fn apply_changes(conn: &mut Conn, db: &str, table: &str, changes: &[Ro
             }
         }
     }
-    tx.commit().await?;
     Ok(report)
 }
 
