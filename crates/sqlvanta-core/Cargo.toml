@@ -37,6 +37,7 @@ tiberius = { version = "0.12", default-features = false, features = ["tds73", "r
 tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = "0.3"
 flate2 = "1.1"
+regex = "1"
 rust_xlsxwriter = "0.107"
 
 [dev-dependencies]

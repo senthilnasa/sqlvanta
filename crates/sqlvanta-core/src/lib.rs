@@ -17,6 +17,7 @@ pub mod error;
 pub mod io;
 pub mod profile;
 pub mod schedule;
+pub mod search;
 pub mod snippets;
 pub mod sql;
 pub mod store;
