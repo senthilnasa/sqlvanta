@@ -841,10 +841,10 @@ mod tests {
     #[test]
     fn keys_in_the_widget() {
         let ctx = egui::Context::default();
-        let id = egui::Id::new("editor-under-test");
+        let id = egui::Id::unique("editor-under-test");
         let mut state = EditorState { opts: EditorOptions { spaces: true, tab_width: 2, ..Default::default() }, ..Default::default() };
         let mut text = "BEGIN".to_string();
-        let mut frame = |text: &mut String, state: &mut EditorState, events: Vec<egui::Event>| {
+        let frame = |text: &mut String, state: &mut EditorState, events: Vec<egui::Event>| {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
             let input = egui::RawInput { events, screen_rect: Some(rect), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
