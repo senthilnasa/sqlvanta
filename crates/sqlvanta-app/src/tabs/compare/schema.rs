@@ -443,7 +443,7 @@ impl SchemaPane {
     fn bottom_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, ends: &Ends, diff: &SchemaDiff) {
         let sel = chosen(diff, &self.unchecked, &self.hidden, &self.filter, self.include_drops);
         let script = diff.sync_script_for(Some(&sel), self.include_drops);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.bottom, Bottom::Definitions, "Definitions");
             ui.selectable_value(&mut self.bottom, Bottom::Script, "Sync script");
             ui.separator();

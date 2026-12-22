@@ -831,8 +831,8 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
     let mut remake = Remake::default();
 
     if opts.tables {
-        types(&ctx, &mut out, &mut remake);
-        sequences(&ctx, &mut out);
+        types(&ctx, &mut out, opts, &mut remake);
+        sequences(&ctx, &mut out, opts);
         tables(&ctx, &mut out, opts, major, &mut remake);
     }
 
@@ -1023,7 +1023,7 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
 }
 
 /// Enum types.
-fn types(ctx: &Ctx, out: &mut Builder, remake: &mut Remake) {
+fn types(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, remake: &mut Remake) {
     for name in names(&ctx.a.types, &ctx.b.types) {
         let (s, t) = (ctx.a.types.get(name), ctx.b.types.get(name));
         let text = |e: &Enum| format!("{};", enum_sql(name, &e.labels));
@@ -1044,7 +1044,7 @@ fn types(ctx: &Ctx, out: &mut Builder, remake: &mut Remake) {
                 let _ = t;
             }
             (Some(s), Some(t)) => {
-                if s.comment != t.comment {
+                if s.comment != t.comment && !opts.ignore_comments {
                     out.step(Mode::Both, (COMMENT, 0), item, comment_sql(&what, &s.comment));
                 }
                 if s.labels == t.labels {
@@ -1089,7 +1089,8 @@ fn types(ctx: &Ctx, out: &mut Builder, remake: &mut Remake) {
                     let old = format!("{name}__sv_old");
                     out.step(mode, rank, item, format!("ALTER TYPE {} RENAME TO {}", q(name), q(&old)));
                     out.step(mode, rank, item, enum_sql(name, &labels));
-                    for (table, x) in &ctx.b.tables {
+                    // Partitions change with their parent.
+                    for (table, x) in ctx.b.tables.iter().filter(|(_, x)| x.partition_of.is_none()) {
                         for c in &x.columns {
                             let array = c.data_type.ends_with("[]");
                             if c.data_type.trim_end_matches("[]") != q(name) && c.data_type.trim_end_matches("[]") != *name {
@@ -1128,7 +1129,7 @@ fn types(ctx: &Ctx, out: &mut Builder, remake: &mut Remake) {
     }
 }
 
-fn sequences(ctx: &Ctx, out: &mut Builder) {
+fn sequences(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions) {
     for name in names(&ctx.a.sequences, &ctx.b.sequences) {
         let (s, t) = (ctx.a.sequences.get(name), ctx.b.sequences.get(name));
         let owner = |x: &Sequence| x.owner.as_ref().map(|(t, c)| format!("{}.{}", q(t), q(c)));
@@ -1151,7 +1152,8 @@ fn sequences(ctx: &Ctx, out: &mut Builder) {
                     let to = owner(s).unwrap_or_else(|| "NONE".into());
                     out.step(Mode::Both, (CONSTRAINT, 0), item, format!("ALTER SEQUENCE {} OWNED BY {to}", q(name)));
                 }
-                if s.comment != t.map(|t| t.comment.clone()).unwrap_or_default() {
+                let commented = t.map(|t| t.comment.clone()).unwrap_or_default();
+                if s.comment != commented && (t.is_none() || !opts.ignore_comments) {
                     out.step(Mode::Both, (COMMENT, 0), item, comment_sql(&format!("SEQUENCE {}", q(name)), &s.comment));
                 }
             }
