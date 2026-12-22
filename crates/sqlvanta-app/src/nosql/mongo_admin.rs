@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui::RichText;
 use sqlvanta_core::mongo::admin::{Operation, RoleRef, User, ADMIN_ROLES, DATABASE_ROLES};
+use sqlvanta_core::mongo::Bson;
 use sqlvanta_core::mongo::{json, Document};
 
 use super::{buttons, confirm, error_label, mongo_task, Ask};
@@ -271,7 +272,7 @@ impl AdminTab {
                     for p in &path[..path.len() - 1] {
                         d = d.get_document(p).ok()?;
                     }
-                    d.get(path[path.len() - 1]).map(json::compact)
+                    d.get(path[path.len() - 1]).map(plain)
                 };
                 for (label, path) in [
                     ("Host", &["host"][..]),
@@ -407,5 +408,15 @@ impl TabView for AdminTab {
                 }),
             };
         }
+    }
+}
+
+/// A figure of the server status without its Extended JSON wrapper.
+fn plain(v: &Bson) -> String {
+    match v {
+        Bson::String(s) => s.clone(),
+        Bson::Int64(n) => n.to_string(),
+        Bson::Double(n) => format!("{n:.0}"),
+        other => json::compact(other),
     }
 }

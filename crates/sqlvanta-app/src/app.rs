@@ -1946,6 +1946,11 @@ impl SqlVantaApp {
                                 if !text.is_empty() && self.allows(&d) {
                                     match rows.iter_mut().find(|r| r.1 == text) {
                                         Some(r) => r.0 = format!("{}, {}", r.0, key_text(m, k)),
+                                        // MongoDB's editor takes mongosh-like statements.
+                                        None if self.nosql_kind().is_some() => {
+                                            let text = text.replace("SQL editor", "editor").replace("queries", "statements");
+                                            rows.push((key_text(m, k), text.replace("query", "statement")));
+                                        }
                                         None => rows.push((key_text(m, k), text.to_string())),
                                     }
                                 }

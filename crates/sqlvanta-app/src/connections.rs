@@ -373,6 +373,7 @@ impl ConnectionManager {
         text(64.0, "MySQL · MariaDB", 12.0);
         text(82.0, "PostgreSQL · SQLite", 12.0);
         text(100.0, "SQL Server", 12.0);
+        text(118.0, "MongoDB · Redis", 12.0);
     }
 
     fn buttons(&mut self, ui: &mut egui::Ui, store: &mut ProfileStore, mut vault: Option<&mut Vault>, toasts: &mut crate::toast::Toasts) {
@@ -709,7 +710,9 @@ impl ConnectionManager {
                 ui.text_edit_singleline(&mut d.username);
                 ui.end_row();
             }
-            if d.needs_password() {
+            // MongoDB shows it before a user name is typed.
+            let mongo_password = d.engine == EngineKind::MongoDb && d.mongo.mechanism != MongoMechanism::X509;
+            if d.needs_password() || mongo_password {
                 ui.label("Password");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut *self.password).password(true).desired_width(180.0));
