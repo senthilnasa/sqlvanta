@@ -152,6 +152,11 @@ fn max_cost(n: &PlanNode) -> f64 {
     n.children.iter().map(max_cost).fold(n.cost.unwrap_or(0.0), f64::max)
 }
 
+/// The plan tree on its own, for plans that are not SQL.
+pub fn tree_ui(ui: &mut egui::Ui, n: &PlanNode) {
+    node_ui(ui, n, 0, max_cost(n), &mut Vec::new());
+}
+
 fn node_ui(ui: &mut egui::Ui, n: &PlanNode, depth: usize, max: f64, path: &mut Vec<usize>) {
     let id = ui.make_persistent_id(("plan", path.clone()));
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, depth < 6)
