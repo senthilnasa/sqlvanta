@@ -1,30 +1,23 @@
-//! User manager: accounts on top, the object tree on the left and, on the
-//! right, the account's settings or the privileges it holds on the selected
-//! object. "Save changes" writes only the difference and shows the SQL first.
+//! MySQL / MariaDB user manager: accounts on top, the object tree on the left
+//! and, on the right, the account's settings or the privileges it holds on the
+//! selected object. "Save changes" writes only the difference and shows the SQL
+//! first.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use egui::{Key, RichText, Sense};
+use egui::{Key, RichText};
 use sqlvanta_core::db::users::{self as um, Account, Grants, Object, Server, Settings};
 use sqlvanta_core::db::{CancelToken, ExecOptions};
-use sqlvanta_core::engine::{Connection, Dialect};
+use sqlvanta_core::engine::Connection;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{AppCtx, Cmd, ServerHandle, TabView};
+use super::common::{self, Line};
 use crate::explorer::ObjCmd;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::runtime::{self, Task};
+use crate::tabs::{AppCtx, ServerHandle};
 use crate::theme;
-
-fn intent_id() -> egui::Id {
-    egui::Id::unique("user-manager-intent")
-}
-
-/// Ask the user manager to open on "add user", "edit user" or "privileges".
-pub fn request(ctx: &egui::Context, what: ObjCmd) {
-    ctx.data_mut(|d| d.insert_temp(intent_id(), what));
-}
 
 /// A node of the object tree.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -85,7 +78,7 @@ struct Start {
     databases: Vec<String>,
 }
 
-pub struct UsersTab {
+pub struct MySqlUsers {
     handle: ServerHandle,
     id: Uuid,
     start: Task<Result<Start, String>>,
@@ -124,7 +117,7 @@ async fn run_all(conn: &mut Connection, statements: &[Zeroizing<String>]) -> Res
     Ok(())
 }
 
-impl UsersTab {
+impl MySqlUsers {
     pub fn new(server: ServerHandle) -> Self {
         Self {
             handle: server,
@@ -155,7 +148,7 @@ impl UsersTab {
         }
     }
 
-    fn reload(&mut self, egui_ctx: &egui::Context) {
+    pub fn reload(&mut self, egui_ctx: &egui::Context) {
         let session = self.handle.session.clone();
         self.objects.clear();
         self.columns.clear();
@@ -195,7 +188,7 @@ impl UsersTab {
         }
     }
 
-    fn changed(&self) -> bool {
+    pub fn changed(&self) -> bool {
         let Some(h) = &self.held else { return false };
         let filled = |g: &Grants| g.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect::<Grants>();
         filled(&self.edit) != filled(&h.grants)
@@ -251,7 +244,7 @@ impl UsersTab {
         if *f.pw != *f.pw2 {
             return Err("The passwords do not match".into());
         }
-        let a = Account { user: f.user.trim().to_string(), host: if s.has_hosts() { f.host.trim().to_string() } else { String::new() } };
+        let a = Account { user: f.user.trim().to_string(), host: f.host.trim().to_string() };
         if self.accounts.contains(&a) {
             return Err(format!("{} exists already", s.label(&a)));
         }
@@ -274,7 +267,7 @@ impl UsersTab {
 
     fn delete_plan(&self) -> Result<Pending, String> {
         let (Some(s), Some(h)) = (&self.server, &self.held) else { return Err("Select a user first".into()) };
-        let preview = um::drop_sql(s, &h.account, &h.grants).map_err(|e| e.to_string())?;
+        let preview = vec![um::drop_sql(s, &h.account)];
         Ok(Pending {
             title: format!("Delete user {}? This cannot be undone.", s.label(&h.account)),
             run: preview.iter().cloned().map(Zeroizing::new).collect(),
@@ -404,11 +397,10 @@ impl UsersTab {
 
     /// The object a tree node grants on.
     fn object(&self, node: &Node) -> Option<Object> {
-        let s = self.server.as_ref()?;
         Some(match node {
             Node::Account => return None,
             Node::Global => Object::Global,
-            Node::Database(d) => Object::Database(um::database_key(s, &self.edit, d)),
+            Node::Database(d) => Object::Database(um::database_key(&self.edit, d)),
             Node::Table(d, t) => Object::Table(d.clone(), t.clone()),
             Node::Column(d, t, c) => Object::Column(d.clone(), t.clone(), c.clone()),
             Node::Routine(d, n, p) => Object::Routine { database: d.clone(), name: n.clone(), procedure: *p },
@@ -436,15 +428,13 @@ impl UsersTab {
 
     /// Rows of the tree: depth, node, label, icon, expansion key.
     fn rows(&mut self, egui_ctx: &egui::Context) -> Vec<(usize, Node, String, Icon, Option<String>)> {
-        let Some(s) = self.server.clone() else { return Vec::new() };
-        let account = if s.has_hosts() { "Account and limits" } else { "Account" };
-        let global = match s.dialect {
-            Dialect::Postgres => "Role attributes",
-            Dialect::SqlServer => "Server permissions",
-            _ => "Global privileges",
-        };
-        let mut out =
-            vec![(0, Node::Account, account.to_string(), Icon::User, None), (0, Node::Global, global.to_string(), Icon::Server, None)];
+        if self.server.is_none() {
+            return Vec::new();
+        }
+        let mut out = vec![
+            (0, Node::Account, "Account and limits".to_string(), Icon::User, None),
+            (0, Node::Global, "Global privileges".to_string(), Icon::Server, None),
+        ];
         let only = self.only_privileged;
         let mut databases = self.databases.clone();
         // Grants on patterns (`test\_%`) that name no database.
@@ -505,42 +495,29 @@ impl UsersTab {
         let rows = self.rows(ui.ctx());
         ui.checkbox(&mut self.only_privileged, "Show only objects with privileges");
         ui.separator();
-        let h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+        let h = common::row_height(ui);
         egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, h, rows.len(), |ui, range| {
             for (depth, node, label, icon, key) in &rows[range] {
-                ui.horizontal(|ui| {
-                    ui.set_height(h);
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    ui.add_space(*depth as f32 * 16.0);
-                    match key {
-                        Some(k) => {
-                            let open = self.expanded.contains(k);
-                            let arrow = if open { "⏷" } else { "⏵" };
-                            if ui.add_sized([14.0, h], egui::Button::new(arrow).frame(false)).clicked() && !self.expanded.remove(k) {
-                                self.expanded.insert(k.clone());
-                            }
-                        }
-                        None => ui.add_space(17.0),
-                    }
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                    icons::paint(ui.painter(), r, *icon, ui.visuals().dark_mode, None);
-                    let mut text = RichText::new(label);
-                    // Objects with privileges stand out.
-                    if self.has(node) {
-                        text = text.strong().color(theme::ACCENT);
-                    }
-                    let r = ui.selectable_label(self.node == *node, text);
-                    if r.clicked() {
-                        self.node = node.clone();
-                    }
-                    if r.double_clicked() {
-                        if let Some(k) = key {
-                            if !self.expanded.remove(k) {
-                                self.expanded.insert(k.clone());
-                            }
+                let line = Line {
+                    depth: *depth,
+                    label,
+                    note: "",
+                    icon: *icon,
+                    open: key.as_ref().map(|k| self.expanded.contains(k)),
+                    selected: self.node == *node,
+                    marked: self.has(node),
+                };
+                let clicked = common::tree_line(ui, h, line);
+                if clicked.select {
+                    self.node = node.clone();
+                }
+                if clicked.toggle {
+                    if let Some(k) = key {
+                        if !self.expanded.remove(k) {
+                            self.expanded.insert(k.clone());
                         }
                     }
-                });
+                }
             }
         });
     }
@@ -594,7 +571,7 @@ impl UsersTab {
                     }
                 }
             });
-            if s.dialect == Dialect::MySql && o != Object::Global {
+            if o != Object::Global {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new("Privileges also given on a higher level stay in effect when unchecked here.").color(theme::muted(ui)),
@@ -675,12 +652,11 @@ impl UsersTab {
     }
 
     fn open_add(&mut self) {
-        let host = if self.server.as_ref().is_some_and(Server::has_hosts) { "%" } else { "" };
-        self.dialog = Some(Dialog::Add(Form { host: host.into(), ..Default::default() }));
+        self.dialog = Some(Dialog::Add(Form { host: "%".into(), ..Default::default() }));
         self.dialog_error = None;
     }
 
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         match self.save_plan() {
             Ok(p) => {
                 self.error = None;
@@ -759,31 +735,13 @@ impl UsersTab {
         }
 
         if let Some(p) = self.pending.take() {
-            let (mut keep, mut apply) = (true, false);
-            egui::Modal::new(egui::Id::unique(self.id).with("pending")).show(egui_ctx, |ui| {
-                ui.set_width(600.0);
-                ui.heading(&p.title);
-                ui.label("The following SQL will be executed:");
-                let text = p.preview.iter().map(|s| format!("{s};")).collect::<Vec<_>>().join("\n");
-                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(&mut text.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let ok = if p.danger { RichText::new("Delete user").color(theme::DANGER) } else { RichText::new("Apply") };
-                    if ui.button(ok).clicked() {
-                        apply = true;
-                        keep = false;
-                    }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                        keep = false;
-                    }
-                });
-            });
-            if apply {
-                self.execute(egui_ctx, p);
-            } else if keep {
-                self.pending = Some(p);
+            let text = p.preview.iter().map(|s| format!("{s};")).collect::<Vec<_>>().join("\n");
+            let ok = if p.danger { "Delete user" } else { "Apply" };
+            let id = egui::Id::unique(self.id).with("pending");
+            match common::preview_modal(egui_ctx, id, &p.title, &[], &text, ok, p.danger) {
+                Some(true) => self.execute(egui_ctx, p),
+                Some(false) => {}
+                None => self.pending = Some(p),
             }
         }
     }
@@ -795,11 +753,9 @@ fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bo
         ui.label("User name");
         ui.text_edit_singleline(&mut f.user);
         ui.end_row();
-        if s.has_hosts() {
-            ui.label("Host").on_hover_text("% means any host");
-            ui.text_edit_singleline(&mut f.host);
-            ui.end_row();
-        }
+        ui.label("Host").on_hover_text("% means any host");
+        ui.text_edit_singleline(&mut f.host);
+        ui.end_row();
         ui.label(if new { "Password" } else { "New password" });
         let hint = if new { "" } else { "leave empty to keep it" };
         ui.add(egui::TextEdit::singleline(&mut *f.pw).password(true).hint_text(hint));
@@ -825,17 +781,12 @@ fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bo
             ui.add(egui::DragValue::new(v).range(0..=4_000_000_000u64));
             ui.end_row();
         };
-        if s.has_limits() {
-            limit(ui, "Max queries per hour", &mut f.settings.queries_per_hour);
-            limit(ui, "Max updates per hour", &mut f.settings.updates_per_hour);
-            limit(ui, "Max connections per hour", &mut f.settings.connections_per_hour);
-            limit(ui, "Max user connections", &mut f.settings.user_connections);
-        }
-        if s.has_connection_limit() {
-            limit(ui, "Connection limit", &mut f.settings.user_connections);
-        }
+        limit(ui, "Max queries per hour", &mut f.settings.queries_per_hour);
+        limit(ui, "Max updates per hour", &mut f.settings.updates_per_hour);
+        limit(ui, "Max connections per hour", &mut f.settings.connections_per_hour);
+        limit(ui, "Max user connections", &mut f.settings.user_connections);
         if s.has_lock() {
-            ui.label(if s.dialect == Dialect::SqlServer { "Login disabled" } else { "Account locked" });
+            ui.label("Account locked");
             ui.checkbox(&mut f.settings.locked, "");
             ui.end_row();
         }
@@ -845,53 +796,17 @@ fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bo
             ui.end_row();
         }
     });
-    if s.has_limits() {
-        ui.label(RichText::new("0 means no limit.").color(theme::muted(ui)));
-    }
+    ui.label(RichText::new("0 means no limit.").color(theme::muted(ui)));
 }
 
-impl TabView for UsersTab {
-    fn title(&self) -> String {
-        format!("Users · {}", self.handle.name)
-    }
-    fn icon(&self) -> Icon {
-        Icon::User
-    }
-    fn server(&self) -> Option<Uuid> {
-        Some(self.handle.id)
-    }
-    fn key(&self) -> Option<String> {
-        Some(format!("users:{}", self.handle.id))
-    }
-    fn dirty(&self) -> bool {
-        self.changed()
-    }
-    fn command(&mut self, cmd: &Cmd, _ctx: &mut AppCtx, egui: &egui::Context) -> bool {
-        match cmd {
-            Cmd::Save => self.save(),
-            Cmd::RefreshData => self.reload(egui),
-            _ => return false,
-        }
-        true
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+impl MySqlUsers {
+    pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let egui_ctx = ui.ctx().clone();
-        if !self.handle.session.capabilities().users {
-            ui.add_space(20.0);
-            ui.label("SQLite has no user accounts.");
-            return;
-        }
         if self.server.is_none() && !self.start.is_running() && self.error.is_none() {
             self.reload(&egui_ctx);
         }
         self.poll(ctx, &egui_ctx);
-        let intent = egui_ctx.data_mut(|d| {
-            let i = d.get_temp::<ObjCmd>(intent_id());
-            d.remove::<ObjCmd>(intent_id());
-            i
-        });
-        if let Some(i) = intent {
+        if let Some(i) = super::take_intent(&egui_ctx) {
             self.intent = Some(i);
         }
         let read_only = self.handle.session.profile().read_only;
