@@ -33,6 +33,7 @@ pub mod store;
 pub mod transfer;
 pub mod tunnel;
 pub mod update;
+pub mod users;
 pub mod vault;
 
 pub use error::{Error, Result};

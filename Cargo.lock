@@ -5292,6 +5292,7 @@ dependencies = [
  "libloading",
  "mysql_async",
  "odbc-api",
+ "postgres-protocol",
  "quick-xml 0.39.4",
  "rand 0.8.8",
  "regex",

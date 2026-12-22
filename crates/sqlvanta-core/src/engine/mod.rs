@@ -288,6 +288,14 @@ impl Session {
         }
     }
 
+    /// The PostgreSQL session, to reach other databases of the server.
+    pub fn as_postgres(&self) -> Option<&postgres::PgSession> {
+        match &self.backend {
+            Backend::Postgres(s) => Some(s),
+            _ => None,
+        }
+    }
+
     /// The SQLite session, for file-level backup and restore.
     pub fn as_sqlite(&self) -> Option<&sqlite::LiteSession> {
         match &self.backend {
