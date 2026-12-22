@@ -109,6 +109,10 @@ pub enum ObjCmd {
     ErDiagram,
     QueryBuilder,
     Users,
+    AddUser,
+    EditUser,
+    Privileges,
+    DataSearch,
     Processes,
     Dashboard,
     CopyName,
@@ -634,7 +638,7 @@ impl Explorer {
         }
         let galley = ui.painter().layout_no_wrap(label, font, if bold { ui.visuals().strong_text_color() } else { color });
         let want = indent + 40.0 + galley.size().x + 8.0;
-        let (rect, resp) = ui.allocate_exact_size(vec2(want.max(ui.available_width()), row_h), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(want.max(ui.available_width()), row_h), Sense::click_and_drag());
         let selected = self.selected == r.node;
         if selected {
             ui.painter().rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
@@ -666,6 +670,10 @@ impl Explorer {
         ui.painter().galley(pos, galley, color);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, true, selected, &r.label));
 
+        if let Node::Object(d, k @ (ObjectKind::Table | ObjectKind::View), t) = &r.node {
+            let (database, table) = (d.clone(), t.clone());
+            resp.dnd_set_drag_payload(tabs::DraggedTable { server: s.id, database, table, is_view: *k == ObjectKind::View });
+        }
         let on_toggle = resp.interact_pointer_pos().is_some_and(|p| toggle.expand(4.0).contains(p));
         if resp.clicked() || resp.secondary_clicked() {
             ui.memory_mut(|m| m.request_focus(tree_id));
@@ -705,7 +713,7 @@ impl Explorer {
             Node::Server => {
                 item(ui, self, s, &mut cmd, ObjCmd::CreateDatabase);
                 ui.separator();
-                for c in [ObjCmd::Users, ObjCmd::Processes, ObjCmd::Dashboard] {
+                for c in [ObjCmd::Users, ObjCmd::DataSearch, ObjCmd::Processes, ObjCmd::Dashboard] {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
@@ -737,7 +745,7 @@ impl Explorer {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
-                for c in [ObjCmd::QueryBuilder, ObjCmd::ErDiagram] {
+                for c in [ObjCmd::QueryBuilder, ObjCmd::ErDiagram, ObjCmd::DataSearch] {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
@@ -784,6 +792,7 @@ impl Explorer {
                 ui.separator();
                 item(ui, self, s, &mut cmd, ObjCmd::Backup);
                 item(ui, self, s, &mut cmd, ObjCmd::Import);
+                item(ui, self, s, &mut cmd, ObjCmd::DataSearch);
                 ui.separator();
                 item(ui, self, s, &mut cmd, ObjCmd::Create(ObjectKind::Trigger));
                 item(ui, self, s, &mut cmd, ObjCmd::Refresh);
@@ -815,7 +824,7 @@ impl Explorer {
         let table = self.selected.table().is_some_and(|t| !t.2);
         let object = matches!(self.selected, Node::Object(..));
         match cmd {
-            ObjCmd::Refresh | ObjCmd::Disconnect | ObjCmd::Dashboard => true,
+            ObjCmd::Refresh | ObjCmd::Disconnect | ObjCmd::Dashboard | ObjCmd::DataSearch => true,
             ObjCmd::OpenTable | ObjCmd::OpenTableNewTab => self.selected.table().is_some(),
             ObjCmd::Paste(Paste::Select) => self.selected.table().is_some(),
             ObjCmd::Paste(_) => table,
@@ -837,7 +846,7 @@ impl Explorer {
             ObjCmd::Backup | ObjCmd::Restore => caps.backup,
             ObjCmd::Compare => caps.schema_compare,
             ObjCmd::ErDiagram | ObjCmd::QueryBuilder => db,
-            ObjCmd::Users => caps.users,
+            ObjCmd::Users | ObjCmd::AddUser | ObjCmd::EditUser | ObjCmd::Privileges => caps.users,
             ObjCmd::Processes => caps.processlist,
             ObjCmd::CopyName => self.selected != Node::Server,
         }
@@ -1064,6 +1073,11 @@ impl Explorer {
             ObjCmd::ErDiagram => actions.push(tab(Box::new(tabs::er::ErTab::new(s.clone(), db)))),
             ObjCmd::QueryBuilder => actions.push(tab(Box::new(tabs::builder::QueryBuilderTab::new(s.clone(), db)))),
             ObjCmd::Users => actions.push(tab(Box::new(tabs::users::UsersTab::new(s.clone())))),
+            ObjCmd::AddUser | ObjCmd::EditUser | ObjCmd::Privileges => {
+                tabs::users::request(ctx, cmd);
+                actions.push(tab(Box::new(tabs::users::UsersTab::new(s.clone()))));
+            }
+            ObjCmd::DataSearch => actions.push(tab(Box::new(tabs::search::SearchTab::new(s.clone())))),
             ObjCmd::Processes => actions.push(tab(Box::new(tabs::processes::ProcessTab::new(s.clone())))),
             ObjCmd::Dashboard => actions.push(tab(Box::new(tabs::dashboard::DashboardTab::new(s.clone())))),
             ObjCmd::CopyName => {
@@ -1223,7 +1237,11 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Compare => ("Compare and synchronize…", Some(Icon::DbSync), "Ctrl+Q"),
         ObjCmd::ErDiagram => ("Schema designer (ER diagram)", Some(Icon::Diagram), "Ctrl+Alt+D"),
         ObjCmd::QueryBuilder => ("Query builder", Some(Icon::Builder), "Ctrl+K"),
-        ObjCmd::Users => ("User manager", Some(Icon::User), "Ctrl+U"),
+        ObjCmd::Users => ("User manager", Some(Icon::User), ""),
+        ObjCmd::AddUser => ("Add new user…", None, "Ctrl+U"),
+        ObjCmd::EditUser => ("Edit user…", None, "Ctrl+Alt+U"),
+        ObjCmd::Privileges => ("Manage privileges", None, "Ctrl+Shift+W"),
+        ObjCmd::DataSearch => ("Data search", Some(Icon::Search), "Ctrl+Shift+D"),
         ObjCmd::Processes => ("Process list", None, ""),
         ObjCmd::Dashboard => ("Server dashboard", Some(Icon::Chart), ""),
         ObjCmd::CopyName => ("Copy name", None, ""),

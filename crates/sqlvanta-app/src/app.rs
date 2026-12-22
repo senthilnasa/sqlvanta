@@ -218,7 +218,10 @@ fn shortcuts() -> Vec<(Modifiers, Key, Do, &'static str)> {
         (ca, Key::W, o(ObjCmd::Compare), "Data synchronization"),
         (ca, Key::D, o(ObjCmd::ErDiagram), "Schema designer"),
         (CTRL, Key::K, o(ObjCmd::QueryBuilder), "Query builder"),
-        (CTRL, Key::U, o(ObjCmd::Users), "User manager"),
+        (CTRL, Key::U, o(ObjCmd::AddUser), "Add a new user"),
+        (ca, Key::U, o(ObjCmd::EditUser), "Edit a user"),
+        (cs, Key::W, o(ObjCmd::Privileges), "Manage privileges"),
+        (cs, Key::D, o(ObjCmd::DataSearch), "Data search"),
         (ca, Key::S, Do::Schedules, "Scheduled backups"),
         (cs, Key::Num1, Do::Pane(1), "Show or hide the object browser"),
         (cs, Key::Num2, Do::Pane(2), "Show or hide the results"),
@@ -857,6 +860,7 @@ impl SqlVantaApp {
                 add(ui, on, Some(Icon::NewQuery), "New query editor", Do::NewQuery);
                 obj(ui, ObjCmd::QueryBuilder);
                 obj(ui, ObjCmd::ErDiagram);
+                obj(ui, ObjCmd::DataSearch);
                 ui.separator();
                 add(ui, on, Some(Icon::Folder), "Open in new tab…", Do::OpenFile);
                 add(ui, is_query, None, "Open in current tab…", Do::Tab(Cmd::OpenHere));
@@ -991,6 +995,12 @@ impl SqlVantaApp {
             });
             ui.menu_button("Tools", |ui| {
                 obj(ui, ObjCmd::Users);
+                ui.menu_button("      Users", |ui| {
+                    for c in [ObjCmd::AddUser, ObjCmd::EditUser, ObjCmd::Privileges] {
+                        obj(ui, c);
+                    }
+                });
+                obj(ui, ObjCmd::DataSearch);
                 ui.separator();
                 add(ui, on, Some(Icon::Info), "Info", Do::Tab(Cmd::ShowInfo));
                 add(ui, on, Some(Icon::Clock), "History", Do::Tab(Cmd::ShowHistory));
@@ -1016,6 +1026,7 @@ impl SqlVantaApp {
                 ui.separator();
                 obj(ui, ObjCmd::QueryBuilder);
                 obj(ui, ObjCmd::ErDiagram);
+                obj(ui, ObjCmd::DataSearch);
                 obj(ui, ObjCmd::DataGen);
             });
             ui.menu_button("Window", |ui| {
@@ -1494,7 +1505,14 @@ impl SqlVantaApp {
             ("dashboard", _) => self.perform(obj(ObjCmd::Dashboard), ctx, actions),
             ("builder", _) => self.perform(obj(ObjCmd::QueryBuilder), ctx, actions),
             ("er", _) => self.perform(obj(ObjCmd::ErDiagram), ctx, actions),
-            ("users", _) => self.perform(obj(ObjCmd::Users), ctx, actions),
+            ("users", "") => self.perform(obj(ObjCmd::Users), ctx, actions),
+            ("users", "add") => self.perform(obj(ObjCmd::AddUser), ctx, actions),
+            ("search", text) => {
+                self.perform(obj(ObjCmd::DataSearch), ctx, actions);
+                if !text.is_empty() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dev-search"), text.to_string()));
+                }
+            }
             ("backup", _) => self.perform(obj(ObjCmd::Backup), ctx, actions),
             ("compare", _) => self.perform(obj(ObjCmd::Compare), ctx, actions),
             (t, view) => {
@@ -1523,6 +1541,10 @@ fn selection_of(e: &Explorer) -> Selection {
     Selection {
         database: e.selected.database().filter(|d| !d.is_empty()).map(str::to_string),
         table: e.selected.table().map(|t| (t.1.to_string(), t.2)),
+        column: match &e.selected {
+            explorer::Node::Column(_, _, c) => Some(c.clone()),
+            _ => None,
+        },
     }
 }
 

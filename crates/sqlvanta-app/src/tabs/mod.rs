@@ -15,6 +15,7 @@ pub mod info;
 pub mod processes;
 pub mod query;
 pub mod schedules;
+pub mod search;
 pub mod snippets;
 pub mod table;
 pub mod users;
@@ -150,6 +151,18 @@ pub struct Selection {
     pub database: Option<String>,
     /// Table or view name, and whether it is a view.
     pub table: Option<(String, bool)>,
+    pub column: Option<String>,
+}
+
+/// A table or view dragged out of the object browser (egui `dnd` payload),
+/// dropped on the schema designer or the query builder.
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct DraggedTable {
+    pub server: Uuid,
+    pub database: String,
+    pub table: String,
+    pub is_view: bool,
 }
 
 /// Which parts of the window are visible (Ctrl+Shift+1/2/3).

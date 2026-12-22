@@ -62,6 +62,9 @@ pub struct TableTab {
     ddl: Option<Result<String, String>>,
     ddl_task: Task<Result<String, String>>,
     preview: Option<String>,
+    /// Row to select once the data arrives: (column, value) pairs and the
+    /// column to put the cursor in.
+    focus: Option<(Vec<(String, sqlvanta_core::db::Cell)>, String)>,
 }
 
 impl TableTab {
@@ -88,6 +91,27 @@ impl TableTab {
             ddl: None,
             ddl_task: Task::idle(),
             preview: None,
+            focus: None,
+        }
+    }
+
+    /// Show the rows matching `raw_where` with one of them selected (used by
+    /// the data search).
+    pub fn searched(mut self, raw_where: String, row: Vec<(String, sqlvanta_core::db::Cell)>, column: String, limit: u64) -> Self {
+        self.req.raw_where = raw_where;
+        self.req.limit = limit;
+        self.focus = Some((row, column));
+        self
+    }
+
+    fn apply_focus(&mut self) {
+        let Some((row, column)) = self.focus.take() else { return };
+        let Some(p) = &self.page else { return };
+        let row: Vec<(usize, &sqlvanta_core::db::Cell)> = row.iter().filter_map(|(c, v)| Some((p.rs.column_index(c)?, v))).collect();
+        let found = p.rs.rows.iter().position(|r| row.iter().all(|(i, v)| r.get(*i).map(|c| c.display()) == Some(v.display())));
+        if let Some(r) = found {
+            self.data.grid.selected = Some((r, p.rs.column_index(&column).unwrap_or(0)));
+            self.data.grid.select_row(r);
         }
     }
 
@@ -165,6 +189,7 @@ impl TableTab {
                     self.page = Some(Loaded { rs: Arc::new(p.result), total: p.total, keys: p.key_columns });
                     self.error = None;
                     self.data.reset();
+                    self.apply_focus();
                 }
                 Err(e) => self.error = Some(e),
             }
