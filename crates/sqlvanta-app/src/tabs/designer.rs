@@ -881,7 +881,7 @@ impl DesignerTab {
 
     fn columns_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         let mysql = self.is_mysql();
-        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
+        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres | EngineKind::Oracle);
         let types = data_types(self.kind, self.server.session.info());
         let language = mysql && !self.grid.hide_language;
         let n = d.columns.len();
@@ -1595,7 +1595,7 @@ impl DesignerTab {
 
     fn advanced_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         let mysql = self.is_mysql();
-        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
+        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres | EngineKind::Oracle);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new((self.uid, "advanced")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 if has_comment {

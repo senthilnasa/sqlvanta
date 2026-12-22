@@ -356,7 +356,20 @@ impl ConnectionProfile {
 
     /// The databases named in [`Self::database`], split at `;`.
     pub fn databases(&self) -> Vec<&str> {
+        // Oracle's `database` is the service name, not a schema.
+        if self.engine == EngineKind::Oracle {
+            return Vec::new();
+        }
         self.database.split(';').map(str::trim).filter(|d| !d.is_empty()).collect()
+    }
+
+    /// The database the browser and new tabs open: in Oracle the user's own
+    /// schema, elsewhere the first one named.
+    pub fn start_database(&self) -> String {
+        match self.engine {
+            EngineKind::Oracle => self.username.split_whitespace().next().unwrap_or_default().to_uppercase(),
+            _ => self.first_database().to_string(),
+        }
     }
 
     /// The database to select after connecting; empty when none is named.
@@ -635,6 +648,7 @@ mod tests {
         let (p, pw) = ConnectionProfile::from_url("x", "oracle://scott:ti%40ger@db/FREEPDB1").unwrap();
         assert_eq!((p.engine, p.port, p.database.as_str(), p.oracle_sid), (EngineKind::Oracle, 1521, "FREEPDB1", false));
         assert_eq!(pw.as_deref(), Some("ti@ger"));
+        assert_eq!((p.first_database(), p.start_database().as_str()), ("", "SCOTT"));
         let (p, _) = ConnectionProfile::from_url("x", "oracle://system@db:1600?sid=ORCL").unwrap();
         assert_eq!((p.port, p.database.as_str(), p.oracle_sid), (1600, "ORCL", true));
     }
