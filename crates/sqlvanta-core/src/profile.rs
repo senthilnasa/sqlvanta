@@ -503,7 +503,9 @@ impl ConnectionProfile {
                 return Err(Error::invalid("A local socket cannot be used through an SSH tunnel"));
             }
         }
-        self.validate_nosql()?;
+        if !self.engine.is_sql() {
+            self.validate_nosql()?;
+        }
         // MongoDB takes certificate and key in one file.
         if self.engine != EngineKind::MongoDb && self.ssl_cert_path.trim().is_empty() != self.ssl_key_path.trim().is_empty() {
             return Err(Error::invalid("A client certificate and its key must be given together"));
@@ -517,6 +519,7 @@ impl ConnectionProfile {
         Ok(())
     }
 
+    /// The TLS rules of the MongoDB and Redis drivers.
     fn validate_nosql(&self) -> Result<()> {
         if self.ssl_mode == SslMode::VerifyCa {
             return Err(Error::invalid("MongoDB and Redis connections verify the certificate and the host name together"));
@@ -725,6 +728,24 @@ pub fn profiles_from_env() -> Vec<(ConnectionProfile, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn certificate_checks_per_engine() {
+        for engine in EngineKind::ALL.into_iter().filter(|e| e.is_networked()) {
+            let mut p = ConnectionProfile {
+                engine,
+                host: "db".into(),
+                port: engine.default_port(),
+                username: "app".into(),
+                database: "shop".into(),
+                ssl_mode: SslMode::VerifyCa,
+                ..Default::default()
+            };
+            assert_eq!(p.validate().is_ok(), engine.is_sql(), "verify CA: {engine:?}");
+            p.ssl_mode = SslMode::VerifyIdentity;
+            p.validate().unwrap_or_else(|e| panic!("verify identity: {engine:?}: {e}"));
+        }
+    }
 
     #[test]
     fn parse_full_url() {
