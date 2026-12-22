@@ -5,21 +5,25 @@ use std::path::Path;
 
 use egui::{RichText, Ui};
 use sqlvanta_core::config::{AreaFont, Settings, StartTab, Theme};
+use sqlvanta_core::vault::Vault;
 
 use crate::theme::{self, Area};
 use crate::widgets::strip::{strip, StripEvent, StripTab};
 
-const TABS: [&str; 5] = ["General", "Power tools", "Fonts & colours", "Editor", "Others"];
+const TABS: [&str; 6] = ["General", "Power tools", "Fonts & colours", "Editor", "Others", "Assistant"];
+/// Index of the assistant's page.
+pub const ASSISTANT_TAB: usize = 5;
 
 #[derive(Default)]
 pub struct Preferences {
     pub open: bool,
     pub tab: usize,
+    assistant: crate::assistant_prefs::AssistantPage,
 }
 
 impl Preferences {
     /// Draw the dialog; true when a setting changed.
-    pub fn ui(&mut self, ctx: &egui::Context, s: &mut Settings, data_dir: &Path) -> bool {
+    pub fn ui(&mut self, ctx: &egui::Context, s: &mut Settings, data_dir: &Path, vault: Option<&mut Vault>) -> bool {
         if !self.open {
             return false;
         }
@@ -44,12 +48,16 @@ impl Preferences {
                 1 => power_tools(ui, s),
                 2 => fonts(ui, s),
                 3 => editor(ui, s),
+                ASSISTANT_TAB => self.assistant.ui(ui, &mut s.assistant, vault),
                 _ => others(ui, s),
             });
             ui.separator();
             ui.label(RichText::new(format!("Data folder: {}", data_dir.display())).small().color(theme::muted(ui)));
         });
         self.open = open;
+        if !open {
+            self.assistant.closed();
+        }
         s.sanitize();
         *s != before
     }

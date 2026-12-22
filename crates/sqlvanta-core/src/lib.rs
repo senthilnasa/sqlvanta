@@ -5,6 +5,7 @@
 //! The crate is UI-agnostic. Both the desktop application (`sqlvanta-app`)
 //! and the command line tool (`sqlvanta-cli`) are thin layers over it.
 
+pub mod assist;
 pub mod auth;
 pub mod backup;
 pub mod chart;

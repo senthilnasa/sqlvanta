@@ -251,6 +251,7 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
         (CTRL, Key::H, t(Cmd::Replace), "Replace"),
         (CTRL, Key::G, t(Cmd::Goto), "Go to line"),
         (cs, Key::T, t(Cmd::Template), "Insert a SQL template"),
+        (cs, Key::A, t(Cmd::ToggleAssistant), "Show or hide the AI assistant"),
         (cs, Key::F, t(Cmd::AddFavorite), "Add the statement to the favorites"),
         (ALT, Key::C, t(Cmd::CopyOneLine), "Copy the statement as one line"),
         (CTRL, Key::E, t(Cmd::FocusEditor), "Go to the SQL editor"),
@@ -567,6 +568,7 @@ impl SqlVantaApp {
             dark,
             selection,
             panes: self.panes,
+            vault: self.vault.as_ref(),
         };
         w.tabs.get_mut(w.active).map(|t| t.command(cmd, &mut a, ctx)).unwrap_or(false)
     }
@@ -680,6 +682,10 @@ impl SqlVantaApp {
                 }
                 Action::Confirm { title, message, confirm_label, danger, then } => {
                     self.confirm = Some(PendingConfirm { title, message, confirm_label, danger, then: *then });
+                }
+                Action::AssistantSettings => {
+                    self.prefs.tab = crate::prefs::ASSISTANT_TAB;
+                    self.prefs.open = true;
                 }
                 Action::Disconnect(id) => {
                     if let Some(i) = self.spaces.iter().position(|w| w.id() == Some(id)) {
@@ -1476,6 +1482,7 @@ impl SqlVantaApp {
                 add(ui, true, None, if self.panes.browser { "Hide object browser" } else { "Show object browser" }, Do::Pane(1));
                 add(ui, true, None, if self.panes.results { "Hide results" } else { "Show results" }, Do::Pane(2));
                 add(ui, true, None, if self.panes.editor { "Hide SQL editor" } else { "Show SQL editor" }, Do::Pane(3));
+                add(ui, is_query, Some(Icon::Message), "AI assistant", Do::Tab(Cmd::ToggleAssistant));
                 ui.separator();
                 add(ui, on, None, "Next tab", Do::NextTab(1));
                 add(ui, on, None, "Previous tab", Do::NextTab(-1));
@@ -1572,6 +1579,7 @@ impl SqlVantaApp {
         }
         ui.separator();
         b(ui, Icon::Format, q, "Format current query (F12)", t(Cmd::FormatCurrent));
+        b(ui, Icon::Message, q, "AI assistant (Ctrl+Shift+A)", t(Cmd::ToggleAssistant));
         b(ui, Icon::Builder, ok(ObjCmd::QueryBuilder), "Query builder (Ctrl+K)", Do::Obj(ObjCmd::QueryBuilder));
         b(ui, Icon::Diagram, ok(ObjCmd::ErDiagram), "Schema designer (Ctrl+Alt+D)", Do::Obj(ObjCmd::ErDiagram));
         b(ui, Icon::DbSync, ok(ObjCmd::Compare), "Schema synchronization (Ctrl+Q)", Do::Obj(ObjCmd::Compare));
@@ -1797,7 +1805,7 @@ impl SqlVantaApp {
 
     fn preferences_ui(&mut self, ctx: &egui::Context) {
         let fonts = self.settings.fonts.clone();
-        if !self.prefs.ui(ctx, &mut self.settings, &self.data_dir) {
+        if !self.prefs.ui(ctx, &mut self.settings, &self.data_dir, self.vault.as_mut()) {
             return;
         }
         if self.settings.fonts != fonts {
@@ -2320,6 +2328,7 @@ impl eframe::App for SqlVantaApp {
                 dark,
                 selection: selection_of(&w.explorer),
                 panes: self.panes,
+                vault: self.vault.as_ref(),
             };
             match w.tabs.get_mut(w.active) {
                 Some(tab) => {

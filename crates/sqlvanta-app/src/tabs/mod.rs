@@ -90,6 +90,8 @@ pub enum Action {
         then: Box<Action>,
     },
     Disconnect(Uuid),
+    /// Open the assistant's page of the preferences.
+    AssistantSettings,
     /// Select a node in a server's object browser.
     Reveal {
         server: Uuid,
@@ -171,6 +173,8 @@ pub enum Cmd {
     /// Pick a statement template to insert.
     Template,
     AddFavorite,
+    /// Show or hide the assistant panel.
+    ToggleAssistant,
 }
 
 /// What the status bar shows about the current tab.
@@ -230,6 +234,8 @@ pub struct AppCtx<'a> {
     pub dark: bool,
     pub selection: Selection,
     pub panes: Panes,
+    /// The unlocked vault, for keys a tab needs when it sends a request.
+    pub vault: Option<&'a sqlvanta_core::vault::Vault>,
 }
 
 impl AppCtx<'_> {
