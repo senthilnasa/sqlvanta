@@ -737,7 +737,7 @@ mod tests {
                 host: "db".into(),
                 port: engine.default_port(),
                 username: "app".into(),
-                database: "shop".into(),
+                database: "1".into(),
                 ssl_mode: SslMode::VerifyCa,
                 ..Default::default()
             };
