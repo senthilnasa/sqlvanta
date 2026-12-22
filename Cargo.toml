@@ -7,7 +7,8 @@ default-members = ["crates/sqlvanta-core", "crates/sqlvanta-cli", "crates/sqlvan
 version = "2.0.0"
 edition = "2021"
 license = "MIT"
-authors = ["senthilnasa"]
+authors = ["Senthil Nasa <senthilnasa@users.noreply.github.com>"]
+homepage = "https://sqlvanta.senthilnasa.me"
 repository = "https://github.com/senthilnasa/sqlvanta"
 
 rust-version = "1.85"

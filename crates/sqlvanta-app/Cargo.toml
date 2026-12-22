@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
+build = "build.rs"
 rust-version.workspace = true
 
 [[bin]]
@@ -31,3 +33,58 @@ zeroize.workspace = true
 csv.workspace = true
 flate2 = "1.1"
 png = "0.18"
+
+[build-dependencies]
+winresource = "0.1"
+
+# Linux packages: `cargo deb -p sqlvanta` and `cargo generate-rpm -p crates/sqlvanta-app`,
+# after a release build of sqlvanta and sqlvanta-cli. The graphics libraries are
+# loaded at run time, so they cannot be detected from the binary.
+[package.metadata.deb]
+name = "sqlvanta"
+maintainer = "Senthil Nasa <senthilnasa@users.noreply.github.com>"
+copyright = "2026, Senthil Nasa"
+license-file = ["../../LICENSE", "0"]
+section = "database"
+priority = "optional"
+extended-description = """\
+SQLvanta is a free, open-source client for MySQL, MariaDB, PostgreSQL, \
+SQL Server and SQLite: SQL editor, data grid, table designer, ER diagram, \
+query builder, backups and synchronization. The package contains the \
+desktop application and the command line tool sqlvanta-cli."""
+depends = "$auto, libgl1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1"
+recommends = "xdg-desktop-portal"
+assets = [
+  ["target/release/sqlvanta", "usr/bin/", "755"],
+  ["target/release/sqlvanta-cli", "usr/bin/", "755"],
+  ["../../packaging/linux/sqlvanta.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/icon.png", "usr/share/icons/hicolor/512x512/apps/sqlvanta.png", "644"],
+  ["../../README.md", "usr/share/doc/sqlvanta/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "sqlvanta"
+license = "MIT"
+vendor = "Senthil Nasa"
+group = "Applications/Databases"
+assets = [
+  { source = "target/release/sqlvanta", dest = "/usr/bin/sqlvanta", mode = "755" },
+  { source = "target/release/sqlvanta-cli", dest = "/usr/bin/sqlvanta-cli", mode = "755" },
+  { source = "packaging/linux/sqlvanta.desktop", dest = "/usr/share/applications/sqlvanta.desktop", mode = "644" },
+  { source = "packaging/icon.png", dest = "/usr/share/icons/hicolor/512x512/apps/sqlvanta.png", mode = "644" },
+  { source = "README.md", dest = "/usr/share/doc/sqlvanta/README.md", mode = "644", doc = true },
+  { source = "LICENSE", dest = "/usr/share/licenses/sqlvanta/LICENSE", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+libglvnd-glx = "*"
+libglvnd-egl = "*"
+libX11 = "*"
+libX11-xcb = "*"
+libXcursor = "*"
+libXrandr = "*"
+libXi = "*"
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libwayland-client = "*"
+libwayland-egl = "*"

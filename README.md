@@ -99,15 +99,25 @@ starts in well under a second.
 
 Download a build from the [latest release](https://github.com/senthilnasa/sqlvanta/releases/latest):
 
-| Platform | File |
-| --- | --- |
-| Windows x64 | [sqlvanta-windows-x64.zip](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip) |
-| macOS (Apple silicon) | [sqlvanta-macos-arm64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz) |
-| macOS (Intel) | [sqlvanta-macos-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz) |
-| Linux x64 | [sqlvanta-linux-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz) |
+| Platform | Installer | Without installing |
+| --- | --- | --- |
+| Windows x64 | [sqlvanta-windows-x64-setup.exe](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64-setup.exe) | [sqlvanta-windows-x64.zip](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip) |
+| macOS (Apple silicon) | [sqlvanta-macos-arm64.dmg](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.dmg) | [sqlvanta-macos-arm64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz) |
+| macOS (Intel) | [sqlvanta-macos-x64.dmg](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.dmg) | [sqlvanta-macos-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz) |
+| Debian, Ubuntu x64 | [sqlvanta-linux-x64.deb](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.deb) | [sqlvanta-linux-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz) |
+| Fedora x64 | [sqlvanta-linux-x64.rpm](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.rpm) | [sqlvanta-linux-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz) |
 
-Each archive contains `sqlvanta` (desktop app) and `sqlvanta-cli`. The binaries are not code-signed yet, so
-Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.
+- **Windows:** run the setup file. It installs for the current user and needs no administrator rights.
+- **macOS:** open the disk image and drag SQLvanta to Applications.
+- **Debian, Ubuntu:** `sudo apt install ./sqlvanta-linux-x64.deb`
+- **Fedora:** `sudo dnf install ./sqlvanta-linux-x64.rpm`
+
+Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`. Uninstalling keeps your saved connections and
+settings. Nothing is code-signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper ask for
+confirmation on first launch; on a Mac, allow it under System Settings > Privacy & Security.
+
+The installers are built by the `Build & Release` workflow from the files in [packaging](packaging). Pushing a tag
+that matches the version in `Cargo.toml`, such as `v2.0.0`, publishes them as a release.
 
 ## Build from source
 

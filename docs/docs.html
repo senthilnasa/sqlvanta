@@ -185,11 +185,12 @@
       <!-- Install -->
       <section id="install">
         <h2>Installation</h2>
-        <p>Download an archive for your platform from the <a href="download.html" style="color:var(--brand-primary)">Download page</a>, extract it and run <code>sqlvanta</code> (the desktop app). The same archive contains <code>sqlvanta-cli</code>. The binaries are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.</p>
-        <pre>sqlvanta-windows-x64.zip
-sqlvanta-macos-arm64.tar.gz     # Apple silicon
-sqlvanta-macos-x64.tar.gz       # Intel
-sqlvanta-linux-x64.tar.gz</pre>
+        <p>Download the installer for your platform from the <a href="download.html" style="color:var(--brand-primary)">Download page</a>, and run it. It installs <code>sqlvanta</code> (the desktop app) and <code>sqlvanta-cli</code>. Archives that need no installation are there too. The binaries are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.</p>
+        <pre>sqlvanta-windows-x64-setup.exe  # Windows
+sqlvanta-macos-arm64.dmg        # Apple silicon
+sqlvanta-macos-x64.dmg          # Intel
+sqlvanta-linux-x64.deb          # Debian, Ubuntu
+sqlvanta-linux-x64.rpm          # Fedora</pre>
         <h3>Build from source</h3>
         <p>Requires a stable Rust toolchain (rustup, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries; on Windows, the MSVC build tools.</p>
         <pre>git clone https://github.com/senthilnasa/sqlvanta.git

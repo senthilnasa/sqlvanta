@@ -154,37 +154,41 @@
         <span class="os-icon">🪟</span>
         <h2>Windows</h2>
         <p class="req">Windows x64</p>
-        <a class="btn btn-win" id="btn-win" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip" rel="noopener">
-          ⬇ Download .zip
+        <a class="btn btn-win" id="btn-win" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64-setup.exe" rel="noopener">
+          ⬇ Download installer
         </a>
-        <p class="asset-name" style="display:block;">sqlvanta-windows-x64.zip</p>
+        <p class="asset-name" style="display:block;">sqlvanta-windows-x64-setup.exe</p>
+        <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip" rel="noopener" style="color:var(--brand-primary)">.zip</a></p>
       </div>
       <div class="dl-card" id="card-mac-arm">
         <span class="os-icon">🍎</span>
         <h2>macOS — Apple silicon</h2>
         <p class="req">macOS on M-series Macs</p>
-        <a class="btn btn-mac" id="btn-mac-arm" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz" rel="noopener">
-          ⬇ Download .tar.gz
+        <a class="btn btn-mac" id="btn-mac-arm" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.dmg" rel="noopener">
+          ⬇ Download .dmg
         </a>
-        <p class="asset-name" style="display:block;">sqlvanta-macos-arm64.tar.gz</p>
+        <p class="asset-name" style="display:block;">sqlvanta-macos-arm64.dmg</p>
+        <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz" rel="noopener" style="color:var(--brand-primary)">.tar.gz</a></p>
       </div>
       <div class="dl-card" id="card-mac-x64">
         <span class="os-icon">🍏</span>
         <h2>macOS — Intel</h2>
         <p class="req">macOS on Intel Macs</p>
-        <a class="btn btn-mac" id="btn-mac-x64" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz" rel="noopener">
-          ⬇ Download .tar.gz
+        <a class="btn btn-mac" id="btn-mac-x64" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.dmg" rel="noopener">
+          ⬇ Download .dmg
         </a>
-        <p class="asset-name" style="display:block;">sqlvanta-macos-x64.tar.gz</p>
+        <p class="asset-name" style="display:block;">sqlvanta-macos-x64.dmg</p>
+        <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz" rel="noopener" style="color:var(--brand-primary)">.tar.gz</a></p>
       </div>
       <div class="dl-card" id="card-lin">
         <span class="os-icon">🐧</span>
         <h2>Linux</h2>
         <p class="req">Linux x64</p>
-        <a class="btn btn-lin" id="btn-lin" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz" rel="noopener">
-          ⬇ Download .tar.gz
+        <a class="btn btn-lin" id="btn-lin" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.deb" rel="noopener">
+          ⬇ Download .deb
         </a>
-        <p class="asset-name" style="display:block;">sqlvanta-linux-x64.tar.gz</p>
+        <p class="asset-name" style="display:block;">sqlvanta-linux-x64.deb</p>
+        <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.rpm" rel="noopener" style="color:var(--brand-primary)">.rpm</a> · <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz" rel="noopener" style="color:var(--brand-primary)">.tar.gz</a></p>
       </div>
       <div class="dl-card">
         <span class="os-icon">📦</span>
@@ -197,7 +201,7 @@
     </div>
 
     <p class="dl-note">
-      Each archive contains <code>sqlvanta</code> (the desktop app) and <code>sqlvanta-cli</code>.
+      Every download contains <code>sqlvanta</code> (the desktop app) and <code>sqlvanta-cli</code>.
       All releases are published on <a href="https://github.com/senthilnasa/sqlvanta/releases" rel="noopener" target="_blank">GitHub Releases</a>.
     </p>
     <p class="dl-note" style="margin-top:-2rem;">
@@ -251,24 +255,21 @@
     <!-- Install instructions -->
     <section class="install-section" id="install">
       <h2>📋 Installation</h2>
-      <p style="color:var(--text-secondary);font-size:0.9rem;">Extract the archive anywhere — no installer required. It contains <code>sqlvanta</code> (desktop app) and <code>sqlvanta-cli</code>.</p>
+      <p style="color:var(--text-secondary);font-size:0.9rem;">Each installer contains <code>sqlvanta</code> (desktop app) and <code>sqlvanta-cli</code>. Uninstalling keeps your saved connections and settings. The archives need no installation: extract one anywhere and run <code>sqlvanta</code>.</p>
 
       <h3>🪟 Windows</h3>
-      <pre>1. Download sqlvanta-windows-x64.zip
-2. Extract the ZIP anywhere (e.g. C:\Apps\sqlvanta\)
-3. Run sqlvanta.exe (SmartScreen asks for confirmation: the build is unsigned)</pre>
+      <pre>1. Download and run sqlvanta-windows-x64-setup.exe
+2. SmartScreen asks for confirmation, because the installer is unsigned: More info, Run anyway
+3. Start SQLvanta from the Start menu (no administrator rights needed)</pre>
 
       <h3>🍎 macOS</h3>
-      <pre># Apple silicon: sqlvanta-macos-arm64.tar.gz   Intel: sqlvanta-macos-x64.tar.gz
-mkdir -p ~/apps/sqlvanta
-tar -xzf sqlvanta-macos-arm64.tar.gz -C ~/apps/sqlvanta
-~/apps/sqlvanta/sqlvanta
-# Gatekeeper asks for confirmation on first launch: the build is unsigned</pre>
+      <pre>1. Download sqlvanta-macos-arm64.dmg (Apple silicon) or sqlvanta-macos-x64.dmg (Intel)
+2. Open it and drag SQLvanta to Applications
+3. Start it once, then allow it under System Settings &gt; Privacy &amp; Security</pre>
 
       <h3>🐧 Linux</h3>
-      <pre>mkdir -p ~/apps/sqlvanta
-tar -xzf sqlvanta-linux-x64.tar.gz -C ~/apps/sqlvanta
-~/apps/sqlvanta/sqlvanta</pre>
+      <pre>sudo apt install ./sqlvanta-linux-x64.deb    # Debian, Ubuntu
+sudo dnf install ./sqlvanta-linux-x64.rpm    # Fedora</pre>
 
       <h3>🔨 Build from Source</h3>
       <p style="color:var(--text-secondary);font-size:0.9rem;">Requires a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" target="_blank" style="color:var(--brand-primary)">rustup</a>, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries. On Windows you need the MSVC build tools.</p>

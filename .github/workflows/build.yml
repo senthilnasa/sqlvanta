@@ -97,7 +97,7 @@ jobs:
       - name: Smoke test
         run: docker run --rm sqlvanta-cli:ci --version
 
-  # ── Release binaries ───────────────────────────────────────────────────────
+  # ── Release binaries and installers ───────────────────────────────────────────────────────
   build:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -107,7 +107,8 @@ jobs:
       matrix:
         include:
           - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          # The oldest runner, so that the packages also work on older distributions.
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
           - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin }
     steps:
@@ -134,10 +135,67 @@ jobs:
           dir="target/${{ matrix.target }}/release"
           tar -czf "sqlvanta-${{ matrix.name }}.tar.gz" \
             -C "$dir" sqlvanta sqlvanta-cli -C "$GITHUB_WORKSPACE" README.md LICENSE
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress }
+          $setup = "$PWD\sqlvanta-${{ matrix.name }}-setup.exe"
+          & $makensis "-DVERSION=${{ steps.version.outputs.version }}" "-DBIN=$PWD\target\${{ matrix.target }}\release" "-DOUT=$setup" packaging\windows\installer.nsi
+          if ($LASTEXITCODE) { exit 1 }
+          # Install, run and remove it again.
+          $dir = "$env:RUNNER_TEMP\SQLvanta"
+          $p = Start-Process $setup -ArgumentList "/S","/D=$dir" -Wait -PassThru
+          if ($p.ExitCode) { throw "setup failed: $($p.ExitCode)" }
+          & "$dir\sqlvanta-cli.exe" --version
+          if ($LASTEXITCODE) { throw "the installed program does not start" }
+          $entry = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SQLvanta
+          if ($entry.Publisher -ne "Senthil Nasa") { throw "wrong publisher: $($entry.Publisher)" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S","_?=$dir" -Wait
+          if (Test-Path "$dir\sqlvanta.exe") { throw "uninstall left files behind" }
+
+      - name: Packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo install cargo-deb cargo-generate-rpm --locked
+          cargo deb -p sqlvanta --no-build --no-strip --target ${{ matrix.target }} -o "sqlvanta-${{ matrix.name }}.deb"
+          cargo generate-rpm -p crates/sqlvanta-app --target ${{ matrix.target }} -o "sqlvanta-${{ matrix.name }}.rpm"
+          sudo apt-get update -q
+          sudo apt-get install -y "./sqlvanta-${{ matrix.name }}.deb"
+          sqlvanta-cli --version
+          docker run --rm -v "$PWD:/pkg:ro" fedora:latest sh -c "dnf install -y /pkg/sqlvanta-${{ matrix.name }}.rpm && sqlvanta-cli --version"
+
+      - name: Disk image (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dmg="sqlvanta-${{ matrix.name }}.dmg"
+          bash packaging/macos/build-dmg.sh "target/${{ matrix.target }}/release" "${{ steps.version.outputs.version }}" "$dmg"
+          hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
+          codesign --verify --strict "$RUNNER_TEMP/dmg/SQLvanta.app"
+          lipo -info "$RUNNER_TEMP/dmg/SQLvanta.app/Contents/MacOS/sqlvanta"
+          if [ "${{ matrix.name }}" = macos-arm64 ]; then
+            "$RUNNER_TEMP/dmg/SQLvanta.app/Contents/MacOS/sqlvanta-cli" --version
+          fi
+          hdiutil detach "$RUNNER_TEMP/dmg"
+
       - uses: actions/upload-artifact@v4
         with:
           name: sqlvanta-${{ matrix.name }}
-          path: sqlvanta-${{ matrix.name }}.*
+          path: |
+            sqlvanta-${{ matrix.name }}.*
+            sqlvanta-${{ matrix.name }}-setup.exe
+          if-no-files-found: error
 
   release:
     name: Publish release

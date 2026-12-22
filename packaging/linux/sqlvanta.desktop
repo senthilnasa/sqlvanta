@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SQLvanta
+GenericName=Database Client
+Comment=Client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite
+Exec=sqlvanta %F
+Icon=sqlvanta
+Terminal=false
+Categories=Development;Database;
+Keywords=sql;mysql;mariadb;postgresql;sqlite;mssql;database;
+MimeType=application/sql;
+StartupWMClass=sqlvanta
