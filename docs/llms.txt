@@ -24,23 +24,23 @@
 
 - Connections: TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file; SSH tunnels (password or private key) with trust-on-first-use host-key checking; read-only connections, colour tags, folders, init SQL, connection test, automatic reconnects
 - Encrypted local vault for saved passwords (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock
-- SQL editor: syntax highlighting, formatting (Ctrl+Shift+F), schema-aware autocomplete, run statement at cursor (Ctrl+Enter) or whole script (Ctrl+Shift+Enter) including DELIMITER blocks and GO batches, cancel with Esc, confirmation before destructive statements, EXPLAIN plan tree, query history, snippets
-- Data grid: paged and sortable, filters or raw WHERE, inline editing saved in one transaction with SQL preview, export to CSV/TSV/JSON/JSON Lines/SQL INSERT/Markdown/HTML/XLSX, CSV/JSON import (MySQL/MariaDB), test-data generator
-- Schema: object explorer, visual table designer with SQL preview, create/alter/rename/duplicate/truncate/drop
+- SQL editor: syntax highlighting, formatting (F12), schema-aware autocomplete, run statement at cursor (F9), selection (Ctrl+F9) or everything (Shift+F9) including DELIMITER blocks and GO batches, cancel with Esc, confirmation before destructive statements, EXPLAIN plan tree, query history, snippets
+- Data grid: paged and sortable, filters or raw WHERE, inline editing saved in one transaction with SQL preview, export to CSV/TSV/fixed width/JSON/JSON Lines/XML/SQL INSERT/Markdown/HTML/XLSX, import of CSV/JSON/XML/Excel files, other connections and ODBC sources into any engine, data search, test-data generator
+- Schema: object browser, visual table designer with SQL preview, create/alter/rename/duplicate/truncate/drop
 - ER diagram across databases and connections (layered, force-directed or grid layout; crow's-foot edges; virtual relations; export to SVG and PNG)
 - Visual query builder with join suggestions from foreign keys and per-engine SQL dialects
-- Administration (MySQL/MariaDB unless noted): users and privileges, process list (also PostgreSQL and SQL Server), server dashboard (all engines), backup/restore to .sql/.sql.gz, scheduled backups, schema and data compare and sync
+- Administration (MySQL/MariaDB unless noted): users and privileges, process list (also PostgreSQL and SQL Server), server dashboard (all engines), backup/restore to .sql/.sql.gz, scheduled jobs, schema synchronization; data synchronization and visual data compare on all engines
 - Dark, light or system theme
 
 ## Engine Support (summary)
 
 - All five engines: browse, edit, query, export; table designer; ER diagram; query builder; autocomplete; test data; dashboard (basic on SQLite)
-- MySQL/MariaDB only: events, users and privileges, SQL dump/restore and scheduled backups, schema and data compare, CSV/JSON import
+- MySQL/MariaDB only: events, full user manager, SQL dump/restore and scheduled backups, schema synchronization
 - SQLite: online file backup and restore instead of SQL dump
 
 ## Known Limitations
 
-- PostgreSQL, SQL Server and SQLite have no logical dump, compare or import yet
+- PostgreSQL, SQL Server and SQLite have no logical dump or schema synchronization yet
 - SQL Server: cancelling a query kills its session; only estimated plans are shown
 - Autocomplete is heuristic; columns of CTEs and derived tables are not resolved
 - Not implemented: Oracle, MongoDB and Redis drivers; Kerberos/LDAP or cloud IAM authentication; SSH agent forwarding and jump hosts; result charts; AI assistance; team sharing of connections; a web or mobile version

@@ -39,28 +39,33 @@ starts in well under a second.
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once.
 - TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file.
 - SSH tunnels (password or private key), with trust-on-first-use host-key checking.
+- A connection dialog with Server, SSH, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
 - Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.
 - Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.
 - Connections can also come from environment variables (`SQLVANTA_CONNECTIONS`), for scripts and containers.
 
 **SQL editor**
-- Syntax highlighting, line numbers, and formatting (Ctrl+Shift+F).
+- Syntax highlighting, line numbers, code folding, and formatting (F12).
 - Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.
-- Run the statement at the cursor (Ctrl+Enter) or the whole script (Ctrl+Shift+Enter), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
+- Run the statement at the cursor (F9), the selection (Ctrl+F9) or everything (Shift+F9), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
 - Cancel a running query (Esc), with a statement timeout and row limit.
 - Before running, asks for confirmation on `DROP`/`TRUNCATE` and on `DELETE`/`UPDATE` without `WHERE`.
-- EXPLAIN as a plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.
-- Query history with search, `.sql` file open/save, and multiple tabs.
+- Execute and edit the result (F8). Transactions with savepoints and isolation levels from the menu.
+- A query profiler, and EXPLAIN as a plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.
+- Numbered result tabs, Profiler, Messages, Table Data, Info and History panes below the editor (Alt+1 to Alt+9).
+- Query history with search, favourites, `.sql` file open/save, and multiple tabs.
 
 **Data**
-- Paged, sortable grid with filters (=, ≠, <, >, LIKE, IN, IS NULL…) or a raw `WHERE`.
+- Paged, sortable grid, form and text views, with filters (=, ≠, <, >, LIKE, IN, IS NULL…) or a raw `WHERE`.
+- Lists for `ENUM`/`SET`, a calendar for dates, a picker for foreign keys, and a viewer for text, JSON, images and hex.
 - Inline editing, adding and deleting rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.
-- Copy as TSV, a value inspector, and export to CSV, TSV, JSON, JSON Lines, SQL `INSERT`, Markdown, HTML or XLSX.
-- CSV/JSON import with column mapping, a preview, batch size, and insert/ignore/replace/upsert modes.
+- Copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL `INSERT`, Markdown, HTML or XLSX.
+- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert/ignore/replace/upsert modes.
+- Data search across databases, tables and columns.
 - Test-data generator: names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.
 
 **Schema**
-- Object explorer with filter: databases/schemas, tables, views, procedures, functions, triggers and events.
+- Object browser with filter (names or regular expressions), multiple selection, drag and drop, and a full right-click menu: databases/schemas, tables, views, procedures, functions, triggers and events.
 - Visual table designer: columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when `ALTER TABLE` can't make the change.
 - Create, alter, rename, duplicate, truncate and drop tables and databases; edit views, routines, triggers and events as SQL.
 - **ER diagram** across databases and across connections:
@@ -73,16 +78,20 @@ starts in well under a second.
   - Generates SQL in each engine's dialect.
 
 **Administration** (MySQL/MariaDB unless noted)
-- Users and privileges: create, rename, drop, change password, grant and revoke at global, database or table level.
+- Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke. Basic role management on PostgreSQL and SQL Server.
 - Process list with auto-refresh and kill query/connection (also PostgreSQL and SQL Server).
 - Server dashboard: live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots. Restore with progress and a report of failed statements.
-- Scheduled backups (hourly, daily, weekly or every N minutes), with retention.
+- Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports. They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
+- Copy tables or a database to another server.
+- Table diagnostics, flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
-- Schema compare and sync script, and data compare and sync, between any two MySQL/MariaDB databases, including across servers.
+- Schema synchronization for MySQL/MariaDB, including across servers: pick objects, see both definitions side by side, then run or save the script.
+- Data synchronization and visual data compare between two servers of the same type (one-way or two-way), with row-by-row choices.
 - Snippet library: about 90 built-in snippets for the four engines, plus your own with `${variables}`.
 
 **Interface**
+- The classic three-pane layout of SQLyog: menus, toolbar, object browser on the left, editor above the results, with the same function keys.
 - Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).
 - Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, SSH and read-only state.
 
@@ -125,6 +134,8 @@ sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
 sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql
 sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli job list                                       # scheduled jobs of the app
+sqlvanta-cli job run "Nightly backup"
 ```
 
 Passwords come from the URL, `SQLVANTA_PASSWORD`, an environment profile, the vault
@@ -202,25 +213,27 @@ collations are checked against whitelists, and errors and logs never contain pas
 | Events | ✓ | – | – | – |
 | Process list / kill | ✓ | ✓ | ✓ (kill ends the session) | – |
 | Dashboard | ✓ | ✓ | ✓ | basic |
-| Users & privileges | ✓ | – | – | – |
+| Users & privileges | ✓ | basic | basic | – |
 | SQL dump / restore, scheduled backups | ✓ | – | – | file backup/restore |
-| Schema & data compare | ✓ | – | – | – |
-| CSV/JSON import | ✓ | – | – | – |
+| Schema synchronization | ✓ | – | – | – |
+| Data synchronization, visual data compare | ✓ | ✓ | ✓ | ✓ |
+| Import (files, other connections, ODBC) | ✓ | ✓ | ✓ | ✓ |
 
 Features an engine doesn't support are hidden or show a short note, rather than failing.
 
 ## Known limitations
 
-- PostgreSQL, SQL Server and SQLite have no logical dump, compare or import yet. Use `pg_dump`,
+- PostgreSQL, SQL Server and SQLite have no logical dump or schema synchronization yet. Use `pg_dump`,
   `sqlpackage` or the SQLite file backup in the meantime.
+- Data synchronization needs the same engine and table names on both sides, and a key in each table.
+- Moments with a UTC offset are written as UTC into columns that cannot keep an offset.
 - SQL Server: cancelling a query kills its session, because the driver has no attention signal, and the tab then
   reconnects. Only estimated plans are shown.
 - PostgreSQL: inserted rows don't report generated ids. Neither PostgreSQL nor SQL Server can reorder columns in
   the designer.
 - SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it
   finishes or is cancelled.
-- The user manager shows `SHOW GRANTS` but does not yet pre-tick the privilege matrix from existing grants.
-- Scheduled backups run only while the app is open and the connection is connected.
+- Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call `sqlvanta-cli job run` from cron.
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
 - Not implemented compared with commercial tools: Oracle, MongoDB and Redis drivers; Kerberos/LDAP or cloud IAM
   authentication; SSH agent forwarding and jump hosts; result charts; AI assistance; team sharing of connections;

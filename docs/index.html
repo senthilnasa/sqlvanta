@@ -67,7 +67,7 @@
             {
               "@type": "Question",
               "name": "Which databases does SQLvanta support?",
-              "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as users and privileges, dump/restore and schema compare, are MySQL/MariaDB-only for now." }
+              "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as SQL dump/restore and schema synchronization, are MySQL/MariaDB-only for now." }
             },
             {
               "@type": "Question",
@@ -483,7 +483,7 @@
                     <div class="feature-icon">✍️</div>
                     <div>
                         <h3>SQL Editor</h3>
-                        <p>Syntax highlighting, formatting (<kbd>Ctrl+Shift+F</kbd>) and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
+                        <p>Syntax highlighting, formatting (<kbd>F12</kbd>) and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
                     </div>
                 </div>
 
@@ -592,10 +592,10 @@
             </div>
 
             <div class="shortcut-grid">
-                <div class="shortcut-row"><span>Run statement at cursor</span> <kbd>Ctrl + Enter</kbd></div>
-                <div class="shortcut-row"><span>Run whole script</span>        <kbd>Ctrl + Shift + Enter</kbd></div>
+                <div class="shortcut-row"><span>Run statement at cursor</span> <kbd>F9</kbd></div>
+                <div class="shortcut-row"><span>Run whole script</span>        <kbd>Shift + F9</kbd></div>
                 <div class="shortcut-row"><span>Cancel running query</span>   <kbd>Esc</kbd></div>
-                <div class="shortcut-row"><span>Format SQL</span>             <kbd>Ctrl + Shift + F</kbd></div>
+                <div class="shortcut-row"><span>Format SQL</span>             <kbd>F12</kbd></div>
             </div>
         </section>
 
@@ -721,7 +721,7 @@
                         Which databases does SQLvanta support? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as users and privileges, dump/restore and schema compare, are MySQL/MariaDB-only for now — see the <a href="docs.html#engines" style="color:var(--brand-primary)">engine support table</a>.
+                        MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as SQL dump/restore and schema synchronization, are MySQL/MariaDB-only for now — see the <a href="docs.html#engines" style="color:var(--brand-primary)">engine support table</a>.
                     </p>
                 </details>
 

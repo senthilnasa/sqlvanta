@@ -35,7 +35,7 @@
       {
         "@type": "Question",
         "name": "Which databases does SQLvanta support?",
-        "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as users and privileges, dump/restore and schema compare, are MySQL/MariaDB-only for now." }
+        "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as SQL dump/restore and schema synchronization, are MySQL/MariaDB-only for now." }
       },
       {
         "@type": "Question",
@@ -204,10 +204,10 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Connect -->
       <section id="connect">
         <h2>Connections</h2>
-        <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once. Open the Connections dialog with the <strong>Connect</strong> button, then click <strong>New</strong> (or <strong>Import URL</strong>).</p>
-        <img src="assets/screenshots/connections.png" alt="SQLvanta Connections dialog with a list of saved connections and a form for engine, host, port, user, password saved in the vault, SSL/TLS mode, timeout, read-only, colour tag, SSH tunnel and advanced options" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once. Open the connection dialog with <kbd>Ctrl+M</kbd> or <strong>File → New connection</strong>, then click <strong>New</strong>. Each connection opens in its own tab.</p>
+        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
-          <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test</strong> to check the connection before <strong>Save</strong> or <strong>Connect</strong>.</li>
+          <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
           <li><strong>TLS modes</strong> — disabled, preferred, verify CA or verify identity, with a custom CA file.</li>
           <li><strong>SSH tunnels</strong> — password or private key, with trust-on-first-use host-key checking.</li>
           <li><strong>Read-only connections</strong> block statements that modify data or schema.</li>
@@ -220,13 +220,13 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Editor -->
       <section id="editor">
         <h2>SQL Editor</h2>
-        <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, a toolbar with Run, Run all, Stop, Format, Explain and History, and Messages, Plan and History tabs below" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, the object browser on the left, and Result, Profiler, Messages, Table Data, Info and History tabs below" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <p>Syntax highlighting, line numbers, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         <h3>Running SQL</h3>
-        <p>Run the statement at the cursor with <kbd>Ctrl+Enter</kbd> or the whole script with <kbd>Ctrl+Shift+Enter</kbd>. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
+        <p>Run the statement at the cursor with <kbd>F9</kbd>, the selection with <kbd>Ctrl+F9</kbd> or everything with <kbd>Shift+F9</kbd>. <kbd>F8</kbd> runs a query and lets you edit its result. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
         <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
         <h3>Formatting, EXPLAIN, history</h3>
-        <p>Format with <kbd>Ctrl+Shift+F</kbd>. EXPLAIN shows a plan tree that flags full table scans (JSON plans on MySQL and PostgreSQL). Query history is searchable; open and save <code>.sql</code> files; work in multiple tabs, which warn before closing with unsaved changes.</p>
+        <p>Format with <kbd>F12</kbd>. EXPLAIN shows a plan tree that flags full table scans (JSON plans on MySQL and PostgreSQL). Query history is searchable; open and save <code>.sql</code> files; work in multiple tabs, which warn before closing with unsaved changes.</p>
         <h3>Snippets</h3>
         <p>About 90 built-in snippets for the four engines, plus your own with <code>${variables}</code>.</p>
       </section>
@@ -234,13 +234,14 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Data -->
       <section id="data">
         <h2>Data Grid</h2>
-        <img src="assets/screenshots/table-data.png" alt="SQLvanta table data view with the users table open in a paged grid, a filter bar with a raw WHERE box, and Row, Save, Discard, SQL and Export buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
-        <p>Open a table from the explorer for a paged, sortable grid with Data, Structure and DDL views.</p>
+        <img src="assets/screenshots/table-data.png" alt="SQLvanta Table Data tab with the users table in an editable grid below the SQL editor" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>Double-click a table in the object browser, or press <kbd>F11</kbd>, to open it in the Table Data tab as a grid, form or text.</p>
         <ul>
           <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
           <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</li>
-          <li><strong>Copy and export</strong> — copy as TSV, a value inspector, and export to CSV, TSV, JSON, JSON Lines, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</li>
-          <li><strong>Import</strong> — CSV/JSON with column mapping, a preview, batch size, and insert/ignore/replace/upsert modes (MySQL/MariaDB only for now).</li>
+          <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</li>
+          <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert/ignore/replace/upsert modes; new tables get detected types.</li>
+          <li><strong>Data search</strong> — find a value across databases, tables and columns.</li>
           <li><strong>Test-data generator</strong> — names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</li>
         </ul>
       </section>
@@ -249,7 +250,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="schema">
         <h2>Schema Tools</h2>
         <ul>
-          <li><strong>Object explorer</strong> with a filter: databases/schemas, tables, views, procedures, functions, triggers and events.</li>
+          <li><strong>Object browser</strong> with a filter, multiple selection, drag and drop and right-click menus: databases/schemas, tables, views, procedures, functions, triggers and events.</li>
           <li><strong>Visual table designer</strong> — columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when <code>ALTER TABLE</code> can't make the change.</li>
           <li><strong>Create, alter, rename, duplicate, truncate and drop</strong> tables and databases; edit views, routines, triggers and events as SQL.</li>
         </ul>
@@ -283,13 +284,13 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <p>MySQL/MariaDB unless noted (see the <a href="#engines" style="color:var(--brand-primary)">engine support table</a>).</p>
         <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
-          <li><strong>Users and privileges</strong> — create, rename, drop, change password, grant and revoke at global, database or table level.</li>
+          <li><strong>Users and privileges</strong> — create, clone, rename, drop, limits, grant and revoke, down to columns and routines. Basic role management on PostgreSQL and SQL Server.</li>
           <li><strong>Process list</strong> — auto-refresh and kill query/connection (also PostgreSQL and SQL Server).</li>
           <li><strong>Server dashboard</strong> — live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
           <li><strong>Backup</strong> to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots. <strong>Restore</strong> with progress and a report of failed statements.</li>
-          <li><strong>Scheduled backups</strong> — hourly, daily, weekly or every N minutes, with retention.</li>
+          <li><strong>Scheduled jobs</strong> — backups with retention, data synchronization, imports, and queries mailed as reports; in the app, through Windows Task Scheduler, or with <code>sqlvanta-cli job run</code>.</li>
           <li><strong>SQLite</strong> — online file backup and restore.</li>
-          <li><strong>Schema compare</strong> and sync script, and <strong>data compare</strong> and sync, between any two MySQL/MariaDB databases, including across servers.</li>
+          <li><strong>Schema synchronization</strong> between MySQL/MariaDB databases, and <strong>data synchronization</strong> and <strong>visual data compare</strong> between servers of the same type.</li>
         </ul>
       </section>
 
@@ -303,7 +304,9 @@ sqlvanta-cli query  "Production" -f report.sql --format json     # a saved conne
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
 sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers</pre>
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli job list                                       # scheduled jobs of the app
+sqlvanta-cli job run "Nightly backup"</pre>
         <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
       </section>
 
@@ -313,10 +316,25 @@ sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop cu
         <table class="shortcut-table">
           <thead><tr><th>Action</th><th>Shortcut</th></tr></thead>
           <tbody>
-            <tr><td>Run the statement at the cursor</td><td><kbd>Ctrl+Enter</kbd></td></tr>
-            <tr><td>Run the whole script</td><td><kbd>Ctrl+Shift+Enter</kbd></td></tr>
-            <tr><td>Cancel a running query</td><td><kbd>Esc</kbd></td></tr>
-            <tr><td>Format SQL</td><td><kbd>Ctrl+Shift+F</kbd></td></tr>
+            <tr><td>Execute the query at the cursor</td><td><kbd>F9</kbd> / <kbd>Ctrl+Enter</kbd></td></tr>
+            <tr><td>Execute the selection</td><td><kbd>Ctrl+F9</kbd></td></tr>
+            <tr><td>Execute all queries</td><td><kbd>Shift+F9</kbd></td></tr>
+            <tr><td>Execute and edit the result</td><td><kbd>F8</kbd></td></tr>
+            <tr><td>Stop a running query</td><td><kbd>Esc</kbd></td></tr>
+            <tr><td>Format the query, the selection, everything</td><td><kbd>F12</kbd> / <kbd>Ctrl+F12</kbd> / <kbd>Shift+F12</kbd></td></tr>
+            <tr><td>Autocomplete</td><td><kbd>Ctrl+Space</kbd></td></tr>
+            <tr><td>New connection, new query tab</td><td><kbd>Ctrl+M</kbd> / <kbd>Ctrl+T</kbd></td></tr>
+            <tr><td>Open the selected table</td><td><kbd>F11</kbd></td></tr>
+            <tr><td>Create or alter a table</td><td><kbd>F4</kbd> / <kbd>F6</kbd></td></tr>
+            <tr><td>Indexes, foreign keys</td><td><kbd>F7</kbd> / <kbd>F10</kbd></td></tr>
+            <tr><td>Rename, drop, empty the selected object</td><td><kbd>F2</kbd> / <kbd>Del</kbd> / <kbd>Shift+Del</kbd></td></tr>
+            <tr><td>Refresh the object browser</td><td><kbd>F5</kbd></td></tr>
+            <tr><td>Filter the object browser</td><td><kbd>Ctrl+Shift+B</kbd></td></tr>
+            <tr><td>Backup, run a script, export data</td><td><kbd>Ctrl+Alt+E</kbd> / <kbd>Ctrl+Shift+Q</kbd> / <kbd>Ctrl+Alt+C</kbd></td></tr>
+            <tr><td>Schema and data synchronization</td><td><kbd>Ctrl+Q</kbd> / <kbd>Ctrl+Alt+W</kbd></td></tr>
+            <tr><td>Query builder, schema designer</td><td><kbd>Ctrl+K</kbd> / <kbd>Ctrl+Alt+D</kbd></td></tr>
+            <tr><td>Result tab 1 to 9</td><td><kbd>Alt+1 … Alt+9</kbd></td></tr>
+            <tr><td>All shortcuts</td><td><kbd>Shift+F1</kbd></td></tr>
           </tbody>
         </table>
         <p>The full list is under <strong>Help → Keyboard shortcuts</strong> in the app.</p>
@@ -354,10 +372,11 @@ sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop cu
             <tr><td>Events</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
             <tr><td>Process list / kill</td><td>✓</td><td>✓</td><td>✓ (kill ends the session)</td><td>–</td></tr>
             <tr><td>Dashboard</td><td>✓</td><td>✓</td><td>✓</td><td>basic</td></tr>
-            <tr><td>Users &amp; privileges</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+            <tr><td>Users &amp; privileges</td><td>✓</td><td>basic</td><td>basic</td><td>–</td></tr>
             <tr><td>SQL dump / restore, scheduled backups</td><td>✓</td><td>–</td><td>–</td><td>file backup/restore</td></tr>
-            <tr><td>Schema &amp; data compare</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
-            <tr><td>CSV/JSON import</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+            <tr><td>Schema synchronization</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+            <tr><td>Data synchronization, visual data compare</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Import (files, other connections, ODBC)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
           </tbody>
         </table>
         <p>Features an engine doesn't support are hidden or show a short note, rather than failing.</p>
@@ -367,12 +386,11 @@ sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop cu
       <section id="limitations">
         <h2>Known Limitations</h2>
         <ul>
-          <li>PostgreSQL, SQL Server and SQLite have no logical dump, compare or import yet. Use <code>pg_dump</code>, <code>sqlpackage</code> or the SQLite file backup in the meantime.</li>
+          <li>PostgreSQL, SQL Server and SQLite have no logical dump or schema synchronization yet. Use <code>pg_dump</code>, <code>sqlpackage</code> or the SQLite file backup in the meantime.</li>
           <li>SQL Server: cancelling a query kills its session, because the driver has no attention signal, and the tab then reconnects. Only estimated plans are shown.</li>
           <li>PostgreSQL: inserted rows don't report generated ids. Neither PostgreSQL nor SQL Server can reorder columns in the designer.</li>
           <li>SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it finishes or is cancelled.</li>
-          <li>The user manager shows <code>SHOW GRANTS</code> but does not yet pre-tick the privilege matrix from existing grants.</li>
-          <li>Scheduled backups run only while the app is open and the connection is connected.</li>
+          <li>Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call <code>sqlvanta-cli job run</code> from cron.</li>
           <li>Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.</li>
           <li>Not implemented compared with commercial tools: Oracle, MongoDB and Redis drivers; Kerberos/LDAP or cloud IAM authentication; SSH agent forwarding and jump hosts; result charts; AI assistance; team sharing of connections; a web or mobile version.</li>
         </ul>
