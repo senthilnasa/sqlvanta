@@ -277,7 +277,7 @@ impl Builder<'_> {
         let t = scale::compact(value);
         let w = self.measure(&t, SMALL);
         let rect = Rect::from_min_size(at - vec2(w * anchor.0, 13.0 * anchor.1), vec2(w, 13.0));
-        let room = self.s.plot.expand2(vec2(32.0, 14.0));
+        let room = self.s.plot.expand2(vec2(32.0, 18.0));
         if room.contains_rect(rect) && !self.labelled.iter().any(|r| r.intersects(rect.expand(1.0))) {
             self.labelled.push(rect);
             self.s.front.push(text(at, anchor, t, SMALL, self.i.style.ink));

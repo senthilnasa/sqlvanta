@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use egui::{Key, Modifiers, RichText, Sense};
+use egui::containers::menu::{MenuButton, MenuConfig};
+use egui::{Key, Modifiers, PopupCloseBehavior, RichText, Sense};
 use sqlvanta_core::db::data::{BrowseRequest, Filter, FilterOp, RowChange};
 use sqlvanta_core::db::edit::{EditKind, TableMeta};
 use sqlvanta_core::db::{Cell, ResultSet};
@@ -17,6 +18,9 @@ use super::prefs;
 use crate::icons::{self, Icon};
 use crate::runtime::{self, Task};
 use crate::theme;
+
+/// Room the paging controls, refresh and filter need in the toolbar.
+const PAGING_WIDTH: f32 = 390.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum ViewMode {
@@ -531,7 +535,18 @@ impl DataView {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(p) = o.paging {
-                    self.paging(ui, p, o, rs.rows.len() as u64, acts);
+                    let shown = rs.rows.len() as u64;
+                    // In a narrow window the controls would cover the buttons.
+                    if ui.available_width() >= PAGING_WIDTH {
+                        self.paging(ui, p, o, shown, acts);
+                    } else {
+                        let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+                        MenuButton::new("Rows ⏷").config(stay).ui(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.paging(ui, p, o, shown, acts))
+                            });
+                        });
+                    }
                 }
                 if o.busy {
                     if self.stoppable && ui.small_button("Stop").on_hover_text("Stop loading").clicked() {
