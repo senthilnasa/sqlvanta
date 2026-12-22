@@ -95,6 +95,7 @@ pub(crate) struct Builder {
     safe: Vec<Step>,
     full: Vec<Step>,
     pub warnings: Vec<String>,
+    refused: BTreeMap<usize, (Mode, String)>,
 }
 
 fn push_step(list: &mut Vec<Step>, rank: (u16, u32), item: usize, sql: &str, loss: Option<&str>) {
@@ -130,6 +131,16 @@ impl Builder {
         self.items.len() - 1
     }
 
+    /// The script cannot make this change: leave the item's statements out of
+    /// the scripts of `mode` and say why.
+    pub fn refuse(&mut self, mode: Mode, item: usize, reason: impl Into<String>) {
+        let reason = reason.into();
+        let entry = self.refused.entry(item).or_insert((mode, reason));
+        if entry.0 != mode {
+            entry.0 = Mode::Both;
+        }
+    }
+
     pub fn step(&mut self, mode: Mode, rank: (u16, u32), item: usize, sql: impl AsRef<str>) {
         self.lossy_step(mode, rank, item, sql, None);
     }
@@ -148,6 +159,14 @@ impl Builder {
     pub fn finish(mut self, dialect: Dialect, source_db: &str, target_db: &str) -> SchemaDiff {
         self.safe.sort_by_key(|s| s.rank);
         self.full.sort_by_key(|s| s.rank);
+        for (&i, (mode, _)) in &self.refused {
+            for (list, skip) in [(&mut self.safe, Mode::Full), (&mut self.full, Mode::Safe)] {
+                if *mode != skip {
+                    list.iter_mut().for_each(|s| s.owners.retain(|o| *o != i));
+                    list.retain(|s| !s.owners.is_empty());
+                }
+            }
+        }
         for (i, item) in self.items.iter_mut().enumerate() {
             let own = |l: &[Step]| l.iter().filter(|s| s.owners.contains(&i)).map(|s| s.sql.clone()).collect::<Vec<_>>();
             item.statements = own(&self.safe);
@@ -160,7 +179,10 @@ impl Builder {
                     item.statements.clear();
                 }
                 DiffStatus::Same | DiffStatus::Different => {
-                    if item.with_drops.is_empty() && item.statements.is_empty() {
+                    if let Some((_, reason)) = self.refused.get(&i) {
+                        item.status = DiffStatus::Different;
+                        item.summary = format!("cannot be synchronised: {reason}");
+                    } else if item.with_drops.is_empty() && item.statements.is_empty() {
                         item.status = DiffStatus::Same;
                         item.summary = "identical".into();
                     } else {
@@ -169,6 +191,12 @@ impl Builder {
                     }
                 }
             }
+        }
+        for (i, (mode, reason)) in &self.refused {
+            let item = &self.items[*i];
+            let when = if *mode == Mode::Full { " with drops" } else { "" };
+            let warning = format!("{} {} cannot be synchronised{when}: {reason}", item.kind.keyword(), item.name);
+            self.warnings.push(warning);
         }
         SchemaDiff {
             source_db: source_db.to_string(),
@@ -446,7 +474,11 @@ pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_d
     let dialect = plan.dialect;
     let mut s = format!("-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n", diff.source_db, diff.target_db);
     if steps.is_empty() {
-        s.push_str("-- Nothing to do: the schemas are identical.\n");
+        s.push_str(if diff.is_identical() {
+            "-- Nothing to do: the schemas are identical.\n"
+        } else {
+            "-- Nothing to do: nothing of what differs can be or was chosen to be run.\n"
+        });
         return s;
     }
     let end = if dialect == Dialect::SqlServer { "\nGO\n" } else { ";\n" };
@@ -467,6 +499,10 @@ pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_d
         }
         s.push_str(step.sql.trim_end().trim_end_matches(';'));
         s.push_str(end);
+        if dialect == Dialect::SqlServer {
+            s.push_str(GUARD);
+            s.push_str(end);
+        }
     }
     s.push('\n');
     for p in epilogue(dialect) {
@@ -476,12 +512,24 @@ pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_d
     s
 }
 
+/// A script runs batch after batch whatever happens: after a failure, undo
+/// the transaction and run nothing more.
+const GUARD: &str = "IF @@ERROR <> 0 OR @@TRANCOUNT = 0 BEGIN IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION; SET NOEXEC ON END";
+
 /// Statements around a script: session settings and the transaction.
 fn prologue(dialect: Dialect, source: &str, db: &str) -> Vec<String> {
     let v: &[&str] = match dialect {
         Dialect::Postgres => &["BEGIN", "", "SET LOCAL check_function_bodies = off"],
         Dialect::Sqlite => &["PRAGMA foreign_keys=OFF", "PRAGMA legacy_alter_table=ON", "BEGIN"],
-        _ => &["", "SET ANSI_NULLS ON", "SET QUOTED_IDENTIFIER ON", "SET ANSI_PADDING ON", "SET ANSI_WARNINGS ON"],
+        _ => &[
+            "",
+            "SET ANSI_NULLS ON",
+            "SET QUOTED_IDENTIFIER ON",
+            "SET ANSI_PADDING ON",
+            "SET ANSI_WARNINGS ON",
+            "SET XACT_ABORT ON",
+            "BEGIN TRANSACTION",
+        ],
     };
     v.iter()
         .map(|s| match (dialect, s.is_empty()) {
@@ -501,14 +549,15 @@ fn epilogue(dialect: Dialect) -> Vec<String> {
     let v: &[&str] = match dialect {
         Dialect::Postgres => &["COMMIT"],
         Dialect::Sqlite => &["COMMIT", "PRAGMA legacy_alter_table=OFF", "PRAGMA foreign_keys=ON"],
-        _ => &[],
+        _ => &["IF @@TRANCOUNT > 0 COMMIT TRANSACTION", "SET NOEXEC OFF"],
     };
     v.iter().map(|s| s.to_string()).collect()
 }
 
 impl SchemaDiff {
-    /// Run the chosen items on the target of any engine. PostgreSQL and SQLite
-    /// apply everything in one transaction, so a failure changes nothing.
+    /// Run the chosen items on the target of any engine. PostgreSQL, SQL
+    /// Server and SQLite apply everything in one transaction, so a failure
+    /// changes nothing.
     pub async fn apply_to(
         &self,
         target: &Session,
@@ -537,7 +586,7 @@ impl SchemaDiff {
         let mut report = match plan.dialect {
             Dialect::Postgres => postgres::apply(target, &before, &steps, cancel).await?,
             Dialect::Sqlite => sqlite::apply(target, &self.target_db, &steps, cancel).await?,
-            _ => mssql::apply(target, &before, &steps, opts.stop_on_error, cancel).await?,
+            _ => mssql::apply(target, &before, &steps, cancel).await?,
         };
         report.items_applied = if report.rolled_back {
             0
