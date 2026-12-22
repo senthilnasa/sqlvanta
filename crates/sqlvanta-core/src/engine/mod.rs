@@ -22,6 +22,7 @@
 //! reported by [`Capabilities`] so the UI can disable them.
 
 pub mod mssql;
+mod pg_gss;
 pub mod postgres;
 pub mod sqlite;
 

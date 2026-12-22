@@ -52,7 +52,7 @@ fn profile(e: &Env, key: &str) -> ConnectionProfile {
             port: e.port,
             username: e.user.clone(),
             key_path: key.into(),
-            use_agent: false,
+            ..Default::default()
         },
         ..Default::default()
     }
