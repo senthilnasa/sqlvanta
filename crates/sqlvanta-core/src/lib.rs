@@ -24,6 +24,7 @@ pub mod mail;
 pub mod profile;
 pub mod schedule;
 pub mod search;
+pub mod shared;
 pub mod snippets;
 pub mod sql;
 pub mod ssh_config;
