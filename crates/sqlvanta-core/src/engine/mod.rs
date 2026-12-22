@@ -101,6 +101,23 @@ impl Capabilities {
                 explain_json: false,
                 kill_query: true,
             },
+            // Not SQL databases: they have their own tools (`crate::mongo`,
+            // `crate::kv`), and none of these features.
+            EngineKind::MongoDb | EngineKind::Redis => Capabilities {
+                multiple_databases: true,
+                create_database: false,
+                procedures: false,
+                functions: false,
+                triggers: false,
+                events: false,
+                users: false,
+                processlist: false,
+                table_designer: false,
+                backup: false,
+                schema_compare: false,
+                explain_json: false,
+                kill_query: false,
+            },
             EngineKind::Sqlite => Capabilities {
                 multiple_databases: false,
                 create_database: false,
@@ -138,6 +155,8 @@ impl Dialect {
             EngineKind::Postgres => Dialect::Postgres,
             EngineKind::SqlServer => Dialect::SqlServer,
             EngineKind::Sqlite => Dialect::Sqlite,
+            // Never used: nothing builds SQL for these.
+            EngineKind::MongoDb | EngineKind::Redis => Dialect::default(),
         }
     }
 
@@ -204,6 +223,8 @@ pub enum Backend {
     Postgres(postgres::PgSession),
     SqlServer(mssql::MsSession),
     Sqlite(sqlite::LiteSession),
+    Mongo(crate::mongo::MongoSession),
+    Redis(crate::kv::RedisSession),
 }
 
 /// One live connection: a query tab, a browse view or a background job.
@@ -221,6 +242,8 @@ impl Session {
             EngineKind::Postgres => postgres::PgSession::test(profile, password).await,
             EngineKind::SqlServer => mssql::MsSession::test(profile, password).await,
             EngineKind::Sqlite => sqlite::LiteSession::test(profile).await,
+            EngineKind::MongoDb => crate::mongo::MongoSession::test(profile, password).await,
+            EngineKind::Redis => crate::kv::RedisSession::test(profile, password).await,
         }
     }
 
@@ -236,6 +259,8 @@ impl Session {
             Backend::Postgres(s) => s.profile = display,
             Backend::SqlServer(s) => s.profile = display,
             Backend::Sqlite(s) => s.profile = display,
+            Backend::Mongo(s) => s.profile = display,
+            Backend::Redis(s) => s.profile = display,
         }
         Ok(Session { backend, _tunnel: tunnel })
     }
@@ -256,6 +281,8 @@ impl Session {
             EngineKind::Postgres => Backend::Postgres(postgres::PgSession::connect(profile, password).await?),
             EngineKind::SqlServer => Backend::SqlServer(mssql::MsSession::connect(profile, password).await?),
             EngineKind::Sqlite => Backend::Sqlite(sqlite::LiteSession::connect(profile).await?),
+            EngineKind::MongoDb => Backend::Mongo(crate::mongo::MongoSession::connect(profile, password).await?),
+            EngineKind::Redis => Backend::Redis(crate::kv::RedisSession::connect(profile, password).await?),
         })
     }
 
@@ -265,6 +292,8 @@ impl Session {
             Backend::Postgres(s) => &s.profile,
             Backend::SqlServer(s) => &s.profile,
             Backend::Sqlite(s) => &s.profile,
+            Backend::Mongo(s) => &s.profile,
+            Backend::Redis(s) => &s.profile,
         }
     }
 
@@ -274,6 +303,8 @@ impl Session {
             Backend::Postgres(s) => &s.info,
             Backend::SqlServer(s) => &s.info,
             Backend::Sqlite(s) => &s.info,
+            Backend::Mongo(s) => &s.info,
+            Backend::Redis(s) => &s.info,
         }
     }
 
@@ -302,6 +333,20 @@ impl Session {
         }
     }
 
+    pub fn as_mongo(&self) -> Option<&crate::mongo::MongoSession> {
+        match &self.backend {
+            Backend::Mongo(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_redis(&self) -> Option<&crate::kv::RedisSession> {
+        match &self.backend {
+            Backend::Redis(s) => Some(s),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> EngineKind {
         self.profile().engine
     }
@@ -321,6 +366,7 @@ impl Session {
             Backend::Postgres(s) => Connection::Postgres(s.conn().await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.conn().await?),
             Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Mongo(_) | Backend::Redis(_) => return Err(unsupported(self.kind(), "SQL")),
         })
     }
 
@@ -336,6 +382,7 @@ impl Session {
             Backend::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
             Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Mongo(_) | Backend::Redis(_) => return Err(unsupported(self.kind(), "SQL")),
         })
     }
 
@@ -347,6 +394,7 @@ impl Session {
             Backend::Postgres(s) => s.cancel(id).await,
             Backend::SqlServer(s) => s.cancel(id).await,
             Backend::Sqlite(s) => s.cancel(id).await,
+            Backend::Mongo(_) | Backend::Redis(_) => Err(unsupported(self.kind(), "SQL")),
         }
     }
 
@@ -356,6 +404,8 @@ impl Session {
             Backend::Postgres(s) => s.disconnect().await,
             Backend::SqlServer(s) => s.disconnect().await,
             Backend::Sqlite(s) => s.disconnect().await,
+            Backend::Mongo(s) => s.disconnect().await,
+            Backend::Redis(_) => {}
         }
     }
 }

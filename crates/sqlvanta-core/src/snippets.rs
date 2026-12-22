@@ -1189,6 +1189,7 @@ mod tests {
                 }
                 Some(EngineKind::Postgres) | Some(EngineKind::Sqlite) => assert!(!sql.contains('`'), "{} uses backticks", s.name),
                 Some(EngineKind::MySql) => assert!(!sql.contains("pg_") && !sql.contains("sys.dm_"), "{}", s.name),
+                Some(EngineKind::MongoDb | EngineKind::Redis) => panic!("{}: not an SQL database", s.name),
                 None => {
                     // Engine-neutral: no LIMIT/TOP, no backticks.
                     assert!(!sql.contains(" limit ") && !sql.contains(" top ") && !sql.contains('`'), "{}", s.name);

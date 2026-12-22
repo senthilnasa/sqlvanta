@@ -20,10 +20,14 @@ pub enum EngineKind {
     SqlServer,
     /// `host` holds the database file path.
     Sqlite,
+    MongoDb,
+    /// Redis and Valkey.
+    Redis,
 }
 
 impl EngineKind {
-    pub const ALL: [EngineKind; 4] = [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite];
+    pub const ALL: [EngineKind; 6] =
+        [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite, EngineKind::MongoDb, EngineKind::Redis];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -31,6 +35,8 @@ impl EngineKind {
             EngineKind::Postgres => "PostgreSQL",
             EngineKind::SqlServer => "SQL Server",
             EngineKind::Sqlite => "SQLite",
+            EngineKind::MongoDb => "MongoDB",
+            EngineKind::Redis => "Redis / Valkey",
         }
     }
 
@@ -40,6 +46,8 @@ impl EngineKind {
             EngineKind::Postgres => 5432,
             EngineKind::SqlServer => 1433,
             EngineKind::Sqlite => 0,
+            EngineKind::MongoDb => 27017,
+            EngineKind::Redis => 6379,
         }
     }
 
@@ -48,13 +56,19 @@ impl EngineKind {
             EngineKind::MySql => "root",
             EngineKind::Postgres => "postgres",
             EngineKind::SqlServer => "sa",
-            EngineKind::Sqlite => "",
+            EngineKind::Sqlite | EngineKind::MongoDb | EngineKind::Redis => "",
         }
     }
 
     /// Whether the engine talks to a network server (false for SQLite).
     pub fn is_networked(self) -> bool {
         !matches!(self, EngineKind::Sqlite)
+    }
+
+    /// Whether the engine speaks SQL (false for MongoDB and Redis, which
+    /// have their own tools).
+    pub fn is_sql(self) -> bool {
+        !matches!(self, EngineKind::MongoDb | EngineKind::Redis)
     }
 }
 
@@ -193,6 +207,49 @@ impl SslMode {
     }
 }
 
+/// How MongoDB verifies the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MongoMechanism {
+    /// SCRAM, the version chosen with the server.
+    #[default]
+    Default,
+    #[serde(rename = "SCRAM-SHA-1")]
+    ScramSha1,
+    #[serde(rename = "SCRAM-SHA-256")]
+    ScramSha256,
+    /// The client certificate is the identity.
+    #[serde(rename = "MONGODB-X509")]
+    X509,
+}
+
+impl MongoMechanism {
+    pub const ALL: [MongoMechanism; 4] =
+        [MongoMechanism::Default, MongoMechanism::ScramSha256, MongoMechanism::ScramSha1, MongoMechanism::X509];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MongoMechanism::Default => "SCRAM (negotiated)",
+            MongoMechanism::ScramSha1 => "SCRAM-SHA-1",
+            MongoMechanism::ScramSha256 => "SCRAM-SHA-256",
+            MongoMechanism::X509 => "X.509 client certificate",
+        }
+    }
+}
+
+/// Settings only MongoDB has. None of them is a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MongoOptions {
+    /// `host` is a DNS name with SRV records (`mongodb+srv://`).
+    pub srv: bool,
+    /// Database that holds the user; empty = `admin`.
+    pub auth_source: String,
+    pub mechanism: MongoMechanism,
+    pub replica_set: String,
+    /// Talk to this one member only.
+    pub direct: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConnectionProfile {
@@ -244,6 +301,7 @@ pub struct ConnectionProfile {
     pub auth: AuthKind,
     pub auth_options: AuthOptions,
     pub ssh: SshConfig,
+    pub mongo: MongoOptions,
     /// The server's own address while `host` and `port` point at a tunnel.
     #[serde(skip)]
     pub via_tunnel: Option<(String, u16)>,
@@ -284,6 +342,7 @@ impl Default for ConnectionProfile {
             auth: AuthKind::Password,
             auth_options: AuthOptions::default(),
             ssh: SshConfig::default(),
+            mongo: MongoOptions::default(),
             via_tunnel: None,
             ephemeral: false,
         }
@@ -296,7 +355,17 @@ impl ConnectionProfile {
         if self.engine == EngineKind::Sqlite {
             return self.host.clone();
         }
+        if !self.engine.is_sql() {
+            let at = if self.username.is_empty() { String::new() } else { format!("{}@", self.username) };
+            let port = if self.has_port() { format!(":{}", self.port) } else { String::new() };
+            return format!("{at}{}{port}", self.host);
+        }
         format!("{}@{}:{}", self.username, self.host, self.port)
+    }
+
+    /// Whether `port` is used: not with a MongoDB SRV name or a list of hosts.
+    pub fn has_port(&self) -> bool {
+        !(self.engine == EngineKind::MongoDb && (self.mongo.srv || self.host.contains(',')))
     }
 
     /// The sign-in method in use; older files only had the clear-text switch.
@@ -315,6 +384,9 @@ impl ConnectionProfile {
 
     /// Whether connecting needs a password from the user.
     pub fn needs_password(&self) -> bool {
+        if self.engine == EngineKind::MongoDb && (self.mongo.mechanism == MongoMechanism::X509 || self.username.is_empty()) {
+            return false;
+        }
         self.engine.is_networked() && self.auth_kind().uses_password()
     }
 
@@ -374,11 +446,12 @@ impl ConnectionProfile {
         if self.engine == EngineKind::Sqlite {
             return Ok(());
         }
-        if self.port == 0 {
+        if self.port == 0 && self.has_port() {
             return Err(Error::invalid("Port must be between 1 and 65535"));
         }
         crate::auth::validate(self)?;
-        if self.username.trim().is_empty() && self.auth_kind().needs_username() {
+        // MongoDB may run without authentication; Redis may have a password only.
+        if self.username.trim().is_empty() && self.auth_kind().needs_username() && self.engine.is_sql() {
             return Err(Error::invalid("User name is required"));
         }
         if self.ssh.enabled && (self.ssh.host.trim().is_empty() || self.ssh.username.trim().is_empty()) {
@@ -399,7 +472,9 @@ impl ConnectionProfile {
                 return Err(Error::invalid("A local socket cannot be used through an SSH tunnel"));
             }
         }
-        if self.ssl_cert_path.trim().is_empty() != self.ssl_key_path.trim().is_empty() {
+        self.validate_nosql()?;
+        // MongoDB takes certificate and key in one file.
+        if self.engine != EngineKind::MongoDb && self.ssl_cert_path.trim().is_empty() != self.ssl_key_path.trim().is_empty() {
             return Err(Error::invalid("A client certificate and its key must be given together"));
         }
         if matches!(self.ssl_mode, SslMode::VerifyCa | SslMode::VerifyIdentity)
@@ -411,9 +486,33 @@ impl ConnectionProfile {
         Ok(())
     }
 
+    fn validate_nosql(&self) -> Result<()> {
+        match self.engine {
+            EngineKind::Redis => {
+                let db = self.database.trim();
+                if !db.is_empty() && db.parse::<u32>().is_err() {
+                    return Err(Error::invalid("The Redis database is a number, such as 0"));
+                }
+            }
+            EngineKind::MongoDb => {
+                if self.ssh.enabled && (self.mongo.srv || self.host.contains(',')) {
+                    return Err(Error::invalid("An SSH tunnel needs one MongoDB host, not an SRV name or a list"));
+                }
+                if self.mongo.mechanism == MongoMechanism::X509 && (self.ssl_mode == SslMode::Disabled || self.ssl_cert_path.is_empty()) {
+                    return Err(Error::invalid("X.509 sign-in needs TLS and a client certificate"));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Parse `mysql://user[:password]@host[:port][/database][?ssl=disabled|preferred|verify_ca|verify_identity]`.
     /// Returns the profile and the password, if one was given.
     pub fn from_url(name: &str, url: &str) -> Result<(Self, Option<String>)> {
+        if let Some(parsed) = crate::nosql_url::parse(name, url) {
+            return parsed;
+        }
         if let Some(path) = url.strip_prefix("sqlite://") {
             // `sqlite:///C:/data/a.db` is the usual way to write a Windows path.
             let path = match path.as_bytes() {
@@ -441,7 +540,10 @@ impl ConnectionProfile {
         } else if let Some(r) = url.strip_prefix("sqlserver://").or_else(|| url.strip_prefix("mssql://")) {
             (EngineKind::SqlServer, r)
         } else {
-            return Err(Error::invalid("URL must start with mysql://, mariadb://, postgres://, sqlserver:// or sqlite://"));
+            return Err(Error::invalid(
+                "URL must start with mysql://, mariadb://, postgres://, sqlserver://, sqlite://, mongodb://, mongodb+srv://, \
+                 redis://, rediss:// or valkey://",
+            ));
         };
         let (main, query) = match rest.split_once('?') {
             Some((m, q)) => (m, Some(q)),
@@ -522,7 +624,7 @@ impl ConnectionProfile {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

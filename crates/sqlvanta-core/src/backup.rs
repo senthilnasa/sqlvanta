@@ -222,6 +222,8 @@ pub fn is_system_database_for(kind: EngineKind, name: &str) -> bool {
         EngineKind::Postgres => n == "information_schema" || n.starts_with("pg_"),
         EngineKind::SqlServer => matches!(n.as_str(), "master" | "model" | "msdb" | "tempdb"),
         EngineKind::Sqlite => n == "temp",
+        EngineKind::MongoDb => matches!(n.as_str(), "admin" | "local" | "config"),
+        EngineKind::Redis => false,
     }
 }
 
@@ -662,6 +664,7 @@ async fn dump_other(
         EngineKind::SqlServer => (mssql::HEADER, ""),
         EngineKind::Sqlite => (sqlite::HEADER, sqlite::FOOTER),
         EngineKind::MySql => return Err(Error::invalid("MySQL connections use the MySQL dump")),
+        EngineKind::MongoDb | EngineKind::Redis => return Err(crate::engine::unsupported(session.kind(), "SQL dumps")),
     };
     let mut intro = String::new();
     if opts.version_comment {

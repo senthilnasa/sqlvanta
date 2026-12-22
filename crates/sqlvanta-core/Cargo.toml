@@ -12,6 +12,8 @@ rust-version.workspace = true
 encoding_rs = "0.8"
 tokio = { workspace = true, features = ["process", "net"] }
 mysql_async.workspace = true
+mongodb.workspace = true
+redis.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
