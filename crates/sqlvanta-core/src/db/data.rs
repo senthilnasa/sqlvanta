@@ -83,6 +83,9 @@ impl Filter {
                 Dialect::MySql => "",
                 _ => " ESCAPE '\\'",
             };
+            if d == Dialect::Oracle {
+                return format!("UPPER({c}) LIKE UPPER({}){escape}", d.quote_literal(&pattern));
+            }
             let op = if d == Dialect::Postgres { "::text ILIKE" } else { " LIKE" };
             format!("{c}{op} {}{escape}", d.quote_literal(&pattern))
         };
@@ -213,6 +216,8 @@ impl BrowseRequest {
             if self.order_by.is_empty() {
                 sql.push_str(" ORDER BY (SELECT NULL)");
             }
+            sql.push_str(&format!(" OFFSET {} ROWS FETCH NEXT {} ROWS ONLY", self.offset, self.limit));
+        } else if self.limit > 0 && d == Dialect::Oracle {
             sql.push_str(&format!(" OFFSET {} ROWS FETCH NEXT {} ROWS ONLY", self.offset, self.limit));
         } else if self.limit > 0 {
             sql.push_str(&format!(" LIMIT {}, {}", self.offset, self.limit));

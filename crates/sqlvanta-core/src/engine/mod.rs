@@ -9,6 +9,7 @@
 //! | PostgreSQL          | [`postgres`]           | `tokio-postgres`|
 //! | Microsoft SQL Server| [`mssql`]              | `tiberius`      |
 //! | SQLite              | [`sqlite`]             | `rusqlite`      |
+//! | Oracle Database     | [`oracle`]             | `oracle` (ODPI) |
 //!
 //! All engines return the shared types from [`crate::db`] (`ResultSet`,
 //! `StatementOutcome`, `meta::*`, `data::*`, `ddl::*`), so results, the
@@ -22,6 +23,7 @@
 //! reported by [`Capabilities`] so the UI can disable them.
 
 pub mod mssql;
+pub mod oracle;
 mod pg_gss;
 pub mod postgres;
 pub mod sqlite;
@@ -116,6 +118,22 @@ impl Capabilities {
                 explain_json: false,
                 kill_query: false,
             },
+            EngineKind::Oracle => Capabilities {
+                multiple_databases: true,
+                // A schema is a user: creating one is user management.
+                create_database: false,
+                procedures: true,
+                functions: true,
+                triggers: true,
+                events: false,
+                users: false,
+                processlist: true,
+                table_designer: true,
+                backup: false,
+                schema_compare: false,
+                explain_json: true,
+                kill_query: true,
+            },
         }
     }
 }
@@ -129,6 +147,7 @@ pub enum Dialect {
     Postgres,
     SqlServer,
     Sqlite,
+    Oracle,
 }
 
 impl Dialect {
@@ -138,14 +157,43 @@ impl Dialect {
             EngineKind::Postgres => Dialect::Postgres,
             EngineKind::SqlServer => Dialect::SqlServer,
             EngineKind::Sqlite => Dialect::Sqlite,
+            EngineKind::Oracle => Dialect::Oracle,
         }
     }
 
     pub fn quote_ident(self, name: &str) -> String {
         match self {
             Dialect::MySql => crate::sql::quote_ident(name),
-            Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
+            Dialect::Postgres | Dialect::Sqlite | Dialect::Oracle => format!("\"{}\"", name.replace('"', "\"\"")),
             Dialect::SqlServer => format!("[{}]", name.replace(']', "]]")),
+        }
+    }
+
+    /// The statements of a script, split the way the engine reads it.
+    pub fn split_statements(self, script: &str) -> Vec<crate::sql::splitter::Statement> {
+        match self {
+            Dialect::Oracle => oracle::split(script),
+            _ => crate::sql::split_statements(script),
+        }
+    }
+
+    /// The statement at byte `cursor` of a script.
+    pub fn statement_at(self, script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
+        match self {
+            Dialect::Oracle => oracle::statement_at(script, cursor),
+            _ => crate::sql::splitter::statement_at(script, cursor),
+        }
+    }
+
+    /// The name an object gets when it is created from typed or imported
+    /// text: Oracle stores unquoted names in upper case, so a plain lower-case
+    /// name is created that way. Names of existing objects stay as they are.
+    pub fn new_name(self, name: &str) -> String {
+        let plain = name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_$#".contains(c));
+        match self {
+            Dialect::Oracle if plain => name.to_ascii_uppercase(),
+            _ => name.to_string(),
         }
     }
 
@@ -175,9 +223,17 @@ impl Dialect {
         use crate::db::Cell;
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         match cell {
+            // Oracle limits one literal to 4000 bytes; longer text is joined.
+            Cell::Text(s) if self == Dialect::Oracle && s.len() > 4000 => {
+                let chars: Vec<char> = s.chars().collect();
+                let parts: Vec<String> =
+                    chars.chunks(1000).map(|c| format!("TO_CLOB({})", self.quote_literal(&c.iter().collect::<String>()))).collect();
+                parts.join(" || ")
+            }
             Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.quote_literal(s),
             Cell::Bytes(b) if self == Dialect::Postgres => format!("'\\x{}'", hex(b)),
             Cell::Bytes(b) if self == Dialect::SqlServer => format!("0x{}", hex(b)),
+            Cell::Bytes(b) if self == Dialect::Oracle => format!("HEXTORAW('{}')", hex(b)),
             other => other.to_sql_literal(numeric),
         }
     }
@@ -186,6 +242,7 @@ impl Dialect {
     pub fn select_limit(self, db: &str, table: &str, limit: u64) -> String {
         match self {
             Dialect::SqlServer => format!("SELECT TOP ({limit}) * FROM {}", self.qualified(db, table)),
+            Dialect::Oracle => format!("SELECT * FROM {} FETCH FIRST {limit} ROWS ONLY", self.qualified(db, table)),
             _ => format!("SELECT * FROM {} LIMIT {limit}", self.qualified(db, table)),
         }
     }
@@ -204,6 +261,7 @@ pub enum Backend {
     Postgres(postgres::PgSession),
     SqlServer(mssql::MsSession),
     Sqlite(sqlite::LiteSession),
+    Oracle(oracle::OraSession),
 }
 
 /// One live connection: a query tab, a browse view or a background job.
@@ -212,6 +270,7 @@ pub enum Connection {
     Postgres(postgres::PgConn),
     SqlServer(mssql::MsConn),
     Sqlite(sqlite::LiteConn),
+    Oracle(oracle::OraConn),
 }
 
 impl Session {
@@ -221,6 +280,7 @@ impl Session {
             EngineKind::Postgres => postgres::PgSession::test(profile, password).await,
             EngineKind::SqlServer => mssql::MsSession::test(profile, password).await,
             EngineKind::Sqlite => sqlite::LiteSession::test(profile).await,
+            EngineKind::Oracle => oracle::OraSession::test(profile, password).await,
         }
     }
 
@@ -236,6 +296,7 @@ impl Session {
             Backend::Postgres(s) => s.profile = display,
             Backend::SqlServer(s) => s.profile = display,
             Backend::Sqlite(s) => s.profile = display,
+            Backend::Oracle(s) => s.profile = display,
         }
         Ok(Session { backend, _tunnel: tunnel })
     }
@@ -256,6 +317,7 @@ impl Session {
             EngineKind::Postgres => Backend::Postgres(postgres::PgSession::connect(profile, password).await?),
             EngineKind::SqlServer => Backend::SqlServer(mssql::MsSession::connect(profile, password).await?),
             EngineKind::Sqlite => Backend::Sqlite(sqlite::LiteSession::connect(profile).await?),
+            EngineKind::Oracle => Backend::Oracle(oracle::OraSession::connect(profile, password).await?),
         })
     }
 
@@ -265,6 +327,7 @@ impl Session {
             Backend::Postgres(s) => &s.profile,
             Backend::SqlServer(s) => &s.profile,
             Backend::Sqlite(s) => &s.profile,
+            Backend::Oracle(s) => &s.profile,
         }
     }
 
@@ -274,6 +337,7 @@ impl Session {
             Backend::Postgres(s) => &s.info,
             Backend::SqlServer(s) => &s.info,
             Backend::Sqlite(s) => &s.info,
+            Backend::Oracle(s) => &s.info,
         }
     }
 
@@ -321,6 +385,7 @@ impl Session {
             Backend::Postgres(s) => Connection::Postgres(s.conn().await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.conn().await?),
             Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Oracle(s) => Connection::Oracle(s.conn().await?),
         })
     }
 
@@ -336,6 +401,7 @@ impl Session {
             Backend::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
             Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Oracle(s) => Connection::Oracle(s.dedicated(timeout_secs).await?),
         })
     }
 
@@ -347,6 +413,7 @@ impl Session {
             Backend::Postgres(s) => s.cancel(id).await,
             Backend::SqlServer(s) => s.cancel(id).await,
             Backend::Sqlite(s) => s.cancel(id).await,
+            Backend::Oracle(s) => s.cancel(id).await,
         }
     }
 
@@ -356,6 +423,7 @@ impl Session {
             Backend::Postgres(s) => s.disconnect().await,
             Backend::SqlServer(s) => s.disconnect().await,
             Backend::Sqlite(s) => s.disconnect().await,
+            Backend::Oracle(s) => s.disconnect().await,
         }
     }
 }
@@ -368,6 +436,7 @@ impl Connection {
             Connection::Postgres(c) => c.id(),
             Connection::SqlServer(c) => c.id(),
             Connection::Sqlite(c) => c.id(),
+            Connection::Oracle(c) => c.id(),
         }
     }
 
@@ -377,6 +446,7 @@ impl Connection {
             Connection::Postgres(_) => EngineKind::Postgres,
             Connection::SqlServer(_) => EngineKind::SqlServer,
             Connection::Sqlite(_) => EngineKind::Sqlite,
+            Connection::Oracle(_) => EngineKind::Oracle,
         }
     }
 
@@ -396,6 +466,7 @@ impl Connection {
             Connection::Postgres(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::SqlServer(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::Sqlite(c) => c.execute_script(script, opts, cancel, on_progress).await,
+            Connection::Oracle(c) => c.execute_script(script, opts, cancel, on_progress).await,
         }
     }
 
@@ -405,6 +476,7 @@ impl Connection {
             Connection::Postgres(c) => c.list_databases().await,
             Connection::SqlServer(c) => c.list_databases().await,
             Connection::Sqlite(c) => c.list_databases().await,
+            Connection::Oracle(c) => c.list_databases().await,
         }
     }
 
@@ -414,6 +486,7 @@ impl Connection {
             Connection::Postgres(c) => c.list_objects(db).await,
             Connection::SqlServer(c) => c.list_objects(db).await,
             Connection::Sqlite(c) => c.list_objects(db).await,
+            Connection::Oracle(c) => c.list_objects(db).await,
         }
     }
 
@@ -423,6 +496,7 @@ impl Connection {
             Connection::Postgres(c) => c.columns(db, table).await,
             Connection::SqlServer(c) => c.columns(db, table).await,
             Connection::Sqlite(c) => c.columns(db, table).await,
+            Connection::Oracle(c) => c.columns(db, table).await,
         }
     }
 
@@ -434,6 +508,7 @@ impl Connection {
             Connection::Postgres(c) => c.all_columns(db).await,
             Connection::SqlServer(c) => c.all_columns(db).await,
             Connection::Sqlite(c) => c.all_columns(db).await,
+            Connection::Oracle(c) => c.all_columns(db).await,
         }
     }
 
@@ -443,6 +518,7 @@ impl Connection {
             Connection::Postgres(c) => c.indexes(db, table).await,
             Connection::SqlServer(c) => c.indexes(db, table).await,
             Connection::Sqlite(c) => c.indexes(db, table).await,
+            Connection::Oracle(c) => c.indexes(db, table).await,
         }
     }
 
@@ -452,6 +528,7 @@ impl Connection {
             Connection::Postgres(c) => c.foreign_keys(db, table).await,
             Connection::SqlServer(c) => c.foreign_keys(db, table).await,
             Connection::Sqlite(c) => c.foreign_keys(db, table).await,
+            Connection::Oracle(c) => c.foreign_keys(db, table).await,
         }
     }
 
@@ -461,6 +538,7 @@ impl Connection {
             Connection::Postgres(c) => c.all_foreign_keys(db).await,
             Connection::SqlServer(c) => c.all_foreign_keys(db).await,
             Connection::Sqlite(c) => c.all_foreign_keys(db).await,
+            Connection::Oracle(c) => c.all_foreign_keys(db).await,
         }
     }
 
@@ -470,6 +548,7 @@ impl Connection {
             Connection::Postgres(c) => c.check_constraints(db, table).await,
             Connection::SqlServer(c) => c.check_constraints(db, table).await,
             Connection::Sqlite(c) => c.check_constraints(db, table).await,
+            Connection::Oracle(c) => c.check_constraints(db, table).await,
         }
     }
 
@@ -480,6 +559,7 @@ impl Connection {
             Connection::Postgres(c) => c.show_create(kind, db, name).await,
             Connection::SqlServer(c) => c.show_create(kind, db, name).await,
             Connection::Sqlite(c) => c.show_create(kind, db, name).await,
+            Connection::Oracle(c) => c.show_create(kind, db, name).await,
         }
     }
 
@@ -489,6 +569,7 @@ impl Connection {
             Connection::Postgres(c) => c.primary_key(db, table).await,
             Connection::SqlServer(c) => c.primary_key(db, table).await,
             Connection::Sqlite(c) => c.primary_key(db, table).await,
+            Connection::Oracle(c) => c.primary_key(db, table).await,
         }
     }
 
@@ -498,6 +579,7 @@ impl Connection {
             Connection::Postgres(c) => c.browse(req).await,
             Connection::SqlServer(c) => c.browse(req).await,
             Connection::Sqlite(c) => c.browse(req).await,
+            Connection::Oracle(c) => c.browse(req).await,
         }
     }
 
@@ -507,6 +589,7 @@ impl Connection {
             Connection::Postgres(c) => c.apply_changes(db, table, changes, whole_row).await,
             Connection::SqlServer(c) => c.apply_changes(db, table, changes, whole_row).await,
             Connection::Sqlite(c) => c.apply_changes(db, table, changes, whole_row).await,
+            Connection::Oracle(c) => c.apply_changes(db, table, changes, whole_row).await,
         }
     }
 
@@ -517,6 +600,7 @@ impl Connection {
             Connection::MySql(c) => crate::db::data::apply_changes_nested(c, db, table, changes, whole_row).await,
             Connection::Postgres(c) => c.apply_changes_with(db, table, changes, whole_row, true).await,
             Connection::SqlServer(c) => c.apply_changes_with(db, table, changes, whole_row, true).await,
+            Connection::Oracle(c) => c.apply_changes_with(db, table, changes, whole_row, true).await,
             // Already a savepoint.
             Connection::Sqlite(c) => c.apply_changes(db, table, changes, whole_row).await,
         }
@@ -529,6 +613,7 @@ impl Connection {
             Connection::Postgres(c) => c.preview_changes(db, table, changes, whole_row, numeric),
             Connection::SqlServer(c) => c.preview_changes(db, table, changes, whole_row, numeric),
             Connection::Sqlite(c) => c.preview_changes(db, table, changes, whole_row, numeric),
+            Connection::Oracle(c) => c.preview_changes(db, table, changes, whole_row, numeric),
         }
     }
 
@@ -537,6 +622,7 @@ impl Connection {
         match self {
             Connection::MySql(c) => mysql_async::prelude::Queryable::ping(c).await.map_err(Error::from),
             Connection::Sqlite(_) => Ok(()),
+            Connection::Oracle(c) => c.ping().await,
             _ => self.current_database().await.map(drop),
         }
     }
@@ -547,6 +633,7 @@ impl Connection {
             Connection::Postgres(c) => c.use_database(db).await,
             Connection::SqlServer(c) => c.use_database(db).await,
             Connection::Sqlite(c) => c.use_database(db).await,
+            Connection::Oracle(c) => c.use_database(db).await,
         }
     }
 
@@ -556,6 +643,7 @@ impl Connection {
             Connection::Postgres(c) => c.current_database().await,
             Connection::SqlServer(c) => c.current_database().await,
             Connection::Sqlite(c) => c.current_database().await,
+            Connection::Oracle(c) => c.current_database().await,
         }
     }
 
@@ -566,6 +654,7 @@ impl Connection {
             Connection::Postgres(c) => c.explain(sql).await,
             Connection::SqlServer(c) => c.explain(sql).await,
             Connection::Sqlite(c) => c.explain(sql).await,
+            Connection::Oracle(c) => c.explain(sql).await,
         }
     }
 
@@ -578,6 +667,7 @@ impl Connection {
                 Ok(rs)
             }
             Connection::Postgres(c) => c.explain_json(sql).await,
+            Connection::Oracle(c) => c.explain_json(sql).await,
             _ => Err(Error::Unsupported { server: self.kind().label().into(), what: "JSON execution plans".into() }),
         }
     }
@@ -588,6 +678,7 @@ impl Connection {
             Connection::Postgres(c) => c.processlist().await,
             Connection::SqlServer(c) => c.processlist().await,
             Connection::Sqlite(_) => Err(unsupported(EngineKind::Sqlite, "process list")),
+            Connection::Oracle(c) => c.processlist().await,
         }
     }
 
@@ -597,6 +688,7 @@ impl Connection {
             Connection::Postgres(c) => c.kill(id, query_only).await,
             Connection::SqlServer(c) => c.kill(id, query_only).await,
             Connection::Sqlite(_) => Err(unsupported(EngineKind::Sqlite, "killing connections")),
+            Connection::Oracle(c) => c.kill(id, query_only).await,
         }
     }
 
@@ -607,6 +699,7 @@ impl Connection {
             Connection::Postgres(c) => c.status().await,
             Connection::SqlServer(c) => c.status().await,
             Connection::Sqlite(c) => c.status().await,
+            Connection::Oracle(c) => c.status().await,
         }
     }
 
@@ -617,6 +710,7 @@ impl Connection {
             Connection::Postgres(c) => c.table_design(db, table).await,
             Connection::SqlServer(c) => c.table_design(db, table).await,
             Connection::Sqlite(c) => c.table_design(db, table).await,
+            Connection::Oracle(c) => c.table_design(db, table).await,
         }
     }
 
@@ -630,6 +724,7 @@ impl Connection {
             Connection::Postgres(c) => c.design_sql(db, old, new),
             Connection::SqlServer(c) => c.design_sql(db, old, new),
             Connection::Sqlite(c) => c.design_sql(db, old, new),
+            Connection::Oracle(c) => c.design_sql(db, old, new),
         }
     }
 

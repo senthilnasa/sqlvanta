@@ -59,6 +59,7 @@ pub async fn exec(conn: &mut Connection, sql: &str) -> Result<u64> {
 pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
     match dialect {
         Dialect::MySql => cell.to_sql_literal(numeric),
+        Dialect::Oracle => dialect.literal(cell, numeric),
         _ => match cell {
             Cell::Null => "NULL".into(),
             Cell::Int(i) => i.to_string(),
@@ -383,7 +384,7 @@ impl TablePlan {
         let range = Range { after: after.clone(), upto: None };
         let keys = self.column_list(&self.key);
         let page = match self.dialect {
-            Dialect::SqlServer => format!("OFFSET {} ROWS FETCH NEXT 1 ROWS ONLY", chunk_rows - 1),
+            Dialect::SqlServer | Dialect::Oracle => format!("OFFSET {} ROWS FETCH NEXT 1 ROWS ONLY", chunk_rows - 1),
             _ => format!("LIMIT 1 OFFSET {}", chunk_rows - 1),
         };
         let sql = format!("SELECT {keys} FROM {}{} ORDER BY {keys} {page}", self.name(Side::Source), self.where_of(&range, true));
@@ -512,6 +513,8 @@ impl TablePlan {
     /// Multi-row `INSERT`s of at most `max_bytes` each (a single larger row
     /// still goes alone). Returns each statement with its row count.
     pub fn inserts(&self, side: Side, rows: &[&Vec<Cell>], max_bytes: usize) -> Vec<(String, u64)> {
+        // Oracle takes one row per VALUES.
+        let max_bytes = if self.dialect == Dialect::Oracle { 0 } else { max_bytes };
         let overriding = if self.overriding { " OVERRIDING SYSTEM VALUE" } else { "" };
         let head = format!("INSERT INTO {} ({}){overriding} VALUES ", self.name(side), self.column_list(&self.copy));
         let tuples = rows.iter().map(|r| format!("({})", self.copy.iter().map(|&i| self.lit(i, &r[i])).collect::<Vec<_>>().join(", ")));
@@ -583,6 +586,9 @@ pub async fn prepare(conn: &mut Connection) -> Result<()> {
         }
         Dialect::Postgres => {
             exec(conn, "SET TIME ZONE 'UTC'").await?;
+        }
+        Dialect::Oracle => {
+            exec(conn, "ALTER SESSION SET TIME_ZONE = '+00:00'").await?;
         }
         _ => {}
     }

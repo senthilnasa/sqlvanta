@@ -222,6 +222,7 @@ pub fn is_system_database_for(kind: EngineKind, name: &str) -> bool {
         EngineKind::Postgres => n == "information_schema" || n.starts_with("pg_"),
         EngineKind::SqlServer => matches!(n.as_str(), "master" | "model" | "msdb" | "tempdb"),
         EngineKind::Sqlite => n == "temp",
+        EngineKind::Oracle => crate::db::meta::is_oracle_system(name),
     }
 }
 
@@ -519,6 +520,8 @@ pub(crate) async fn show_create_full(conn: &mut Conn, kind: ObjectKind, db: &str
         ObjectKind::Function => &["Create Function"],
         ObjectKind::Trigger => &["SQL Original Statement"],
         ObjectKind::Event => &["Create Event"],
+        // Oracle kinds.
+        _ => &[],
     };
     let cols = row.columns_ref();
     let mode_idx = cols.iter().position(|c| c.name_str().eq_ignore_ascii_case("sql_mode"));
@@ -661,6 +664,7 @@ async fn dump_other(
         EngineKind::Postgres => (postgres::HEADER, ""),
         EngineKind::SqlServer => (mssql::HEADER, ""),
         EngineKind::Sqlite => (sqlite::HEADER, sqlite::FOOTER),
+        EngineKind::Oracle => return Err(crate::engine::unsupported(kind, "SQL dumps")),
         EngineKind::MySql => return Err(Error::invalid("MySQL connections use the MySQL dump")),
     };
     let mut intro = String::new();

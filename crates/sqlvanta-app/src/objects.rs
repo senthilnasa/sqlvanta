@@ -311,6 +311,7 @@ impl NewObjectDialog {
             ObjectKind::Trigger => ops::trigger_template(db, n, &self.table, &self.time, &self.event).map_err(err),
             ObjectKind::Event => ops::event_template(db, n, &self.schedule).map_err(err),
             ObjectKind::Table => Err("Tables are made in the table designer".into()),
+            _ => Err("Write the statement in a query tab".into()),
         }
     }
 

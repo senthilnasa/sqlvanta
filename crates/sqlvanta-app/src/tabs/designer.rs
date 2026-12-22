@@ -271,6 +271,27 @@ fn data_types(kind: EngineKind, server: &ServerInfo) -> Vec<&'static str> {
             "xml",
         ],
         EngineKind::Sqlite => &["integer", "text", "real", "blob", "numeric", "boolean", "varchar", "date", "datetime"],
+        EngineKind::Oracle => &[
+            "number",
+            "binary_float",
+            "binary_double",
+            "varchar2",
+            "nvarchar2",
+            "char",
+            "nchar",
+            "clob",
+            "nclob",
+            "blob",
+            "raw",
+            "date",
+            "timestamp",
+            "timestamp with time zone",
+            "timestamp with local time zone",
+            "interval year to month",
+            "interval day to second",
+            "rowid",
+            "xmltype",
+        ],
     };
     let mut types = list.to_vec();
     if kind == EngineKind::MySql {
@@ -365,6 +386,7 @@ pub fn column_users(d: &TableDesign, columns: &[String]) -> Vec<String> {
 fn default_text_type(kind: EngineKind) -> &'static str {
     match kind {
         EngineKind::Sqlite => "text",
+        EngineKind::Oracle => "varchar2(255)",
         _ => "varchar(255)",
     }
 }
@@ -373,6 +395,7 @@ fn default_int_type(kind: EngineKind) -> &'static str {
     match kind {
         EngineKind::Sqlite => "integer",
         EngineKind::Postgres => "integer",
+        EngineKind::Oracle => "number(10)",
         _ => "int",
     }
 }
@@ -858,7 +881,7 @@ impl DesignerTab {
 
     fn columns_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         let mysql = self.is_mysql();
-        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
+        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres | EngineKind::Oracle);
         let types = data_types(self.kind, self.server.session.info());
         let language = mysql && !self.grid.hide_language;
         let n = d.columns.len();
@@ -1572,7 +1595,7 @@ impl DesignerTab {
 
     fn advanced_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         let mysql = self.is_mysql();
-        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
+        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres | EngineKind::Oracle);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new((self.uid, "advanced")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 if has_comment {

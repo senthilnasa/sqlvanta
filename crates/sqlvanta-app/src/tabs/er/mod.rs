@@ -950,8 +950,9 @@ impl ErTab {
         let (fc, tc) = (self.nodes[a].cols[ac].name.clone(), self.nodes[b].cols[bc].name.clone());
         let Some(h) = self.handle(ctx, from.server) else { return };
         let dialect = h.session.dialect();
-        let real =
-            !virt && from.server == to.server && (from.database == to.database || matches!(dialect, Dialect::MySql | Dialect::Postgres));
+        let real = !virt
+            && from.server == to.server
+            && (from.database == to.database || matches!(dialect, Dialect::MySql | Dialect::Postgres | Dialect::Oracle));
         if !real {
             if !virt {
                 ctx.toasts.info("A foreign key cannot reach there; added as a virtual relation");
