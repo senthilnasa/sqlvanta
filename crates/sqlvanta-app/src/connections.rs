@@ -396,6 +396,8 @@ impl ConnectionManager {
             }
             if b(true, "Save") {
                 match self.save(&ctx, store, vault.as_deref_mut()) {
+                    // A write to a team file reports for itself when it is done.
+                    Ok(()) if self.team_ref.is_some() && self.team.busy() => {}
                     Ok(()) => toasts.success(format!("Saved “{}”", self.draft.name)),
                     Err(e) => self.error = Some(e),
                 }
@@ -714,10 +716,10 @@ impl ConnectionManager {
             ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
             ui.end_row();
         });
-        conn_auth::footer(ui, d, &mut self.device);
         if matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer) {
             ui.label("(Use ';' to separate multiple databases. Leave blank to display all)");
         }
+        conn_auth::footer(ui, d, &mut self.device);
         ui.add_space(6.0);
         if locked {
             return;
