@@ -87,6 +87,14 @@ pub fn open_dialog(dialog: rfd::FileDialog) -> Option<std::path::PathBuf> {
     dialog.pick_file()
 }
 
+/// An "open" dialog that takes several files; a scripted try gets one.
+pub fn open_files_dialog(dialog: rfd::FileDialog) -> Option<Vec<std::path::PathBuf>> {
+    if dev_var("SQLVANTA_DEV_EXPORT_DIR").is_some() {
+        return open_dialog(dialog).map(|p| vec![p]);
+    }
+    dialog.pick_files()
+}
+
 /// Minimal PNG writer (8-bit RGBA, no filtering).
 pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::Result<()> {
     let mut raw = Vec::with_capacity((w as usize * 4 + 1) * h as usize);

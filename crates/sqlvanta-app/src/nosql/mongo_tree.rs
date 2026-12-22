@@ -371,7 +371,16 @@ impl MongoTree {
         self.poll(&ctx);
         self.load_open(&ctx);
         super::filter_box(ui, &mut self.filter, "Filter collections (Ctrl+Shift+B)", &mut self.focus_filter);
-        self.jobs.retain_mut(|j| j.ui(ui, toasts));
+        // A finished restore or import changes what there is.
+        let mut changed = false;
+        self.jobs.retain_mut(|j| {
+            let running = j.ui(ui, toasts);
+            changed |= !running && j.title.starts_with(['R', 'I']);
+            running
+        });
+        if changed {
+            self.refresh();
+        }
 
         // Rows: depth, node, expander state, icon, label, detail.
         let mut rows: Vec<Row> = Vec::new();
@@ -501,10 +510,6 @@ impl MongoTree {
                 Ok(m) => toasts.success(m),
                 Err(e) => toasts.error(e),
             }
-            self.refresh();
-        }
-        // A finished restore or import changes what there is.
-        if self.jobs.iter_mut().any(|j| j.task.poll() && j.title.starts_with(['R', 'I'])) {
             self.refresh();
         }
         let _ = actions;

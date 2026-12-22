@@ -1108,7 +1108,8 @@ impl SqlVantaApp {
                 _ => self.manager.open = true,
             },
             Do::OpenFile => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("SQL", &["sql", "txt"]).pick_files() {
+                let dialog = rfd::FileDialog::new().add_filter("SQL", &["sql", "txt"]);
+                if let Some(p) = crate::devshot::open_files_dialog(dialog) {
                     self.open_files(p);
                 }
             }

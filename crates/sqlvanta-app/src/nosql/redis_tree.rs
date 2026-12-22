@@ -381,7 +381,16 @@ impl RedisTree {
             }
         }
         super::error_label(ui, &self.error);
-        self.jobs.retain_mut(|j| j.ui(ui, toasts));
+        // A finished restore or import changes what there is.
+        let mut changed = false;
+        self.jobs.retain_mut(|j| {
+            let running = j.ui(ui, toasts);
+            changed |= !running && j.title.starts_with('I');
+            running
+        });
+        if changed {
+            self.refresh();
+        }
 
         if self.rows.is_none() {
             self.rows = Some(self.build_rows());
@@ -473,9 +482,6 @@ impl RedisTree {
                 Ok(m) => toasts.success(m),
                 Err(e) => toasts.error(e),
             }
-            self.refresh();
-        }
-        if self.jobs.iter_mut().any(|j| j.task.poll() && j.title.starts_with('I')) {
             self.refresh();
         }
         let id = egui::Id::unique(("redis-tree", self.server.id));
