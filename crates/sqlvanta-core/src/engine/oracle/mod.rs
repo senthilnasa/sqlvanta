@@ -17,6 +17,7 @@ mod data;
 mod design;
 mod exec;
 mod meta;
+pub mod script;
 pub(crate) mod split;
 
 use std::collections::HashMap;
@@ -29,9 +30,17 @@ use zeroize::Zeroizing;
 
 pub(crate) use client::map_err;
 pub use client::{set_client_dir, DOWNLOAD_PAGE, ENV_CLIENT_DIR};
+pub(crate) use data::select_expr;
 pub use data::ROWID;
+pub(crate) use exec::for_each_row;
 pub use meta::MAINTAINED;
+pub(crate) use meta::{get_ddl, is_not_null_check};
 pub use split::{split, statement_at};
+
+/// Whether only a `/` line ends the statement that starts `sql`.
+pub(crate) fn is_plsql(sql: &str) -> bool {
+    split::is_plsql(sql, 0)
+}
 
 use crate::db::{Flavor, ServerInfo, TestReport};
 use crate::profile::{ConnectionProfile, SslMode};
@@ -299,6 +308,12 @@ impl OraConn {
     pub(crate) async fn call<T: Send + 'static>(&self, f: impl FnOnce(&Client) -> Result<T> + Send + 'static) -> Result<T> {
         let c = self.handle()?;
         blocking(move || f(&c)).await
+    }
+
+    /// Run statements of the program's own, without committing.
+    pub(crate) async fn run(&self, sql: impl Into<String>) -> Result<()> {
+        let sql = sql.into();
+        self.call(move |c| execute(c, &sql, &[]).map(drop)).await
     }
 
     pub(crate) async fn rows(&self, sql: impl Into<String>, binds: Vec<Bind>) -> Result<Vec<Vec<Option<String>>>> {

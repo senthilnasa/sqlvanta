@@ -587,9 +587,15 @@ impl<'a> Exporter<'a> {
             }
             ExportFormat::Sql => {
                 // SQL Server takes at most 1000 rows per INSERT.
+                if self.opts.dialect == Dialect::Oracle {
+                    let mut lobs = crate::engine::oracle::script::Lobs::default();
+                    let lits: Vec<String> = cells.iter().zip(&self.cols).map(|(c, m)| lobs.literal(c, m.numeric)).collect();
+                    let sql = lobs.wrap(format!("{}({})", self.insert_head, lits.join(", ")));
+                    writeln!(self.out, "{}", crate::engine::oracle::script::terminated(&sql))?;
+                    return Ok(());
+                }
                 let limit = match self.opts.dialect {
                     Dialect::SqlServer => 1000,
-                    Dialect::Oracle => 1,
                     _ => usize::MAX,
                 };
                 let per = self.opts.sql_rows_per_insert.clamp(1, limit);

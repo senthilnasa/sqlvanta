@@ -23,7 +23,7 @@ pub(super) fn qualified(owner: &str, name: &str) -> String {
 }
 
 /// `"X" IS NOT NULL`, the constraint behind every `NOT NULL` column.
-fn is_not_null_check(clause: &str) -> bool {
+pub(crate) fn is_not_null_check(clause: &str) -> bool {
     let c = clause.trim();
     c.strip_prefix('"').and_then(|r| r.split_once('"')).is_some_and(|(_, rest)| rest.trim().eq_ignore_ascii_case("IS NOT NULL"))
 }
@@ -114,7 +114,7 @@ fn metadata_type(kind: ObjectKind) -> Result<&'static str> {
 }
 
 /// `DBMS_METADATA.GET_DDL`, tidied: no storage clauses, statements ended.
-fn get_ddl(c: &::oracle::Connection, kind: &str, owner: &str, name: &str) -> Result<String> {
+pub(crate) fn get_ddl(c: &::oracle::Connection, kind: &str, owner: &str, name: &str) -> Result<String> {
     super::execute(
         c,
         "BEGIN DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'SQLTERMINATOR', TRUE); \

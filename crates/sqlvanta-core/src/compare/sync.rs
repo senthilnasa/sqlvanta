@@ -205,7 +205,7 @@ impl Files {
             Side::Source => &mut self.source_script,
         };
         if let Some(w) = w {
-            writeln!(w, "{sql};")?;
+            writeln!(w, "{}", crate::engine::oracle::script::terminated(sql))?;
         }
         Ok(())
     }

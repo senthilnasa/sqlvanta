@@ -44,6 +44,22 @@ pub(super) fn cell(v: &SqlValue, t: &OracleType) -> Result<Cell> {
     Ok(if is_binary(t) { Cell::Bytes(v.get::<Vec<u8>>().map_err(map_err)?) } else { Cell::Text(v.get::<String>().map_err(map_err)?) })
 }
 
+/// Every row of a query, one at a time, until `f` returns false.
+pub(crate) fn for_each_row(c: &Client, sql: &str, mut f: impl FnMut(&[Cell]) -> bool) -> Result<()> {
+    let mut stmt = c.statement(sql).fetch_array_size(100).build().map_err(map_err)?;
+    let none: &[&dyn ToSql] = &[];
+    let rows = stmt.query(none).map_err(map_err)?;
+    let types: Vec<OracleType> = rows.column_info().iter().map(|i| i.oracle_type().clone()).collect();
+    for row in rows {
+        let row = row.map_err(map_err)?;
+        let cells = row.sql_values().iter().zip(&types).map(|(v, t)| cell(v, t)).collect::<Result<Vec<_>>>()?;
+        if !f(&cells) {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Words that start a statement which changes data and therefore has to be
 /// committed when autocommit is on.
 fn changes_data(kind: StatementType) -> bool {

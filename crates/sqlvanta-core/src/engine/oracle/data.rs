@@ -46,7 +46,7 @@ fn is_national(data_type: &str) -> bool {
 }
 
 /// How a column is read: types the driver cannot fetch are converted.
-fn select_expr(c: &ColumnInfo) -> String {
+pub(crate) fn select_expr(c: &ColumnInfo) -> String {
     let n = quote(&c.name);
     let t = c.data_type.as_str();
     let q = format!("t.{n}");
