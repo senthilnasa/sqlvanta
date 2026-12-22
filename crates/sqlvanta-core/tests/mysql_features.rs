@@ -15,8 +15,10 @@ use sqlvanta_core::compare::schema::{DiffStatus, SchemaCompareOptions, SyncOptio
 use sqlvanta_core::compare::{compare_schemas, compare_table};
 use sqlvanta_core::db::meta;
 use sqlvanta_core::db::{CancelToken, Session};
+use sqlvanta_core::engine::Connection;
 use sqlvanta_core::io::export::{export_table, ExportFormat, ExportOptions};
-use sqlvanta_core::io::import::{import, ColumnMap, ImportFormat, ImportMode, ImportOptions, SourceRef};
+use sqlvanta_core::io::import::{import_table, FileOptions, ImportFormat, ImportMode, ImportOptions, ImportReport, RowSource, TargetTable};
+use sqlvanta_core::io::reader;
 use sqlvanta_core::profile::ConnectionProfile;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -447,6 +449,28 @@ async fn schema_and_data_compare_inner(s: &Session, label: &str, a: &str, b: &st
     assert_eq!(d5.counts().different, 1);
 }
 
+/// Import the bytes of a file into an existing table.
+#[allow(clippy::too_many_arguments)]
+async fn load(
+    s: &Session,
+    db: &str,
+    table: &str,
+    bytes: &[u8],
+    file: &FileOptions,
+    opts: &ImportOptions,
+    mapping: &[(usize, String)],
+    cancel: &CancelToken,
+) -> sqlvanta_core::Result<ImportReport> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("in");
+    std::fs::write(&path, bytes).unwrap();
+    let records = reader::open(&path, file)?;
+    let columns = records.columns.clone();
+    let job = TargetTable { name: table.into(), mapping: mapping.to_vec(), ..Default::default() };
+    let mut conn = Connection::MySql(s.dedicated().await?);
+    import_table(&mut conn, db, &job, &columns, RowSource::from(records), opts, cancel, &mut |_| {}).await
+}
+
 async fn export_import(s: &Session, label: &str) {
     let db = unique("io");
     let r = export_import_inner(s, label, &db).await;
@@ -469,7 +493,8 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
     assert_eq!(n, 4);
     let text = String::from_utf8(csv_bytes.clone()).unwrap();
     assert!(text.starts_with("id,name,note,created,price,ratio,flag\n"), "{label}: {text}");
-    let rep = import(&mut conn, db, "parent_csv", Cursor::new(csv_bytes), &ImportOptions::default(), &mut |_| {}, &cancel).await.unwrap();
+    let (csv, plain) = (FileOptions::default(), ImportOptions::default());
+    let rep = load(s, db, "parent_csv", &csv_bytes, &csv, &plain, &[], &cancel).await.unwrap();
     assert!(rep.ok(), "{:?}", rep.errors);
     assert_eq!((rep.rows_read, rep.rows_affected), (4, 4));
     assert_same_table(s, db, "parent", "parent_csv").await;
@@ -477,17 +502,8 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
     // bulk with small batches (exercises multi-row statements)
     let mut csv_bytes = Vec::new();
     export_table(&mut conn, db, "bulk", &ExportOptions::new(ExportFormat::Csv), &mut csv_bytes, &mut |_| {}, &cancel).await.unwrap();
-    let rep = import(
-        &mut conn,
-        db,
-        "bulk_csv",
-        Cursor::new(csv_bytes),
-        &ImportOptions { batch_size: 77, ..Default::default() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let small = ImportOptions { batch_size: 77, ..Default::default() };
+    let rep = load(s, db, "bulk_csv", &csv_bytes, &csv, &small, &[], &cancel).await.unwrap();
     assert_eq!(rep.rows_affected, 1201, "{:?}", rep.errors);
     assert_same_table(s, db, "bulk", "bulk_csv").await;
 
@@ -499,17 +515,8 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
     assert_eq!(parsed[0]["flag"], 1);
     assert_eq!(parsed[0]["price"], "12.50", "decimals must keep their scale");
     assert!(parsed[1]["note"].is_null());
-    let rep = import(
-        &mut conn,
-        db,
-        "parent_json",
-        Cursor::new(json_bytes),
-        &ImportOptions { format: ImportFormat::Json, ..Default::default() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let json = FileOptions { format: ImportFormat::Json, ..Default::default() };
+    let rep = load(s, db, "parent_json", &json_bytes, &json, &plain, &[], &cancel).await.unwrap();
     assert!(rep.ok(), "{:?}", rep.errors);
     assert_same_table(s, db, "parent", "parent_json").await;
 
@@ -542,113 +549,58 @@ async fn export_import_inner(s: &Session, label: &str, db: &str) {
     // ---- import modes, mapping, errors
     exec(s, &format!("CREATE TABLE `{db}`.imp (id INT PRIMARY KEY, name VARCHAR(10), qty INT NOT NULL DEFAULT 0)")).await;
     exec(s, &format!("INSERT INTO `{db}`.imp VALUES (1, 'old', 1)")).await;
-    let csv = "id;nm;q\n1;new;5\n2;two;6\n3;NULL;7\n";
-    let map = vec![
-        ColumnMap { source: SourceRef::Name("id".into()), target: "id".into() },
-        ColumnMap { source: SourceRef::Name("nm".into()), target: "name".into() },
-        ColumnMap { source: SourceRef::Index(2), target: "qty".into() },
-    ];
-    let base = ImportOptions { csv_delimiter: ';', mapping: Some(map), ..Default::default() };
+    let csv_in = "id;nm;q\n1;new;5\n2;two;6\n3;NULL;7\n";
+    let map: Vec<(usize, String)> = vec![(0, "id".into()), (1, "name".into()), (2, "qty".into())];
+    let semi = FileOptions { delimiter: ";".into(), ..Default::default() };
+    let csv_text = csv_in.as_bytes();
     // plain insert hits the duplicate
-    let rep = import(&mut conn, db, "imp", Cursor::new(csv.as_bytes().to_vec()), &base, &mut |_| {}, &cancel).await.unwrap();
+    let rep = load(s, db, "imp", csv_text, &semi, &plain, &map, &cancel).await.unwrap();
     assert!(rep.aborted && rep.rows_failed >= 1 && !rep.errors.is_empty(), "{label}: {rep:?}");
     assert!(rep.errors[0].message.to_lowercase().contains("duplicate"), "{}", rep.errors[0].message);
+    assert_eq!(rep.errors[0].line, 2);
     // continue past errors: row-level isolation
-    let rep = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(csv.as_bytes().to_vec()),
-        &ImportOptions { stop_on_error: false, ..base.clone() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let go_on = ImportOptions { stop_on_error: false, ..plain };
+    let rep = load(s, db, "imp", csv_text, &semi, &go_on, &map, &cancel).await.unwrap();
     assert_eq!((rep.rows_read, rep.rows_failed, rep.rows_affected), (3, 1, 2), "{:?}", rep.errors);
-    assert_eq!(rep.errors[0].row, 1);
+    assert_eq!(rep.errors[0].line, 2);
     assert_eq!(scalar(s, &format!("SELECT name FROM `{db}`.imp WHERE id = 1")).await, "old");
     assert_eq!(scalar(s, &format!("SELECT name IS NULL FROM `{db}`.imp WHERE id = 3")).await, "1");
     // upsert
-    let rep = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(csv.as_bytes().to_vec()),
-        &ImportOptions { mode: ImportMode::Upsert, ..base.clone() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let upsert = ImportOptions { mode: ImportMode::Upsert, ..plain };
+    let rep = load(s, db, "imp", csv_text, &semi, &upsert, &map, &cancel).await.unwrap();
     assert!(rep.ok(), "{:?}", rep.errors);
     assert_eq!(scalar(s, &format!("SELECT CONCAT(name, qty) FROM `{db}`.imp WHERE id = 1")).await, "new5");
     // insert ignore + skip rows
     exec(s, &format!("UPDATE `{db}`.imp SET name = 'keep' WHERE id = 2")).await;
-    let rep = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(csv.as_bytes().to_vec()),
-        &ImportOptions { mode: ImportMode::InsertIgnore, skip_rows: 1, ..base.clone() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let ignore = ImportOptions { mode: ImportMode::InsertIgnore, ..plain };
+    let skip = FileOptions { skip_rows: 1, ..semi.clone() };
+    let rep = load(s, db, "imp", csv_text, &skip, &ignore, &map, &cancel).await.unwrap();
     assert_eq!((rep.rows_read, rep.rows_affected), (2, 0));
     assert_eq!(scalar(s, &format!("SELECT name FROM `{db}`.imp WHERE id = 2")).await, "keep");
     // replace
-    let rep = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(csv.as_bytes().to_vec()),
-        &ImportOptions { mode: ImportMode::Replace, ..base.clone() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let replace = ImportOptions { mode: ImportMode::Replace, ..plain };
+    let rep = load(s, db, "imp", csv_text, &semi, &replace, &map, &cancel).await.unwrap();
     assert!(rep.ok());
     assert_eq!(scalar(s, &format!("SELECT name FROM `{db}`.imp WHERE id = 2")).await, "two");
     // all-or-nothing: the second row is a duplicate, the first must be undone
     exec(s, &format!("DELETE FROM `{db}`.imp")).await;
     exec(s, &format!("INSERT INTO `{db}`.imp VALUES (2, 'dup', 0)")).await;
-    let rep = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(b"id;nm;q\n9;nine;9\n2;dup;0\n".to_vec()),
-        &ImportOptions { transaction: true, batch_size: 1, ..base.clone() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let all = ImportOptions { transaction: true, batch_size: 1, ..plain };
+    let rep = load(s, db, "imp", b"id;nm;q\n9;nine;9\n2;dup;0\n", &semi, &all, &map, &cancel).await.unwrap();
     assert!(rep.rolled_back && rep.aborted, "{rep:?}");
     assert_eq!(scalar(s, &format!("SELECT COUNT(*) FROM `{db}`.imp")).await, "1");
-    // automatic mapping without header
+    // automatic mapping by position without header
     exec(s, &format!("DELETE FROM `{db}`.imp")).await;
-    let rep = import(
-        &mut conn,
-        db,
-        "imp",
-        Cursor::new(b"5,five,50\n6,six,60\n".to_vec()),
-        &ImportOptions { has_header: false, ..Default::default() },
-        &mut |_| {},
-        &cancel,
-    )
-    .await
-    .unwrap();
+    let headerless = FileOptions { has_header: false, ..Default::default() };
+    let by_position: Vec<(usize, String)> = map.clone();
+    let rep = load(s, db, "imp", b"5,five,50\n6,six,60\n", &headerless, &plain, &by_position, &cancel).await.unwrap();
     assert_eq!(rep.rows_affected, 2, "{:?}", rep.errors);
-    // bad mapping is rejected before touching the table
-    let e = import(&mut conn, db, "imp", Cursor::new(b"a,b\n1,2\n".to_vec()), &ImportOptions::default(), &mut |_| {}, &cancel).await;
-    assert!(e.is_err());
+    // nothing to map is rejected before touching the table
+    assert!(load(s, db, "imp", b"a,b\n1,2\n", &csv, &plain, &[], &cancel).await.is_err());
     // cancel
     let c = CancelToken::new();
     c.cancel();
-    let rep = import(&mut conn, db, "imp", Cursor::new(b"id\n77\n".to_vec()), &ImportOptions::default(), &mut |_| {}, &c).await.unwrap();
+    let rep = load(s, db, "imp", b"id\n77\n", &csv, &plain, &[], &c).await.unwrap();
     assert!(rep.cancelled);
     let _ = conn.disconnect().await;
 }

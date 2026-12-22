@@ -36,7 +36,7 @@ pub fn like_match(pattern: &str, text: &str) -> bool {
                 back = Some((p, t));
                 p += 1;
             }
-            Some(Some(c)) if c.map_or(true, |c| same(c, text[t])) => {
+            Some(Some(c)) if c.is_none_or(|c| same(c, text[t])) => {
                 p += 1;
                 t += 1;
             }
