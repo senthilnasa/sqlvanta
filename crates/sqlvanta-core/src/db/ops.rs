@@ -244,6 +244,8 @@ pub fn duplicate_other_sql(dialect: Dialect, db: &str, from: &str, to: &str, dat
         }
         Dialect::SqlServer => vec![format!("SELECT * INTO {t} FROM {f}{none}")],
         Dialect::Sqlite => vec![format!("CREATE TABLE {t} AS SELECT * FROM {f}{none}")],
+        // Columns and data only: keys and indexes are not copied.
+        Dialect::Oracle => vec![format!("CREATE TABLE {} AS SELECT * FROM {f}{none}", dialect.qualified(db, &dialect.new_name(to)))],
     })
 }
 

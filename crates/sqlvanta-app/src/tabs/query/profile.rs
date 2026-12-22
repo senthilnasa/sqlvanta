@@ -65,7 +65,7 @@ pub(super) async fn profile(c: &mut Connection, sql: &str, run: bool, opts: &Exe
 /// Add the visual plan.
 pub(super) async fn finish(c: &mut Connection, sql: &str, sections: Vec<ProfileSection>) -> Profile {
     let json = match c.dialect() {
-        Dialect::MySql | Dialect::Postgres => c.explain_json(sql).await.ok(),
+        Dialect::MySql | Dialect::Postgres | Dialect::Oracle => c.explain_json(sql).await.ok(),
         _ => None,
     };
     Profile { sql: sql.to_string(), sections, json }

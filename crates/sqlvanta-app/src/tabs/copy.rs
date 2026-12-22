@@ -99,7 +99,10 @@ impl CopyTab {
                     let list = async {
                         let mut c = session.conn().await.map_err(|e| e.to_string())?;
                         let l = c.list_databases().await.map_err(|e| e.to_string())?;
-                        Ok(l.into_iter().map(|d| d.name).filter(|n| !is_system_schema(n)).collect())
+                        Ok(l.into_iter()
+                            .map(|d| d.name)
+                            .filter(|n| !is_system_schema(n) && !sqlvanta_core::db::meta::is_oracle_system(n))
+                            .collect())
                     }
                     .await;
                     (target, list)

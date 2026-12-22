@@ -247,7 +247,7 @@ fn lex(sql: &str, dialect: Dialect) -> (Vec<Token>, Vec<Opaque>) {
         // Quoted identifiers.
         let close = match (c, dialect) {
             (b'`', Dialect::MySql | Dialect::Sqlite) => Some(b'`'),
-            (b'"', Dialect::Postgres | Dialect::SqlServer | Dialect::Sqlite) => Some(b'"'),
+            (b'"', Dialect::Postgres | Dialect::SqlServer | Dialect::Sqlite | Dialect::Oracle) => Some(b'"'),
             (b'[', Dialect::SqlServer) => Some(b']'),
             _ => None,
         };
@@ -716,6 +716,63 @@ const COMMON_KEYWORDS: &[&str] = &[
 
 fn dialect_keywords(d: Dialect) -> &'static [&'static str] {
     match d {
+        Dialect::Oracle => &[
+            "DUAL",
+            "ROWNUM",
+            "ROWID",
+            "FETCH FIRST",
+            "ROWS ONLY",
+            "OFFSET",
+            "CONNECT BY",
+            "START WITH",
+            "PRIOR",
+            "LEVEL",
+            "MINUS",
+            "MERGE INTO",
+            "WHEN MATCHED THEN",
+            "PIVOT",
+            "UNPIVOT",
+            "VARCHAR2",
+            "NVARCHAR2",
+            "NUMBER",
+            "CLOB",
+            "BLOB",
+            "RAW",
+            "BINARY_DOUBLE",
+            "TIMESTAMP WITH TIME ZONE",
+            "INTERVAL",
+            "CREATE OR REPLACE",
+            "CREATE SEQUENCE",
+            "CREATE SYNONYM",
+            "CREATE PACKAGE",
+            "CREATE PACKAGE BODY",
+            "CREATE MATERIALIZED VIEW",
+            "CREATE TRIGGER",
+            "CREATE PROCEDURE",
+            "CREATE FUNCTION",
+            "DECLARE",
+            "EXCEPTION",
+            "PRAGMA",
+            "CURSOR",
+            "LOOP",
+            "END LOOP",
+            "ELSIF",
+            "BULK COLLECT",
+            "FORALL",
+            "EXECUTE IMMEDIATE",
+            "RAISE_APPLICATION_ERROR",
+            "DBMS_OUTPUT.PUT_LINE",
+            "GENERATED ALWAYS AS IDENTITY",
+            "PURGE",
+            "FLASHBACK TABLE",
+            "GRANT",
+            "ALTER SESSION SET",
+            "FOR UPDATE",
+            "SKIP LOCKED",
+            "NOWAIT",
+            "NULLS FIRST",
+            "NULLS LAST",
+        ],
         Dialect::MySql => &[
             "SHOW TABLES",
             "SHOW DATABASES",
@@ -893,6 +950,60 @@ const COMMON_FUNCTIONS: &[&str] = &[
 
 fn dialect_functions(d: Dialect) -> &'static [&'static str] {
     match d {
+        Dialect::Oracle => &[
+            "NVL",
+            "NVL2",
+            "DECODE",
+            "SYSDATE",
+            "SYSTIMESTAMP",
+            "CURRENT_DATE",
+            "CURRENT_TIMESTAMP",
+            "TO_CHAR",
+            "TO_DATE",
+            "TO_TIMESTAMP",
+            "TO_TIMESTAMP_TZ",
+            "TO_NUMBER",
+            "TRUNC",
+            "ADD_MONTHS",
+            "MONTHS_BETWEEN",
+            "LAST_DAY",
+            "NEXT_DAY",
+            "EXTRACT",
+            "SUBSTR",
+            "INSTR",
+            "INITCAP",
+            "LPAD",
+            "RPAD",
+            "REGEXP_LIKE",
+            "REGEXP_SUBSTR",
+            "REGEXP_REPLACE",
+            "REGEXP_INSTR",
+            "LISTAGG",
+            "STDDEV",
+            "VARIANCE",
+            "MEDIAN",
+            "NTILE",
+            "RATIO_TO_REPORT",
+            "MOD",
+            "POWER",
+            "SQRT",
+            "SIGN",
+            "GREATEST",
+            "LEAST",
+            "SYS_GUID",
+            "SYS_CONTEXT",
+            "USERENV",
+            "HEXTORAW",
+            "RAWTOHEX",
+            "DBMS_LOB.SUBSTR",
+            "DBMS_RANDOM.VALUE",
+            "JSON_VALUE",
+            "JSON_QUERY",
+            "JSON_TABLE",
+            "JSON_OBJECT",
+            "JSON_ARRAYAGG",
+            "XMLAGG",
+        ],
         Dialect::MySql => &[
             "NOW",
             "CURDATE",
@@ -1155,6 +1266,9 @@ fn needs_quote(name: &str, dialect: Dialect) -> bool {
         return true;
     }
     if dialect == Dialect::Postgres && name.chars().any(|c| c.is_ascii_uppercase()) {
+        return true;
+    }
+    if dialect == Dialect::Oracle && name.chars().any(|c| c.is_ascii_lowercase()) {
         return true;
     }
     RESERVED.contains(&name.to_ascii_lowercase().as_str())
@@ -1743,6 +1857,10 @@ pub fn routine_params_sql(dialect: Dialect, db: &str) -> Option<String> {
             dialect.quote_ident(db)
         ),
         Dialect::Sqlite => return None,
+        Dialect::Oracle => format!(
+            "SELECT object_name, argument_name || ' ' || in_out || ' ' || data_type FROM all_arguments \
+             WHERE owner = {lit} AND package_name IS NULL AND position > 0 AND data_level = 0 ORDER BY object_name, position"
+        ),
     })
 }
 

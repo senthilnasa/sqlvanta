@@ -24,12 +24,13 @@ pub enum DiffStatus {
     Same,
 }
 
-/// What a [`DiffItem`] is. Types, sequences, schemas and materialized views
-/// exist only on PostgreSQL and SQL Server.
+/// What a [`DiffItem`] is. Types, synonyms, sequences, schemas and materialized
+/// views exist only on PostgreSQL and SQL Server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiffKind {
     Schema,
     Type,
+    Synonym,
     Sequence,
     Table,
     View,
@@ -45,6 +46,7 @@ impl DiffKind {
         match self {
             DiffKind::Schema => "SCHEMA",
             DiffKind::Type => "TYPE",
+            DiffKind::Synonym => "SYNONYM",
             DiffKind::Sequence => "SEQUENCE",
             DiffKind::Table => "TABLE",
             DiffKind::View => "VIEW",
@@ -60,6 +62,7 @@ impl DiffKind {
         match self {
             DiffKind::Schema => "Schemas",
             DiffKind::Type => "Types",
+            DiffKind::Synonym => "Synonyms",
             DiffKind::Sequence => "Sequences",
             DiffKind::Table => "Tables",
             DiffKind::View => "Views",
@@ -81,6 +84,10 @@ impl From<ObjectKind> for DiffKind {
             ObjectKind::Function => DiffKind::Function,
             ObjectKind::Trigger => DiffKind::Trigger,
             ObjectKind::Event => DiffKind::Event,
+            // Oracle kinds; schema comparison is not offered there.
+            ObjectKind::MaterializedView => DiffKind::View,
+            ObjectKind::Package => DiffKind::Procedure,
+            ObjectKind::Sequence | ObjectKind::Synonym => DiffKind::Table,
         }
     }
 }

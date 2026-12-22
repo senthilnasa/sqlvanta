@@ -32,6 +32,7 @@ pub fn distinct_values_sql(dialect: Dialect, db: &str, table: &str, column: &str
     let from = if db.is_empty() { dialect.quote_ident(table) } else { dialect.qualified(db, table) };
     match dialect {
         Dialect::SqlServer => format!("SELECT DISTINCT TOP ({limit}) {col} FROM {from}"),
+        Dialect::Oracle => format!("SELECT DISTINCT {col} FROM {from} FETCH FIRST {limit} ROWS ONLY"),
         _ => format!("SELECT DISTINCT {col} FROM {from} LIMIT {limit}"),
     }
 }
@@ -62,6 +63,9 @@ pub fn is_numeric_type(column_type: &str) -> bool {
             | "int8"
             | "float4"
             | "float8"
+            | "number"
+            | "binary_float"
+            | "binary_double"
     ) || t.starts_with("double")
 }
 
@@ -71,6 +75,9 @@ fn hex(b: &[u8]) -> String {
 
 /// A literal for `cell` valid in `dialect`.
 pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
+    if dialect == Dialect::Oracle {
+        return dialect.literal(cell, numeric);
+    }
     match cell {
         Cell::Text(s) => {
             if numeric && sqlvanta_core::db::value::looks_numeric(s) {
@@ -98,7 +105,12 @@ pub fn script_sql(dialect: Dialect, db: &str, table: &str, plan: &Plan, rows: &[
     let target = if db.is_empty() { dialect.quote_ident(table) } else { dialect.qualified(db, table) };
     let cols = active.iter().map(|c| dialect.quote_ident(&c.name)).collect::<Vec<_>>().join(", ");
     let numeric: Vec<bool> = active.iter().map(|c| is_numeric_type(&c.column_type)).collect();
-    let batch = if dialect == Dialect::SqlServer { batch.clamp(1, 1000) } else { batch.max(1) };
+    let batch = match dialect {
+        Dialect::SqlServer => batch.clamp(1, 1000),
+        // One row per `VALUES` in Oracle.
+        Dialect::Oracle => 1,
+        _ => batch.max(1),
+    };
     let mut out = String::new();
     for chunk in rows.chunks(batch) {
         let tuples: Vec<String> = chunk

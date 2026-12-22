@@ -11,7 +11,7 @@ use super::{Action, AppCtx, TabView};
 use crate::theme;
 use crate::widgets::editor::{self, Completions, EditorState};
 
-const ENGINES: [EngineKind; 4] = [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite];
+const ENGINES: [EngineKind; 5] = [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite, EngineKind::Oracle];
 
 /// Editable copy of a snippet.
 struct Draft {

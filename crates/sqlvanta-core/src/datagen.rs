@@ -1173,6 +1173,7 @@ fn max_params(d: Dialect) -> usize {
         Dialect::Postgres => 65_000,
         Dialect::SqlServer => 2_000,
         Dialect::Sqlite => 900,
+        Dialect::Oracle => 30_000,
     }
 }
 
@@ -1188,6 +1189,7 @@ fn placeholder(d: Dialect, n: usize) -> String {
         Dialect::MySql | Dialect::Sqlite => "?".into(),
         Dialect::Postgres => format!("${n}"),
         Dialect::SqlServer => format!("@P{n}"),
+        Dialect::Oracle => format!(":{n}"),
     }
 }
 
@@ -1228,7 +1230,14 @@ pub fn insert_statements(
                 })
                 .collect();
             let params: Vec<Cell> = chunk.iter().flat_map(|r| r.iter().cloned()).collect();
-            (format!("INSERT INTO {target} ({cols}) VALUES {}", tuples.join(", ")), params)
+            // Oracle takes one row per VALUES; `UNION ALL` works on every version.
+            let sql = if dialect == Dialect::Oracle {
+                let rows: Vec<String> = tuples.iter().map(|t| format!("SELECT {} FROM dual", &t[1..t.len() - 1])).collect();
+                format!("INSERT INTO {target} ({cols}) {}", rows.join(" UNION ALL "))
+            } else {
+                format!("INSERT INTO {target} ({cols}) VALUES {}", tuples.join(", "))
+            };
+            (sql, params)
         })
         .collect()
 }

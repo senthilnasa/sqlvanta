@@ -81,7 +81,11 @@ impl Ends {
             let task = runtime::spawn(egui_ctx, async move {
                 let mut c = sess.conn().await.map_err(|e| e.to_string())?;
                 let list = c.list_databases().await.map_err(|e| e.to_string())?;
-                Ok(list.into_iter().map(|d| d.name).filter(|n| !is_system_schema(n) && n != "pg_catalog").collect())
+                Ok(list
+                    .into_iter()
+                    .map(|d| d.name)
+                    .filter(|n| !is_system_schema(n) && n != "pg_catalog" && !sqlvanta_core::db::meta::is_oracle_system(n))
+                    .collect())
             });
             self.loading.push((id, task));
         }

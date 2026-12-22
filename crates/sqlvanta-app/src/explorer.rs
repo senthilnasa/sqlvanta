@@ -99,7 +99,7 @@ impl Node {
             | Node::Index(d, t, _)
             | Node::ForeignKey(d, t, _)
             | Node::TableTrigger(d, t, _) => Some((d, t, false)),
-            Node::Object(d, ObjectKind::View, t) => Some((d, t, true)),
+            Node::Object(d, ObjectKind::View | ObjectKind::MaterializedView, t) => Some((d, t, true)),
             _ => None,
         }
     }
@@ -315,13 +315,17 @@ impl Default for Explorer {
     }
 }
 
-const FOLDERS: [(ObjectKind, Icon); 6] = [
+const FOLDERS: [(ObjectKind, Icon); 10] = [
     (ObjectKind::Table, Icon::Table),
     (ObjectKind::View, Icon::View),
+    (ObjectKind::MaterializedView, Icon::View),
     (ObjectKind::Procedure, Icon::Procedure),
     (ObjectKind::Function, Icon::Function),
     (ObjectKind::Trigger, Icon::Trigger),
     (ObjectKind::Event, Icon::Event),
+    (ObjectKind::Package, Icon::Function),
+    (ObjectKind::Sequence, Icon::Key),
+    (ObjectKind::Synonym, Icon::Copy),
 ];
 
 fn names(o: &DbObjects, kind: ObjectKind) -> Vec<String> {
@@ -332,6 +336,10 @@ fn names(o: &DbObjects, kind: ObjectKind) -> Vec<String> {
         ObjectKind::Function => o.functions.iter().map(|r| r.name.clone()).collect(),
         ObjectKind::Trigger => o.triggers.iter().map(|t| t.name.clone()).collect(),
         ObjectKind::Event => o.events.iter().map(|e| e.name.clone()).collect(),
+        ObjectKind::MaterializedView => o.materialized_views.clone(),
+        ObjectKind::Package => o.packages.clone(),
+        ObjectKind::Sequence => o.sequences.clone(),
+        ObjectKind::Synonym => o.synonyms.clone(),
     }
 }
 
@@ -523,7 +531,13 @@ impl Explorer {
                 out.push(note(1, "", e));
                 return out;
             }
-            Some(Ok(d)) => d.iter().map(|d| d.name.clone()).filter(|d| self.show_system || !meta::is_system_schema(d)).collect(),
+            Some(Ok(d)) => d
+                .iter()
+                .filter(|d| {
+                    self.show_system || !(meta::is_system_schema(&d.name) || d.collation == sqlvanta_core::engine::oracle::MAINTAINED)
+                })
+                .map(|d| d.name.clone())
+                .collect(),
         };
         let caps = s.session.capabilities();
         let current = scope_of(&self.selected);
@@ -555,6 +569,9 @@ impl Explorer {
                     ObjectKind::Function => caps.functions,
                     ObjectKind::Trigger => caps.triggers,
                     ObjectKind::Event => caps.events,
+                    ObjectKind::MaterializedView | ObjectKind::Package | ObjectKind::Sequence | ObjectKind::Synonym => {
+                        s.session.dialect() == Dialect::Oracle
+                    }
                     _ => true,
                 };
                 if !supported {
@@ -574,7 +591,7 @@ impl Explorer {
                     continue;
                 }
                 for n in shown {
-                    let is_table = matches!(kind, ObjectKind::Table | ObjectKind::View);
+                    let is_table = matches!(kind, ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView);
                     let node = Node::Object(db.clone(), kind, n.clone());
                     let mut row = Row::new(3, node.clone(), Some(icon), n.clone(), is_table);
                     row.detail = o
@@ -913,9 +930,9 @@ impl Explorer {
         if let Some(name) = r.node.name() {
             if resp.drag_started() {
                 match &r.node {
-                    Node::Object(d, k @ (ObjectKind::Table | ObjectKind::View), t) => {
+                    Node::Object(d, k @ (ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView), t) => {
                         let (database, table) = (d.clone(), t.clone());
-                        resp.dnd_set_drag_payload(tabs::DraggedTable { server: s.id, database, table, is_view: *k == ObjectKind::View });
+                        resp.dnd_set_drag_payload(tabs::DraggedTable { server: s.id, database, table, is_view: *k != ObjectKind::Table });
                     }
                     _ => resp.dnd_set_drag_payload(DragName(s.session.dialect().quote_ident(name))),
                 }
@@ -959,7 +976,9 @@ impl Explorer {
             actions.push(Action::InsertSql { server: s.id, sql });
         } else if resp.double_clicked() && !on_toggle {
             match &r.node {
-                Node::Object(_, ObjectKind::Table | ObjectKind::View, _) => self.exec(ObjCmd::OpenTable, ui.ctx(), s, actions),
+                Node::Object(_, ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView, _) => {
+                    self.exec(ObjCmd::OpenTable, ui.ctx(), s, actions)
+                }
                 Node::Object(..) => self.exec(ObjCmd::Alter, ui.ctx(), s, actions),
                 Node::Column(..) | Node::Index(..) | Node::ForeignKey(..) | Node::TableTrigger(..) => {
                     self.exec(ObjCmd::Alter, ui.ctx(), s, actions)
@@ -1092,6 +1111,9 @@ impl Explorer {
                 ui.separator();
                 items!(ui, C::Backup, C::ExportData, C::SchemaDoc, C::Refresh);
             }
+            Node::Folder(_, ObjectKind::MaterializedView | ObjectKind::Package | ObjectKind::Sequence | ObjectKind::Synonym) => {
+                items!(ui, C::Refresh);
+            }
             Node::Folder(_, k) => {
                 items!(ui, C::Create(*k), C::Refresh);
             }
@@ -1136,6 +1158,21 @@ impl Explorer {
                 named!(C::Rename, "Rename view…");
                 ui.separator();
                 items!(ui, C::ExportData, C::ShowCreate, C::CopyName, C::Refresh);
+            }
+            Node::Object(_, ObjectKind::MaterializedView, _) => {
+                named!(C::OpenTable, "View data");
+                named!(C::OpenTableNewTab, "View data in new tab");
+                items!(ui, C::Paste(Paste::Select));
+                ui.separator();
+                named!(C::Drop, "Drop materialized view…");
+                items!(ui, C::ExportData, C::ShowCreate, C::CopyName, C::Refresh);
+            }
+            Node::Object(_, k @ (ObjectKind::Package | ObjectKind::Sequence | ObjectKind::Synonym), _) => {
+                let word = k.keyword().to_lowercase();
+                named!(C::Alter, "Open definition");
+                named!(C::Drop, &format!("Drop {word}…"));
+                ui.separator();
+                items!(ui, C::ShowCreate, C::CopyName, C::Refresh);
             }
             Node::Object(_, k, _) => {
                 let word = k.keyword().to_lowercase();
@@ -1547,6 +1584,8 @@ impl Explorer {
         let Some((db, kind, name)) = objects.first().cloned() else { return };
         let drop = |k: ObjectKind, d: &str, n: &str| match dialect {
             Dialect::MySql => admin::drop_object_sql(k, d, n),
+            // `IF EXISTS` needs Oracle 23.
+            Dialect::Oracle => format!("DROP {} {}", k.keyword(), dialect.qualified(d, n)),
             _ => format!("DROP {} IF EXISTS {}", k.keyword(), dialect.qualified(d, n)),
         };
         let (title, message, statements, success) = if objects.len() == 1 {
@@ -1678,7 +1717,7 @@ impl Explorer {
                             dialect.quote_literal(to)
                         )
                     }
-                    _ => format!("ALTER TABLE {} RENAME TO {}", dialect.qualified(&d, &t), dialect.quote_ident(to)),
+                    _ => format!("ALTER TABLE {} RENAME TO {}", dialect.qualified(&d, &t), dialect.quote_ident(&dialect.new_name(to))),
                 };
                 Ok(Done::Now(run(sid, Some(d.clone()), vec![sql], format!("Renamed to {to}"))))
             }),
@@ -1762,6 +1801,10 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Create(ObjectKind::Function) => ("Create function…", Some(Icon::Function), ""),
         ObjCmd::Create(ObjectKind::Trigger) => ("Create trigger…", Some(Icon::Trigger), ""),
         ObjCmd::Create(ObjectKind::Event) => ("Create event…", Some(Icon::Event), ""),
+        ObjCmd::Create(ObjectKind::MaterializedView) => ("Create materialized view…", Some(Icon::View), ""),
+        ObjCmd::Create(ObjectKind::Package) => ("Create package…", Some(Icon::Function), ""),
+        ObjCmd::Create(ObjectKind::Sequence) => ("Create sequence…", Some(Icon::Key), ""),
+        ObjCmd::Create(ObjectKind::Synonym) => ("Create synonym…", Some(Icon::Copy), ""),
         ObjCmd::Add => ("Add…", None, ""),
         ObjCmd::Alter => ("Alter selected object", Some(Icon::TableEdit), "F6"),
         ObjCmd::ManageColumns => ("Manage columns", Some(Icon::Column), ""),

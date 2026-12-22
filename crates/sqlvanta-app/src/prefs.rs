@@ -239,6 +239,19 @@ fn others(ui: &mut Ui, s: &mut Settings) {
             }
         });
         ui.end_row();
+        ui.label("Oracle client folder");
+        ui.horizontal(|ui| {
+            let hint = "empty = the system's library path";
+            ui.add(egui::TextEdit::singleline(&mut s.oracle_client_dir).hint_text(hint).desired_width(260.0))
+                .on_hover_text("Folder of Oracle Instant Client. A change takes effect after a restart once Oracle has been used.");
+            if ui.button("…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    s.oracle_client_dir = p.display().to_string();
+                }
+            }
+            ui.hyperlink_to("Download", sqlvanta_core::engine::oracle::DOWNLOAD_PAGE);
+        });
+        ui.end_row();
         ui.label("Auto-lock (min)");
         ui.add(egui::DragValue::new(&mut s.auto_lock_minutes).range(0..=1440))
             .on_hover_text("Lock the vault and disconnect after this much inactivity. 0 = never.");

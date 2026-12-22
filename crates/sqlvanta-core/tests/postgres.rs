@@ -573,3 +573,16 @@ async fn explain_and_routines() {
         )
         .await;
 }
+
+/// With an SSH tunnel the profile shown to the user names the real server,
+/// while every connection has to go to the tunnel's local port.
+#[tokio::test]
+async fn later_connections_stay_in_the_tunnel() {
+    let Ok(url) = std::env::var("SQLVANTA_TEST_POSTGRES_URL") else { return };
+    let (profile, password) = ConnectionProfile::from_url("pg-test", &url).expect("valid test url");
+    let mut s = sqlvanta_core::engine::postgres::PgSession::connect(profile, password.as_deref()).await.expect("connect");
+    s.profile.host = "server.invalid".into();
+    let c = s.dedicated(0).await.expect("a second connection");
+    s.cancel(c.id()).await.expect("cancel");
+    s.conn_to("postgres").await.expect("a connection to another database");
+}

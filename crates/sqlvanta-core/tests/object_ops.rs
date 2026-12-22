@@ -62,6 +62,7 @@ async fn names(c: &mut Connection, db: &str, kind: ObjectKind) -> Vec<String> {
         ObjectKind::Function => o.functions.into_iter().map(|r| r.name).collect(),
         ObjectKind::Trigger => o.triggers.into_iter().map(|t| t.name).collect(),
         ObjectKind::Event => o.events.into_iter().map(|e| e.name).collect(),
+        other => panic!("MySQL has no {}", other.plural()),
     }
 }
 

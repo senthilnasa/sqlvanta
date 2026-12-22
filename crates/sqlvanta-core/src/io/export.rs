@@ -309,6 +309,12 @@ fn ascii(c: char, what: &str) -> Result<char> {
     }
 }
 
+const ORACLE_SQL_HEADER: &str = "SET DEFINE OFF\n\
+    ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS';\n\
+    ALTER SESSION SET NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SSXFF';\n\
+    ALTER SESSION SET NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SSXFF TZR';\n\
+    ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,';\n\n";
+
 /// How many rows are measured before fixed width output starts.
 const MEASURE_ROWS: usize = 1000;
 
@@ -438,6 +444,10 @@ impl<'a> Exporter<'a> {
         self.started = true;
         let names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
         match self.opts.format {
+            // The formats the date and time values are written in.
+            ExportFormat::Sql if self.opts.dialect == Dialect::Oracle => {
+                self.out.write_all(ORACLE_SQL_HEADER.as_bytes())?;
+            }
             ExportFormat::Csv => {
                 if self.opts.csv_bom && self.opts.charset != "utf-8-bom" {
                     self.out.write_all("\u{feff}".as_bytes())?;
@@ -577,7 +587,11 @@ impl<'a> Exporter<'a> {
             }
             ExportFormat::Sql => {
                 // SQL Server takes at most 1000 rows per INSERT.
-                let limit = if self.opts.dialect == Dialect::SqlServer { 1000 } else { usize::MAX };
+                let limit = match self.opts.dialect {
+                    Dialect::SqlServer => 1000,
+                    Dialect::Oracle => 1,
+                    _ => usize::MAX,
+                };
                 let per = self.opts.sql_rows_per_insert.clamp(1, limit);
                 if self.pending_in_stmt == 0 {
                     let head = self.insert_head.clone();
@@ -834,14 +848,28 @@ pub async fn export_browse(
         }
     }
     let mut page = conn.browse(&req).await?;
-    let mut ex = Exporter::new(opts, out, page.result.columns.clone())?;
+    // The ROWID that keys an Oracle table without a key is not its data.
+    let hidden = match conn {
+        Connection::Oracle(_) if page.key_columns == [crate::engine::oracle::ROWID] => {
+            page.result.column_index(crate::engine::oracle::ROWID)
+        }
+        _ => None,
+    };
+    let mut columns = page.result.columns.clone();
+    if let Some(i) = hidden {
+        columns.remove(i);
+    }
+    let mut ex = Exporter::new(opts, out, columns)?;
     ex.begin()?;
     loop {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
         let n = page.result.rows.len() as u64;
-        for r in &page.result.rows {
+        for r in &mut page.result.rows {
+            if let Some(i) = hidden {
+                r.remove(i);
+            }
             ex.row(r)?;
         }
         progress(ex.rows);

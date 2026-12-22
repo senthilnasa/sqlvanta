@@ -333,9 +333,9 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
 pub struct PgSession {
     /// For display: the user's host and port.
     pub profile: ConnectionProfile,
-    pub info: ServerInfo,
-    /// Where new connections go (the tunnel's end, when there is one).
+    /// Where to connect: the local end of the SSH tunnel when one is used.
     link: Box<ConnectionProfile>,
+    pub info: ServerInfo,
     password: Zeroizing<String>,
 }
 
@@ -380,7 +380,7 @@ impl PgSession {
 
     /// A connection to another database of the same server.
     pub async fn conn_to(&self, database: &str) -> Result<PgConn> {
-        let mut profile = self.profile.clone();
+        let mut profile = (*self.link).clone();
         profile.database = database.to_string();
         // The init SQL is written for the profile's own database.
         profile.init_sql = String::new();
@@ -980,7 +980,7 @@ impl PgConn {
                 TriggerInfo { name: s(r, 0), table: s(r, 1), timing, event }
             })
             .collect();
-        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new() })
+        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new(), ..Default::default() })
     }
 
     pub async fn columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
@@ -1218,6 +1218,7 @@ impl PgConn {
                 Ok(rows.iter().map(|r| format!("{};", s(r, 0))).collect::<Vec<_>>().join("\n\n"))
             }
             ObjectKind::Event => Err(super::unsupported(EngineKind::Postgres, "events")),
+            other => Err(super::unsupported(EngineKind::Postgres, other.plural())),
         }
     }
 

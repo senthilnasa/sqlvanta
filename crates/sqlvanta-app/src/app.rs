@@ -110,7 +110,7 @@ impl Workspace {
         }
         let db = database
             .or_else(|| self.explorer.selected.database().map(str::to_string))
-            .or_else(|| Some(s.session.profile().first_database().to_string()).filter(|d| !d.is_empty()));
+            .or_else(|| Some(s.session.profile().start_database()).filter(|d| !d.is_empty()));
         self.add(Box::new(QueryTab::new(s, db, sql, self.counter)));
     }
 
@@ -412,6 +412,7 @@ impl SqlVantaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, files: Vec<PathBuf>) -> Self {
         let mut settings = Settings::load(&data_dir).unwrap_or_default();
         settings.sanitize();
+        sqlvanta_core::engine::oracle::set_client_dir(&settings.oracle_client_dir);
         crate::widgets::prefs::init(&data_dir);
         theme::install_fonts(&cc.egui_ctx, &settings.fonts);
         theme::customize(&settings);
@@ -815,7 +816,7 @@ impl SqlVantaApp {
                     Ok((profile, session)) => {
                         let info = session.info().label();
                         let id = profile.id;
-                        let db = profile.first_database().to_string();
+                        let db = profile.start_database();
                         let h = ServerHandle { id, name: profile.name.clone(), session: Arc::new(session), color: profile.color };
                         self.servers.insert(id, h.clone());
                         let mut w = Workspace::new(Some(h));
@@ -1033,7 +1034,7 @@ impl SqlVantaApp {
             };
             let Some(s) = w.server.clone() else { return };
             let db = w.explorer.selected.database().map(str::to_string);
-            let db = db.unwrap_or_else(|| s.session.profile().first_database().to_string());
+            let db = db.unwrap_or_else(|| s.session.profile().start_database());
             w.add(Box::new(crate::tabs::er::ErTab::new(s, db).with_layout(path)));
         } else {
             self.open_files(vec![path]);
@@ -1844,6 +1845,7 @@ impl SqlVantaApp {
         if self.settings.fonts != fonts {
             theme::install_fonts(ctx, &self.settings.fonts);
         }
+        sqlvanta_core::engine::oracle::set_client_dir(&self.settings.oracle_client_dir);
         theme::customize(&self.settings);
         self.applied_theme = None;
         if let Err(e) = self.settings.save(&self.data_dir) {
@@ -2014,7 +2016,7 @@ impl SqlVantaApp {
         let (true, Some(id)) = (self.connecting.is_empty(), first) else { return };
         self.dev_open = None;
         self.goto_server(id);
-        let db = self.servers[&id].session.profile().first_database().to_string();
+        let db = self.servers[&id].session.profile().start_database();
         if let Some(w) = self.workspace(id) {
             w.explorer.reveal(explorer::Node::Folder(db.clone(), ObjectKind::Table));
         }

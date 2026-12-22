@@ -372,7 +372,7 @@ impl ConnectionManager {
         text(22.0, "SQLvanta", 20.0);
         text(64.0, "MySQL · MariaDB", 12.0);
         text(82.0, "PostgreSQL · SQLite", 12.0);
-        text(100.0, "SQL Server", 12.0);
+        text(100.0, "SQL Server · Oracle", 12.0);
         text(118.0, "MongoDB · Redis", 12.0);
     }
 
@@ -665,10 +665,11 @@ impl ConnectionManager {
             if before != d.engine {
                 d.set_auth(Default::default());
                 d.port = d.engine.default_port();
-                // Local MongoDB and Redis servers speak plain TCP unless set up for TLS.
-                if !d.engine.is_sql() {
+                // Oracle offers plain TCP or verified TCPS, and local MongoDB and
+                // Redis servers speak plain TCP unless set up for TLS.
+                if d.engine == EngineKind::Oracle || !d.engine.is_sql() {
                     d.ssl_mode = SslMode::Disabled;
-                } else if !before.is_sql() {
+                } else if before == EngineKind::Oracle || !before.is_sql() {
                     d.ssl_mode = SslMode::Preferred;
                 }
                 if d.username.is_empty() || d.username == before.default_user() {
@@ -730,11 +731,34 @@ impl ConnectionManager {
                 return;
             }
             let several = matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer);
-            ui.label(if several { "Database(s)" } else { "Database" });
-            let hint = if d.engine == EngineKind::Postgres { "postgres" } else { "" };
+            let label = match d.engine {
+                EngineKind::Oracle if d.oracle_sid => "SID",
+                EngineKind::Oracle => "Service name",
+                _ if several => "Database(s)",
+                _ => "Database",
+            };
+            ui.label(label);
+            let hint = match d.engine {
+                EngineKind::Postgres => "postgres",
+                EngineKind::Oracle if d.oracle_sid => "e.g. ORCL",
+                EngineKind::Oracle => "e.g. FREEPDB1",
+                _ => "",
+            };
             ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
             ui.end_row();
+            if d.engine == EngineKind::Oracle {
+                ui.label("");
+                ui.add_enabled(!locked, egui::Checkbox::new(&mut d.oracle_sid, "Connect by SID instead of service name"));
+                ui.end_row();
+            }
         });
+        if d.engine == EngineKind::Oracle {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Needs Oracle Instant Client on this computer (folder: Preferences > Others).");
+                ui.hyperlink_to("Download", sqlvanta_core::engine::oracle::DOWNLOAD_PAGE);
+            });
+            ui.label("Write the user as \"sys as sysdba\" to sign in with SYSDBA.");
+        }
         if matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer) {
             ui.label("(Use ';' to separate multiple databases. Leave blank to display all)");
         }
@@ -801,16 +825,23 @@ impl ConnectionManager {
         egui::Grid::new("ssl_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
             ui.label("Encryption");
             ui.add_enabled_ui(!locked, |ui| {
-                egui::ComboBox::from_id_salt("ssl").selected_text(d.ssl_mode.label()).width(220.0).show_ui(ui, |ui| {
-                    for &m in modes {
+                let oracle = d.engine == EngineKind::Oracle;
+                let shown = if oracle && d.ssl_mode == SslMode::Preferred { SslMode::Disabled } else { d.ssl_mode };
+                egui::ComboBox::from_id_salt("ssl").selected_text(shown.label()).width(220.0).show_ui(ui, |ui| {
+                    for m in modes.iter().copied().filter(|m| !oracle || *m != SslMode::Preferred) {
                         ui.selectable_value(&mut d.ssl_mode, m, m.label());
                     }
                 });
             });
             ui.end_row();
             if matches!(d.ssl_mode, SslMode::VerifyCa | SslMode::VerifyIdentity) {
-                ui.label("CA certificate");
-                file_row(ui, &mut d.ssl_ca_path, "PEM file (empty = system roots)", &[]);
+                if d.engine == EngineKind::Oracle {
+                    ui.label("Wallet folder");
+                    ui.add(egui::TextEdit::singleline(&mut d.ssl_ca_path).hint_text("holds cwallet.sso (empty = client default)"));
+                } else {
+                    ui.label("CA certificate");
+                    file_row(ui, &mut d.ssl_ca_path, "PEM file (empty = system roots)", &[]);
+                }
                 ui.end_row();
             }
             if client_cert && d.ssl_mode != SslMode::Disabled {
@@ -823,7 +854,12 @@ impl ConnectionManager {
                 ui.end_row();
             }
         });
-        let note = "The cipher is negotiated by the built-in TLS library (TLS 1.2 and 1.3); it cannot be chosen per connection.";
+        let note = if d.engine == EngineKind::Oracle {
+            "Oracle Instant Client does the encryption. The two Verify modes use TCPS: set the port of the TLS listener \
+             (usually 2484). Disabled connects with plain TCP; a server may still ask for native network encryption."
+        } else {
+            "The cipher is negotiated by the built-in TLS library (TLS 1.2 and 1.3); it cannot be chosen per connection."
+        };
         ui.label(RichText::new(note).small().color(theme::muted(ui)));
     }
 
@@ -930,6 +966,7 @@ pub fn engine_icon(e: EngineKind) -> &'static str {
         EngineKind::Postgres => "🐘",
         EngineKind::SqlServer => "🖥",
         EngineKind::Sqlite => "🗄",
+        EngineKind::Oracle => "🔶",
         EngineKind::MongoDb => "🍃",
         EngineKind::Redis => "🔑",
     }

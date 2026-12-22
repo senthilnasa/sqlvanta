@@ -242,6 +242,9 @@ fn as_text(d: Dialect, c: &str, group: TypeGroup) -> String {
         Dialect::Sqlite => format!("CAST({c} AS TEXT)"),
         Dialect::SqlServer if group == TypeGroup::DateTime => format!("CONVERT(NVARCHAR(100), {c}, 121)"),
         Dialect::SqlServer => format!("CONVERT(NVARCHAR(MAX), {c})"),
+        // Character columns, CLOB included, match as they are.
+        Dialect::Oracle if group == TypeGroup::Text => c.to_string(),
+        Dialect::Oracle => format!("TO_CHAR({c})"),
     }
 }
 
@@ -250,6 +253,9 @@ fn like(d: Dialect, c: &str, group: TypeGroup, text: &str, mode: Mode) -> String
     let op = if d == Dialect::Postgres { "ILIKE" } else { "LIKE" };
     let p = like_pattern(d, text.as_bytes(), mode);
     let p = literal(d, &String::from_utf8_lossy(&p));
+    if d == Dialect::Oracle {
+        return format!("UPPER({}) {not}LIKE UPPER({p}) ESCAPE '!'", as_text(d, c, group));
+    }
     format!("{} {not}{op} {p} ESCAPE '!'", as_text(d, c, group))
 }
 
@@ -279,6 +285,16 @@ fn binary(d: Dialect, c: &str, column_type: &str, bytes: &[u8], mode: Mode) -> S
             Mode::Contains => format!("instr({c}, {}) > 0", hex_literal(bytes)),
             _ => exact(format!("{c} = {}", hex_literal(bytes))),
         },
+        Dialect::Oracle => {
+            let h: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+            let blob = column_type.starts_with("blob");
+            match mode {
+                Mode::Contains if blob => format!("DBMS_LOB.INSTR({c}, HEXTORAW('{h}')) > 0"),
+                Mode::Contains => format!("INSTR(RAWTOHEX({c}), '{h}') > 0"),
+                _ if blob => exact(format!("DBMS_LOB.COMPARE({c}, TO_BLOB(HEXTORAW('{h}'))) = 0")),
+                _ => exact(format!("{c} = HEXTORAW('{h}')")),
+            }
+        }
         Dialect::SqlServer if bit => exact(format!("{c} = {number}")),
         Dialect::SqlServer => {
             let h: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
@@ -320,6 +336,8 @@ fn column_sql(d: Dialect, col: &ColumnInfo, p: &Pattern) -> Option<String> {
             Dialect::MySql => Some(format!("{c} REGEXP {}", literal(d, r))),
             Dialect::Postgres if group == TypeGroup::Binary => None,
             Dialect::Postgres => Some(format!("CAST({c} AS text) ~* {}", literal(d, r))),
+            Dialect::Oracle if group == TypeGroup::Binary => None,
+            Dialect::Oracle => Some(format!("REGEXP_LIKE({}, {}, 'i')", as_text(d, &c, group), literal(d, r))),
             // Evaluated by us.
             _ => None,
         },
@@ -358,7 +376,9 @@ pub struct Target {
 }
 
 fn is_system(d: Dialect, db: &str) -> bool {
-    meta::is_system_schema(db) || (d == Dialect::SqlServer && ["master", "model", "msdb", "tempdb"].contains(&db))
+    meta::is_system_schema(db)
+        || (d == Dialect::SqlServer && ["master", "model", "msdb", "tempdb"].contains(&db))
+        || (d == Dialect::Oracle && meta::is_oracle_system(db))
 }
 
 /// The tables and columns a search visits.
@@ -439,6 +459,7 @@ pub async fn search_table(conn: &mut Connection, t: &Target, p: &Pattern, limit:
     let flags = if local.is_some() { String::new() } else { flags };
     let sql = match d {
         Dialect::SqlServer => format!("SELECT TOP ({keep}) {flags}t.* FROM {table} AS t{filter}"),
+        Dialect::Oracle => format!("SELECT {flags}t.* FROM {table} t{filter} FETCH FIRST {keep} ROWS ONLY"),
         _ => format!("SELECT {flags}t.* FROM {table} AS t{filter} LIMIT {keep}"),
     };
     let opts = ExecOptions { row_limit: 0, stop_on_error: true, read_only: true };

@@ -26,7 +26,7 @@ use sqlvanta_core::sql::encoding::{decode, encode, Encoding};
 use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
 use sqlvanta_core::sql::text::one_line;
 use sqlvanta_core::sql::txn::{implicit_commit, TxnState};
-use sqlvanta_core::sql::{classify, split_statements, StatementKind};
+use sqlvanta_core::sql::{classify, StatementKind};
 use sqlvanta_core::store::{HistoryEntry, Recent, SavedTab};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -165,6 +165,9 @@ pub fn paged_sql(sql: &str, p: Paging, dialect: Dialect) -> Option<String> {
     let bad = ["LIMIT", "INTO", "FOR", "PROCEDURE", "FETCH", "OFFSET", "LOCK"];
     if words.first().map(String::as_str) != Some("SELECT") || words.iter().any(|w| bad.contains(&w.as_str())) {
         return None;
+    }
+    if p.limit && dialect == Dialect::Oracle {
+        return Some(format!("{body}\nOFFSET {} ROWS FETCH NEXT {} ROWS ONLY", p.first, p.rows));
     }
     Some(if p.limit { format!("{body}\nLIMIT {} OFFSET {}", p.rows, p.first) } else { body.to_string() })
 }
@@ -329,7 +332,7 @@ impl QueryTab {
             }
         }
         if current {
-            if let Some(st) = sqlvanta_core::sql::splitter::statement_at(&self.sql, self.editor.cursor) {
+            if let Some(st) = self.server.session.dialect().statement_at(&self.sql, self.editor.cursor) {
                 return (st.sql.clone(), st.start);
             }
         }
@@ -348,7 +351,7 @@ impl QueryTab {
         if sql.trim().is_empty() {
             return;
         }
-        let statements = split_statements(&sql);
+        let statements = self.server.session.dialect().split_statements(&sql);
         let mut dangers: Vec<String> = Vec::new();
         if ctx.settings.confirm_destructive {
             dangers =
@@ -378,7 +381,7 @@ impl QueryTab {
         let cancel = self.cancel.clone();
         self.started = Some(Instant::now());
         self.editor.error_range = None;
-        let first = split_statements(&sql).first().map(|s| classify(&s.sql).0);
+        let first = self.server.session.dialect().split_statements(&sql).first().map(|s| classify(&s.sql).0);
         let safe_retry = !self.stateful && first == Some(StatementKind::Query);
         let auto = self.profile_auto.unwrap_or(ctx.settings.query_profiler);
         let profiled = auto.then(|| profile::single_select(&sql)).flatten();
@@ -913,7 +916,7 @@ impl QueryTab {
     }
 
     fn format_current(&mut self, style: &FormatStyle) {
-        if let Some(st) = sqlvanta_core::sql::splitter::statement_at(&self.sql, self.editor.cursor) {
+        if let Some(st) = self.server.session.dialect().statement_at(&self.sql, self.editor.cursor) {
             let end = (st.start + st.sql.len()).min(self.sql.len());
             if let Some(old) = self.sql.get(st.start..end) {
                 let new = format_sql_with(old, style).trim_end().trim_end_matches(';').to_string();

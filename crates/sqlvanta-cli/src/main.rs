@@ -2,7 +2,8 @@
 //! schema/data comparison from the command line or scripts.
 //!
 //! A target is either a connection URL (`mysql://user@host:3306/db`,
-//! `postgres://…`, `sqlserver://…`, `sqlite:///path/file.db`) or the name of a
+//! `postgres://…`, `sqlserver://…`,
+//! `oracle://user@host:1521/service`, `sqlite:///path/file.db`) or the name of a
 //! saved connection. Passwords come, in order, from the URL, the
 //! `SQLVANTA_PASSWORD` variable, an environment profile
 //! (`SQLVANTA_CONNECTIONS` / `SQLVANTA_PASSWORD_<n>`), the encrypted vault
@@ -252,6 +253,11 @@ fn start() -> ExitCode {
         .with_target(false)
         .init();
     let cli = Cli::parse();
+    // Where Oracle Instant Client is, as set in the app.
+    if let Ok(dir) = config::data_dir() {
+        let folder = config::Settings::load(&dir).unwrap_or_default().oracle_client_dir;
+        sqlvanta_core::engine::oracle::set_client_dir(&folder);
+    }
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {

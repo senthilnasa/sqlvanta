@@ -43,7 +43,7 @@ impl JoinKind {
             (JoinKind::Inner | JoinKind::Left, _) => true,
             (JoinKind::Right, Dialect::Sqlite) => false,
             (JoinKind::Right, _) => true,
-            (JoinKind::Full, Dialect::Postgres | Dialect::SqlServer) => true,
+            (JoinKind::Full, Dialect::Postgres | Dialect::SqlServer | Dialect::Oracle) => true,
             (JoinKind::Full, _) => false,
         }
     }
@@ -100,6 +100,7 @@ impl Agg {
             (Agg::CountDistinct, _) => format!("COUNT(DISTINCT {x})"),
             (Agg::GroupConcat, Dialect::Postgres) => format!("STRING_AGG(CAST({x} AS text), ',')"),
             (Agg::GroupConcat, Dialect::SqlServer) => format!("STRING_AGG({x}, ',')"),
+            (Agg::GroupConcat, Dialect::Oracle) => format!("LISTAGG({x}, ',') WITHIN GROUP (ORDER BY {x})"),
             (Agg::StdDev, Dialect::SqlServer) => format!("STDEV({x})"),
             (Agg::Variance, Dialect::SqlServer) => format!("VAR({x})"),
             (a, _) => format!("{}({x})", a.label()),
@@ -224,9 +225,12 @@ const RESERVED: &str = " add all alter and any as asc between by case check colu
     right select set table then to top true union unique update user using values view when where with ";
 
 fn quote(spec: &QuerySpec, name: &str) -> String {
-    let plain = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        && !RESERVED.contains(&format!(" {name} "));
+    // Unquoted names fold to lower case, in Oracle to upper case.
+    let upper = spec.dialect == Dialect::Oracle;
+    let letter = |c: char| if upper { c.is_ascii_uppercase() } else { c.is_ascii_lowercase() || c == '_' };
+    let plain = name.starts_with(letter)
+        && name.chars().all(|c| letter(c) || c.is_ascii_digit() || c == '_')
+        && !RESERVED.contains(&format!(" {} ", name.to_ascii_lowercase()));
     if !spec.quote_all && plain {
         name.to_string()
     } else {
@@ -281,7 +285,9 @@ fn table_sql(spec: &QuerySpec, t: &TableRef) -> String {
     if t.alias.is_empty() || (!spec.qualify && !spec.quote_all && t.alias == t.table) {
         q
     } else {
-        format!("{q} AS {}", quote(spec, &t.alias))
+        // Oracle takes no `AS` before a table alias.
+        let as_ = if d == Dialect::Oracle { "" } else { "AS " };
+        format!("{q} {as_}{}", quote(spec, &t.alias))
     }
 }
 
@@ -471,6 +477,15 @@ pub fn generate(spec: &QuerySpec) -> String {
             (None, Some(o)) => tail = format!("\nOFFSET {o}"),
             _ => {}
         },
+        Dialect::Oracle => {
+            if let Some(o) = offset {
+                tail = format!("\nOFFSET {o} ROWS");
+            }
+            if let Some(l) = spec.limit {
+                let which = if offset.is_some() { "NEXT" } else { "FIRST" };
+                tail.push_str(&format!("\nFETCH {which} {l} ROWS ONLY"));
+            }
+        }
         Dialect::Sqlite => match (spec.limit, offset) {
             (Some(l), Some(o)) => tail = format!("\nLIMIT {l} OFFSET {o}"),
             (Some(l), None) => tail = format!("\nLIMIT {l}"),
@@ -525,6 +540,15 @@ mod tests {
             sql,
             "SELECT\n  `u`.`name`,\n  `t`.`name` AS `team`\nFROM `shop`.`users` AS `u`\nINNER JOIN `shop`.`teams` AS `t` ON `u`.`team_id` = `t`.`id`"
         );
+    }
+
+    #[test]
+    fn oracle_aliases_and_paging() {
+        let mut s = base(Dialect::Oracle);
+        (s.limit, s.offset) = (Some(10), Some(5));
+        let sql = generate(&s);
+        assert!(sql.contains("\"shop\".\"users\" \"u\""), "{sql}");
+        assert!(sql.ends_with("\nOFFSET 5 ROWS\nFETCH NEXT 10 ROWS ONLY"), "{sql}");
     }
 
     #[test]
