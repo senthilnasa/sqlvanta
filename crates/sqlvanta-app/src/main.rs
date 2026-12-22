@@ -5,6 +5,7 @@
 mod app;
 mod assets;
 mod connections;
+mod devscript;
 mod devshot;
 mod explorer;
 mod export;

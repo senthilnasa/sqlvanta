@@ -249,6 +249,10 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
         v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0x26, 0x2b, 0x33);
         v.widgets.inactive.fg_stroke.color = Color32::from_rgb(0x26, 0x2b, 0x33);
     }
+    if dark {
+        v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0xc8, 0xce, 0xd8);
+        v.widgets.inactive.fg_stroke.color = Color32::from_rgb(0xd4, 0xd9, 0xe2);
+    }
     ctx.set_visuals(v);
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(6.0, 3.0);

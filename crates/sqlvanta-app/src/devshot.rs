@@ -5,7 +5,8 @@
 //! builds only, `SQLVANTA_DEV_UNLOCK` (master password for a throwaway data
 //! directory), `SQLVANTA_DEV_CONNECT=1` (connect every environment profile)
 //! and `SQLVANTA_DEV_OPEN=db.table` drive the app to a screen worth looking
-//! at. Release builds ignore the dev variables.
+//! at; `SQLVANTA_DEV_SCRIPT` (see `devscript`) then clicks through it. Release
+//! builds ignore the dev variables.
 
 use std::io::Write;
 use std::path::PathBuf;

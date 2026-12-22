@@ -36,6 +36,8 @@ pub fn explain(error: &str) -> Option<&'static str> {
         "The server refused the sign-in. Check the user name and password, and that this account may connect from your computer."
     } else if has(&["is not allowed to connect", "1130", "no pg_hba.conf entry"]) {
         "The server does not accept this account from your computer's address. An administrator has to grant it for your host."
+    } else if has(&["the database file does not exist"]) {
+        "The folder of the SQLite file does not exist. Check the path of the file."
     } else if has(&["unknown database", "1049"]) || (has(&["database"]) && has(&["does not exist"])) {
         "The database named does not exist. Check the Database field of the connection, or leave it empty."
     } else if has(&["command denied", "1142", "1044", "permission denied", "access denied"]) {

@@ -384,6 +384,7 @@ pub struct SqlVantaApp {
     /// Input events to feed to the focused text field on the next frame.
     inject: Vec<egui::Event>,
     devshot: Option<crate::devshot::DevShot>,
+    script: Option<crate::devscript::Script>,
     dev_connect: bool,
     dev_open: Option<String>,
 }
@@ -456,6 +457,7 @@ impl SqlVantaApp {
             title: String::new(),
             inject: Vec::new(),
             devshot: crate::devshot::DevShot::from_env(),
+            script: crate::devscript::Script::from_env(),
             dev_connect: crate::devshot::dev_var("SQLVANTA_DEV_CONNECT").is_some(),
             dev_open: crate::devshot::dev_var("SQLVANTA_DEV_OPEN"),
         }
@@ -1881,9 +1883,13 @@ impl SqlVantaApp {
             }
         }
         if self.show_shortcuts {
-            egui::Window::new("Keyboard shortcuts").open(&mut self.show_shortcuts).collapsible(false).default_size([520.0, 520.0]).show(
-                ctx,
-                |ui| {
+            let mut open = true;
+            egui::Window::new("Keyboard shortcuts")
+                .open(&mut open)
+                .collapsible(false)
+                .default_size([520.0, 520.0])
+                .default_pos(ctx.content_rect().center() - egui::vec2(260.0, 280.0))
+                .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         egui::Grid::new("keys").striped(true).num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                             let mut rows: Vec<(String, String)> = Vec::new();
@@ -1903,6 +1909,9 @@ impl SqlVantaApp {
                                 ("Shift+Del", "Empty the table or database (in the browser)"),
                                 ("Shift+-", "Collapse all (in the browser)"),
                                 ("Ctrl+C", "Copy the cell or the selected rows"),
+                                ("Ctrl+A", "Select all rows (in a grid)"),
+                                ("Shift+Up, Shift+Down", "Select several rows (in a grid)"),
+                                ("Ctrl+Home, Ctrl+End", "First or last row (in a grid)"),
                             ] {
                                 rows.push((k.into(), d.into()));
                             }
@@ -1914,8 +1923,8 @@ impl SqlVantaApp {
                             }
                         });
                     });
-                },
-            );
+                });
+            self.show_shortcuts = open && !ctx.input(|i| i.key_pressed(Key::Escape));
         }
         if self.show_about {
             egui::Window::new("About").open(&mut self.show_about).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -2141,13 +2150,22 @@ fn ask(ctx: &egui::Context, id: &str, title: RichText, message: &str, ok: RichTe
 }
 
 impl eframe::App for SqlVantaApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(s) = &mut self.script {
+            s.input(ctx, raw);
+        }
         raw.events.append(&mut self.inject);
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if let Some(s) = &mut self.script {
+            s.output(output);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Some(d) = &mut self.devshot {
+        if let Some(d) = self.devshot.as_mut().filter(|_| self.script.is_none()) {
             d.frame(&ctx);
         }
         let key = (self.settings.theme, (self.settings.font_size * 10.0) as u32);

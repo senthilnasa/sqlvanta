@@ -49,8 +49,11 @@ impl QueryBuilderTab {
         if ui.input(|i| i.pointer.any_released()) {
             if let Some(p) = ptr {
                 let at = Some(Pos2::new(p.x - origin.x, p.y - origin.y));
-                if let Some(t) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
-                    self.add_table(&t, at);
+                // Taking a payload of another type discards it, so look first.
+                if egui::DragAndDrop::has_payload_of_type::<String>(ui.ctx()) {
+                    if let Some(t) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
+                        self.add_table(&t, at);
+                    }
                 } else if let Some(t) = egui::DragAndDrop::take_payload::<DraggedTable>(ui.ctx()) {
                     if t.server == self.server.id && t.database == self.database {
                         self.add_table(&t.table, at);

@@ -107,7 +107,7 @@ pub fn editor_settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
 }
 
 /// One completion candidate.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct CompletionItem {
     pub label: String,
     pub insert: String,
@@ -538,7 +538,14 @@ pub fn code_editor(
     let mut accept = false;
     if state.popup_open {
         let n = state.completions.items.len().max(1);
+        // The word is complete already: Enter starts a new line.
+        let typed = text.get(state.completions.replace_start.min(state.cursor)..state.cursor).unwrap_or_default();
+        let done = state.completions.items.get(state.popup_selected).is_some_and(|c| c.insert.eq_ignore_ascii_case(typed));
         ui.input_mut(|i| {
+            if done && i.key_pressed(Key::Enter) {
+                state.popup_open = false;
+                return;
+            }
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 state.popup_selected = (state.popup_selected + 1) % n;
             }
@@ -874,6 +881,16 @@ mod tests {
         frame(&mut text, &mut state, vec![]);
         frame(&mut text, &mut state, key(Key::Tab, Modifiers::NONE));
         assert_eq!(text, "  BEGIN\n  x yz", "Tab indents the selection");
+
+        let item = |insert: &str| CompletionItem { insert: insert.into(), ..Default::default() };
+        for (typed, expected) in [("team_id", "team_id\n"), ("team_", "team_id")] {
+            text = typed.into();
+            state.set_cursor(text.len());
+            frame(&mut text, &mut state, vec![]);
+            state.open_completions(Completions { replace_start: 0, items: vec![item("team_id")] });
+            frame(&mut text, &mut state, key(Key::Enter, Modifiers::NONE));
+            assert_eq!(text, expected, "Enter after {typed}");
+        }
 
         text = "SELECT round(".into();
         state.set_cursor(text.len());

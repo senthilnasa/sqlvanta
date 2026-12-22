@@ -712,7 +712,7 @@ impl QueryBuilderTab {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (name, is_view) in cat.tables.iter().filter(|(n, _)| f.is_empty() || n.to_lowercase().contains(&f)) {
                 let text = if *is_view { format!("👁 {name}") } else { format!("⊞ {name}") };
-                let r = ui.add(egui::Label::new(text).sense(Sense::click_and_drag()));
+                let r = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click_and_drag()));
                 if r.double_clicked() {
                     add = Some(name.clone());
                 }
@@ -965,8 +965,8 @@ impl TabView for QueryBuilderTab {
             // Explicit heights: the scroll areas below would fill any space.
             let total = ui.available_height();
             let [mut canvas_h, mut grid_h] = self.split;
-            canvas_h = canvas_h.min(total - 200.0).max(100.0);
-            grid_h = grid_h.min(total - canvas_h - 90.0).max(80.0);
+            canvas_h = canvas_h.min(total - 300.0).max(100.0);
+            grid_h = grid_h.min(total - canvas_h - 170.0).max(80.0);
             let w = ui.available_width();
             ui.allocate_ui(egui::vec2(w, canvas_h), |ui| {
                 ui.set_min_height(canvas_h);

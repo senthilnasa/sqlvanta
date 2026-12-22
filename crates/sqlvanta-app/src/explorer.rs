@@ -501,7 +501,13 @@ impl Explorer {
 
     /// Flatten the expanded part of the tree into rows.
     fn rows(&mut self, ctx: &egui::Context, s: &ServerHandle) -> Vec<Row> {
-        let mut server = Row::new(0, Node::Server, Some(Icon::Server), s.session.profile().display_target(), true);
+        // A SQLite path is long: the file name is enough here.
+        let p = s.session.profile();
+        let name = match p.engine {
+            sqlvanta_core::profile::EngineKind::Sqlite => p.host.rsplit(['/', '\\']).next().unwrap_or(&p.host).to_string(),
+            _ => p.display_target(),
+        };
+        let mut server = Row::new(0, Node::Server, Some(Icon::Server), name, true);
         server.detail = s.session.info().version.clone();
         let mut out = vec![server];
         if !self.expanded.contains(&Node::Server) {
@@ -819,11 +825,12 @@ impl Explorer {
         if enter && self.selected.table().is_some() {
             self.exec(ObjCmd::OpenTable, ui.ctx(), s, actions);
         }
-        let (rename, drop, empty, collapse, create) = ui.input_mut(|i| {
+        let (rename, empty, drop, collapse, create) = ui.input_mut(|i| {
+            // Shift+Del before Del, which would match it too.
             (
                 i.consume_key(egui::Modifiers::NONE, Key::F2),
-                i.consume_key(egui::Modifiers::NONE, Key::Delete),
                 i.consume_key(egui::Modifiers::SHIFT, Key::Delete),
+                i.consume_key(egui::Modifiers::NONE, Key::Delete),
                 i.consume_key(egui::Modifiers::SHIFT, Key::Minus),
                 i.consume_key(egui::Modifiers::NONE, Key::Insert),
             )
@@ -1051,7 +1058,7 @@ impl Explorer {
                 ui.separator();
                 items!(ui, C::Users, C::DataSearch, C::Processes, C::Dashboard, C::Flush);
                 ui.separator();
-                items!(ui, C::Backup, C::Restore, C::ScheduledBackup, C::Compare, C::DataSync);
+                items!(ui, C::Backup, C::ScheduledBackup, C::Compare, C::DataSync);
                 ui.separator();
                 items!(ui, C::Refresh, C::CollapseAll, C::ChangeColour, C::Disconnect);
             }
