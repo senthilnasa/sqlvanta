@@ -1033,3 +1033,29 @@ async fn json_and_boolean_columns() {
     other.drop_user().await;
     s.drop_user().await;
 }
+
+#[tokio::test]
+async fn query_results_name_their_source() {
+    let Some(mut s) = Schema::new("edit").await else { return };
+    let owner = s.name.clone();
+    ok(
+        &mut s.c,
+        "CREATE TABLE t (id NUMBER PRIMARY KEY, \"Mixed\" VARCHAR2(10), doc CLOB); CREATE VIEW v AS SELECT * FROM t; \
+         INSERT INTO t VALUES (1, 'a', 'b')",
+    )
+    .await;
+    let rs = ok(&mut s.c, "SELECT * FROM t").await.remove(0).result_sets.remove(0);
+    assert_eq!(rs.single_source_table(), Some((owner.clone(), "T".into())));
+    assert_eq!(
+        rs.columns.iter().map(|c| (c.org_name.as_str(), c.primary_key)).collect::<Vec<_>>(),
+        [("ID", true), ("Mixed", false), ("DOC", false)]
+    );
+    let sql = format!("SELECT x.\"Mixed\" AS m, id, LENGTH(doc) FROM {owner}.t x WHERE id = 1");
+    let rs = ok(&mut s.c, &sql).await.remove(0).result_sets.remove(0);
+    assert_eq!(rs.columns.iter().map(|c| c.org_name.as_str()).collect::<Vec<_>>(), ["Mixed", "ID", ""]);
+    for sql in ["SELECT * FROM v", "SELECT a.id FROM t a, t b", "SELECT COUNT(*) FROM t"] {
+        let rs = ok(&mut s.c, sql).await.remove(0).result_sets.remove(0);
+        assert!(rs.columns.iter().all(|c| !c.primary_key), "{sql}");
+    }
+    s.drop_user().await;
+}

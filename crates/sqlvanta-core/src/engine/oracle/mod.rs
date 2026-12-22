@@ -15,6 +15,7 @@ mod admin;
 mod client;
 mod data;
 mod design;
+mod editable;
 mod exec;
 mod meta;
 pub mod script;

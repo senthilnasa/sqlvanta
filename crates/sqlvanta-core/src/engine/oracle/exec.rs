@@ -7,7 +7,7 @@ use ::oracle::sql_type::{OracleType, ToSql};
 use ::oracle::{Connection as Client, SqlValue, StatementType};
 
 use super::client::{is_cancel, message_of};
-use super::{map_err, query, serialize, split, text, OraConn};
+use super::{editable, map_err, query, serialize, split, text, OraConn};
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, ResultSet, StatementOutcome};
 use crate::sql::splitter::Statement;
 use crate::sql::text::words;
@@ -140,6 +140,8 @@ fn fetch(c: &Client, sql: &str, row_limit: usize) -> Result<Ran> {
             let values = row.sql_values();
             set.rows.push(values.iter().zip(&types).map(|(v, t)| cell(v, t)).collect::<Result<_>>()?);
         }
+        // Without it the result is only read-only.
+        let _ = editable::annotate(c, sql, &mut set);
         ran.sets.push(set);
     } else {
         stmt.execute(none).map_err(map_err)?;
