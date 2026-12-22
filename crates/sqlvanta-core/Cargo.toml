@@ -39,6 +39,18 @@ tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = "0.3"
 flate2 = "1.1"
 rust_xlsxwriter = "0.107"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
+
+# The operating system's credential store, for unattended jobs.
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -14,10 +14,13 @@
 //! returns normally with [`RestoreStats::cancelled`] set, because the
 //! statements already executed stay applied and the caller needs the counts.
 
-use std::io::{BufRead, Read, Write};
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use flate2::write::GzEncoder;
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Row};
 use serde::{Deserialize, Serialize};
@@ -30,35 +33,80 @@ use crate::sql::splitter::StreamSplitter;
 use crate::sql::{qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
-/// What to put into a dump.
+/// One object to dump, when only some objects are chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DumpObject {
+    pub kind: ObjectKind,
+    pub name: String,
+}
+
+/// What to put into a dump, and how to write it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DumpOptions {
     /// Databases to dump (at least one).
     pub databases: Vec<String>,
     /// Restrict tables (and views) to these names. Only valid together with
     /// exactly one database.
     pub tables: Option<Vec<String>>,
+    /// Restrict every object type to this list (exactly one database).
+    pub objects: Option<Vec<DumpObject>>,
     pub structure: bool,
     pub data: bool,
     pub routines: bool,
     pub triggers: bool,
     pub events: bool,
     pub views: bool,
-    /// Emit `DROP ... IF EXISTS` before every `CREATE`.
+    /// Emit `DROP ... IF EXISTS` before every table and object.
     pub add_drop: bool,
-    /// Emit `CREATE DATABASE` + `USE` (otherwise the dump is database
-    /// agnostic and is restored into the connection's current database).
+    /// Emit `DROP DATABASE IF EXISTS`: everything in the database is lost on
+    /// restore. Off unless asked for.
+    pub drop_database: bool,
+    /// Emit `CREATE DATABASE IF NOT EXISTS`.
     pub create_database: bool,
+    /// Emit `USE` (otherwise the dump is restored into the connection's
+    /// current database).
+    pub use_database: bool,
+    /// Several rows per `INSERT`.
+    pub bulk_insert: bool,
     /// Maximum rows per extended `INSERT`.
     pub rows_per_insert: usize,
     /// Maximum size of one extended `INSERT` statement in bytes.
     pub max_insert_bytes: usize,
     /// Read all tables from one consistent snapshot (InnoDB).
     pub single_transaction: bool,
+    /// `LOCK TABLES ... READ` on each table while its rows are read.
+    pub lock_tables: bool,
+    /// Run `FLUSH LOGS` / `FLUSH BINARY LOGS` / `FLUSH RELAY LOGS` first.
+    pub flush_logs: bool,
+    pub flush_master_logs: bool,
+    pub flush_slave_logs: bool,
+    /// Write `SET FOREIGN_KEY_CHECKS = 0` into the file.
+    pub fk_checks_off: bool,
+    /// `LOCK TABLES ... WRITE` around the `INSERT`s of each table.
+    pub lock_inserts: bool,
+    /// `DISABLE KEYS` / `ENABLE KEYS` around the `INSERT`s of each table.
+    pub disable_keys: bool,
+    /// Write the tool version and the date as comments.
+    pub version_comment: bool,
     /// Remove `DEFINER=...` from views, routines, triggers and events.
     pub strip_definer: bool,
-    /// Used by [`dump_to_file`]: gzip-compress the output.
+    /// Fail on an object that cannot be read instead of skipping it.
+    pub abort_on_error: bool,
+    /// The rest is used by [`dump_to_file`]: one file per object in a folder.
+    pub file_per_object: bool,
+    /// Prefix the file (or folder) name with the date and time.
+    pub timestamp: bool,
+    /// Add to an existing file instead of replacing it.
+    pub append: bool,
+    /// gzip-compress the output.
     pub gzip: bool,
+    /// Write a zip archive.
+    pub zip: bool,
+    /// Collations the receiving server knows; others are replaced (copy
+    /// between MySQL and MariaDB).
+    #[serde(skip)]
+    pub known_collations: Option<BTreeSet<String>>,
 }
 
 impl Default for DumpOptions {
@@ -66,6 +114,7 @@ impl Default for DumpOptions {
         Self {
             databases: Vec::new(),
             tables: None,
+            objects: None,
             structure: true,
             data: true,
             routines: true,
@@ -73,12 +122,29 @@ impl Default for DumpOptions {
             events: true,
             views: true,
             add_drop: true,
+            drop_database: false,
             create_database: true,
+            use_database: true,
+            bulk_insert: true,
             rows_per_insert: 500,
             max_insert_bytes: 1 << 20,
             single_transaction: true,
+            lock_tables: false,
+            flush_logs: false,
+            flush_master_logs: false,
+            flush_slave_logs: false,
+            fk_checks_off: true,
+            lock_inserts: false,
+            disable_keys: false,
+            version_comment: true,
             strip_definer: true,
+            abort_on_error: false,
+            file_per_object: false,
+            timestamp: false,
+            append: false,
             gzip: false,
+            zip: false,
+            known_collations: None,
         }
     }
 }
@@ -88,6 +154,102 @@ impl DumpOptions {
     pub fn for_database(db: impl Into<String>) -> Self {
         Self { databases: vec![db.into()], ..Default::default() }
     }
+
+    /// Is every object of the databases part of the dump?
+    fn whole_databases(&self) -> bool {
+        self.tables.is_none() && self.objects.is_none() && self.structure && self.views && self.routines && self.triggers && self.events
+    }
+
+    /// Reject combinations that would give a wrong or destructive script.
+    pub fn validate(&self) -> Result<()> {
+        let err = |m: &str| Err(Error::invalid(m));
+        if self.databases.is_empty() {
+            return err("Select at least one database to back up");
+        }
+        if (self.tables.is_some() || self.objects.is_some()) && self.databases.len() != 1 {
+            return err("Choosing objects works only when backing up exactly one database");
+        }
+        if self.drop_database {
+            if !(self.create_database && self.use_database) {
+                return err("Dropping the database needs both \"CREATE DATABASE\" and \"USE database\"");
+            }
+            if !self.whole_databases() {
+                return err(
+                    "Dropping the database would lose the objects that are not in the backup: back up everything, or switch it off",
+                );
+            }
+            if let Some(d) = self.databases.iter().find(|d| is_system_database(d)) {
+                return Err(Error::invalid(format!("The system database '{d}' cannot be dropped")));
+            }
+        }
+        if self.lock_tables && self.single_transaction {
+            return err("\"Lock all tables for read\" and \"Single transaction\" exclude each other");
+        }
+        if self.zip && self.gzip {
+            return err("Choose either zip or gzip");
+        }
+        if self.zip && self.append {
+            return err("Appending to a zip file is not supported");
+        }
+        Ok(())
+    }
+}
+
+/// `information_schema`, `performance_schema`, `mysql` and `sys`.
+pub fn is_system_database(name: &str) -> bool {
+    matches!(name.to_ascii_lowercase().as_str(), "information_schema" | "performance_schema" | "mysql" | "sys")
+}
+
+/// Replace collations in a `CREATE` statement that the receiving server does
+/// not know. Returns the statement and the names that were replaced.
+pub fn map_collations(sql: &str, known: &BTreeSet<String>) -> (String, Vec<String>) {
+    let lower = sql.to_ascii_lowercase();
+    let b = lower.as_bytes();
+    let (mut out, mut copied, mut replaced) = (String::new(), 0, Vec::new());
+    let mut quote = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            if c == b'\\' {
+                i += 1;
+            } else if c == q {
+                quote = None;
+            }
+        } else if matches!(c, b'\'' | b'"' | b'`') {
+            quote = Some(c);
+        } else if b[i..].starts_with(b"collate") {
+            let mut s = i + 7;
+            while s < b.len() && matches!(b[s], b' ' | b'=') {
+                s += 1;
+            }
+            let mut e = s;
+            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') {
+                e += 1;
+            }
+            let name = &lower[s..e];
+            if !name.is_empty() && !known.contains(name) {
+                let charset = name.split('_').next().unwrap_or("utf8mb4");
+                let charset = if charset == "uca1400" { "utf8mb4" } else { charset };
+                let candidates = if name.ends_with("_bin") || name.ends_with("_cs") {
+                    vec![format!("{charset}_bin")]
+                } else {
+                    ["unicode_520_ci", "unicode_ci", "general_ci"].iter().map(|x| format!("{charset}_{x}")).collect()
+                };
+                if let Some(new) = candidates.into_iter().find(|n| known.contains(n)) {
+                    out.push_str(&sql[copied..s]);
+                    out.push_str(&new);
+                    copied = e;
+                    replaced.push(name.to_string());
+                }
+            }
+            i = e.max(i + 1);
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&sql[copied..]);
+    (out, replaced)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,17 +290,85 @@ pub struct DumpStats {
     /// Non-fatal problems (e.g. an object the user may not read).
     pub warnings: Vec<String>,
     pub duration: Duration,
+    /// The file or folder [`dump_to_file`] wrote.
+    pub path: PathBuf,
 }
 
+/// Session settings written at the top of every script file.
+fn header(opts: &DumpOptions) -> String {
+    let fk = if opts.fk_checks_off { "SET FOREIGN_KEY_CHECKS = 0;\n" } else { "" };
+    format!("SET NAMES utf8mb4;\nSET time_zone = '+00:00';\n{fk}SET UNIQUE_CHECKS = 0;\nSET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n")
+}
+
+fn footer(opts: &DumpOptions) -> String {
+    let fk = if opts.fk_checks_off { "SET FOREIGN_KEY_CHECKS = 1;\n" } else { "" };
+    format!("\nSET SQL_MODE = DEFAULT;\nSET UNIQUE_CHECKS = 1;\n{fk}")
+}
+
+/// Where a dump goes: one stream, or one file per object.
+trait DumpOut: Write + Send {
+    /// Whether every object gets its own file.
+    fn split(&self) -> bool {
+        false
+    }
+    /// Start the file of the next object.
+    fn next_file(&mut self, _name: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct Stream<'a>(&'a mut (dyn Write + Send));
+
+impl Write for Stream<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl DumpOut for Stream<'_> {}
+
 struct Sink<'a> {
-    out: &'a mut (dyn Write + Send),
+    out: &'a mut dyn DumpOut,
     bytes: u64,
+    header: String,
+    footer: String,
+    /// A per-object file is open.
+    open: bool,
 }
 
 impl Sink<'_> {
     fn w(&mut self, s: &str) -> Result<()> {
         self.out.write_all(s.as_bytes())?;
         self.bytes += s.len() as u64;
+        Ok(())
+    }
+
+    /// With one file per object: finish the current file and start `name`,
+    /// selecting `use_db` inside it.
+    fn file(&mut self, name: &str, use_db: Option<&str>) -> Result<()> {
+        if !self.out.split() {
+            return Ok(());
+        }
+        self.finish_file()?;
+        self.out.next_file(name)?;
+        self.open = true;
+        let header = self.header.clone();
+        self.w(&header)?;
+        if let Some(db) = use_db {
+            self.w(&format!("USE {};\n\n", quote_ident(db)))?;
+        }
+        Ok(())
+    }
+
+    fn finish_file(&mut self) -> Result<()> {
+        if self.open {
+            let footer = self.footer.clone();
+            self.w(&footer)?;
+            self.open = false;
+        }
         Ok(())
     }
 }
@@ -301,14 +531,6 @@ fn order_views(defs: Vec<(String, String)>) -> Vec<(String, String)> {
     out
 }
 
-const HEADER: &str = "SET NAMES utf8mb4;\n\
-SET time_zone = '+00:00';\n\
-SET FOREIGN_KEY_CHECKS = 0;\n\
-SET UNIQUE_CHECKS = 0;\n\
-SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n";
-
-const FOOTER: &str = "\nSET SQL_MODE = DEFAULT;\nSET UNIQUE_CHECKS = 1;\nSET FOREIGN_KEY_CHECKS = 1;\n";
-
 /// Write a dump of the selected databases to `out`.
 ///
 /// Returns [`Error::Cancelled`] when `cancel` is triggered.
@@ -319,23 +541,40 @@ pub async fn dump(
     progress: &mut (dyn FnMut(DumpProgress) + Send),
     cancel: &CancelToken,
 ) -> Result<DumpStats> {
-    if opts.databases.is_empty() {
-        return Err(Error::invalid("Select at least one database to back up"));
-    }
-    if opts.tables.is_some() && opts.databases.len() != 1 {
-        return Err(Error::invalid("A table list can only be used when backing up exactly one database"));
-    }
+    dump_into(session, opts, &mut Stream(out), progress, cancel).await
+}
+
+async fn dump_into(
+    session: &Session,
+    opts: &DumpOptions,
+    out: &mut dyn DumpOut,
+    progress: &mut (dyn FnMut(DumpProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<DumpStats> {
+    opts.validate()?;
     let started = Instant::now();
     let mut conn = session.dedicated().await?;
     conn.query_drop("SET NAMES utf8mb4").await?;
     conn.query_drop("SET time_zone = '+00:00'").await?;
     conn.query_drop("SET SESSION group_concat_max_len = 1048576").await.ok();
+    let mut stats = DumpStats::default();
+    for (on, sql) in
+        [(opts.flush_logs, "FLUSH LOGS"), (opts.flush_master_logs, "FLUSH BINARY LOGS"), (opts.flush_slave_logs, "FLUSH RELAY LOGS")]
+    {
+        if on {
+            if let Err(e) = conn.query_drop(sql).await {
+                if opts.abort_on_error {
+                    return Err(e.into());
+                }
+                stats.warnings.push(format!("{sql} failed: {e}"));
+            }
+        }
+    }
     if opts.single_transaction {
         conn.query_drop("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
         conn.query_drop("START TRANSACTION WITH CONSISTENT SNAPSHOT").await?;
     }
-    let mut sink = Sink { out, bytes: 0 };
-    let mut stats = DumpStats::default();
+    let mut sink = Sink { out, bytes: 0, header: header(opts), footer: footer(opts), open: false };
     let result = dump_inner(session, &mut conn, opts, &mut sink, progress, cancel, &mut stats).await;
     if opts.single_transaction {
         let _ = conn.query_drop("COMMIT").await;
@@ -348,6 +587,19 @@ pub async fn dump(
     Ok(stats)
 }
 
+/// Apply the collation mapping of `opts` to a definition.
+fn adapt(opts: &DumpOptions, sql: String, stats: &mut DumpStats) -> String {
+    let Some(known) = &opts.known_collations else { return sql };
+    let (sql, replaced) = map_collations(&sql, known);
+    for name in replaced {
+        let note = format!("Collation {name} does not exist on the target; a close one is used");
+        if !stats.warnings.contains(&note) {
+            stats.warnings.push(note);
+        }
+    }
+    sql
+}
+
 async fn dump_inner(
     session: &Session,
     conn: &mut Conn,
@@ -357,33 +609,55 @@ async fn dump_inner(
     cancel: &CancelToken,
     stats: &mut DumpStats,
 ) -> Result<()> {
-    sink.w(&format!(
-        "-- SQLvanta dump\n-- Server: {}\n-- Date: {}\n\n",
-        session.info.version,
-        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
-    ))?;
-    sink.w(HEADER)?;
+    let mut intro = String::new();
+    if opts.version_comment {
+        intro = format!(
+            "-- SQLvanta {} dump\n-- Server: {}\n-- Date: {}\n\n",
+            env!("CARGO_PKG_VERSION"),
+            session.info.version,
+            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
+        );
+    }
+    if sink.out.split() {
+        sink.header.insert_str(0, &intro);
+    } else {
+        sink.w(&intro)?;
+        let header = sink.header.clone();
+        sink.w(&header)?;
+    }
     let all_dbs = meta::list_databases(conn).await?;
     for db in &opts.databases {
         check_cancel(cancel)?;
         let info = all_dbs.iter().find(|d| &d.name == db).ok_or_else(|| Error::invalid(format!("Database '{db}' does not exist")))?;
         stats.databases += 1;
-        sink.w(&format!("--\n-- Database: {db}\n--\n\n"))?;
+        if opts.create_database || opts.use_database {
+            sink.file(&format!("database_{db}"), None)?;
+        }
+        sink.w(&format!("--\n-- Database: {}\n--\n\n", db.replace(['\n', '\r'], " ")))?;
+        if opts.drop_database {
+            sink.w(&format!("DROP DATABASE IF EXISTS {};\n", quote_ident(db)))?;
+        }
         if opts.create_database {
-            if opts.add_drop {
-                sink.w(&format!("DROP DATABASE IF EXISTS {};\n", quote_ident(db)))?;
-            }
-            sink.w(&format!(
-                "CREATE DATABASE IF NOT EXISTS {} DEFAULT CHARACTER SET {} COLLATE {};\nUSE {};\n\n",
+            let create = format!(
+                "CREATE DATABASE IF NOT EXISTS {} DEFAULT CHARACTER SET {} COLLATE {};\n",
                 quote_ident(db),
                 info.charset,
-                info.collation,
-                quote_ident(db)
-            ))?;
+                info.collation
+            );
+            sink.w(&adapt(opts, create, stats))?;
         }
+        if opts.use_database {
+            sink.w(&format!("USE {};\n", quote_ident(db)))?;
+        }
+        sink.w("\n")?;
         dump_database(conn, db, opts, sink, progress, cancel, stats).await?;
     }
-    sink.w(FOOTER)?;
+    if sink.out.split() {
+        sink.finish_file()?;
+    } else {
+        let footer = sink.footer.clone();
+        sink.w(&footer)?;
+    }
     progress(DumpProgress {
         phase: DumpPhase::Done,
         database: String::new(),
@@ -396,8 +670,28 @@ async fn dump_inner(
     Ok(())
 }
 
-fn wanted(filter: &Option<Vec<String>>, name: &str) -> bool {
-    filter.as_ref().map(|f| f.iter().any(|n| n == name)).unwrap_or(true)
+/// Is `name` of `kind` part of the dump? `table` is the table a trigger
+/// belongs to.
+fn wanted(opts: &DumpOptions, kind: ObjectKind, name: &str, table: Option<&str>) -> bool {
+    if let Some(list) = &opts.objects {
+        if !list.iter().any(|o| o.kind == kind && o.name == name) {
+            return false;
+        }
+    }
+    let by_table = matches!(kind, ObjectKind::Table | ObjectKind::View | ObjectKind::Trigger);
+    match &opts.tables {
+        Some(list) if by_table => list.iter().any(|n| n == table.unwrap_or(name)),
+        _ => true,
+    }
+}
+
+/// An object that cannot be read: a warning, or the end of the dump.
+fn skip(opts: &DumpOptions, stats: &mut DumpStats, what: String, e: Error) -> Result<()> {
+    if opts.abort_on_error {
+        return Err(Error::invalid(format!("{what}: {e}")));
+    }
+    stats.warnings.push(format!("{what} skipped: {e}"));
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -411,7 +705,7 @@ async fn dump_database(
     stats: &mut DumpStats,
 ) -> Result<()> {
     let objects = meta::list_objects(conn, db).await?;
-    let tables: Vec<_> = objects.tables.iter().filter(|t| wanted(&opts.tables, &t.name)).collect();
+    let tables: Vec<_> = objects.tables.iter().filter(|t| wanted(opts, ObjectKind::Table, &t.name, None)).collect();
     if let Some(list) = &opts.tables {
         let known: Vec<&str> = objects.tables.iter().map(|t| t.name.as_str()).chain(objects.views.iter().map(String::as_str)).collect();
         for t in list {
@@ -431,65 +725,75 @@ async fn dump_database(
             bytes,
         })
     };
+    let use_db = opts.use_database.then_some(db);
+    // With several databases, file names carry the database.
+    let prefix = if opts.databases.len() > 1 { format!("{db}.") } else { String::new() };
 
     // ---- tables: structure + data
     if opts.structure || opts.data {
         for (i, t) in tables.iter().enumerate() {
             check_cancel(cancel)?;
             prog(DumpPhase::Tables, &t.name, i, tables.len(), stats, sink.bytes);
+            sink.file(&format!("{prefix}tbl_{}", t.name), use_db)?;
             if opts.structure {
                 let (create, _) = show_create_full(conn, ObjectKind::Table, db, &t.name).await?;
                 sink.w(&format!("--\n-- Table structure for {}\n--\n\n", quote_ident(&t.name)))?;
                 if opts.add_drop {
                     sink.w(&format!("DROP TABLE IF EXISTS {};\n", quote_ident(&t.name)))?;
                 }
-                sink.w(&strip_db_qualifier(&create, db))?;
+                sink.w(&adapt(opts, strip_db_qualifier(&create, db), stats))?;
                 sink.w(";\n\n")?;
             }
             if opts.data {
                 let cols = meta::columns(conn, db, &t.name).await?;
                 let cols: Vec<&ColumnInfo> = cols.iter().filter(|c| !c.is_generated()).collect::<Vec<_>>();
                 if !cols.is_empty() {
-                    let before = stats.rows;
-                    dump_table_data(conn, db, &t.name, &cols, opts, sink, cancel, stats, &mut |s, b| {
+                    let lock = format!("LOCK TABLES {} READ", qualified(db, &t.name));
+                    if opts.lock_tables {
+                        conn.query_drop(lock).await?;
+                    }
+                    let result = dump_table_data(conn, db, &t.name, &cols, opts, sink, cancel, stats, &mut |s, b| {
                         prog(DumpPhase::Tables, &t.name, i, tables.len(), s, b)
                     })
-                    .await?;
-                    if stats.rows > before {
-                        sink.w("\n")?;
+                    .await;
+                    if opts.lock_tables {
+                        conn.query_drop("UNLOCK TABLES").await?;
                     }
+                    result?;
                 }
             }
             stats.tables += 1;
         }
     }
-    let structure_only_objects = opts.structure;
 
     // ---- routines (before views: a view may call a function)
-    if opts.routines && structure_only_objects {
+    if opts.routines && opts.structure {
         let mut list: Vec<(ObjectKind, &str)> = objects.functions.iter().map(|r| (ObjectKind::Function, r.name.as_str())).collect();
         list.extend(objects.procedures.iter().map(|r| (ObjectKind::Procedure, r.name.as_str())));
+        list.retain(|(k, n)| wanted(opts, *k, n, None));
         for (i, (kind, name)) in list.iter().enumerate() {
             check_cancel(cancel)?;
             prog(DumpPhase::Routines, name, i, list.len(), stats, sink.bytes);
             match show_create_full(conn, *kind, db, name).await {
                 Ok((text, mode)) => {
-                    write_program(sink, opts, db, *kind, name, &text, mode.as_deref())?;
+                    let file = if *kind == ObjectKind::Function { "func_" } else { "sp_" };
+                    sink.file(&format!("{prefix}{file}{name}"), use_db)?;
+                    write_program(sink, opts, db, *kind, name, &adapt(opts, text, stats), mode.as_deref())?;
                     stats.routines += 1;
                 }
-                Err(e) => stats.warnings.push(format!("{} {db}.{name} skipped: {e}", kind.keyword())),
+                Err(e) => skip(opts, stats, format!("{} {db}.{name}", kind.keyword()), e)?,
             }
         }
     }
 
     // ---- views
-    if opts.views && structure_only_objects {
+    if opts.views && opts.structure {
         let mut defs = Vec::new();
-        for v in objects.views.iter().filter(|v| wanted(&opts.tables, v)) {
+        for v in objects.views.iter().filter(|v| wanted(opts, ObjectKind::View, v, None)) {
             check_cancel(cancel)?;
             match show_create_full(conn, ObjectKind::View, db, v).await {
                 Ok((text, _)) => defs.push((v.clone(), text)),
-                Err(e) => stats.warnings.push(format!("VIEW {db}.{v} skipped: {e}")),
+                Err(e) => skip(opts, stats, format!("VIEW {db}.{v}"), e)?,
             }
         }
         let defs = order_views(defs);
@@ -500,43 +804,47 @@ async fn dump_database(
             if opts.strip_definer {
                 text = strip_definer(&text);
             }
+            sink.file(&format!("{prefix}view_{name}"), use_db)?;
             sink.w(&format!("--\n-- View {}\n--\n\n", quote_ident(&name)))?;
             if opts.add_drop {
                 sink.w(&format!("DROP VIEW IF EXISTS {};\n", quote_ident(&name)))?;
             }
-            sink.w(&text)?;
+            sink.w(&adapt(opts, text, stats))?;
             sink.w(";\n\n")?;
             stats.views += 1;
         }
     }
 
     // ---- triggers (after the data, so that the restore does not fire them)
-    if opts.triggers && structure_only_objects {
-        let list: Vec<_> = objects.triggers.iter().filter(|t| wanted(&opts.tables, &t.table)).collect();
+    if opts.triggers && opts.structure {
+        let list: Vec<_> = objects.triggers.iter().filter(|t| wanted(opts, ObjectKind::Trigger, &t.name, Some(&t.table))).collect();
         for (i, t) in list.iter().enumerate() {
             check_cancel(cancel)?;
             prog(DumpPhase::Triggers, &t.name, i, list.len(), stats, sink.bytes);
             match show_create_full(conn, ObjectKind::Trigger, db, &t.name).await {
                 Ok((text, mode)) => {
+                    sink.file(&format!("{prefix}trg_{}", t.name), use_db)?;
                     write_program(sink, opts, db, ObjectKind::Trigger, &t.name, &text, mode.as_deref())?;
                     stats.triggers += 1;
                 }
-                Err(e) => stats.warnings.push(format!("TRIGGER {db}.{} skipped: {e}", t.name)),
+                Err(e) => skip(opts, stats, format!("TRIGGER {db}.{}", t.name), e)?,
             }
         }
     }
 
     // ---- events
-    if opts.events && structure_only_objects {
-        for (i, ev) in objects.events.iter().enumerate() {
+    if opts.events && opts.structure {
+        let list: Vec<_> = objects.events.iter().filter(|e| wanted(opts, ObjectKind::Event, &e.name, None)).collect();
+        for (i, ev) in list.iter().enumerate() {
             check_cancel(cancel)?;
-            prog(DumpPhase::Events, &ev.name, i, objects.events.len(), stats, sink.bytes);
+            prog(DumpPhase::Events, &ev.name, i, list.len(), stats, sink.bytes);
             match show_create_full(conn, ObjectKind::Event, db, &ev.name).await {
                 Ok((text, mode)) => {
+                    sink.file(&format!("{prefix}event_{}", ev.name), use_db)?;
                     write_program(sink, opts, db, ObjectKind::Event, &ev.name, &text, mode.as_deref())?;
                     stats.events += 1;
                 }
-                Err(e) => stats.warnings.push(format!("EVENT {db}.{} skipped: {e}", ev.name)),
+                Err(e) => skip(opts, stats, format!("EVENT {db}.{}", ev.name), e)?,
             }
         }
     }
@@ -591,8 +899,8 @@ async fn dump_table_data(
     let col_list = cols.iter().map(|c| quote_ident(&c.name)).collect::<Vec<_>>().join(", ");
     let select = format!("SELECT {col_list} FROM {}", qualified(db, table));
     let insert_head = format!("INSERT INTO {} ({col_list}) VALUES\n", quote_ident(table));
-    let rows_per = opts.rows_per_insert.max(1);
-    let max_bytes = opts.max_insert_bytes.max(1024);
+    let rows_per = if opts.bulk_insert { opts.rows_per_insert.max(1) } else { 1 };
+    let max_bytes = opts.max_insert_bytes.clamp(1024, 16 << 20);
 
     let mut res = conn.query_iter(select).await?;
     let metas: Vec<ColumnMeta> = res.columns().map(|c| c.iter().map(ColumnMeta::from_column).collect()).unwrap_or_default();
@@ -605,6 +913,12 @@ async fn dump_table_data(
         }
         if !header_written {
             sink.w(&format!("--\n-- Data for table {}\n--\n\n", quote_ident(table)))?;
+            if opts.lock_inserts {
+                sink.w(&format!("LOCK TABLES {} WRITE;\n", quote_ident(table)))?;
+            }
+            if opts.disable_keys {
+                sink.w(&format!("/*!40000 ALTER TABLE {} DISABLE KEYS */;\n", quote_ident(table)))?;
+            }
             header_written = true;
         }
         let values = row.unwrap();
@@ -637,6 +951,15 @@ async fn dump_table_data(
         buf.push_str(";\n");
         sink.w(&buf)?;
     }
+    if header_written {
+        if opts.disable_keys {
+            sink.w(&format!("/*!40000 ALTER TABLE {} ENABLE KEYS */;\n", quote_ident(table)))?;
+        }
+        if opts.lock_inserts {
+            sink.w("UNLOCK TABLES;\n")?;
+        }
+        sink.w("\n")?;
+    }
     Ok(())
 }
 
@@ -649,7 +972,157 @@ pub fn backup_file_name(label: &str, gzip: bool) -> String {
     format!("{safe}_{}.sql{}", chrono::Local::now().format("%Y%m%d_%H%M%S"), if gzip { ".gz" } else { "" })
 }
 
-/// Dump to a file; gzip-compressed when `opts.gzip` is set.
+/// An object name as part of a file name.
+fn safe_file_part(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect()
+}
+
+/// `path` without `.sql`, `.gz` and `.zip` endings.
+fn file_stem(path: &Path) -> String {
+    let mut name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for ext in [".zip", ".gz", ".sql"] {
+        if name.to_ascii_lowercase().ends_with(ext) {
+            name.truncate(name.len() - ext.len());
+        }
+    }
+    if name.is_empty() {
+        name = "backup".into();
+    }
+    name
+}
+
+/// A writer that is plain or gzip.
+enum FileOut {
+    Plain(BufWriter<File>),
+    Gzip(Box<GzEncoder<BufWriter<File>>>),
+}
+
+impl FileOut {
+    fn new(file: File, gzip: bool) -> Self {
+        if gzip {
+            FileOut::Gzip(Box::new(GzEncoder::new(BufWriter::new(file), flate2::Compression::default())))
+        } else {
+            FileOut::Plain(BufWriter::new(file))
+        }
+    }
+    fn finish(self) -> std::io::Result<()> {
+        match self {
+            FileOut::Plain(mut w) => w.flush(),
+            FileOut::Gzip(w) => w.finish()?.flush(),
+        }
+    }
+    fn writer(&mut self) -> &mut dyn Write {
+        match self {
+            FileOut::Plain(w) => w,
+            FileOut::Gzip(w) => w,
+        }
+    }
+}
+
+/// One file per object in a folder.
+struct Folder {
+    dir: PathBuf,
+    prefix: String,
+    gzip: bool,
+    append: bool,
+    current: Option<FileOut>,
+    used: BTreeSet<String>,
+    /// Files this run created, removed again if it fails.
+    created: Vec<PathBuf>,
+}
+
+impl Folder {
+    fn close(&mut self) -> std::io::Result<()> {
+        match self.current.take() {
+            Some(f) => f.finish(),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Write for Folder {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.current {
+            Some(f) => f.writer().write(buf),
+            None => Err(std::io::Error::other("no file is open")),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `name` made unique (ignoring case, for Windows) among the files written.
+fn unique(used: &mut BTreeSet<String>, name: &str) -> String {
+    let base = safe_file_part(name);
+    let mut name = base.clone();
+    let mut n = 2;
+    while !used.insert(name.to_lowercase()) {
+        name = format!("{base}_{n}");
+        n += 1;
+    }
+    name
+}
+
+impl DumpOut for Folder {
+    fn split(&self) -> bool {
+        true
+    }
+    fn next_file(&mut self, name: &str) -> Result<()> {
+        self.close()?;
+        let name = unique(&mut self.used, name);
+        let path = self.dir.join(format!("{}{name}.sql{}", self.prefix, if self.gzip { ".gz" } else { "" }));
+        let new = !path.exists();
+        let file = std::fs::OpenOptions::new().create(true).write(true).append(self.append).truncate(!self.append).open(&path)?;
+        if new {
+            self.created.push(path);
+        }
+        self.current = Some(FileOut::new(file, self.gzip));
+        Ok(())
+    }
+}
+
+/// A zip archive with one entry, or one entry per object.
+struct Zip {
+    zip: zip::ZipWriter<File>,
+    per_object: bool,
+    prefix: String,
+    used: BTreeSet<String>,
+}
+
+impl Zip {
+    fn start(&mut self, name: &str) -> Result<()> {
+        let options = zip::write::SimpleFileOptions::default().large_file(true);
+        self.zip.start_file(format!("{name}.sql"), options).map_err(zip_error)
+    }
+}
+
+fn zip_error(e: zip::result::ZipError) -> Error {
+    Error::invalid(format!("Zip file: {e}"))
+}
+
+impl Write for Zip {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.zip.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl DumpOut for Zip {
+    fn split(&self) -> bool {
+        self.per_object
+    }
+    fn next_file(&mut self, name: &str) -> Result<()> {
+        let name = unique(&mut self.used, name);
+        let name = format!("{}{name}", self.prefix);
+        self.start(&name)
+    }
+}
+
+/// Dump to a file (or, with [`DumpOptions::file_per_object`], into a folder
+/// named after it). [`DumpStats::path`] tells what was written.
 pub async fn dump_to_file(
     session: &Session,
     opts: &DumpOptions,
@@ -657,39 +1130,147 @@ pub async fn dump_to_file(
     progress: &mut (dyn FnMut(DumpProgress) + Send),
     cancel: &CancelToken,
 ) -> Result<DumpStats> {
-    let file = std::fs::File::create(path)?;
-    let result = if opts.gzip {
-        let mut enc = flate2::write::GzEncoder::new(std::io::BufWriter::new(file), flate2::Compression::default());
-        let r = dump(session, opts, &mut enc, progress, cancel).await;
-        if r.is_ok() {
-            enc.finish()?.flush()?;
+    opts.validate()?;
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| Error::invalid("Choose an output file"))?;
+
+    if opts.file_per_object && !opts.zip {
+        let stem = file_stem(path);
+        let dir = parent.join(if opts.timestamp { format!("{stem}_{stamp}") } else { stem });
+        let new_dir = !dir.exists();
+        std::fs::create_dir_all(&dir)?;
+        let prefix = if opts.timestamp { format!("{stamp}_") } else { String::new() };
+        let mut out = Folder {
+            dir: dir.clone(),
+            prefix,
+            gzip: opts.gzip,
+            append: opts.append,
+            current: None,
+            used: BTreeSet::new(),
+            created: Vec::new(),
+        };
+        let mut result = dump_into(session, opts, &mut out, progress, cancel).await;
+        if let (Ok(_), Err(e)) = (&result, out.close()) {
+            result = Err(e.into());
         }
-        r
-    } else {
-        let mut w = std::io::BufWriter::new(file);
-        let r = dump(session, opts, &mut w, progress, cancel).await;
-        if r.is_ok() {
-            w.flush()?;
+        if result.is_err() {
+            drop(out.current.take());
+            for f in &out.created {
+                let _ = std::fs::remove_file(f);
+            }
+            if new_dir {
+                let _ = std::fs::remove_dir(&dir);
+            }
         }
-        r
-    };
-    if result.is_err() {
-        let _ = std::fs::remove_file(path);
+        return result.map(|mut s| {
+            s.path = dir;
+            s
+        });
     }
-    result
+
+    let target = if opts.timestamp { parent.join(format!("{stamp}_{file_name}")) } else { path.to_path_buf() };
+    if opts.append && target.exists() {
+        let file = std::fs::OpenOptions::new().append(true).open(&target)?;
+        let before = file.metadata()?.len();
+        let undo = file.try_clone()?;
+        let mut out = FileOut::new(file, opts.gzip);
+        let mut result = dump(session, opts, &mut SendWrite(&mut out), progress, cancel).await;
+        if let (Ok(_), Err(e)) = (&result, out.finish()) {
+            result = Err(e.into());
+        }
+        if result.is_err() {
+            let _ = undo.set_len(before);
+        }
+        return result.map(|mut s| {
+            s.path = target;
+            s
+        });
+    }
+
+    // Write next to the target and rename, so that a failed run does not
+    // destroy the previous backup.
+    let part = PathBuf::from(format!("{}.part", target.display()));
+    let result = async {
+        let file = File::create(&part)?;
+        let stats = if opts.zip {
+            let mut out =
+                Zip { zip: zip::ZipWriter::new(file), per_object: opts.file_per_object, prefix: String::new(), used: BTreeSet::new() };
+            if opts.file_per_object && opts.timestamp {
+                out.prefix = format!("{stamp}_");
+            }
+            if !opts.file_per_object {
+                out.start(&file_stem(&target))?;
+            }
+            let stats = dump_into(session, opts, &mut out, progress, cancel).await?;
+            out.zip.finish().map_err(zip_error)?.flush()?;
+            stats
+        } else {
+            let mut out = FileOut::new(file, opts.gzip);
+            let stats = dump(session, opts, &mut SendWrite(&mut out), progress, cancel).await?;
+            out.finish()?;
+            stats
+        };
+        std::fs::rename(&part, &target)?;
+        Ok::<_, Error>(stats)
+    }
+    .await;
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result.map(|mut s| {
+        s.path = target;
+        s
+    })
 }
 
-/// Open a `.sql` or gzip-compressed `.sql.gz` file for [`restore`]. Gzip is
-/// detected from the file's magic bytes, not its name.
+struct SendWrite<'a>(&'a mut FileOut);
+
+impl Write for SendWrite<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.writer().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.writer().flush()
+    }
+}
+
+/// Open a `.sql`, gzip or zip file for [`restore`]. The format is detected
+/// from the file's first bytes, not its name. The `.sql` entries of a zip
+/// file are read one after another.
 pub fn open_backup_reader(path: &Path) -> Result<Box<dyn BufRead + Send>> {
-    let mut f = std::fs::File::open(path)?;
-    let mut magic = [0u8; 2];
+    let mut f = File::open(path)?;
+    let mut magic = [0u8; 4];
     let n = f.read(&mut magic)?;
-    std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(0))?;
-    if n == 2 && magic == [0x1f, 0x8b] {
-        Ok(Box::new(std::io::BufReader::new(flate2::read::MultiGzDecoder::new(f))))
+    f.seek(SeekFrom::Start(0))?;
+    if n >= 2 && magic[..2] == [0x1f, 0x8b] {
+        Ok(Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(f))))
+    } else if n == 4 && magic == *b"PK\x03\x04" {
+        let mut archive = zip::ZipArchive::new(f).map_err(zip_error)?;
+        let mut entries = Vec::new();
+        for i in 0..archive.len() {
+            let e = archive.by_index(i).map_err(zip_error)?;
+            if !e.name().map_err(zip_error)?.to_ascii_lowercase().ends_with(".sql") {
+                continue;
+            }
+            let stored = e.compression() == zip::CompressionMethod::Stored;
+            let start = e.data_start().ok_or_else(|| Error::invalid("Zip file: unreadable entry"))?;
+            entries.push((start, e.compressed_size(), stored));
+        }
+        if entries.is_empty() {
+            return Err(Error::invalid("The zip file holds no .sql file"));
+        }
+        let mut all: Box<dyn Read + Send> = Box::new(std::io::empty());
+        for (start, size, stored) in entries {
+            let mut f = File::open(path)?;
+            f.seek(SeekFrom::Start(start))?;
+            let part = f.take(size);
+            let part: Box<dyn Read + Send> = if stored { Box::new(part) } else { Box::new(flate2::read::DeflateDecoder::new(part)) };
+            all = Box::new(all.chain(part).chain(&b"\n"[..]));
+        }
+        Ok(Box::new(BufReader::new(all)))
     } else {
-        Ok(Box::new(std::io::BufReader::new(f)))
+        Ok(Box::new(BufReader::new(f)))
     }
 }
 
@@ -705,6 +1286,8 @@ pub struct RestoreOptions {
     pub continue_on_error: bool,
     /// Size of the input if known, for progress percentages.
     pub total_bytes: Option<u64>,
+    /// Append every failing statement and its error to this file.
+    pub error_log: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -763,6 +1346,13 @@ fn is_database_statement(sql: &str) -> bool {
     }
 }
 
+fn log_failure(path: &Path, index: u64, sql: &str, error: &Error) -> Result<()> {
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    writeln!(f, "-- {time}  statement {index}\n-- {}\n{sql};\n", error.to_string().replace('\n', " "))?;
+    Ok(())
+}
+
 /// Replay a SQL script, statement by statement, from `reader`.
 pub async fn restore(
     session: &Session,
@@ -813,6 +1403,9 @@ pub async fn restore(
                         return Err(err);
                     }
                     stats.error_count += 1;
+                    if let Some(path) = &opts.error_log {
+                        log_failure(path, stats.statements, &sql, &err)?;
+                    }
                     if stats.failed.len() < 100 {
                         stats.failed.push(FailedStatement { index: stats.statements, sql: truncate_sql(&sql), error: err.to_string() });
                     }
@@ -920,6 +1513,56 @@ mod tests {
         let n = backup_file_name("my db/x", true);
         assert!(n.starts_with("my_db_x_") && n.ends_with(".sql.gz"), "{n}");
         assert!(backup_file_name("", false).starts_with("backup_"));
+    }
+
+    #[test]
+    fn drop_database_is_off_and_guarded() {
+        let o = DumpOptions::for_database("shop");
+        assert!(!o.drop_database && o.add_drop && o.create_database && o.use_database);
+        assert!(o.validate().is_ok());
+        let drop = DumpOptions { drop_database: true, ..o };
+        assert!(drop.validate().is_ok());
+        for bad in [
+            DumpOptions { tables: Some(vec!["a".into()]), ..drop.clone() },
+            DumpOptions { views: false, ..drop.clone() },
+            DumpOptions { use_database: false, ..drop.clone() },
+            DumpOptions { databases: vec!["mysql".into()], ..drop.clone() },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        // Options saved by an older version load with the safe default.
+        let old: DumpOptions = serde_json::from_str(r#"{"databases":["x"],"add_drop":true,"create_database":true}"#).unwrap();
+        assert!(!old.drop_database && old.use_database);
+    }
+
+    #[test]
+    fn maps_unknown_collations() {
+        let known: BTreeSet<String> = ["utf8mb4_unicode_520_ci", "utf8mb4_bin", "latin1_swedish_ci"].map(String::from).into();
+        let (sql, replaced) = map_collations(
+            "`a` varchar(5) COLLATE utf8mb4_0900_ai_ci COMMENT 'collate nothing', `b` text COLLATE utf8mb4_0900_as_cs) COLLATE=latin1_swedish_ci",
+            &known,
+        );
+        assert_eq!(
+            sql,
+            "`a` varchar(5) COLLATE utf8mb4_unicode_520_ci COMMENT 'collate nothing', `b` text COLLATE utf8mb4_bin) COLLATE=latin1_swedish_ci"
+        );
+        assert_eq!(replaced, ["utf8mb4_0900_ai_ci", "utf8mb4_0900_as_cs"]);
+    }
+
+    #[test]
+    fn reads_zip_entries_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.zip");
+        let mut z =
+            Zip { zip: zip::ZipWriter::new(File::create(&path).unwrap()), per_object: true, prefix: String::new(), used: BTreeSet::new() };
+        z.next_file("tbl_a").unwrap();
+        z.write_all(b"SELECT 1;").unwrap();
+        z.next_file("tbl_A").unwrap();
+        z.write_all(b"SELECT 2;").unwrap();
+        z.zip.finish().unwrap();
+        let mut text = String::new();
+        open_backup_reader(&path).unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "SELECT 1;\nSELECT 2;\n");
     }
 
     #[test]

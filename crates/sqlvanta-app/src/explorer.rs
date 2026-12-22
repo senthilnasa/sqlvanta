@@ -211,6 +211,9 @@ pub enum ObjCmd {
     ExportData,
     ScheduledBackup,
     SchemaDoc,
+    CopyDatabase,
+    CopyTable,
+    BackupTable,
     Import,
     DataGen,
     Compare,
@@ -1024,7 +1027,7 @@ impl Explorer {
             named!(C::Drop, "Drop selected objects…");
             named!(C::Truncate, "Truncate selected tables…");
             ui.separator();
-            items!(ui, C::Backup, C::ExportData, C::Diagnostics(Diagnostic::Analyze), C::ChangeType, C::SchemaDoc);
+            items!(ui, C::CopyTable, C::BackupTable, C::ExportData, C::Diagnostics(Diagnostic::Analyze), C::ChangeType, C::SchemaDoc);
             ui.separator();
             named!(C::CopyName, "Copy names");
             return cmd;
@@ -1051,6 +1054,7 @@ impl Explorer {
                     items!(ui, C::DropDatabase, C::TruncateDatabase, C::EmptyDatabase, C::RenameDatabase, C::CopyName);
                 });
                 ui.separator();
+                items!(ui, C::CopyDatabase);
                 ui.menu_button("      Backup / Export", |ui| {
                     items!(ui, C::Backup, C::ExportData, C::ScheduledBackup);
                 });
@@ -1089,8 +1093,9 @@ impl Explorer {
                     }
                 });
                 ui.separator();
+                items!(ui, C::CopyTable);
                 ui.menu_button("      Backup / Export", |ui| {
-                    items!(ui, C::Backup, C::ExportData, C::ScheduledBackup, C::SchemaDoc);
+                    items!(ui, C::BackupTable, C::ExportData, C::ScheduledBackup, C::SchemaDoc);
                 });
                 ui.menu_button("      Import", |ui| {
                     items!(ui, C::Import, C::Restore);
@@ -1214,6 +1219,9 @@ impl Explorer {
             ObjCmd::ShowCreate => object || table,
             ObjCmd::Backup | ObjCmd::Restore => caps.backup,
             ObjCmd::ExportData | ObjCmd::SchemaDoc => db,
+            ObjCmd::CopyDatabase => mysql && db,
+            ObjCmd::CopyTable => mysql && self.selected.table().is_some(),
+            ObjCmd::BackupTable => caps.backup && self.selected.table().is_some(),
             ObjCmd::Compare => caps.schema_compare,
             ObjCmd::ErDiagram | ObjCmd::QueryBuilder => db,
             ObjCmd::Users => caps.users,
@@ -1441,13 +1449,22 @@ impl Explorer {
                     self.open_definition(ctx, s, &d, &n, k);
                 }
             }
-            ObjCmd::Backup | ObjCmd::Restore => {
+            ObjCmd::Backup | ObjCmd::BackupTable | ObjCmd::Restore => {
                 let mut b = tabs::backup::BackupTab::new(s.clone(), (!db.is_empty()).then_some(db));
                 let tables = self.target_tables();
-                if cmd == ObjCmd::Backup && !tables.is_empty() {
+                if cmd == ObjCmd::Restore {
+                    b.show_script();
+                } else if !tables.is_empty() {
                     b.select_tables(tables);
                 }
                 actions.push(tab(Box::new(b)));
+            }
+            ObjCmd::CopyDatabase | ObjCmd::CopyTable => {
+                let mut c = tabs::copy::CopyTab::new(s.clone(), db);
+                if cmd == ObjCmd::CopyTable {
+                    c.select_tables(self.target_tables());
+                }
+                actions.push(tab(Box::new(c)));
             }
             ObjCmd::ExportData => self.export_data(cmd, ctx, s, actions),
             ObjCmd::ScheduledBackup => actions.push(tab(Box::<tabs::schedules::SchedulesTab>::default())),
@@ -1731,6 +1748,9 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::ExportData => ("Export table data as…", Some(Icon::Export), "Ctrl+Alt+C"),
         ObjCmd::ScheduledBackup => ("Scheduled backups…", Some(Icon::Clock), "Ctrl+Alt+S"),
         ObjCmd::SchemaDoc => ("Create schema for database in HTML…", None, "Ctrl+Alt+Shift+S"),
+        ObjCmd::CopyDatabase => ("Copy database to different host/database…", Some(Icon::Copy), ""),
+        ObjCmd::CopyTable => ("Copy table(s) to different host/database…", Some(Icon::Copy), ""),
+        ObjCmd::BackupTable => ("Backup table(s) as SQL dump…", Some(Icon::DbExport), ""),
         ObjCmd::Import => ("Import CSV / JSON data…", Some(Icon::DbImport), "Ctrl+Shift+M"),
         ObjCmd::DataGen => ("Generate test data…", None, ""),
         ObjCmd::Compare => ("Compare and synchronize…", Some(Icon::DbSync), "Ctrl+Q"),

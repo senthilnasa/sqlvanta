@@ -16,13 +16,14 @@ use std::process::ExitCode;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use sqlvanta_core::backup::{self, DumpOptions, RestoreOptions};
-use sqlvanta_core::compare::data::{compare_table, DataCompareOptions};
+use sqlvanta_core::compare::data::{compare_table, DataApplyOptions, DataCompareOptions, DataOp};
 use sqlvanta_core::compare::schema::{compare_schemas, SchemaCompareOptions};
 use sqlvanta_core::config;
 use sqlvanta_core::db::meta::is_system_schema;
 use sqlvanta_core::db::{CancelToken, ExecOptions};
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::io::export::{export_result, ExportFormat, ExportOptions};
+use sqlvanta_core::jobs::{self, run::RunOptions};
 use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile};
 use sqlvanta_core::store::ProfileStore;
 use sqlvanta_core::vault::{self, Vault};
@@ -109,6 +110,29 @@ enum Command {
         /// Compress with gzip.
         #[arg(long)]
         gzip: bool,
+        /// Write a zip archive.
+        #[arg(long, conflicts_with = "gzip")]
+        zip: bool,
+        /// One file per object, in a folder named after the output.
+        #[arg(long)]
+        file_per_object: bool,
+        /// No DROP before tables and other objects.
+        #[arg(long)]
+        no_drop: bool,
+        /// Also DROP DATABASE before creating it (everything in it is lost on restore).
+        #[arg(long)]
+        drop_database: bool,
+        /// No CREATE DATABASE statement.
+        #[arg(long)]
+        no_create_db: bool,
+        /// No USE statement: restore into the current database.
+        #[arg(long)]
+        no_use: bool,
+    },
+    /// Run and manage saved jobs.
+    Job {
+        #[command(subcommand)]
+        command: JobCommand,
     },
     /// Replay a .sql or .sql.gz dump (MySQL/MariaDB), or restore an SQLite file.
     Restore {
@@ -119,6 +143,9 @@ enum Command {
         database: Option<String>,
         #[arg(long)]
         continue_on_error: bool,
+        /// Append failing statements and their errors to this file.
+        #[arg(long)]
+        error_log: Option<PathBuf>,
         /// Do not ask for confirmation.
         #[arg(short, long)]
         yes: bool,
@@ -138,16 +165,65 @@ enum Command {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Compare the rows of one table and print a synchronisation script.
+    /// Compare table rows and print (or apply) a synchronisation script.
     DataDiff {
         source: String,
         source_db: String,
         target: String,
         target_db: String,
-        table: String,
+        /// Tables to compare.
+        #[arg(required_unless_present = "all")]
+        tables: Vec<String>,
+        /// Every table of the source database.
+        #[arg(long, conflicts_with = "tables")]
+        all: bool,
         /// Key columns (default: primary key).
         #[arg(long, value_delimiter = ',')]
         key: Option<Vec<String>>,
+        /// Run the statements on the target.
+        #[arg(long)]
+        apply: bool,
+        /// Keep rows that exist only in the target.
+        #[arg(long)]
+        no_deletes: bool,
+        /// Rows per INSERT statement.
+        #[arg(short = 'r', long, default_value_t = 1)]
+        chunk: usize,
+        #[arg(short, long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum JobCommand {
+    /// Run a job file, or a saved job by name.
+    Run {
+        job: String,
+        /// Log to this file instead of the job's.
+        #[arg(short, long)]
+        log: Option<PathBuf>,
+        /// Do not echo the log.
+        #[arg(short, long)]
+        quiet: bool,
+    },
+    /// List saved jobs.
+    List,
+    /// Store a password in the operating system's credential store, for jobs
+    /// that run unattended.
+    SetPassword {
+        /// Saved connection (or URL).
+        connection: String,
+        /// Store the SSH password or key passphrase instead.
+        #[arg(long)]
+        ssh: bool,
+    },
+    /// Store the SMTP password of a job's mail settings.
+    SetMailPassword { job: String },
+    /// Forget a stored password.
+    ForgetPassword {
+        connection: String,
+        #[arg(long)]
+        ssh: bool,
     },
 }
 
@@ -279,7 +355,24 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             out.flush()?;
             Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
         }
-        Command::Dump { target, databases, output, tables, no_data, no_structure, no_routines, no_triggers, no_events, gzip } => {
+        Command::Dump {
+            target,
+            databases,
+            output,
+            tables,
+            no_data,
+            no_structure,
+            no_routines,
+            no_triggers,
+            no_events,
+            gzip,
+            zip,
+            file_per_object,
+            no_drop,
+            drop_database,
+            no_create_db,
+            no_use,
+        } => {
             let s = connect(&target).await?;
             let my = backup::mysql_session(&s)?;
             let mut opts = DumpOptions::for_database(databases[0].clone());
@@ -290,7 +383,19 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             opts.routines = !no_routines;
             opts.triggers = !no_triggers;
             opts.events = !no_events;
-            let path = output.unwrap_or_else(|| PathBuf::from(backup::backup_file_name(&databases.join("_"), gzip)));
+            opts.add_drop = !no_drop;
+            opts.drop_database = drop_database;
+            opts.create_database = !no_create_db;
+            opts.use_database = !no_use;
+            opts.file_per_object = file_per_object;
+            let path = output.unwrap_or_else(|| {
+                let mut name = backup::backup_file_name(&databases.join("_"), gzip);
+                if zip {
+                    name = name.replace(".sql", ".zip");
+                }
+                PathBuf::from(name)
+            });
+            opts.zip = zip || path.extension().is_some_and(|e| e == "zip");
             opts.gzip = gzip || path.extension().is_some_and(|e| e == "gz");
             let mut last = String::new();
             let stats = backup::dump_to_file(
@@ -312,7 +417,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             }
             println!(
                 "Wrote {} ({} tables, {} rows, {} views, {} routines, {} triggers, {} events, {} bytes) in {:.1}s",
-                path.display(),
+                stats.path.display(),
                 stats.tables,
                 stats.rows,
                 stats.views,
@@ -324,7 +429,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Command::Restore { target, input, database, continue_on_error, yes } => {
+        Command::Restore { target, input, database, continue_on_error, error_log, yes } => {
             let s = connect(&target).await?;
             if s.profile().read_only {
                 bail!("{} is a read-only connection", s.profile().name);
@@ -337,7 +442,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             let my = backup::mysql_session(&s)?;
-            let opts = RestoreOptions { target_database: database, continue_on_error, ..Default::default() };
+            let opts = RestoreOptions { target_database: database, continue_on_error, error_log, ..Default::default() };
             let stats = backup::restore_file(my, &input, opts, &mut |_| {}, &CancelToken::default()).await?;
             for f in &stats.failed {
                 eprintln!("statement {}: {}\n  {}", f.index, f.error, f.sql);
@@ -387,30 +492,125 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::DataDiff { source, source_db, target, target_db, table, key } => {
+        Command::Job { command } => job(command).await,
+        Command::DataDiff { source, source_db, target, target_db, tables, all, key, apply, no_deletes, chunk, yes } => {
             let a = connect(&source).await?;
             let b = connect(&target).await?;
-            let opts = DataCompareOptions { key_columns: key, ..Default::default() };
-            let d = compare_table(
-                backup::mysql_session(&a)?,
-                &source_db,
-                backup::mysql_session(&b)?,
-                &target_db,
-                &table,
-                &opts,
-                &CancelToken::default(),
-            )
-            .await?;
-            eprintln!(
-                "{} source rows, {} target rows: {} to insert, {} to update, {} to delete, {} identical",
-                d.source_rows, d.target_rows, d.inserts, d.updates, d.deletes, d.same
-            );
-            if !d.is_identical() {
+            if key.is_some() && (all || tables.len() != 1) {
+                bail!("--key works with exactly one table");
+            }
+            if apply {
+                if b.profile().read_only {
+                    bail!("{} is a read-only connection", b.profile().name);
+                }
+                confirm(yes, &format!("Change the data of {target_db} on {}?", b.profile().display_target()))?;
+            }
+            let (src, dst) = (backup::mysql_session(&a)?, backup::mysql_session(&b)?);
+            let tables = if all {
+                let mut c = a.conn().await?;
+                c.list_objects(&source_db).await?.tables.into_iter().map(|t| t.name).collect()
+            } else {
+                tables
+            };
+            let opts = DataCompareOptions { key_columns: key, max_statements: 5_000_000, ..Default::default() };
+            let mut failed = false;
+            for table in tables {
+                let mut d = match compare_table(src, &source_db, dst, &target_db, &table, &opts, &CancelToken::default()).await {
+                    Ok(d) => d,
+                    Err(e) => {
+                        eprintln!("{table}: {e}");
+                        failed = true;
+                        continue;
+                    }
+                };
+                eprintln!(
+                    "{table}: {} source rows, {} target rows: {} to insert, {} to update, {} to delete, {} identical",
+                    d.source_rows, d.target_rows, d.inserts, d.updates, d.deletes, d.same
+                );
+                if no_deletes {
+                    d.statements.retain(|s| s.op != DataOp::Delete);
+                }
+                if d.statements.is_empty() {
+                    continue;
+                }
+                d.statements = jobs::run::chunk_inserts(std::mem::take(&mut d.statements), chunk);
                 print!("{}", d.script());
+                if apply {
+                    let o = DataApplyOptions { include_deletes: !no_deletes, ..Default::default() };
+                    let r = d.apply(dst, o, &CancelToken::default()).await?;
+                    match r.failures.first() {
+                        None => eprintln!("{table}: synchronized"),
+                        Some((_, e)) => {
+                            eprintln!("{table}: rolled back: {e}");
+                            failed = true;
+                        }
+                    }
+                }
+            }
+            Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+        }
+    }
+}
+
+async fn job(command: JobCommand) -> Result<ExitCode> {
+    let dir = config::data_dir()?;
+    match command {
+        JobCommand::Run { job, log, quiet } => {
+            let path = jobs::find(&dir, &job)?;
+            let opts = RunOptions { log_file: log, echo: !quiet, ..Default::default() };
+            let report = jobs::run::run_file(&path, &dir, opts).await?;
+            println!("{}", report.summary);
+            Ok(if report.ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        JobCommand::List => {
+            let (list, problems) = jobs::list(&dir)?;
+            for p in problems {
+                eprintln!("warning: {p}");
+            }
+            for j in list {
+                let schedule = j.job.schedule.map(|s| s.describe()).unwrap_or_else(|| "manual".into());
+                println!("{:<28} {:<22} {:<24} {}", j.job.name, j.job.task.label(), schedule, j.path.display());
             }
             Ok(ExitCode::SUCCESS)
         }
+        JobCommand::SetPassword { connection, ssh } => {
+            let (p, _) = jobs::profile(&dir, &connection)?;
+            let value = read_secret(&format!("{} for {}: ", if ssh { "SSH secret" } else { "Password" }, p.display_target()))?;
+            let key = if ssh { format!("ssh:{}", p.id) } else { jobs::secret_key(&p) };
+            jobs::secret::set(&key, &value)?;
+            println!("Stored in the credential store.");
+            Ok(ExitCode::SUCCESS)
+        }
+        JobCommand::SetMailPassword { job } => {
+            let mail = jobs::load(&jobs::find(&dir, &job)?)?.mail;
+            if mail.user.is_empty() {
+                bail!("this job's mail settings have no SMTP user");
+            }
+            let value = read_secret(&format!("SMTP password of {} on {}: ", mail.user, mail.host))?;
+            jobs::secret::set(&mail.secret_key(), &value)?;
+            println!("Stored in the credential store.");
+            Ok(ExitCode::SUCCESS)
+        }
+        JobCommand::ForgetPassword { connection, ssh } => {
+            let (p, _) = jobs::profile(&dir, &connection)?;
+            jobs::secret::delete(&if ssh { format!("ssh:{}", p.id) } else { jobs::secret_key(&p) })?;
+            println!("Removed.");
+            Ok(ExitCode::SUCCESS)
+        }
     }
+}
+
+/// A password typed at the terminal, or read from standard input.
+fn read_secret(prompt: &str) -> Result<String> {
+    let value = if io::stdin().is_terminal() {
+        rpassword::prompt_password(prompt)?
+    } else {
+        io::read_to_string(io::stdin())?.trim_end_matches(['\r', '\n']).to_string()
+    };
+    if value.is_empty() {
+        bail!("no password given");
+    }
+    Ok(value)
 }
 
 fn confirm(yes: bool, question: &str) -> Result<()> {

@@ -6,6 +6,7 @@
 pub mod backup;
 pub mod builder;
 pub mod compare;
+pub mod copy;
 pub mod dashboard;
 pub mod datagen;
 pub mod designer;
@@ -14,6 +15,7 @@ pub mod import;
 pub mod info;
 pub mod processes;
 pub mod query;
+pub mod report;
 pub mod schedules;
 pub mod snippets;
 pub mod table;

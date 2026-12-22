@@ -146,7 +146,7 @@ async fn restore_text(s: &Session, text: &str, target: Option<&str>) -> backup::
     backup::restore(
         s,
         Cursor::new(text.as_bytes().to_vec()),
-        RestoreOptions { target_database: target.map(str::to_string), continue_on_error: false, total_bytes: None },
+        RestoreOptions { target_database: target.map(str::to_string), continue_on_error: false, total_bytes: None, error_log: None },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -184,7 +184,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     // ---- restore into a different database name
     let r = restore_text(s, &text, Some(dst)).await;
     assert!(r.ok(), "{label}: restore failures: {:?}", r.failed);
-    assert!(r.skipped >= 3, "CREATE/DROP DATABASE and USE must be skipped");
+    assert!(r.skipped >= 2, "CREATE DATABASE and USE must be skipped");
     assert_eq!(names(s, src).await, names(s, dst).await, "{label}: object lists");
     assert_same_data(s, src, s, dst, &["parent", "child", "bulk"]).await;
     for t in ["parent", "child", "bulk"] {
@@ -245,7 +245,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let r = backup::restore(
         s,
         Cursor::new(script.as_bytes().to_vec()),
-        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: true, total_bytes: None },
+        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: true, total_bytes: None, error_log: None },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -257,7 +257,7 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let r = backup::restore(
         s,
         Cursor::new(script2.as_bytes().to_vec()),
-        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: false, total_bytes: None },
+        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: false, total_bytes: None, error_log: None },
         &mut |_| {},
         &CancelToken::new(),
     )
