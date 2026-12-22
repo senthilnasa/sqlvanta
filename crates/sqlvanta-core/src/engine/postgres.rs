@@ -1300,10 +1300,10 @@ impl PgConn {
         let mut result = ResultSet { columns, ..Default::default() };
         for r in &rows {
             let mut row = Vec::with_capacity(cols.len());
-            for i in 0..cols.len() {
+            for (i, col) in cols.iter().enumerate() {
                 row.push(match r.try_get::<_, Option<String>>(i).map_err(map_err)? {
                     // `bytea` arrives as `\x0a1b`; hand on the bytes.
-                    Some(t) if cols[i].data_type == "bytea" => {
+                    Some(t) if col.data_type == "bytea" => {
                         t.strip_prefix("\\x").and_then(crate::db::value::parse_hex).map(Cell::Bytes).unwrap_or(Cell::Text(t))
                     }
                     Some(t) => Cell::Text(t),

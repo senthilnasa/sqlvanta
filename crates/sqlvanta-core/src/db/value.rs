@@ -196,7 +196,7 @@ fn parse_bits(s: &str) -> Option<Vec<u8>> {
 }
 
 /// The `..` of `x'..'` or `b'..'`.
-fn quoted<'a>(s: &'a str, prefix: char) -> Option<&'a str> {
+fn quoted(s: &str, prefix: char) -> Option<&str> {
     let mut c = s.chars();
     if !c.next()?.eq_ignore_ascii_case(&prefix) {
         return None;

@@ -1,5 +1,9 @@
+pub mod blob;
+pub mod cells;
 pub mod data;
 pub mod editor;
+pub mod fk;
 pub mod grid;
 pub mod highlight;
+pub mod prefs;
 pub mod strip;

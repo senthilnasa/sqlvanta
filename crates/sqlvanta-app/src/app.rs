@@ -295,6 +295,7 @@ impl SqlVantaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf) -> Self {
         let mut settings = Settings::load(&data_dir).unwrap_or_default();
         settings.sanitize();
+        crate::widgets::prefs::init(&data_dir);
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, settings.theme, settings.font_size);
         let mut profiles = ProfileStore::load(&data_dir).unwrap_or_else(|e| {

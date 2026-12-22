@@ -781,6 +781,16 @@ impl QueryTab {
         ctx.push(Action::Export(Box::new(ExportJob::new(source, Some(it.rs.clone()), &name, self.server.session.dialect()))));
     }
 
+    /// Ctrl+F / F3 on the shown grid; false when no grid cell is current.
+    fn grid_find(&mut self, next: bool) -> bool {
+        let view = match self.bottom {
+            Bottom::Result(i) => self.results.get_mut(i).map(|r| &mut r.view),
+            Bottom::TableData => self.table.as_mut().map(|t| &mut t.data),
+            _ => None,
+        };
+        view.filter(|v| v.grid.selected.is_some()).map(|v| v.find(next)).is_some()
+    }
+
     fn result_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, i: usize) {
         let egui = ui.ctx().clone();
         if self.running() {
@@ -821,6 +831,7 @@ impl QueryTab {
                 Err(e) => ctx.toasts.error(e),
             }
         }
+        it.view.session = Some(self.server.session.clone());
         let rs = it.rs.clone();
         let editable: Vec<bool> = it.names().iter().map(|n| n.is_some()).collect();
         let sources: Vec<String> =
@@ -856,6 +867,8 @@ impl QueryTab {
                         ctx.toasts.warn("Save or cancel your changes first.");
                     } else {
                         it.source = s;
+                        let target = s.and_then(|i| it.sources.get(i)).map(|s| (s.schema.clone(), s.table.clone()));
+                        it.view.target = target;
                     }
                 }
                 DataAct::Save => self.save_result(i, &egui),
@@ -875,7 +888,7 @@ impl QueryTab {
                         }));
                     }
                 }
-                DataAct::Filters(_) | DataAct::Sort(_) => {}
+                DataAct::Filters(_) | DataAct::Sort(_) | DataAct::Stop => {}
             }
         }
         if reload && paged_sql(&self.results[i].sql, paging, dialect).is_some() {
@@ -1176,6 +1189,10 @@ impl TabView for QueryTab {
     }
 
     fn command(&mut self, cmd: &Cmd, ctx: &mut AppCtx, egui: &egui::Context) -> bool {
+        // Find in the result grid when the keyboard is not in the editor.
+        if matches!(cmd, Cmd::Find | Cmd::FindNext) && egui.memory(|m| m.focused().is_none()) && self.grid_find(*cmd == Cmd::FindNext) {
+            return true;
+        }
         let sql = &mut self.sql;
         match cmd {
             Cmd::RunCurrent => self.request_run(ctx, egui, true),

@@ -1,13 +1,24 @@
-//! Virtualized result grid: check boxes, selection, copy, sorting, filtering
-//! and inline editing, with one context menu for table data and results.
+//! Virtualized result grid: check boxes, selection, keyboard use, copy and
+//! paste, sorting, filtering, cell editors and find, with one context menu for
+//! table data and results (also used by the form and text views).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
+use egui::text::{CCursor, CCursorRange};
 use egui::{Key, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
 use sqlvanta_core::db::data::{Filter, FilterOp};
+use sqlvanta_core::db::edit::{EditColumn, EditKind, TableMeta};
+use sqlvanta_core::db::meta::ForeignKeyInfo;
+use sqlvanta_core::db::value::Expr;
 use sqlvanta_core::db::{Cell, ResultSet};
+use sqlvanta_core::engine::{Dialect, Session};
 
+use super::blob::{Setup, Viewer, ViewerResult};
+use super::cells::{self, Popup, PopupResult};
+use super::fk::{Lookup, LookupResult};
+use super::prefs;
 use crate::icons::{menu_item, Icon};
 use crate::theme;
 
@@ -33,6 +44,13 @@ impl GridEdits {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    /// Does row `r` (`rows` = existing rows) have something to save?
+    pub fn touches(&self, r: usize, rows: usize) -> bool {
+        match r.checked_sub(rows) {
+            Some(i) => self.new_rows.get(i).is_some_and(|row| row.iter().any(Option::is_some)),
+            None => self.deleted.contains(&r) || self.changed.keys().any(|k| k.0 == r),
+        }
+    }
 }
 
 struct Editing {
@@ -42,25 +60,43 @@ struct Editing {
     /// Text when the editor opened: leaving it untouched changes nothing.
     initial: String,
     first: bool,
+    /// Started by typing: the cursor goes to the end instead of selecting.
+    typed: bool,
 }
 
 #[derive(Default)]
 pub struct GridState {
     pub selected: Option<(usize, usize)>,
-    /// Highlighted rows (click, Shift+click, Ctrl+click).
+    /// Highlighted rows (click, Shift+click, Ctrl+click, Shift+arrows).
     pub selected_rows: BTreeSet<usize>,
     /// Rows ticked in the check box column; bulk actions use these first.
     pub checked: BTreeSet<usize>,
+    /// Where a Shift selection started.
+    anchor: Option<usize>,
     editing: Option<Editing>,
     /// In-memory sort of query results: (column, descending), first key first.
     pub client_sort: Vec<(usize, bool)>,
     /// In-memory filters of query results.
     pub client_filters: Vec<Filter>,
+    /// Columns not shown.
+    pub hidden: BTreeSet<usize>,
     order: Vec<usize>,
     order_key: Option<OrderKey>,
-    /// Full-text value shown in the viewer.
-    pub inspect: Option<String>,
+    /// The ENUM / SET list or calendar, the value viewer and the key lookup.
+    pub popup: Option<Popup>,
+    pub viewer: Option<Viewer>,
+    pub lookup: Option<Lookup>,
+    /// Screen rectangle of the current cell, where pop-ups open.
+    pub cell_rect: Option<egui::Rect>,
     scroll_to: Option<usize>,
+    /// Scroll sideways to the current cell.
+    reveal: bool,
+    /// Size the columns to all of the data once.
+    fit: bool,
+    widths: BTreeMap<usize, f32>,
+    resized: BTreeSet<usize>,
+    /// The next paste adds new rows.
+    paste_new: bool,
 }
 
 type OrderKey = (usize, Vec<(usize, bool)>, Vec<Filter>);
@@ -76,14 +112,47 @@ pub enum GridAction {
     Filter(Filter),
     CustomFilter(Filter),
     ResetFilter,
+    ShowSql,
+    Find,
     Export,
+    /// Open the copy dialog for the selected rows or all rows.
+    CopyDialog {
+        selected: bool,
+    },
+}
+
+/// Things the context menu and the keyboard ask of one cell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Local {
+    CopyCell,
+    CopyRows(bool),
+    View,
+    /// Double-click: the editor that suits the column.
+    Open,
+    /// F2 / Enter: edit as text where possible.
+    Edit,
+    /// A key typed on the cell.
+    Type(String),
+    Set(Option<Cell>),
+    Delete,
+    Duplicate,
+    Lookup,
+    Paste(String),
 }
 
 #[derive(Default)]
 pub struct GridResponse {
-    /// Header clicked: column index and whether Shift was held.
+    /// Header clicked: column index and whether to keep the other sort keys.
     pub sort_clicked: Option<(usize, bool)>,
     pub action: Option<GridAction>,
+}
+
+/// Table facts for editing: `names[c]` is the table column behind result
+/// column `c`.
+#[derive(Clone, Copy)]
+pub struct TableCtx<'a> {
+    pub meta: &'a TableMeta,
+    pub names: &'a [Option<String>],
 }
 
 pub struct GridOptions<'a> {
@@ -94,6 +163,43 @@ pub struct GridOptions<'a> {
     pub server_sort: Option<&'a [(String, bool)]>,
     /// A filter is active (enables "Reset filter").
     pub filtered: bool,
+    pub table: Option<TableCtx<'a>>,
+    pub session: Option<&'a Arc<Session>>,
+    /// Where each column's width is remembered; empty = not remembered.
+    pub width_keys: &'a [String],
+}
+
+impl<'a> GridOptions<'a> {
+    pub fn can_edit(&self, c: usize) -> bool {
+        self.editable.get(c).copied().unwrap_or(false)
+    }
+
+    pub fn editable_any(&self) -> bool {
+        self.editable.iter().any(|e| *e)
+    }
+
+    pub fn column(&self, c: usize) -> Option<&'a EditColumn> {
+        let t = self.table?;
+        t.meta.column(t.names.get(c)?.as_deref()?)
+    }
+
+    pub fn foreign_key(&self, c: usize) -> Option<&'a ForeignKeyInfo> {
+        let t = self.table?;
+        t.meta.foreign_key(t.names.get(c)?.as_deref()?)
+    }
+
+    pub fn kind(&self, rs: &ResultSet, c: usize) -> EditKind {
+        match self.column(c) {
+            Some(col) => col.kind.clone(),
+            None if rs.columns[c].binary && rs.columns[c].type_name == "BIT" => EditKind::Bit(1),
+            None if rs.columns[c].binary => EditKind::Blob,
+            None => EditKind::Text,
+        }
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        self.session.map(|s| s.dialect()).unwrap_or(Dialect::MySql)
+    }
 }
 
 impl GridState {
@@ -111,11 +217,44 @@ impl GridState {
         }
     }
 
+    pub fn stop_editing(&mut self) {
+        self.editing = None;
+    }
+
+    /// The row to bring into view, once.
+    pub fn take_scroll(&mut self) -> Option<usize> {
+        self.scroll_to.take()
+    }
+
     pub fn select_row(&mut self, r: usize) {
         let c = self.selected.map(|s| s.1).unwrap_or(0);
+        self.select_cell(r, c);
+    }
+
+    pub fn select_cell(&mut self, r: usize, c: usize) {
         self.selected = Some((r, c));
         self.selected_rows = [r].into();
+        self.anchor = None;
         self.scroll_to = Some(r);
+        self.reveal = true;
+    }
+
+    /// A cell editor, pop-up or dialog is open and owns the keyboard.
+    pub fn busy(&self) -> bool {
+        self.editing.is_some() || self.popup.is_some() || self.viewer.is_some() || self.lookup.is_some()
+    }
+
+    /// What survives new data: the cursor, hidden columns, sort and filters.
+    pub fn refreshed(self) -> Self {
+        Self {
+            selected: self.selected,
+            selected_rows: self.selected.map(|s| [s.0].into()).unwrap_or_default(),
+            hidden: self.hidden,
+            client_sort: self.client_sort,
+            client_filters: self.client_filters,
+            widths: self.widths,
+            ..Default::default()
+        }
     }
 
     /// Recompute the display order when the sort, filter or data changed.
@@ -141,6 +280,43 @@ impl GridState {
         }
         self.order_key = Some(key);
     }
+}
+
+/// Rows on screen: the existing ones in display order, then the new ones.
+#[derive(Clone, Copy)]
+pub struct Rows {
+    pub old: usize,
+    pub total: usize,
+    stored: usize,
+}
+
+impl Rows {
+    pub fn new(rs: &ResultSet, state: &GridState, edits: &GridEdits) -> Self {
+        let old = state.order.len();
+        Rows { old, total: old + edits.new_rows.len(), stored: rs.rows.len() }
+    }
+
+    /// Row index of a display position.
+    pub fn at(&self, state: &GridState, vis: usize) -> usize {
+        if vis >= self.old {
+            self.stored + vis - self.old
+        } else {
+            state.order[vis]
+        }
+    }
+
+    /// Display position of a row index.
+    pub fn position(&self, state: &GridState, r: usize) -> Option<usize> {
+        if r >= self.stored {
+            Some(self.old + r - self.stored).filter(|v| *v < self.total)
+        } else {
+            state.order.iter().position(|x| *x == r)
+        }
+    }
+}
+
+fn visible(rs: &ResultSet, state: &GridState) -> Vec<usize> {
+    (0..rs.columns.len()).filter(|c| !state.hidden.contains(c)).collect()
 }
 
 fn compare(a: &Cell, b: &Cell, numeric: bool) -> std::cmp::Ordering {
@@ -181,15 +357,20 @@ pub fn cell_matches(c: &Cell, f: &Filter) -> bool {
     }
 }
 
-fn cell_text(c: &Cell) -> String {
-    c.display().chars().take(300).map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).collect()
-}
-
 fn tsv_escape(s: &str) -> String {
     if s.contains('\t') || s.contains('\n') || s.contains('"') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
+    }
+}
+
+/// A value as clipboard text; binary as `x'..'`, which pastes back intact.
+fn copy_text(c: &Cell) -> String {
+    match c {
+        Cell::Null => "NULL".into(),
+        Cell::Bytes(b) => cells::hex_literal(b),
+        other => other.display(),
     }
 }
 
@@ -202,24 +383,76 @@ pub fn rows_to_tsv(rs: &ResultSet, rows: &[usize], header: bool) -> String {
     }
     for &r in rows {
         if let Some(row) = rs.rows.get(r) {
-            out.push_str(&row.iter().map(|c| tsv_escape(&c.as_text().unwrap_or_else(|| "NULL".into()))).collect::<Vec<_>>().join("\t"));
+            out.push_str(&row.iter().map(|c| tsv_escape(&copy_text(c))).collect::<Vec<_>>().join("\t"));
             out.push('\n');
         }
     }
     out
 }
 
+/// Rows and fields of text copied from a spreadsheet.
+fn parse_tsv(text: &str) -> Vec<Vec<String>> {
+    let mut reader = csv::ReaderBuilder::new().delimiter(b'\t').has_headers(false).flexible(true).from_reader(text.as_bytes());
+    reader.records().filter_map(Result::ok).map(|r| r.iter().map(str::to_string).collect()).collect()
+}
+
+/// Put copied cells into the grid, starting at (`r`, `c`) or as new rows.
+pub fn paste(rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits, o: &GridOptions, at: (usize, usize), text: &str, new: bool) {
+    state.update_order(rs);
+    let mut lines = parse_tsv(text);
+    let cols = visible(rs, state);
+    let Some(first) = cols.iter().position(|x| *x == if new { cols[0] } else { at.1 }) else { return };
+    // A header copied along with the rows is not data.
+    let header = |l: &Vec<String>| l.len() > 1 && l.iter().zip(&cols[first..]).all(|(v, &c)| *v == rs.columns[c].name);
+    if lines.first().is_some_and(header) {
+        lines.remove(0);
+    }
+    // One value without tabs goes into the cell as it is.
+    if lines.len() == 1 && lines[0].len() == 1 && !new {
+        lines = vec![vec![text.trim_end_matches(['\r', '\n']).to_string()]];
+    }
+    let rows = Rows::new(rs, state, edits);
+    let start = if new { rows.total } else { rows.position(state, at.0).unwrap_or(rows.total) };
+    let dialect = o.dialect();
+    for (i, line) in lines.iter().enumerate() {
+        let rows = Rows::new(rs, state, edits);
+        if start + i >= rows.total {
+            edits.new_rows.push(vec![None; rs.columns.len()]);
+        }
+        let rows = Rows::new(rs, state, edits);
+        let r = rows.at(state, start + i);
+        for (value, &c) in line.iter().zip(&cols[first..]) {
+            if !o.can_edit(c) || edits.deleted.contains(&r) {
+                continue;
+            }
+            let auto = o.column(c).map(|k| k.auto).unwrap_or(rs.columns[c].auto_increment);
+            if r >= rs.rows.len() && auto && (value.is_empty() || value == "(Auto)") {
+                continue;
+            }
+            let not_null = o.column(c).map(|k| !k.nullable).unwrap_or(rs.columns[c].not_null);
+            let cell = if value == "NULL" || (value.is_empty() && rs.columns[c].numeric && !not_null) {
+                Cell::Null
+            } else {
+                cells::parse(value, &o.kind(rs, c), dialect, false)
+            };
+            set_value(rs, edits, r, c, Some(cell));
+        }
+        state.selected_rows.insert(r);
+    }
+}
+
 /// Filter entries offered for a value, as in `col` = 'value'.
 fn quick_filters(col: &str, value: &Cell) -> Vec<Option<(String, Filter)>> {
     let mk = |op, label: String, v: &str| Some((label, Filter { column: col.into(), op, value: v.into() }));
-    let Some(v) = value.as_text() else {
-        return vec![mk(FilterOp::IsNull, format!("{col} IS NULL"), ""), mk(FilterOp::IsNotNull, format!("{col} IS NOT NULL"), "")];
+    let null = [mk(FilterOp::IsNull, format!("{col} IS NULL"), ""), mk(FilterOp::IsNotNull, format!("{col} IS NOT NULL"), "")];
+    let Some(v) = value.as_text().filter(|_| !matches!(value, Cell::Bytes(_) | Cell::Expr(_))) else {
+        return null.into();
     };
     let mut s: String = v.chars().take(40).collect();
     if s.len() < v.len() {
         s.push('…');
     }
-    vec![
+    let mut out = vec![
         mk(FilterOp::Equals, format!("{col} = '{s}'"), &v),
         mk(FilterOp::NotEquals, format!("{col} <> '{s}'"), &v),
         None,
@@ -229,19 +462,326 @@ fn quick_filters(col: &str, value: &Cell) -> Vec<Option<(String, Filter)>> {
         mk(FilterOp::EndsWith, format!("{col} LIKE '%{s}'"), &v),
         mk(FilterOp::StartsWith, format!("{col} LIKE '{s}%'"), &v),
         mk(FilterOp::Contains, format!("{col} LIKE '%{s}%'"), &v),
-    ]
+        None,
+    ];
+    out.extend(null);
+    out
 }
 
-/// What the context menu asked for inside the grid.
-enum Local {
-    CopyCell,
-    CopyRows(bool),
-    CopyAll,
-    View,
-    Edit,
-    Set(Option<Cell>),
-    Delete,
-    Duplicate,
+/// What an untouched cell of a new row will get.
+pub fn untouched_label(rs: &ResultSet, o: &GridOptions, c: usize) -> String {
+    let col = o.column(c);
+    if col.map(|k| k.auto).unwrap_or(rs.columns[c].auto_increment) {
+        return "(Auto)".into();
+    }
+    match col {
+        Some(k) if k.default.as_deref().is_some_and(|d| d != "NULL") => k.default.clone().unwrap_or_default(),
+        Some(k) if k.nullable => "(NULL)".into(),
+        _ => "(default)".into(),
+    }
+}
+
+/// The text and style of one cell.
+fn cell_rich(ui: &egui::Ui, rs: &ResultSet, o: &GridOptions, c: usize, value: Option<&Cell>, mono: &egui::FontId) -> RichText {
+    let muted = theme::muted(ui);
+    match value {
+        None => RichText::new(untouched_label(rs, o, c)).italics().color(muted),
+        Some(Cell::Null) => RichText::new("(NULL)").italics().color(muted),
+        Some(v @ Cell::Expr(_)) => RichText::new(v.display()).font(mono.clone()).color(theme::ACCENT),
+        Some(v) => RichText::new(cells::label(v, &o.kind(rs, c))).font(mono.clone()),
+    }
+}
+
+/// Keyboard use of the current cell, for the grid and the text view.
+pub fn keyboard(
+    ui: &egui::Ui,
+    rs: &ResultSet,
+    state: &mut GridState,
+    edits: &mut GridEdits,
+    o: &GridOptions,
+) -> Option<(usize, usize, Local)> {
+    // Not while typing elsewhere or under a dialog.
+    if ui.memory(|m| m.focused().is_some() || !m.allows_interaction(ui.layer_id())) || state.busy() || !ui.is_enabled() {
+        return None;
+    }
+    let rows = Rows::new(rs, state, edits);
+    let cols = visible(rs, state);
+    if cols.is_empty() {
+        return None;
+    }
+    let pressed = |k: Key| {
+        ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k => Some(*modifiers),
+                _ => None,
+            })
+        })
+    };
+    if pressed(Key::A).is_some_and(|m| m.command && !m.shift && !m.alt) {
+        state.selected_rows = state.order.iter().copied().collect();
+        state.selected_rows.extend((0..edits.new_rows.len()).map(|i| rs.rows.len() + i));
+        return None;
+    }
+    let Some((r, c)) = state.selected else {
+        if rows.total > 0 && [Key::ArrowDown, Key::ArrowRight, Key::Home].iter().any(|k| pressed(*k).is_some()) {
+            state.select_cell(rows.at(state, 0), cols[0]);
+        }
+        return None;
+    };
+    let vis = rows.position(state, r).unwrap_or(0);
+    let col = cols.iter().position(|x| *x == c).unwrap_or(0);
+    let (mut nv, mut nc) = (vis as isize, col as isize);
+    let mut extend = false;
+    let last = rows.total as isize - 1;
+    for (k, dv, dc) in [
+        (Key::ArrowUp, -1, 0),
+        (Key::ArrowDown, 1, 0),
+        (Key::ArrowLeft, 0, -1),
+        (Key::ArrowRight, 0, 1),
+        (Key::PageUp, -20, 0),
+        (Key::PageDown, 20, 0),
+    ] {
+        if let Some(m) = pressed(k).filter(|m| !m.command && !m.alt) {
+            (nv, nc, extend) = (nv + dv, nc + dc, m.shift && dv != 0);
+        }
+    }
+    for (k, end) in [(Key::Home, false), (Key::End, true)] {
+        if let Some(m) = pressed(k).filter(|m| !m.alt) {
+            extend = m.shift;
+            if m.command || m.shift {
+                nv = if end { last } else { 0 };
+            } else {
+                nc = if end { cols.len() as isize - 1 } else { 0 };
+            }
+        }
+    }
+    let (nv, nc) = (nv.clamp(0, last.max(0)) as usize, nc.clamp(0, cols.len() as isize - 1) as usize);
+    if (nv, nc) != (vis, col) && rows.total > 0 {
+        let nr = rows.at(state, nv);
+        if extend {
+            let from = state.anchor.and_then(|a| rows.position(state, a)).unwrap_or(vis);
+            state.anchor = Some(rows.at(state, from));
+            state.selected_rows = (from.min(nv)..=from.max(nv)).map(|v| rows.at(state, v)).collect();
+            state.selected = Some((nr, cols[nc]));
+            (state.scroll_to, state.reveal) = (Some(nr), true);
+        } else {
+            state.select_cell(nr, cols[nc]);
+        }
+        return None;
+    }
+    if pressed(Key::Space).is_some_and(|m| m.command) {
+        if o.foreign_key(c).is_some() && o.can_edit(c) {
+            return Some((r, c, Local::Lookup));
+        }
+        if !state.checked.remove(&r) {
+            state.checked.insert(r);
+        }
+        return None;
+    }
+    let plain = |k| pressed(k).is_some_and(|m| m.is_none());
+    if plain(Key::F2) || plain(Key::Enter) {
+        return Some((r, c, Local::Edit));
+    }
+    if plain(Key::Delete) && o.editable_any() {
+        return Some((r, c, Local::Delete));
+    }
+    let mut typed = String::new();
+    for e in ui.input(|i| i.events.clone()) {
+        match e {
+            egui::Event::Copy => {
+                let what = if state.targets().len() > 1 { Local::CopyRows(false) } else { Local::CopyCell };
+                return Some((r, c, what));
+            }
+            egui::Event::Paste(s) if o.editable_any() => return Some((r, c, Local::Paste(s))),
+            egui::Event::Text(t) if ui.input(|i| !i.modifiers.command && !i.modifiers.alt) => typed.push_str(&t),
+            _ => {}
+        }
+    }
+    (!typed.is_empty() && o.can_edit(c)).then_some((r, c, Local::Type(typed)))
+}
+
+/// Select the next cell containing `needle`, after the current one.
+pub fn find_next(rs: &ResultSet, state: &mut GridState, edits: &GridEdits, o: &GridOptions, needle: &str) -> bool {
+    state.update_order(rs);
+    let rows = Rows::new(rs, state, edits);
+    let cols = visible(rs, state);
+    let needle = needle.to_lowercase();
+    let n = rows.total * cols.len();
+    if n == 0 || needle.is_empty() {
+        return false;
+    }
+    let from = match state.selected {
+        Some((r, c)) => rows.position(state, r).unwrap_or(0) * cols.len() + cols.iter().position(|x| *x == c).unwrap_or(0) + 1,
+        None => 0,
+    };
+    let hit = (0..n).map(|i| (from + i) % n).find_map(|i| {
+        let (r, c) = (rows.at(state, i / cols.len()), cols[i % cols.len()]);
+        let value = value_at(rs, edits, r, c)?;
+        let text = match &value {
+            Cell::Null => return None,
+            Cell::Text(s) => s.clone(),
+            v => cells::label(v, &o.kind(rs, c)),
+        };
+        text.to_lowercase().contains(&needle).then_some((r, c))
+    });
+    if let Some((r, c)) = hit {
+        state.select_cell(r, c);
+    }
+    hit.is_some()
+}
+
+/// The right-click menu of a cell.
+pub fn cell_menu(
+    ui: &mut egui::Ui,
+    rs: &ResultSet,
+    state: &mut GridState,
+    edits: &GridEdits,
+    o: &GridOptions,
+    (r, c): (usize, usize),
+) -> (Option<GridAction>, Option<Local>) {
+    let (mut action, mut local) = (None, None);
+    let editable = o.editable_any();
+    let dirty = !edits.is_empty();
+    let is_new = r >= rs.rows.len();
+    let deleted = !is_new && edits.deleted.contains(&r);
+    let ed = o.can_edit(c) && !deleted;
+    let value = value_at(rs, edits, r, c);
+    if menu_item(ui, editable, Some(Icon::RowAdd), "Insert new row", "") {
+        action = Some(GridAction::InsertRow);
+    }
+    if menu_item(ui, dirty, Some(Icon::Save), "Save changes", "Ctrl+S") {
+        action = Some(GridAction::Save);
+    }
+    let del = if deleted { "Undelete selected row(s)" } else { "Delete selected row(s)" };
+    if menu_item(ui, editable, Some(Icon::Trash), del, "Del") {
+        local = Some(Local::Delete);
+    }
+    if menu_item(ui, dirty, Some(Icon::Undo), "Cancel changes", "") {
+        action = Some(GridAction::Discard);
+    }
+    ui.separator();
+    if menu_item(ui, ed, None, "Edit cell", "F2") {
+        local = Some(Local::Edit);
+    }
+    let long = o.kind(rs, c).is_long() || matches!(value, Some(Cell::Bytes(_)));
+    if menu_item(ui, true, None, if long { "Open in value viewer…" } else { "View value…" }, "") {
+        local = Some(Local::View);
+    }
+    if o.foreign_key(c).is_some() && menu_item(ui, ed, None, "Foreign key lookup…", "Ctrl+Space") {
+        local = Some(Local::Lookup);
+    }
+    if menu_item(ui, ed, None, "Set to empty string", "") {
+        local = Some(Local::Set(Some(Cell::Text(String::new()))));
+    }
+    let nullable = o.column(c).map(|k| k.nullable).unwrap_or(!rs.columns[c].not_null);
+    if menu_item(ui, ed && nullable, None, "Set to NULL", "") {
+        local = Some(Local::Set(Some(Cell::Null)));
+    }
+    if menu_item(ui, ed, None, "Set to default", "") {
+        local = Some(Local::Set((!is_new).then(|| Cell::Expr(Expr::default_value()))));
+    }
+    ui.separator();
+    let sorted = o.server_sort.map(|s| !s.is_empty()).unwrap_or(!state.client_sort.is_empty());
+    if menu_item(ui, sorted, None, "Unsort", "") {
+        action = Some(GridAction::Unsort);
+    }
+    ui.separator();
+    let col = &rs.columns[c].name;
+    ui.menu_button("      Filter", |ui| {
+        for f in quick_filters(col, value.as_ref().unwrap_or(&Cell::Null)) {
+            match f {
+                None => {
+                    ui.separator();
+                }
+                Some((label, f)) => {
+                    if menu_item(ui, true, None, &label, "") {
+                        action = Some(GridAction::Filter(f));
+                    }
+                }
+            }
+        }
+        ui.separator();
+        if menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
+            let value = value.as_ref().and_then(Cell::as_text).unwrap_or_default();
+            action = Some(GridAction::CustomFilter(Filter { column: col.clone(), op: FilterOp::Equals, value }));
+        }
+        if menu_item(ui, o.filtered, None, "Reset filter", "") {
+            action = Some(GridAction::ResetFilter);
+        }
+        if menu_item(ui, o.filtered, None, "Show the SQL of the filter", "") {
+            action = Some(GridAction::ShowSql);
+        }
+    });
+    ui.separator();
+    if menu_item(ui, true, Some(Icon::Export), "Export all rows as…", "Ctrl+Shift+E") {
+        action = Some(GridAction::Export);
+    }
+    ui.menu_button("      Copy", |ui| {
+        if menu_item(ui, true, Some(Icon::Copy), "Copy cell data", "Ctrl+C") {
+            local = Some(Local::CopyCell);
+        }
+        if menu_item(ui, true, None, "Copy all rows…", "") {
+            action = Some(GridAction::CopyDialog { selected: false });
+        }
+        if menu_item(ui, true, None, "Copy selected row(s)…", "") {
+            action = Some(GridAction::CopyDialog { selected: true });
+        }
+        ui.separator();
+        if menu_item(ui, true, None, "Copy selected row(s) (tabs)", "") {
+            local = Some(Local::CopyRows(false));
+        }
+        if menu_item(ui, true, None, "Copy selected row(s) with header (tabs)", "") {
+            local = Some(Local::CopyRows(true));
+        }
+    });
+    ui.menu_button("      Paste", |ui| {
+        for (label, new) in [("Paste into cells", false), ("Paste as new rows", true)] {
+            if menu_item(ui, editable, None, label, if new { "" } else { "Ctrl+V" }) {
+                state.paste_new = new;
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+        }
+    });
+    if menu_item(ui, editable, Some(Icon::RowCopy), "Duplicate current row", "") {
+        local = Some(Local::Duplicate);
+    }
+    ui.separator();
+    if menu_item(ui, true, None, "Select all rows", "Ctrl+A") {
+        state.selected_rows = state.order.iter().copied().collect();
+    }
+    if menu_item(ui, true, None, "Find…", "Ctrl+F") {
+        action = Some(GridAction::Find);
+    }
+    ui.menu_button("      Columns", |ui| columns_menu(ui, rs, state));
+    let mut auto = prefs::get(|p| p.auto_save);
+    if editable && ui.checkbox(&mut auto, "Save when moving to another row").changed() {
+        prefs::update(|p| p.auto_save = auto);
+    }
+    (action, local)
+}
+
+/// Show and hide columns, and size them to the data.
+fn columns_menu(ui: &mut egui::Ui, rs: &ResultSet, state: &mut GridState) {
+    if menu_item(ui, true, None, "Fit columns to data", "") {
+        state.fit = true;
+    }
+    if menu_item(ui, !state.hidden.is_empty(), None, "Show all columns", "") {
+        state.hidden.clear();
+    }
+    ui.separator();
+    let shown = rs.columns.len() - state.hidden.len();
+    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        for (i, c) in rs.columns.iter().enumerate() {
+            let mut on = !state.hidden.contains(&i);
+            if ui.add_enabled(!on || shown > 1, egui::Checkbox::new(&mut on, &c.name)).changed() {
+                if on {
+                    state.hidden.remove(&i);
+                } else {
+                    state.hidden.insert(i);
+                }
+            }
+        }
+    });
 }
 
 pub fn result_grid(
@@ -258,72 +798,15 @@ pub fn result_grid(
         ui.label(RichText::new("The statement returned no columns.").color(theme::muted(ui)));
         return resp;
     }
-    let can_edit = |c: usize| opts.editable.get(c).copied().unwrap_or(false);
-    let editable = opts.editable.iter().any(|e| *e);
+    let editable = opts.editable_any();
     state.update_order(rs);
-    let old_rows = state.order.len();
-    let total_rows = old_rows + edits.new_rows.len();
-    let row_at = |state: &GridState, vis: usize| if vis >= old_rows { rs.rows.len() + vis - old_rows } else { state.order[vis] };
+    state.hidden.retain(|c| *c < ncols);
+    let rows = Rows::new(rs, state, edits);
+    let total_rows = rows.total;
+    let cols = visible(rs, state);
 
-    let mut local: Option<(usize, usize, Local)> = None;
-    let mut commit: Option<bool> = None;
-
-    // Keyboard: copy, navigation, delete, F2 / Enter to edit.
-    if ui.memory(|m| m.focused().is_none()) && state.editing.is_none() && ui.is_enabled() {
-        if let Some((r, c)) = state.selected {
-            let (copy, keys) = ui.input(|i| {
-                let k = |k| i.key_pressed(k) && i.modifiers.is_none();
-                (
-                    i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
-                    [
-                        k(Key::ArrowUp),
-                        k(Key::ArrowDown),
-                        k(Key::ArrowLeft),
-                        k(Key::ArrowRight),
-                        k(Key::PageUp),
-                        k(Key::PageDown),
-                        k(Key::Home),
-                        k(Key::End),
-                        k(Key::F2) || k(Key::Enter),
-                        k(Key::Delete),
-                    ],
-                )
-            });
-            if copy {
-                let what = if state.targets().len() > 1 { Local::CopyRows(false) } else { Local::CopyCell };
-                local = Some((r, c, what));
-            }
-            let vis = if r >= rs.rows.len() { old_rows + r - rs.rows.len() } else { state.order.iter().position(|x| *x == r).unwrap_or(0) };
-            let (mut nv, mut nc) = (vis as isize, c as isize);
-            for (on, dr, dc) in [(keys[0], -1, 0), (keys[1], 1, 0), (keys[2], 0, -1), (keys[3], 0, 1), (keys[4], -20, 0), (keys[5], 20, 0)]
-            {
-                if on {
-                    nv += dr;
-                    nc += dc;
-                }
-            }
-            if keys[6] {
-                nc = 0;
-            }
-            if keys[7] {
-                nc = ncols as isize - 1;
-            }
-            let nv = nv.clamp(0, total_rows.saturating_sub(1) as isize) as usize;
-            let nc = nc.clamp(0, ncols as isize - 1) as usize;
-            if (nv, nc) != (vis, c) && total_rows > 0 {
-                let nr = row_at(state, nv);
-                state.selected = Some((nr, nc));
-                state.selected_rows = [nr].into();
-                state.scroll_to = Some(nr);
-            }
-            if keys[8] && can_edit(c) {
-                local = Some((r, c, Local::Edit));
-            }
-            if keys[9] && editable {
-                local = Some((r, c, Local::Delete));
-            }
-        }
-    }
+    let mut local = keyboard(ui, rs, state, edits, opts);
+    let mut commit: Option<(bool, isize)> = None;
 
     let row_h = opts.font_size + 7.0;
     let mono = egui::FontId::monospace(opts.font_size);
@@ -352,314 +835,304 @@ pub fn result_grid(
     };
     // Blank row at the end: clicking it starts a new record.
     let mut star = None;
+    let mut measured: Vec<(usize, f32)> = Vec::new();
 
-    let mut table = TableBuilder::new(ui)
-        .id_salt(id)
-        .striped(false)
-        .resizable(true)
-        .auto_shrink([false, false])
-        .sense(Sense::click())
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::exact(26.0));
-    // Size columns from the header and the first rows (monospace ≈ 0.6 em).
-    let char_w = opts.font_size * 0.62;
-    for (i, c) in rs.columns.iter().enumerate() {
-        let longest = rs
-            .rows
-            .iter()
-            .take(200)
-            .map(|r| r.get(i).map(|v| cell_text(v).chars().count()).unwrap_or(0))
-            .max()
-            .unwrap_or(0)
-            .max(c.name.chars().count() + 2);
-        table = table.column(Column::initial((longest as f32 * char_w + 16.0).clamp(56.0, 420.0)).at_least(36.0).clip(true));
-    }
-    if let Some(r) = state.scroll_to.take() {
-        let vis = if r >= rs.rows.len() { Some(old_rows + r - rs.rows.len()) } else { state.order.iter().position(|x| *x == r) };
-        if let Some(v) = vis {
-            table = table.scroll_to_row(v, None);
-        }
-    }
-
-    table
-        .header(row_h + 2.0, |mut header| {
-            header.col(|ui| {
-                head(ui);
-                let mut all = !state.order.is_empty() && state.order.iter().all(|r| state.checked.contains(r));
-                if ui.add(egui::Checkbox::without_text(&mut all)).on_hover_text("Select all rows").changed() {
-                    state.checked = if all { state.order.iter().copied().collect() } else { BTreeSet::new() };
+    egui::ScrollArea::horizontal().id_salt(id.with("h")).auto_shrink([false, false]).show(ui, |ui| {
+        let names: Vec<&str> = rs.columns.iter().map(|c| c.name.as_str()).collect();
+        let mut table = TableBuilder::new(ui)
+            .id_salt(id.with((&names, &state.hidden)))
+            .striped(false)
+            .resizable(true)
+            .auto_shrink([false, false])
+            .sense(Sense::click())
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+            .column(Column::exact(26.0));
+        // Size columns from the header and the data (monospace ≈ 0.6 em),
+        // unless a width was set by hand before.
+        let char_w = opts.font_size * 0.62;
+        let fit = std::mem::take(&mut state.fit);
+        if fit {
+            table.reset();
+            state.widths.clear();
+            prefs::update(|p| {
+                for k in opts.width_keys {
+                    p.widths.remove(k);
                 }
             });
-            for (ci, c) in rs.columns.iter().enumerate() {
-                let (_, r) = header.col(|ui| {
-                    head(ui);
-                    if state.selected.map(|s| s.1) == Some(ci) {
-                        ui.painter().rect_filled(ui.max_rect(), 0.0, sel_bg.gamma_multiply(0.6));
-                    }
-                    let desc = match opts.server_sort {
-                        Some(s) => s.iter().find(|s| s.0 == c.name).map(|s| s.1),
-                        None => state.client_sort.iter().find(|s| s.0 == ci).map(|s| s.1),
-                    };
-                    let arrow = match desc {
-                        Some(true) => " ⏷",
-                        Some(false) => " ⏶",
-                        None => "",
-                    };
-                    let key = if c.primary_key { "🔑 " } else { "" };
-                    ui.add(
-                        egui::Label::new(RichText::new(format!("{key}{}{arrow}", c.name)).strong().font(mono.clone()))
-                            .truncate()
-                            .selectable(false),
-                    );
-                });
-                let r = r.on_hover_text(format!(
-                    "{}{}{}\nClick to sort, Shift+click to sort by several columns",
-                    c.type_name,
-                    if c.not_null { " NOT NULL" } else { "" },
-                    if c.org_table.is_empty() { String::new() } else { format!("\n{}.{}", c.org_table, c.org_name) }
-                ));
-                if r.clicked() {
-                    resp.sort_clicked = Some((ci, r.ctx.input(|i| i.modifiers.shift)));
-                }
-                r.context_menu(|ui| {
-                    if menu_item(ui, true, None, "Sort by this column", "") {
-                        resp.sort_clicked = Some((ci, false));
-                    }
-                    if menu_item(ui, true, None, "Unsort", "") {
-                        resp.action = Some(GridAction::Unsort);
-                    }
-                    ui.separator();
-                    if menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
-                        let f = Filter { column: c.name.clone(), ..Default::default() };
-                        resp.action = Some(GridAction::CustomFilter(f));
-                    }
-                    if menu_item(ui, opts.filtered, None, "Reset filter", "") {
-                        resp.action = Some(GridAction::ResetFilter);
-                    }
-                    ui.separator();
-                    if menu_item(ui, true, Some(Icon::Copy), "Copy column name", "") {
-                        ui.ctx().copy_text(c.name.clone());
-                    }
-                });
+        }
+        let saved: Vec<Option<f32>> = prefs::get(|p| opts.width_keys.iter().map(|k| p.widths.get(k).copied()).collect());
+        for &i in &cols {
+            let c = &rs.columns[i];
+            let kind = opts.kind(rs, i);
+            let marks = 2 + usize::from(c.primary_key) * 2 + usize::from(opts.foreign_key(i).is_some()) * 3;
+            let longest = rs
+                .rows
+                .iter()
+                .take(if fit { 5000 } else { 200 })
+                .map(|r| r.get(i).map(|v| cells::label(v, &kind).chars().count()).unwrap_or(0))
+                .max()
+                .unwrap_or(0)
+                .max(c.name.chars().count() + marks);
+            let limit = if fit { 1200.0 } else { 420.0 };
+            let computed = (longest as f32 * char_w + 16.0).clamp(56.0, limit);
+            let width = saved.get(i).copied().flatten().filter(|_| !fit).unwrap_or(computed);
+            table = table.column(Column::initial(width).at_least(36.0).clip(true));
+        }
+        if let Some(r) = state.scroll_to.take() {
+            if let Some(v) = rows.position(state, r) {
+                table = table.scroll_to_row(v, None);
             }
-        })
-        .body(|body| {
-            body.rows(row_h, total_rows + editable as usize, |mut row| {
-                let vis = row.index();
-                if vis == total_rows {
-                    row.col(|ui| {
-                        under(ui);
-                        ui.label(RichText::new("*").strong());
-                    });
-                    for c in 0..ncols {
-                        let (_, cell) = row.col(|ui| {
-                            under(ui);
-                            ui.add(
-                                egui::Label::new(RichText::new("(default)").italics().color(muted.gamma_multiply(0.6)))
-                                    .truncate()
-                                    .selectable(false),
-                            );
-                        });
-                        if cell.on_hover_text("Click to add a row").clicked() {
-                            star = Some(c);
-                        }
-                    }
-                    return;
-                }
-                let is_new = vis >= old_rows;
-                let r = row_at(state, vis);
-                let deleted = !is_new && edits.deleted.contains(&r);
-                row.col(|ui| {
-                    under(ui);
-                    if is_new {
-                        ui.painter().rect_filled(ui.max_rect(), 0.0, new_bg);
-                    } else if deleted {
-                        ui.painter().rect_filled(ui.max_rect(), 0.0, deleted_bg);
-                    }
-                    let mut on = state.checked.contains(&r);
-                    if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
-                        if on {
-                            state.checked.insert(r);
-                        } else {
-                            state.checked.remove(&r);
-                        }
+        }
+
+        table
+            .header(row_h + 2.0, |mut header| {
+                header.col(|ui| {
+                    head(ui);
+                    let mut all = !state.order.is_empty() && state.order.iter().all(|r| state.checked.contains(r));
+                    if ui.add(egui::Checkbox::without_text(&mut all)).on_hover_text("Select all rows").changed() {
+                        state.checked = if all { state.order.iter().copied().collect() } else { BTreeSet::new() };
                     }
                 });
-                for c in 0..ncols {
-                    let (_, cell) = row.col(|ui| {
-                        under(ui);
-                        let is_changed = !is_new && edits.changed.contains_key(&(r, c));
-                        let here = state.selected == Some((r, c));
-                        let bg = if deleted {
-                            Some(deleted_bg)
-                        } else if here {
-                            Some(sel_bg)
-                        } else if is_changed {
-                            Some(changed_bg)
-                        } else if is_new {
-                            Some(new_bg)
-                        } else if state.selected_rows.contains(&r) {
-                            Some(sel_bg.gamma_multiply(0.4))
-                        } else {
-                            None
+                for &ci in &cols {
+                    let c = &rs.columns[ci];
+                    let fk = opts.foreign_key(ci);
+                    let (_, r) = header.col(|ui| {
+                        head(ui);
+                        measured.push((ci, ui.max_rect().width()));
+                        if state.selected.map(|s| s.1) == Some(ci) {
+                            ui.painter().rect_filled(ui.max_rect(), 0.0, sel_bg.gamma_multiply(0.6));
+                        }
+                        let keys: Vec<(bool, bool)> = match opts.server_sort {
+                            Some(s) => s.iter().map(|s| (s.0 == c.name, s.1)).collect(),
+                            None => state.client_sort.iter().map(|s| (s.0 == ci, s.1)).collect(),
                         };
-                        if let Some(bg) = bg {
-                            ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
-                        }
-                        if here {
-                            let st = egui::Stroke::new(1.0, theme::ACCENT);
-                            ui.painter().rect_stroke(ui.max_rect(), 0.0, st, egui::StrokeKind::Inside);
-                        }
-                        if let Some(e) = state.editing.as_mut().filter(|e| e.row == r && e.col == c) {
-                            let te = ui.add(
-                                egui::TextEdit::singleline(&mut e.buf)
-                                    .font(mono.clone())
-                                    .margin(egui::Margin::ZERO)
-                                    .desired_width(f32::INFINITY),
-                            );
-                            if e.first {
-                                te.request_focus();
-                                e.first = false;
-                            } else if ui.input(|i| i.key_pressed(Key::Escape)) {
-                                commit = Some(false);
-                            } else if te.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                                commit = Some(true);
+                        let arrow = match keys.iter().position(|k| k.0) {
+                            Some(i) => {
+                                let a = if keys[i].1 { " ⏷" } else { " ⏶" };
+                                if keys.len() > 1 {
+                                    format!("{a}{}", i + 1)
+                                } else {
+                                    a.to_string()
+                                }
                             }
-                            return;
-                        }
-                        let value = value_at(rs, edits, r, c);
-                        let rt = match &value {
-                            None => RichText::new("(default)").italics().color(muted),
-                            Some(Cell::Null) => RichText::new("(NULL)").italics().color(muted),
-                            Some(v) => RichText::new(cell_text(v)).font(mono.clone()),
+                            None => String::new(),
                         };
-                        let rt = if deleted { rt.strikethrough() } else { rt };
-                        let label = egui::Label::new(rt).truncate().selectable(false);
-                        if rs.columns[c].numeric {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.add(label));
-                        } else {
-                            ui.add(label);
-                        }
+                        let key = if c.primary_key { "🔑 " } else { "" };
+                        let link = if fk.is_some() { "🔗 " } else { "" };
+                        ui.add(
+                            egui::Label::new(RichText::new(format!("{key}{link}{}{arrow}", c.name)).strong().font(mono.clone()))
+                                .truncate()
+                                .selectable(false),
+                        );
                     });
-                    if cell.clicked() {
-                        let m = cell.ctx.input(|i| i.modifiers);
-                        if m.command {
-                            if !state.selected_rows.remove(&r) {
-                                state.selected_rows.insert(r);
-                            }
-                        } else if let (true, Some((sr, _))) = (m.shift, state.selected) {
-                            let pos = |x: usize| (0..total_rows).find(|v| row_at(state, *v) == x).unwrap_or(vis);
-                            let (a, b) = (pos(sr).min(vis), pos(sr).max(vis));
-                            let rows: BTreeSet<usize> = (a..=b).map(|v| row_at(state, v)).collect();
-                            state.selected_rows = rows;
-                        } else {
-                            state.selected_rows = [r].into();
+                    let r = r.on_hover_ui(|ui| {
+                        let mut tip = opts.column(ci).map(|k| k.type_name.clone()).unwrap_or_else(|| c.type_name.clone());
+                        if c.not_null {
+                            tip.push_str(" NOT NULL");
                         }
-                        state.selected = Some((r, c));
-                        cell.ctx.memory_mut(|m| {
-                            if let Some(f) = m.focused() {
-                                m.surrender_focus(f);
-                            }
-                        });
+                        if !c.org_table.is_empty() {
+                            tip.push_str(&format!("\n{}.{}", c.org_table, c.org_name));
+                        }
+                        if let Some(f) = fk {
+                            tip.push_str(&format!("\nForeign key to {}.{} ({})", f.ref_schema, f.ref_table, f.ref_columns.join(", ")));
+                        }
+                        tip.push_str("\nClick to sort, Ctrl+click to sort by several columns");
+                        ui.label(tip);
+                    });
+                    if r.clicked() {
+                        resp.sort_clicked = Some((ci, r.ctx.input(|i| i.modifiers.shift || i.modifiers.command)));
                     }
-                    if cell.secondary_clicked() {
-                        if !state.selected_rows.contains(&r) {
-                            state.selected_rows = [r].into();
+                    r.context_menu(|ui| {
+                        if menu_item(ui, true, None, "Sort by this column", "") {
+                            resp.sort_clicked = Some((ci, false));
                         }
-                        state.selected = Some((r, c));
-                    }
-                    if cell.double_clicked() {
-                        let binary = matches!(value_at(rs, edits, r, c), Some(Cell::Bytes(_)));
-                        let what = if can_edit(c) && !deleted && !binary { Local::Edit } else { Local::View };
-                        local = Some((r, c, what));
-                    }
-                    cell.context_menu(|ui| {
-                        let dirty = !edits.is_empty();
-                        let ed = can_edit(c) && !deleted;
-                        if menu_item(ui, editable, Some(Icon::RowAdd), "Insert new row", "") {
-                            resp.action = Some(GridAction::InsertRow);
-                        }
-                        if menu_item(ui, dirty, Some(Icon::Save), "Save changes", "Ctrl+S") {
-                            resp.action = Some(GridAction::Save);
-                        }
-                        let del = if deleted { "Undelete selected row(s)" } else { "Delete selected row(s)" };
-                        if menu_item(ui, editable, Some(Icon::Trash), del, "Del") {
-                            local = Some((r, c, Local::Delete));
-                        }
-                        if menu_item(ui, dirty, Some(Icon::Undo), "Cancel changes", "") {
-                            resp.action = Some(GridAction::Discard);
-                        }
-                        ui.separator();
-                        if menu_item(ui, ed, None, "Edit cell", "F2") {
-                            local = Some((r, c, Local::Edit));
-                        }
-                        if menu_item(ui, true, None, "View value…", "") {
-                            local = Some((r, c, Local::View));
-                        }
-                        if menu_item(ui, ed, None, "Set to empty string", "") {
-                            local = Some((r, c, Local::Set(Some(Cell::Text(String::new())))));
-                        }
-                        if menu_item(ui, ed, None, "Set to NULL", "") {
-                            local = Some((r, c, Local::Set(Some(Cell::Null))));
-                        }
-                        if menu_item(ui, ed && is_new, None, "Set to default", "") {
-                            local = Some((r, c, Local::Set(None)));
-                        }
-                        ui.separator();
-                        let sorted = opts.server_sort.map(|s| !s.is_empty()).unwrap_or(!state.client_sort.is_empty());
-                        if menu_item(ui, sorted, None, "Unsort", "") {
+                        if menu_item(ui, true, None, "Unsort", "") {
                             resp.action = Some(GridAction::Unsort);
                         }
                         ui.separator();
-                        let col = &rs.columns[c].name;
-                        ui.menu_button("      Filter", |ui| {
-                            let v = value_at(rs, edits, r, c).unwrap_or(Cell::Null);
-                            for f in quick_filters(col, &v) {
-                                match f {
-                                    None => {
-                                        ui.separator();
-                                    }
-                                    Some((label, f)) => {
-                                        if menu_item(ui, true, None, &label, "") {
-                                            resp.action = Some(GridAction::Filter(f));
-                                        }
-                                    }
-                                }
-                            }
-                            ui.separator();
-                            if menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
-                                let value = v.as_text().unwrap_or_default();
-                                resp.action = Some(GridAction::CustomFilter(Filter { column: col.clone(), op: FilterOp::Equals, value }));
-                            }
-                            if menu_item(ui, opts.filtered, None, "Reset filter", "") {
-                                resp.action = Some(GridAction::ResetFilter);
-                            }
-                        });
+                        if menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
+                            let f = Filter { column: c.name.clone(), ..Default::default() };
+                            resp.action = Some(GridAction::CustomFilter(f));
+                        }
+                        if menu_item(ui, opts.filtered, None, "Reset filter", "") {
+                            resp.action = Some(GridAction::ResetFilter);
+                        }
                         ui.separator();
-                        if menu_item(ui, true, Some(Icon::Export), "Export all rows as…", "Ctrl+Shift+E") {
-                            resp.action = Some(GridAction::Export);
+                        if menu_item(ui, true, Some(Icon::Copy), "Copy column name", "") {
+                            ui.ctx().copy_text(c.name.clone());
                         }
-                        ui.menu_button("      Copy", |ui| {
-                            if menu_item(ui, true, None, "Copy cell data", "Ctrl+C") {
-                                local = Some((r, c, Local::CopyCell));
-                            }
-                            if menu_item(ui, true, None, "Copy selected row(s)", "") {
-                                local = Some((r, c, Local::CopyRows(false)));
-                            }
-                            if menu_item(ui, true, None, "Copy selected row(s) with header", "") {
-                                local = Some((r, c, Local::CopyRows(true)));
-                            }
-                            if menu_item(ui, true, None, "Copy all rows", "") {
-                                local = Some((r, c, Local::CopyAll));
-                            }
-                        });
-                        if menu_item(ui, editable, Some(Icon::RowCopy), "Duplicate current row", "") {
-                            local = Some((r, c, Local::Duplicate));
+                        if menu_item(ui, cols.len() > 1, None, "Hide column", "") {
+                            state.hidden.insert(ci);
                         }
+                        ui.menu_button("      Columns", |ui| columns_menu(ui, rs, state));
                     });
                 }
+            })
+            .body(|body| {
+                body.rows(row_h, total_rows + editable as usize, |mut row| {
+                    let vis = row.index();
+                    if vis == total_rows {
+                        row.col(|ui| {
+                            under(ui);
+                            ui.label(RichText::new("*").strong());
+                        });
+                        for &c in &cols {
+                            let (_, cell) = row.col(|ui| {
+                                under(ui);
+                                let text = untouched_label(rs, opts, c);
+                                ui.add(
+                                    egui::Label::new(RichText::new(text).italics().color(muted.gamma_multiply(0.6)))
+                                        .truncate()
+                                        .selectable(false),
+                                );
+                            });
+                            if cell.on_hover_text("Click to add a row").clicked() {
+                                star = Some(c);
+                            }
+                        }
+                        return;
+                    }
+                    let is_new = vis >= rows.old;
+                    let r = rows.at(state, vis);
+                    let deleted = !is_new && edits.deleted.contains(&r);
+                    row.col(|ui| {
+                        under(ui);
+                        if is_new {
+                            ui.painter().rect_filled(ui.max_rect(), 0.0, new_bg);
+                        } else if deleted {
+                            ui.painter().rect_filled(ui.max_rect(), 0.0, deleted_bg);
+                        }
+                        let mut on = state.checked.contains(&r);
+                        if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                            if on {
+                                state.checked.insert(r);
+                            } else {
+                                state.checked.remove(&r);
+                            }
+                        }
+                    });
+                    for &c in &cols {
+                        let (_, cell) = row.col(|ui| {
+                            under(ui);
+                            let is_changed = !is_new && edits.changed.contains_key(&(r, c));
+                            let here = state.selected == Some((r, c));
+                            let bg = if deleted {
+                                Some(deleted_bg)
+                            } else if here {
+                                Some(sel_bg)
+                            } else if is_changed {
+                                Some(changed_bg)
+                            } else if is_new {
+                                Some(new_bg)
+                            } else if state.selected_rows.contains(&r) {
+                                Some(sel_bg.gamma_multiply(0.4))
+                            } else {
+                                None
+                            };
+                            if let Some(bg) = bg {
+                                ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
+                            }
+                            if here {
+                                let st = egui::Stroke::new(1.0, theme::ACCENT);
+                                ui.painter().rect_stroke(ui.max_rect(), 0.0, st, egui::StrokeKind::Inside);
+                                state.cell_rect = Some(ui.max_rect());
+                                if std::mem::take(&mut state.reveal) {
+                                    ui.scroll_to_rect(ui.max_rect(), None);
+                                }
+                            }
+                            if let Some(e) = state.editing.as_mut().filter(|e| e.row == r && e.col == c) {
+                                let edit_id = id.with(("edit", r, c));
+                                if e.first {
+                                    let end = CCursor::new(e.buf.chars().count());
+                                    let from = if e.typed { end } else { CCursor::new(0) };
+                                    let mut st = egui::text_edit::TextEditState::default();
+                                    st.cursor.set_char_range(Some(CCursorRange::two(from, end)));
+                                    st.store(ui.ctx(), edit_id);
+                                }
+                                let te = ui.add(
+                                    egui::TextEdit::singleline(&mut e.buf)
+                                        .id(edit_id)
+                                        .font(mono.clone())
+                                        .margin(egui::Margin::ZERO)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                if e.first {
+                                    te.request_focus();
+                                    e.first = false;
+                                } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                                    commit = Some((false, 0));
+                                } else if te.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    let tab = ui.input(|i| i.key_pressed(Key::Tab).then_some(if i.modifiers.shift { -1 } else { 1 }));
+                                    commit = Some((true, tab.unwrap_or(0)));
+                                }
+                                return;
+                            }
+                            let value = value_at(rs, edits, r, c);
+                            let rt = cell_rich(ui, rs, opts, c, value.as_ref(), &mono);
+                            let rt = if deleted { rt.strikethrough() } else { rt };
+                            let label = egui::Label::new(rt).truncate().selectable(false);
+                            let lookup = opts.foreign_key(c).is_some() && opts.can_edit(c) && !deleted;
+                            let numeric = rs.columns[c].numeric;
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if lookup {
+                                    let b = egui::Button::new("…").small().min_size(egui::vec2(16.0, row_h - 4.0));
+                                    if ui.add(b).on_hover_text("Foreign key lookup (Ctrl+Space)").clicked() {
+                                        state.selected = Some((r, c));
+                                        state.cell_rect = Some(ui.max_rect());
+                                        local = Some((r, c, Local::Lookup));
+                                    }
+                                }
+                                if numeric {
+                                    ui.add(label);
+                                } else {
+                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(label));
+                                }
+                            });
+                        });
+                        if cell.clicked() {
+                            let m = cell.ctx.input(|i| i.modifiers);
+                            if m.command {
+                                if !state.selected_rows.remove(&r) {
+                                    state.selected_rows.insert(r);
+                                }
+                            } else if let (true, Some((sr, _))) = (m.shift, state.selected) {
+                                let from = rows.position(state, state.anchor.unwrap_or(sr)).unwrap_or(vis);
+                                state.anchor = Some(rows.at(state, from));
+                                state.selected_rows = (from.min(vis)..=from.max(vis)).map(|v| rows.at(state, v)).collect();
+                            } else {
+                                state.selected_rows = [r].into();
+                                state.anchor = None;
+                            }
+                            state.selected = Some((r, c));
+                            cell.ctx.memory_mut(|m| {
+                                if let Some(f) = m.focused() {
+                                    m.surrender_focus(f);
+                                }
+                            });
+                        }
+                        if cell.secondary_clicked() {
+                            if !state.selected_rows.contains(&r) {
+                                state.selected_rows = [r].into();
+                            }
+                            state.selected = Some((r, c));
+                        }
+                        if cell.double_clicked() {
+                            state.cell_rect = Some(cell.rect);
+                            local = Some((r, c, Local::Open));
+                        }
+                        cell.context_menu(|ui| {
+                            let (a, l) = cell_menu(ui, rs, state, edits, opts, (r, c));
+                            if a.is_some() {
+                                resp.action = a;
+                            }
+                            if let Some(l) = l {
+                                local = Some((r, c, l));
+                            }
+                        });
+                    }
+                });
             });
-        });
+    });
     if let Some(c) = star {
         add_row(rs, state, edits);
         if let Some(sel) = &mut state.selected {
@@ -667,65 +1140,185 @@ pub fn result_grid(
         }
     }
 
-    if let Some(ok) = commit {
+    // Remember columns the user resized, once the mouse is released.
+    for (c, w) in measured {
+        if state.widths.insert(c, w).is_some_and(|old| (old - w).abs() > 0.5) {
+            state.resized.insert(c);
+        }
+    }
+    if !state.resized.is_empty() && !ui.input(|i| i.pointer.any_down()) {
+        let resized = std::mem::take(&mut state.resized);
+        prefs::update(|p| {
+            for c in resized {
+                if let (Some(k), Some(w)) = (opts.width_keys.get(c).filter(|k| !k.is_empty()), state.widths.get(&c)) {
+                    p.widths.insert(k.clone(), *w);
+                }
+            }
+        });
+    }
+
+    if let Some((ok, tab)) = commit {
         if let Some(e) = state.editing.take() {
             if ok && e.buf != e.initial {
-                set_value(rs, edits, e.row, e.col, Some(Cell::Text(e.buf)));
+                let v = cells::parse(&e.buf, &opts.kind(rs, e.col), opts.dialect(), true);
+                set_value(rs, edits, e.row, e.col, Some(v));
+            }
+            if let Some(i) = cols.iter().position(|c| *c == e.col).filter(|_| tab != 0) {
+                let next = (i as isize + tab).clamp(0, cols.len() as isize - 1) as usize;
+                state.select_cell(e.row, cols[next]);
             }
         }
     }
     if let Some((r, c, what)) = local {
-        apply_local(ui, rs, state, edits, r, c, what);
+        apply_local(ui, rs, state, edits, opts, (r, c), what);
     }
-    viewer(ui, id, state);
     resp
 }
 
-/// Read-only grid with in-memory sorting and filtering.
-pub fn simple_grid(ui: &mut egui::Ui, id: egui::Id, rs: &ResultSet, state: &mut GridState, font_size: f32) {
-    let opts = GridOptions { editable: &[], font_size, server_sort: None, filtered: !state.client_filters.is_empty() };
-    let r = result_grid(ui, id, rs, state, &mut GridEdits::default(), &opts);
-    if let Some((c, _)) = r.sort_clicked {
-        state.client_sort = match state.client_sort.first() {
-            Some((k, false)) if *k == c => vec![(c, true)],
-            Some((k, true)) if *k == c => Vec::new(),
-            _ => vec![(c, false)],
-        };
+/// The open cell pop-up, value viewer and key lookup.
+pub fn overlays(ui: &egui::Ui, rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits, o: &GridOptions) {
+    let ctx = ui.ctx().clone();
+    if let Some(mut p) = state.popup.take() {
+        match p.show(&ctx, o.session) {
+            PopupResult::Open => state.popup = Some(p),
+            PopupResult::Cancel => {}
+            PopupResult::Set(v) => set_value(rs, edits, p.row, p.col, Some(v)),
+        }
     }
-    match r.action {
-        Some(GridAction::Unsort) => state.client_sort.clear(),
-        Some(GridAction::Filter(f)) => state.client_filters.push(f),
-        Some(GridAction::ResetFilter) => state.client_filters.clear(),
-        Some(GridAction::Export) => ui.ctx().copy_text(rows_to_tsv(rs, &state.order, true)),
-        _ => {}
+    if let Some(mut v) = state.viewer.take() {
+        match v.show(&ctx) {
+            ViewerResult::Open => state.viewer = Some(v),
+            ViewerResult::Close => {}
+            ViewerResult::Write(cell) => set_value(rs, edits, v.row, v.col, Some(cell)),
+        }
+    }
+    if let Some(mut l) = state.lookup.take() {
+        match l.show(&ctx) {
+            LookupResult::Open => state.lookup = Some(l),
+            LookupResult::Cancel => {}
+            LookupResult::Pick(values) => {
+                let Some(t) = o.table else { return };
+                for (column, v) in values {
+                    if let Some(c) = t.names.iter().position(|n| n.as_deref() == Some(column.as_str())) {
+                        set_value(rs, edits, l.row, c, Some(v));
+                    }
+                }
+            }
+        }
     }
 }
 
-fn apply_local(ui: &egui::Ui, rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits, r: usize, c: usize, what: Local) {
-    let text = |edits: &GridEdits| value_at(rs, edits, r, c).and_then(|v| v.as_text());
+fn open_viewer(rs: &ResultSet, state: &mut GridState, edits: &GridEdits, o: &GridOptions, (r, c): (usize, usize), typed: String) {
+    let kind = o.kind(rs, c);
+    let value = value_at(rs, edits, r, c);
+    let setup = Setup {
+        title: format!("Value: {}", rs.columns[c].name),
+        editable: o.can_edit(c) && !edits.deleted.contains(&r),
+        nullable: o.column(c).map(|k| k.nullable).unwrap_or(!rs.columns[c].not_null),
+        binary: matches!(kind, EditKind::Blob | EditKind::Binary | EditKind::Bit(_))
+            || (o.column(c).is_none() && matches!(value, Some(Cell::Bytes(_)))),
+        typed,
+    };
+    state.viewer = Some(Viewer::new(r, c, value.as_ref(), setup));
+}
+
+/// Start the editor that suits the column.
+fn open_editor(
+    ui: &egui::Ui,
+    rs: &ResultSet,
+    state: &mut GridState,
+    edits: &GridEdits,
+    o: &GridOptions,
+    (r, c): (usize, usize),
+    how: Local,
+) {
+    state.selected = Some((r, c));
+    let typed = match &how {
+        Local::Type(t) => Some(t.clone()),
+        _ => None,
+    };
+    if !o.can_edit(c) || edits.deleted.contains(&r) {
+        if how == Local::Open {
+            open_viewer(rs, state, edits, o, (r, c), String::new());
+        }
+        return;
+    }
+    let kind = o.kind(rs, c);
+    let value = value_at(rs, edits, r, c);
+    let nullable = o.column(c).map(|k| k.nullable).unwrap_or(!rs.columns[c].not_null);
+    let anchor = state.cell_rect.unwrap_or_else(|| ui.max_rect());
+    if let Some(p) = Popup::choice((r, c), anchor, nullable, &kind, value.as_ref()) {
+        state.popup = Some(p);
+        return;
+    }
+    if how == Local::Open && matches!(kind, EditKind::Date | EditKind::DateTime) {
+        state.popup = Some(Popup::calendar((r, c), anchor, nullable, &kind, value.as_ref()));
+        return;
+    }
+    let text = cells::edit_text(value.as_ref(), &kind);
+    let long = match &value {
+        Some(Cell::Bytes(b)) => b.len() > 64,
+        _ => text.contains(['\n', '\r']) || text.chars().count() > 400,
+    };
+    if kind.is_long() || long {
+        open_viewer(rs, state, edits, o, (r, c), typed.unwrap_or_default());
+        return;
+    }
+    let buf = typed.clone().unwrap_or_else(|| text.clone());
+    state.editing = Some(Editing { row: r, col: c, initial: text, buf, first: true, typed: typed.is_some() });
+}
+
+/// Views without inline editors show the value viewer instead.
+pub fn inline_to_viewer(rs: &ResultSet, state: &mut GridState, edits: &GridEdits, o: &GridOptions) {
+    if let Some(e) = state.editing.take() {
+        let typed = if e.typed { e.buf } else { String::new() };
+        open_viewer(rs, state, edits, o, (e.row, e.col), typed);
+    }
+}
+
+pub fn apply_local(
+    ui: &egui::Ui,
+    rs: &ResultSet,
+    state: &mut GridState,
+    edits: &mut GridEdits,
+    o: &GridOptions,
+    (r, c): (usize, usize),
+    what: Local,
+) {
     match what {
-        Local::CopyCell => ui.ctx().copy_text(text(edits).unwrap_or_else(|| "NULL".into())),
+        Local::CopyCell => ui.ctx().copy_text(value_at(rs, edits, r, c).map(|v| copy_text(&v)).unwrap_or_default()),
         Local::CopyRows(header) => {
             let t = state.targets();
             let rows: Vec<usize> = state.order.iter().copied().filter(|x| t.contains(x) || (t.is_empty() && *x == r)).collect();
             ui.ctx().copy_text(rows_to_tsv(rs, &rows, header));
         }
-        Local::CopyAll => ui.ctx().copy_text(rows_to_tsv(rs, &state.order, true)),
-        Local::View => {
-            state.inspect = Some(match value_at(rs, edits, r, c) {
-                Some(Cell::Bytes(b)) => hex_dump(&b),
-                Some(v) => v.as_text().unwrap_or_else(|| "NULL".into()),
-                None => String::new(),
-            })
-        }
-        Local::Edit => {
-            let buf = text(edits).unwrap_or_default();
-            state.editing = Some(Editing { row: r, col: c, initial: buf.clone(), buf, first: true });
-            state.selected = Some((r, c));
-        }
+        Local::View => open_viewer(rs, state, edits, o, (r, c), String::new()),
+        how @ (Local::Open | Local::Edit | Local::Type(_)) => open_editor(ui, rs, state, edits, o, (r, c), how),
         Local::Set(v) => set_value(rs, edits, r, c, v),
         Local::Delete => delete_rows(rs, state, edits, r),
-        Local::Duplicate => duplicate_row(rs, state, edits, r),
+        Local::Duplicate => duplicate_row(rs, state, edits, o, r),
+        Local::Lookup => {
+            let (Some(fk), Some(session), Some(t)) = (o.foreign_key(c), o.session, o.table) else { return };
+            let column = t.names.get(c).cloned().flatten().unwrap_or_default();
+            // Narrow the parent rows by what is already in the other columns.
+            let fixed = fk
+                .columns
+                .iter()
+                .zip(&fk.ref_columns)
+                .filter(|(child, _)| **child != column)
+                .filter_map(|(child, parent)| {
+                    let i = t.names.iter().position(|n| n.as_deref() == Some(child.as_str()))?;
+                    let v = value_at(rs, edits, r, i)?;
+                    Some((parent.clone(), v.as_text()?))
+                })
+                .collect();
+            let search = value_at(rs, edits, r, c).and_then(|v| v.as_text()).unwrap_or_default();
+            state.lookup = Some(Lookup::new(ui.ctx(), r, fk.clone(), session.clone(), search, fixed));
+        }
+        Local::Paste(text) => {
+            let new = std::mem::take(&mut state.paste_new);
+            paste(rs, state, edits, o, (r, c), &text, new);
+        }
     }
 }
 
@@ -751,8 +1344,20 @@ pub fn delete_rows(rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits,
     state.checked.clear();
 }
 
-pub fn duplicate_row(rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits, r: usize) {
-    let row = rs.columns.iter().enumerate().map(|(i, c)| if c.auto_increment { None } else { value_at(rs, edits, r, i) }).collect();
+pub fn duplicate_row(rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits, o: &GridOptions, r: usize) {
+    let row = rs
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let skip = o.column(i).map(|k| k.auto || k.generated).unwrap_or(c.auto_increment);
+            if skip {
+                None
+            } else {
+                value_at(rs, edits, r, i)
+            }
+        })
+        .collect();
     edits.new_rows.push(row);
     state.select_row(rs.rows.len() + edits.new_rows.len() - 1);
 }
@@ -762,43 +1367,26 @@ pub fn add_row(rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits) {
     state.select_row(rs.rows.len() + edits.new_rows.len() - 1);
 }
 
-fn hex_dump(b: &[u8]) -> String {
-    let mut out = String::new();
-    for (i, chunk) in b.chunks(16).take(4096).enumerate() {
-        let hex: Vec<String> = chunk.iter().map(|x| format!("{x:02X}")).collect();
-        let asc: String = chunk.iter().map(|x| if (32..127).contains(x) { *x as char } else { '.' }).collect();
-        out.push_str(&format!("{:08X}  {:<47}  {asc}\n", i * 16, hex.join(" ")));
+/// Read-only grid with in-memory sorting and filtering.
+pub fn simple_grid(ui: &mut egui::Ui, id: egui::Id, rs: &ResultSet, state: &mut GridState, font_size: f32) {
+    let filtered = !state.client_filters.is_empty();
+    let opts = GridOptions { editable: &[], font_size, server_sort: None, filtered, table: None, session: None, width_keys: &[] };
+    let mut edits = GridEdits::default();
+    let r = result_grid(ui, id, rs, state, &mut edits, &opts);
+    overlays(ui, rs, state, &mut edits, &opts);
+    if let Some((c, _)) = r.sort_clicked {
+        state.client_sort = match state.client_sort.first() {
+            Some((k, false)) if *k == c => vec![(c, true)],
+            Some((k, true)) if *k == c => Vec::new(),
+            _ => vec![(c, false)],
+        };
     }
-    out
-}
-
-/// Value viewer for long text, JSON and binary data.
-pub fn viewer(ui: &egui::Ui, id: egui::Id, state: &mut GridState) {
-    let mut open = state.inspect.is_some();
-    if let Some(v) = &mut state.inspect {
-        egui::Window::new("Value").id(id.with("inspect")).default_size([560.0, 380.0]).collapsible(false).open(&mut open).show(
-            ui.ctx(),
-            |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("Copy").clicked() {
-                        ui.ctx().copy_text(v.clone());
-                    }
-                    if ui.button("Format JSON").clicked() {
-                        if let Some(p) =
-                            serde_json::from_str::<serde_json::Value>(v).ok().and_then(|j| serde_json::to_string_pretty(&j).ok())
-                        {
-                            *v = p;
-                        }
-                    }
-                });
-                egui::ScrollArea::both().show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(v).code_editor().desired_width(f32::INFINITY));
-                });
-            },
-        );
-    }
-    if !open {
-        state.inspect = None;
+    match r.action {
+        Some(GridAction::Unsort) => state.client_sort.clear(),
+        Some(GridAction::Filter(f)) => state.client_filters.push(f),
+        Some(GridAction::ResetFilter) => state.client_filters.clear(),
+        Some(GridAction::Export | GridAction::CopyDialog { .. }) => ui.ctx().copy_text(rows_to_tsv(rs, &state.order, true)),
+        _ => {}
     }
 }
 
@@ -818,7 +1406,10 @@ pub fn set_value(rs: &ResultSet, e: &mut GridEdits, r: usize, c: usize, v: Optio
         return;
     }
     let Some(v) = v else { return };
-    if v.as_text() == rs.rows[r][c].as_text() {
+    let original = &rs.rows[r][c];
+    // Typed text equals a number the server sent as such; bytes must match.
+    let plain = |c: &Cell| !matches!(c, Cell::Null | Cell::Bytes(_) | Cell::Expr(_));
+    if v == *original || (plain(&v) && plain(original) && v.as_text() == original.as_text()) {
         e.changed.remove(&(r, c));
     } else {
         e.changed.insert((r, c), v);
@@ -828,9 +1419,33 @@ pub fn set_value(rs: &ResultSet, e: &mut GridEdits, r: usize, c: usize, v: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlvanta_core::db::ColumnMeta;
 
     fn f(op: FilterOp, v: &str) -> Filter {
         Filter { column: "c".into(), op, value: v.into() }
+    }
+
+    fn rs() -> ResultSet {
+        let col = |n: &str, numeric, auto_increment| ColumnMeta {
+            name: n.into(),
+            org_name: n.into(),
+            table: String::new(),
+            org_table: String::new(),
+            schema: String::new(),
+            type_name: String::new(),
+            numeric,
+            binary: false,
+            primary_key: auto_increment,
+            not_null: auto_increment,
+            auto_increment,
+            unsigned: false,
+        };
+        ResultSet {
+            columns: vec![col("id", true, true), col("name", false, false), col("n", true, false)],
+            rows: vec![vec![Cell::Int(1), Cell::Text("a".into()), Cell::Null]],
+            truncated: false,
+            total_rows: 1,
+        }
     }
 
     #[test]
@@ -844,7 +1459,37 @@ mod tests {
     }
 
     #[test]
-    fn hex() {
-        assert!(hex_dump(b"Hi\x00").starts_with("00000000  48 69 00"));
+    fn pasting_a_spreadsheet_block() {
+        let rs = rs();
+        let (mut state, mut edits) = (GridState::default(), GridEdits::default());
+        let editable = [true, true, true];
+        let o = GridOptions {
+            editable: &editable,
+            font_size: 13.0,
+            server_sort: None,
+            filtered: false,
+            table: None,
+            session: None,
+            width_keys: &[],
+        };
+        paste(&rs, &mut state, &mut edits, &o, (0, 1), "b\t5\r\n\"two\nlines\"\t\r\n", false);
+        assert_eq!(edits.changed[&(0, 1)], Cell::Text("b".into()));
+        assert_eq!(edits.changed[&(0, 2)], Cell::Text("5".into()));
+        assert_eq!(edits.new_rows, [vec![None, Some(Cell::Text("two\nlines".into())), Some(Cell::Null)]]);
+        // A copied header row is skipped; `(Auto)` leaves the column to the server.
+        let mut edits = GridEdits::default();
+        paste(&rs, &mut state, &mut edits, &o, (0, 0), "id\tname\tn\n\tNULL\tnow()\n", true);
+        assert_eq!(edits.new_rows, [vec![None, Some(Cell::Null), Some(Cell::Text("now()".into()))]]);
+    }
+
+    #[test]
+    fn unchanged_values_are_not_edits() {
+        let rs = rs();
+        let mut e = GridEdits::default();
+        set_value(&rs, &mut e, 0, 0, Some(Cell::Text("1".into())));
+        assert!(e.is_empty());
+        set_value(&rs, &mut e, 0, 1, Some(Cell::Bytes(b"a".to_vec())));
+        assert_eq!(e.changed.len(), 1);
+        assert!(e.touches(0, 1) && !e.touches(1, 1));
     }
 }
