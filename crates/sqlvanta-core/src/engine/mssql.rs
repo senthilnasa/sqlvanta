@@ -45,7 +45,6 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use zeroize::Zeroizing;
 
 use super::Dialect;
-use crate::auth::AuthKind;
 use crate::db::data::{ApplyReport, BrowseRequest, Filter, FilterOp, Page, RowChange};
 use crate::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign};
 use crate::db::meta::{
@@ -124,9 +123,9 @@ fn auth_method(p: &ConnectionProfile, secret: &str) -> AuthMethod {
     match p.auth {
         a if a.is_token() => AuthMethod::aad_token(secret),
         #[cfg(windows)]
-        AuthKind::Windows => AuthMethod::Integrated,
+        crate::auth::AuthKind::Windows => AuthMethod::Integrated,
         #[cfg(windows)]
-        AuthKind::Ntlm => AuthMethod::windows(&p.username, secret),
+        crate::auth::AuthKind::Ntlm => AuthMethod::windows(&p.username, secret),
         _ => AuthMethod::sql_server(p.username.clone(), secret),
     }
 }
