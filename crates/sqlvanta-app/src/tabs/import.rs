@@ -83,6 +83,8 @@ struct Run {
 }
 
 /// Connected ODBC source.
+// ODBC sources exist on Windows only.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Default)]
 struct Odbc {
     dsns: Vec<(String, String)>,

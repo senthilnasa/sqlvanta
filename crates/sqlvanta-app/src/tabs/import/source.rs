@@ -10,6 +10,8 @@ use sqlvanta_core::io::reader;
 const PREVIEW_ROWS: usize = 50;
 
 /// An ODBC table; empty on systems without ODBC support.
+// ODBC sources exist on Windows only.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Default)]
 pub struct OdbcRef {
     pub connection: String,
@@ -32,6 +34,8 @@ pub enum SourceSpec {
         where_clause: String,
         query: String,
     },
+    // ODBC sources exist on Windows only.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Odbc {
         from: OdbcRef,
         where_clause: String,
