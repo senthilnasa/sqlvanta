@@ -46,7 +46,14 @@ fn profile(e: &Env, key: &str) -> ConnectionProfile {
         port: e.target_port,
         username: "root".into(),
         ssl_mode: sqlvanta_core::profile::SslMode::Disabled,
-        ssh: SshConfig { enabled: true, host: e.host.clone(), port: e.port, username: e.user.clone(), key_path: key.into() },
+        ssh: SshConfig {
+            enabled: true,
+            host: e.host.clone(),
+            port: e.port,
+            username: e.user.clone(),
+            key_path: key.into(),
+            use_agent: false,
+        },
         ..Default::default()
     }
 }

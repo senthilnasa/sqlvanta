@@ -83,6 +83,39 @@ impl Default for Cost {
     }
 }
 
+/// Data encrypted with a passphrase of its own, for files that leave this
+/// computer (exported connections).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Parcel {
+    kdf: KdfParams,
+    sealed: Sealed,
+}
+
+const PARCEL_AAD: &[u8] = b"__parcel__";
+
+impl Parcel {
+    pub fn seal(passphrase: &str, data: &[u8], cost: Cost) -> Result<Self> {
+        if passphrase.chars().count() < 8 {
+            return Err(Error::invalid("The passphrase must be at least 8 characters long"));
+        }
+        let mut salt = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        let kdf = KdfParams { salt: B64.encode(salt), m_cost: cost.m_cost_kib, t_cost: cost.t_cost, p_cost: cost.p_cost };
+        let key = derive_key(passphrase, &kdf)?;
+        let sealed = seal(&key, PARCEL_AAD, data)?;
+        Ok(Self { kdf, sealed })
+    }
+
+    pub fn open(&self, passphrase: &str) -> Result<Zeroizing<Vec<u8>>> {
+        // The cost comes from the file: refuse one that would exhaust memory.
+        if self.kdf.m_cost > 1024 * 1024 || self.kdf.t_cost > 16 || self.kdf.p_cost > 16 {
+            return Err(Error::Vault("the file asks for unreasonable key derivation settings".into()));
+        }
+        let key = derive_key(passphrase, &self.kdf)?;
+        open(&key, PARCEL_AAD, &self.sealed).map_err(|_| Error::Vault("wrong passphrase, or the file is damaged".into()))
+    }
+}
+
 pub fn vault_path(dir: &Path) -> PathBuf {
     dir.join("vault.json")
 }
@@ -294,6 +327,15 @@ mod tests {
         assert!(Vault::unlock(dir.path(), "first password").is_err());
         let v = Vault::unlock(dir.path(), "second password").unwrap();
         assert_eq!(v.get("x").unwrap().unwrap().as_str(), "value");
+    }
+
+    #[test]
+    fn parcel_needs_its_passphrase() {
+        let p = Parcel::seal("open sesame", b"secret", CHEAP).unwrap();
+        assert!(!serde_json::to_string(&p).unwrap().contains("secret"));
+        assert_eq!(p.open("open sesame").unwrap().as_slice(), b"secret");
+        assert!(p.open("open sesamE").is_err());
+        assert!(Parcel::seal("short", b"x", CHEAP).is_err());
     }
 
     #[test]

@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, Handler};
+use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -313,6 +314,10 @@ async fn ssh_login(cfg: &SshConfig, secret: Option<&str>, store: KnownHosts) -> 
         }
     };
 
+    if cfg.use_agent {
+        agent_login(&mut handle, cfg).await?;
+        return Ok(handle);
+    }
     let auth = if cfg.key_path.trim().is_empty() {
         handle.authenticate_password(cfg.username.clone(), secret.unwrap_or_default()).await
     } else {
@@ -333,6 +338,44 @@ async fn ssh_login(cfg: &SshConfig, secret: Option<&str>, store: KnownHosts) -> 
         )),
         Err(e) => Err(connect_err(cfg, format!("authentication error: {e}"))),
     }
+}
+
+type Agent = AgentClient<Box<dyn AgentStream + Send + Unpin>>;
+
+/// The running SSH agent: `SSH_AUTH_SOCK` on Unix; the OpenSSH agent pipe,
+/// else Pageant, on Windows.
+async fn ssh_agent() -> std::result::Result<Agent, russh::keys::Error> {
+    #[cfg(unix)]
+    {
+        Ok(AgentClient::connect_env().await?.dynamic())
+    }
+    #[cfg(windows)]
+    {
+        match AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
+            Ok(a) => Ok(a.dynamic()),
+            Err(_) => Ok(AgentClient::connect_pageant().await?.dynamic()),
+        }
+    }
+}
+
+/// Try every key the agent holds.
+async fn agent_login(handle: &mut client::Handle<ClientHandler>, cfg: &SshConfig) -> Result<()> {
+    let mut agent = ssh_agent().await.map_err(|e| connect_err(cfg, format!("no SSH agent is running ({e})")))?;
+    let keys = agent.request_identities().await.map_err(|e| connect_err(cfg, format!("the SSH agent did not list its keys: {e}")))?;
+    if keys.is_empty() {
+        return Err(connect_err(cfg, "the SSH agent holds no keys (add one with ssh-add or in Pageant)"));
+    }
+    let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+    for identity in keys {
+        let key = identity.public_key().into_owned();
+        let hash = if key.algorithm().is_rsa() { hash } else { None };
+        match handle.authenticate_publickey_with(cfg.username.clone(), key, hash, &mut agent).await {
+            Ok(AuthResult::Success) => return Ok(()),
+            Ok(AuthResult::Failure { .. }) => {}
+            Err(e) => tracing::warn!("the SSH agent could not sign with one of its keys: {e}"),
+        }
+    }
+    Err(connect_err(cfg, format!("none of the SSH agent's keys was accepted for user '{}'", cfg.username)))
 }
 
 fn describe_connect_error(e: &russh::Error) -> String {
@@ -386,6 +429,25 @@ mod tests {
         assert_eq!(kh.check_or_add("h", 22, "SHA256:x").unwrap(), HostKeyStatus::NewlyTrusted);
     }
 
+    /// Throwaway keys made only for this test.
+    #[test]
+    fn putty_keys_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let v2 = "PuTTY-User-Key-File-2: ssh-ed25519\nEncryption: none\nComment: fixture\nPublic-Lines: 2\nAAAAC3NzaC1lZDI1NTE5AAAAIJJKYnl8LA8Z3gNCrGVGzuvLbMrTo/wmmu24UMIh\nQFim\nPrivate-Lines: 1\nAAAAINvxQEcWLjq+Y1RxMM/CtY2MO08HjiIiinxrDF09uxFE\nPrivate-MAC: 7ec0707272fb023ff1f68d8aa4ce8f1815689b5b\n";
+        let v3 = "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: fixture\nPublic-Lines: 2\nAAAAC3NzaC1lZDI1NTE5AAAAIJJKYnl8LA8Z3gNCrGVGzuvLbMrTo/wmmu24UMIh\nQFim\nPrivate-Lines: 1\nAAAAINvxQEcWLjq+Y1RxMM/CtY2MO08HjiIiinxrDF09uxFE\nPrivate-MAC: d7356135b541e2e80dc775f5221c2563e721c2a0007d000b5fdf6520f93b0c74\n";
+        let locked = "PuTTY-User-Key-File-2: ssh-ed25519\nEncryption: aes256-cbc\nComment: fixture\nPublic-Lines: 2\nAAAAC3NzaC1lZDI1NTE5AAAAIJJKYnl8LA8Z3gNCrGVGzuvLbMrTo/wmmu24UMIh\nQFim\nPrivate-Lines: 1\nn4yWWRN32ZerbqypixhRWJ6r+E/hw5PIetD1pNG4Mxiq7Aemi8h2uh/iYkrvLZAN\nPrivate-MAC: f30f1fe22030c0ec74f0ea87bf1578f9cc243f54\n";
+        for (name, text, phrase) in [("v2", v2, None), ("v3", v3, None), ("enc", locked, Some("fixture-phrase"))] {
+            let p = dir.path().join(format!("{name}.ppk"));
+            std::fs::write(&p, text).unwrap();
+            let key = russh::keys::load_secret_key(&p, phrase).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(
+                key.public_key().to_openssh().unwrap().contains("AAAAC3NzaC1lZDI1NTE5AAAAIJJKYnl8LA8Z3gNCrGVGzuvLbMrTo/wmmu24UMIhQFim"),
+                "{name}"
+            );
+        }
+        assert!(russh::keys::load_secret_key(dir.path().join("enc.ppk"), Some("wrong")).is_err());
+    }
+
     #[tokio::test]
     async fn disabled_profile_is_passthrough() {
         let p = ConnectionProfile::default();
@@ -397,7 +459,8 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_host_is_a_connect_error() {
-        let cfg = SshConfig { enabled: true, host: "127.0.0.1".into(), port: 1, username: "u".into(), key_path: String::new() };
+        let cfg =
+            SshConfig { enabled: true, host: "127.0.0.1".into(), port: 1, username: "u".into(), key_path: String::new(), use_agent: false };
         let dir = tempfile::tempdir().unwrap();
         let r = Tunnel::open_with(&cfg, None, "db", 3306, Duration::from_secs(5), KnownHosts::at(dir.path().join("k.json"))).await;
         assert!(matches!(r, Err(Error::Connect { .. }) | Err(Error::Timeout(_))), "{r:?}");

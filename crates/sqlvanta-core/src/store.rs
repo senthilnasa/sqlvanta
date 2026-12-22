@@ -173,6 +173,92 @@ impl History {
     }
 }
 
+/// A query tab as kept in a session file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTab {
+    pub title: String,
+    pub sql: String,
+    pub file: Option<PathBuf>,
+    pub database: Option<String>,
+}
+
+/// One connection tab of a session. Passwords are not part of it: restoring
+/// needs a saved one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedConnection {
+    pub profile: Uuid,
+    pub name: String,
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+}
+
+/// The open connections and query tabs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionFile {
+    pub connections: Vec<SavedConnection>,
+    pub current: usize,
+}
+
+impl SessionFile {
+    /// The automatically saved session in the data folder.
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join("session.json")
+    }
+
+    /// An absent file is an empty session.
+    pub fn load(path: &Path) -> Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Written atomically, so a crash leaves the previous copy.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
+        restrict_permissions(path);
+        Ok(())
+    }
+}
+
+/// Recently used files, newest first (`recent.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Recent {
+    pub sql: Vec<PathBuf>,
+    pub designs: Vec<PathBuf>,
+}
+
+impl Recent {
+    const KEEP: usize = 10;
+
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(dir.join("recent.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Put `path` first in the SQL or schema design list and save. A failure
+    /// only loses the entry, so it is logged and ignored.
+    pub fn add(dir: &Path, design: bool, path: &Path) {
+        let mut r = Self::load(dir);
+        let list = if design { &mut r.designs } else { &mut r.sql };
+        list.retain(|p| p != path);
+        list.insert(0, path.to_path_buf());
+        list.truncate(Self::KEEP);
+        r.save(dir);
+    }
+
+    pub fn save(&self, dir: &Path) {
+        let done = serde_json::to_vec_pretty(self).map_err(crate::Error::from).and_then(|b| write_atomic(&dir.join("recent.json"), &b));
+        if let Err(e) = done {
+            tracing::warn!("cannot save the recent files: {e}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +279,25 @@ mod tests {
         let s2 = ProfileStore::load(dir.path()).unwrap();
         assert_eq!(s2.profiles.len(), 1);
         assert_eq!(s2.get(id).unwrap().name, "keep");
+    }
+
+    #[test]
+    fn session_and_recent_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = SessionFile::path(dir.path());
+        assert_eq!(SessionFile::load(&path).unwrap(), SessionFile::default());
+        let tab = SavedTab { title: "Query 1".into(), sql: "SELECT 1".into(), ..Default::default() };
+        let s = SessionFile { connections: vec![SavedConnection { name: "a".into(), tabs: vec![tab], ..Default::default() }], current: 0 };
+        s.save(&path).unwrap();
+        assert_eq!(SessionFile::load(&path).unwrap(), s);
+        for n in 0..12 {
+            Recent::add(dir.path(), false, Path::new(&format!("{n}.sql")));
+        }
+        Recent::add(dir.path(), false, Path::new("5.sql"));
+        let r = Recent::load(dir.path());
+        assert_eq!(r.sql.len(), 10);
+        assert_eq!((r.sql[0].as_path(), r.sql[1].as_path()), (Path::new("5.sql"), Path::new("11.sql")));
+        assert!(r.designs.is_empty());
     }
 
     #[test]

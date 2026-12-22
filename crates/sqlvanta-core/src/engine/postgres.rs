@@ -188,15 +188,24 @@ fn tls_config(profile: &ConnectionProfile) -> Result<rustls::ClientConfig> {
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
-    let cfg = match profile.ssl_mode {
-        SslMode::VerifyIdentity => builder.with_root_certificates(root_store(profile)?).with_no_client_auth(),
+    let builder = match profile.ssl_mode {
+        SslMode::VerifyIdentity => builder.with_root_certificates(root_store(profile)?),
         SslMode::VerifyCa => {
             let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(root_store(profile)?), provider)
                 .build()
                 .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
-            builder.dangerous().with_custom_certificate_verifier(Arc::new(ChainOnly(verifier))).with_no_client_auth()
+            builder.dangerous().with_custom_certificate_verifier(Arc::new(ChainOnly(verifier)))
         }
-        _ => builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify(provider))).with_no_client_auth(),
+        _ => builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify(provider))),
+    };
+    let (cert, key) = (profile.ssl_cert_path.trim(), profile.ssl_key_path.trim());
+    let cfg = if cert.is_empty() || key.is_empty() {
+        builder.with_no_client_auth()
+    } else {
+        let bad = |e: &dyn std::fmt::Display| Error::Config(format!("Cannot use the client certificate: {e}"));
+        let chain = CertificateDer::pem_file_iter(cert).map_err(|e| bad(&e))?.collect::<std::result::Result<Vec<_>, _>>();
+        let key = rustls_pki_types::PrivateKeyDer::from_pem_file(key).map_err(|e| bad(&e))?;
+        builder.with_client_auth_cert(chain.map_err(|e| bad(&e))?, key).map_err(|e| bad(&e))?
     };
     Ok(cfg)
 }

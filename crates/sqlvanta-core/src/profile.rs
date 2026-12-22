@@ -64,13 +64,16 @@ pub struct SshConfig {
     pub host: String,
     pub port: u16,
     pub username: String,
-    /// Private key file (OpenSSH format). Empty = password authentication.
+    /// Private key file (OpenSSH, PEM or PuTTY `.ppk`). Empty = password
+    /// authentication.
     pub key_path: String,
+    /// Sign in with a key held by the SSH agent (OpenSSH agent or Pageant).
+    pub use_agent: bool,
 }
 
 impl Default for SshConfig {
     fn default() -> Self {
-        Self { enabled: false, host: String::new(), port: 22, username: String::new(), key_path: String::new() }
+        Self { enabled: false, host: String::new(), port: 22, username: String::new(), key_path: String::new(), use_agent: false }
     }
 }
 
@@ -113,7 +116,9 @@ pub struct ConnectionProfile {
     pub host: String,
     pub port: u16,
     pub username: String,
-    /// Database selected after connecting (optional).
+    /// Database selected after connecting (optional). MySQL and SQL Server
+    /// accept several separated by `;`: the first is selected and only these
+    /// are listed (see [`ConnectionProfile::databases`]).
     pub database: String,
     pub ssl_mode: SslMode,
     /// PEM file with the CA certificate(s) for `VerifyCa` / `VerifyIdentity`.
@@ -130,6 +135,23 @@ pub struct ConnectionProfile {
     /// Maximum pooled connections for metadata / background work.
     pub pool_max: usize,
     pub notes: String,
+    /// MySQL: compress the client/server protocol.
+    pub compress: bool,
+    /// MySQL: `wait_timeout` of the sessions in seconds (0 = server default).
+    pub idle_timeout_secs: u64,
+    /// Ping idle query connections this often, in seconds (0 = never).
+    pub keepalive_secs: u64,
+    /// MySQL `sql_mode` of the sessions; `None` keeps the server's value.
+    pub sql_mode: Option<String>,
+    /// Character set for `SET NAMES`; empty = `utf8mb4`.
+    pub charset: String,
+    /// PEM client certificate and key for mutual TLS.
+    pub ssl_cert_path: String,
+    pub ssl_key_path: String,
+    /// Unix socket to use instead of host and port (not on Windows).
+    pub socket: String,
+    /// Allow `mysql_clear_password` (LDAP / PAM). Only sent over TLS or SSH.
+    pub cleartext_plugin: bool,
     pub ssh: SshConfig,
     /// Not persisted: profiles created from environment variables.
     #[serde(skip)]
@@ -156,6 +178,15 @@ impl Default for ConnectionProfile {
             color: None,
             pool_max: 4,
             notes: String::new(),
+            compress: false,
+            idle_timeout_secs: 0,
+            keepalive_secs: 0,
+            sql_mode: None,
+            charset: String::new(),
+            ssl_cert_path: String::new(),
+            ssl_key_path: String::new(),
+            socket: String::new(),
+            cleartext_plugin: false,
             ssh: SshConfig::default(),
             ephemeral: false,
         }
@@ -166,6 +197,25 @@ impl ConnectionProfile {
     /// `user@host:port` — safe to display and log (no password).
     pub fn display_target(&self) -> String {
         format!("{}@{}:{}", self.username, self.host, self.port)
+    }
+
+    /// The databases named in [`Self::database`], split at `;`.
+    pub fn databases(&self) -> Vec<&str> {
+        self.database.split(';').map(str::trim).filter(|d| !d.is_empty()).collect()
+    }
+
+    /// The database to select after connecting; empty when none is named.
+    pub fn first_database(&self) -> &str {
+        self.databases().first().copied().unwrap_or("")
+    }
+
+    /// Whether the object browser and lists should show `name`: always, unless
+    /// the connection names its databases (MySQL and SQL Server).
+    pub fn shows_database(&self, name: &str) -> bool {
+        let list = self.databases();
+        !matches!(self.engine, EngineKind::MySql | EngineKind::SqlServer)
+            || list.is_empty()
+            || list.iter().any(|d| d.eq_ignore_ascii_case(name))
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -186,6 +236,21 @@ impl ConnectionProfile {
         }
         if self.ssh.enabled && (self.ssh.host.trim().is_empty() || self.ssh.username.trim().is_empty()) {
             return Err(Error::invalid("SSH tunnel needs a host and a user name"));
+        }
+        if self.engine == EngineKind::MySql {
+            let plain = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || more.contains(c));
+            if !plain(self.charset.trim(), "") {
+                return Err(Error::invalid("Invalid character set name"));
+            }
+            if !self.sql_mode.as_deref().is_none_or(|m| plain(m, ", ")) {
+                return Err(Error::invalid("SQL mode may only hold mode names separated by commas"));
+            }
+            if !self.socket.trim().is_empty() && self.ssh.enabled {
+                return Err(Error::invalid("A local socket cannot be used through an SSH tunnel"));
+            }
+        }
+        if self.ssl_cert_path.trim().is_empty() != self.ssl_key_path.trim().is_empty() {
+            return Err(Error::invalid("A client certificate and its key must be given together"));
         }
         if matches!(self.ssl_mode, SslMode::VerifyCa | SslMode::VerifyIdentity)
             && !self.ssl_ca_path.trim().is_empty()
@@ -400,6 +465,27 @@ mod tests {
     fn display_target_has_no_password() {
         let (p, _) = ConnectionProfile::from_url("x", "mysql://u:pw@h:1").unwrap();
         assert!(!p.display_target().contains("pw"));
+    }
+
+    #[test]
+    fn several_databases() {
+        let p = ConnectionProfile { database: " shop ; ;logs".into(), ..Default::default() };
+        assert_eq!(p.databases(), ["shop", "logs"]);
+        assert_eq!(p.first_database(), "shop");
+        assert!(p.shows_database("LOGS") && !p.shows_database("mysql"));
+        assert!(ConnectionProfile::default().shows_database("mysql"));
+        let pg = ConnectionProfile { engine: EngineKind::Postgres, ..p };
+        assert!(pg.shows_database("public"));
+    }
+
+    #[test]
+    fn session_options_are_checked() {
+        let p = ConnectionProfile { sql_mode: Some("ANSI'; DROP".into()), ..Default::default() };
+        assert!(p.validate().is_err());
+        let p = ConnectionProfile { charset: "latin1; x".into(), ..Default::default() };
+        assert!(p.validate().is_err());
+        let p = ConnectionProfile { ssl_cert_path: "c.pem".into(), ..Default::default() };
+        assert!(p.validate().is_err());
     }
 
     #[test]

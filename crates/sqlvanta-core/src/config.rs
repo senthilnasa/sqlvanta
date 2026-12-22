@@ -4,6 +4,7 @@
 //! can be overridden with the `SQLVANTA_DATA_DIR` environment variable (used
 //! by the Docker image, which mounts a volume there).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,46 @@ pub enum Theme {
     System,
 }
 
+/// Font of one part of the window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AreaFont {
+    /// Font file (`.ttf` / `.otf`); empty = the application's own.
+    pub file: String,
+    /// Size in points; 0 = the general size.
+    pub size: f32,
+}
+
+impl AreaFont {
+    pub fn size_or(&self, general: f32) -> f32 {
+        if self.size > 0.0 {
+            self.size
+        } else {
+            general
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Fonts {
+    pub editor: AreaFont,
+    pub grid: AreaFont,
+    pub tree: AreaFont,
+    pub messages: AreaFont,
+}
+
+/// The lower tab a new query tab shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StartTab {
+    #[default]
+    Messages,
+    TableData,
+    Info,
+    History,
+}
+
 /// User preferences, persisted as `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +100,38 @@ pub struct Settings {
     /// Window layout the settings were saved with (see [`Settings::load`]).
     #[serde(default)]
     pub layout_version: u32,
+    /// Quote every name in generated statements (else only where needed).
+    pub backquotes: bool,
+    /// Stay in the editor after running, instead of moving to the result.
+    pub keep_editor_focus: bool,
+    /// Ask before closing a tab with unsaved query text.
+    pub prompt_unsaved: bool,
+    /// Double-click in the object browser types the name into the editor.
+    pub dblclick_pastes_name: bool,
+    /// F5 executes and F9 refreshes, instead of the other way round.
+    pub execute_f5: bool,
+    /// Result pane above the SQL editor.
+    pub results_on_top: bool,
+    pub autocomplete: bool,
+    /// Explain every SELECT for the Profiler tab.
+    pub auto_profile: bool,
+    pub start_tab: StartTab,
+    /// Reopen the connections and query tabs of the last run.
+    pub restore_session: bool,
+    /// Reload the Table Data tab each time it is opened.
+    pub refresh_table_on_focus: bool,
+    /// Show table data page by page.
+    pub auto_paging: bool,
+    /// Ask GitHub for a newer release at start.
+    pub check_updates: bool,
+    /// Signal when a task that ran for a while has finished.
+    pub notify_finished: bool,
+    /// Object browser background (RGB); `None` = the theme's.
+    pub tree_color: Option<[u8; 3]>,
+    pub fonts: Fonts,
+    /// Syntax and editor background colours that replace the theme's, by name.
+    pub light_colors: BTreeMap<String, [u8; 3]>,
+    pub dark_colors: BTreeMap<String, [u8; 3]>,
 }
 
 /// Current window layout.
@@ -78,6 +151,24 @@ impl Default for Settings {
             auto_lock_minutes: 0,
             show_line_numbers: true,
             layout_version: LAYOUT_VERSION,
+            backquotes: true,
+            keep_editor_focus: true,
+            prompt_unsaved: true,
+            dblclick_pastes_name: false,
+            execute_f5: false,
+            results_on_top: false,
+            autocomplete: true,
+            auto_profile: false,
+            start_tab: StartTab::Messages,
+            restore_session: true,
+            refresh_table_on_focus: false,
+            auto_paging: true,
+            check_updates: false,
+            notify_finished: true,
+            tree_color: None,
+            fonts: Fonts::default(),
+            light_colors: BTreeMap::new(),
+            dark_colors: BTreeMap::new(),
         }
     }
 }
@@ -109,6 +200,12 @@ impl Settings {
     /// Clamp values to sensible ranges after loading or editing.
     pub fn sanitize(&mut self) {
         self.font_size = self.font_size.clamp(8.0, 32.0);
+        let f = &mut self.fonts;
+        for a in [&mut f.editor, &mut f.grid, &mut f.tree, &mut f.messages] {
+            if a.size > 0.0 {
+                a.size = a.size.clamp(8.0, 32.0);
+            }
+        }
         self.page_size = self.page_size.clamp(10, 100_000);
         self.history_limit = self.history_limit.clamp(10, 100_000);
     }
@@ -121,7 +218,10 @@ mod tests {
     #[test]
     fn roundtrip() {
         let dir = tempfile::tempdir().unwrap();
-        let s = Settings { theme: Theme::Light, page_size: 50, ..Default::default() };
+        let mut s = Settings { theme: Theme::Light, page_size: 50, tree_color: Some([1, 2, 3]), ..Default::default() };
+        s.fonts.editor = AreaFont { file: "x.ttf".into(), size: 15.0 };
+        s.dark_colors.insert("keyword".into(), [9, 9, 9]);
+        s.start_tab = StartTab::History;
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), s);
     }

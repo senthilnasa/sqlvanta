@@ -122,7 +122,7 @@ fn build_config(link: &Link, enc: Enc) -> Config {
     let mut cfg = Config::new();
     cfg.host(p.host.trim());
     cfg.port(p.port);
-    let db = p.database.trim();
+    let db = p.first_database();
     if !db.is_empty() {
         cfg.database(db);
     }
