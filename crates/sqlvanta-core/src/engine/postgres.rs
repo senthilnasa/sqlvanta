@@ -73,7 +73,7 @@ fn db_message(e: &tokio_postgres::error::DbError) -> String {
     s
 }
 
-fn map_err(e: tokio_postgres::Error) -> Error {
+pub(crate) fn map_err(e: tokio_postgres::Error) -> Error {
     if let Some(db) = e.as_db_error() {
         return Error::Server { code: 0, state: db.code().code().to_string(), message: db_message(db) };
     }
@@ -672,6 +672,16 @@ struct RunResult {
 impl PgConn {
     pub fn id(&self) -> u64 {
         self.pid
+    }
+
+    /// The driver connection, for backups.
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// Run statements and discard what they return.
+    pub(crate) async fn batch(&self, sql: &str) -> Result<()> {
+        self.client.batch_execute(sql).await.map_err(map_err)
     }
 
     /// Run text-protocol SQL and collect every result set.
