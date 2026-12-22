@@ -533,8 +533,8 @@ impl TabView for UsersTab {
     fn title(&self) -> String {
         format!("Users · {}", self.server.name)
     }
-    fn icon(&self) -> &'static str {
-        "👥"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::User
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

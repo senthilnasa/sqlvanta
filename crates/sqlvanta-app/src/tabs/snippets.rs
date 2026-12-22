@@ -400,8 +400,8 @@ impl TabView for SnippetsTab {
     fn title(&self) -> String {
         "Snippets".into()
     }
-    fn icon(&self) -> &'static str {
-        "✂"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::Text
     }
     fn server(&self) -> Option<Uuid> {
         self.server

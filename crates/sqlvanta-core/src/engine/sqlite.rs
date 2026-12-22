@@ -1084,9 +1084,7 @@ fn browse_impl(c: &Connection, req: &BrowseRequest) -> Result<Page> {
     let (w, params) = where_clause(req);
     let t = qt(&db, &req.table);
     let mut sql = format!("SELECT * FROM {t}{w}");
-    if let Some((col, desc)) = &req.order_by {
-        sql.push_str(&format!(" ORDER BY {}{}", q(col), if *desc { " DESC" } else { "" }));
-    }
+    sql.push_str(&req.order_clause(q));
     if req.limit > 0 {
         sql.push_str(&format!(" LIMIT {} OFFSET {}", req.limit, req.offset));
     }

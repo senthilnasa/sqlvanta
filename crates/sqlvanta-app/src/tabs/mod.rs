@@ -11,6 +11,7 @@ pub mod datagen;
 pub mod designer;
 pub mod er;
 pub mod import;
+pub mod info;
 pub mod processes;
 pub mod query;
 pub mod schedules;
@@ -27,6 +28,7 @@ use sqlvanta_core::engine::Session;
 use sqlvanta_core::store::History;
 use uuid::Uuid;
 
+use crate::icons::Icon;
 use crate::toast::Toasts;
 
 /// A connected server as seen by tabs.
@@ -47,13 +49,21 @@ pub enum Action {
         database: Option<String>,
         sql: String,
     },
-    /// Open the data / structure view of a table.
+    /// Show the data of a table in the Table Data pane, or in its own tab.
     OpenTable {
         server: Uuid,
         database: String,
         table: String,
         is_view: bool,
+        new_tab: bool,
     },
+    /// Insert text at the cursor of the current query editor (or a new one).
+    InsertSql {
+        server: Uuid,
+        sql: String,
+    },
+    /// Show the export dialog.
+    Export(Box<crate::export::ExportJob>),
     /// Reload the explorer for a server (and a database, if given).
     Refresh {
         server: Uuid,
@@ -78,6 +88,84 @@ pub enum Action {
     Disconnect(Uuid),
 }
 
+/// Commands from the menus, toolbar and shortcuts to the current tab.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cmd {
+    RunCurrent,
+    RunSelected,
+    RunAll,
+    /// Run the current statement and make its result editable.
+    RunEdit,
+    Stop,
+    Explain,
+    FormatCurrent,
+    FormatSelected,
+    FormatAll,
+    Save,
+    SaveAs,
+    OpenHere,
+    InsertFile,
+    Upper,
+    Lower,
+    Comment,
+    Uncomment,
+    Find,
+    FindNext,
+    Replace,
+    Goto,
+    Insert(String),
+    FocusEditor,
+    FocusResults,
+    /// Cycle grid, form and text view.
+    NextView,
+    /// Lower tab by number, from 1; 9 = last.
+    LowerTab(usize),
+    ShowTable {
+        database: String,
+        table: String,
+        is_view: bool,
+    },
+    ShowInfo,
+    ShowHistory,
+    RefreshData,
+    ExportResult,
+    ReloadCompletion,
+    Rename(String),
+    SetDatabase(String),
+}
+
+/// What the status bar shows about the current tab.
+#[derive(Default, Clone)]
+pub struct TabStatus {
+    pub message: String,
+    pub exec: Option<std::time::Duration>,
+    pub total: Option<std::time::Duration>,
+    pub rows: Option<u64>,
+    pub line_col: Option<(usize, usize)>,
+}
+
+/// Object selected in the object browser.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Selection {
+    pub database: Option<String>,
+    /// Table or view name, and whether it is a view.
+    pub table: Option<(String, bool)>,
+}
+
+/// Which parts of the window are visible (Ctrl+Shift+1/2/3).
+#[derive(Clone, Copy, Debug)]
+pub struct Panes {
+    pub browser: bool,
+    pub results: bool,
+    pub editor: bool,
+}
+
+impl Default for Panes {
+    fn default() -> Self {
+        Self { browser: true, results: true, editor: true }
+    }
+}
+
 /// What a tab can use while drawing.
 pub struct AppCtx<'a> {
     pub settings: &'a Settings,
@@ -87,6 +175,8 @@ pub struct AppCtx<'a> {
     pub actions: &'a mut Vec<Action>,
     pub data_dir: &'a Path,
     pub dark: bool,
+    pub selection: Selection,
+    pub panes: Panes,
 }
 
 impl AppCtx<'_> {
@@ -100,9 +190,23 @@ impl AppCtx<'_> {
 
 pub trait TabView {
     fn title(&self) -> String;
-    /// Short icon (emoji from the bundled icon font).
-    fn icon(&self) -> &'static str {
-        "📄"
+    fn icon(&self) -> Icon {
+        Icon::Text
+    }
+    /// Tooltip of the tab, such as the full path of its file.
+    fn tip(&self) -> String {
+        self.title()
+    }
+    /// Handle a command; false = not supported by this tab.
+    fn command(&mut self, _cmd: &Cmd, _ctx: &mut AppCtx, _egui: &egui::Context) -> bool {
+        false
+    }
+    fn status(&self) -> TabStatus {
+        TabStatus::default()
+    }
+    /// Current database of a query tab.
+    fn database(&self) -> Option<String> {
+        None
     }
     /// Server this tab belongs to, so tabs can be closed on disconnect.
     fn server(&self) -> Option<Uuid> {

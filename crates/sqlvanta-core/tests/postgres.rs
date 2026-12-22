@@ -209,7 +209,7 @@ async fn browse_filter_sort_page() {
         db: "public".into(),
         table: "users".into(),
         filters: vec![Filter { column: "email".into(), op: FilterOp::Contains, value: "@EXAMPLE".into() }],
-        order_by: Some(("score".into(), true)),
+        order_by: vec![("score".into(), true)],
         limit: 2,
         offset: 0,
         ..Default::default()
@@ -291,7 +291,7 @@ async fn apply_changes_roundtrip() {
         .browse(&BrowseRequest {
             db: "public".into(),
             table: "sqlvanta_it_edit".into(),
-            order_by: Some(("id".into(), false)),
+            order_by: vec![("id".into(), false)],
             limit: 10,
             ..Default::default()
         })

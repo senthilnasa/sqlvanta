@@ -288,7 +288,7 @@ pub async fn all_columns(conn: &mut Conn, db: &str) -> Result<BTreeMap<String, V
     Ok(map)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Eq, Serialize, Deserialize)]
 pub struct IndexColumn {
     pub name: String,
     /// Prefix length for partial indexes.

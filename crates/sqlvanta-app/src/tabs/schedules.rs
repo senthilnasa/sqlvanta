@@ -417,8 +417,8 @@ impl TabView for SchedulesTab {
     fn title(&self) -> String {
         "Schedules".into()
     }
-    fn icon(&self) -> &'static str {
-        "⏰"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::Clock
     }
     fn server(&self) -> Option<Uuid> {
         None

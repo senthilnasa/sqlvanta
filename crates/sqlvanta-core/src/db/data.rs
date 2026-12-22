@@ -93,7 +93,8 @@ pub struct BrowseRequest {
     /// Free-form WHERE condition typed by the user (their own SQL, like a
     /// query in the editor). Combined with `filters` using AND.
     pub raw_where: String,
-    pub order_by: Option<(String, bool)>,
+    /// Sort keys, `(column, descending)`, first key first.
+    pub order_by: Vec<(String, bool)>,
     pub offset: u64,
     pub limit: u64,
 }
@@ -148,12 +149,19 @@ impl BrowseRequest {
         }
     }
 
+    /// ` ORDER BY ...`, or an empty string without sort keys.
+    pub fn order_clause(&self, quote: impl Fn(&str) -> String) -> String {
+        if self.order_by.is_empty() {
+            return String::new();
+        }
+        let keys: Vec<String> = self.order_by.iter().map(|(c, desc)| format!("{}{}", quote(c), if *desc { " DESC" } else { "" })).collect();
+        format!(" ORDER BY {}", keys.join(", "))
+    }
+
     pub fn select_sql(&self) -> (String, Vec<Value>) {
         let (w, p) = self.where_clause();
         let mut sql = format!("SELECT * FROM {}{w}", qualified(&self.db, &self.table));
-        if let Some((col, desc)) = &self.order_by {
-            sql.push_str(&format!(" ORDER BY {}{}", quote_ident(col), if *desc { " DESC" } else { "" }));
-        }
+        sql.push_str(&self.order_clause(quote_ident));
         if self.limit > 0 {
             sql.push_str(&format!(" LIMIT {} OFFSET {}", self.limit, self.offset));
         }
@@ -359,7 +367,7 @@ mod tests {
                 Filter { column: "age".into(), op: FilterOp::GreaterEq, value: "18".into() },
                 Filter { column: "deleted_at".into(), op: FilterOp::IsNull, value: String::new() },
             ],
-            order_by: Some(("id".into(), true)),
+            order_by: vec![("id".into(), true)],
             limit: 100,
             offset: 200,
             ..Default::default()

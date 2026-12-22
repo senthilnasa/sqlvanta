@@ -9,7 +9,7 @@ use serde_json::Value;
 use sqlvanta_core::db::ResultSet;
 
 use crate::theme;
-use crate::widgets::grid::{self, GridOptions, GridState};
+use crate::widgets::grid::{self, GridState};
 
 /// One operation in the plan tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,7 +219,7 @@ fn table_ui(ui: &mut egui::Ui, id: egui::Id, table: &ResultSet, font: f32) {
     let mut st = ui.data_mut(|d| d.remove_temp::<std::sync::Arc<std::sync::Mutex<GridState>>>(id.with("grid"))).unwrap_or_default();
     {
         let mut g = st.lock().unwrap();
-        grid::result_grid(ui, id.with("g"), table, &mut g, None, &GridOptions { editable: false, font_size: font, server_sort: None });
+        grid::simple_grid(ui, id.with("g"), table, &mut g, font);
     }
     ui.data_mut(|d| d.insert_temp(id.with("grid"), std::mem::take(&mut st)));
 }

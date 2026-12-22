@@ -1252,9 +1252,7 @@ impl PgConn {
         let select_list = cols.iter().map(|c| format!("{0}::text AS {0}", quote_ident(&c.name))).collect::<Vec<_>>().join(", ");
         let table = qualified(&req.db, &req.table);
         let mut sql = format!("SELECT {select_list} FROM {table}{where_sql}");
-        if let Some((col, desc)) = &req.order_by {
-            sql.push_str(&format!(" ORDER BY {}{}", quote_ident(col), if *desc { " DESC" } else { "" }));
-        }
+        sql.push_str(&req.order_clause(quote_ident));
         if req.limit > 0 {
             sql.push_str(&format!(" LIMIT {} OFFSET {}", req.limit, req.offset));
         }

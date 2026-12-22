@@ -56,12 +56,18 @@ pub struct Settings {
     /// Auto-lock the vault after this many idle minutes (0 = never).
     pub auto_lock_minutes: u64,
     pub show_line_numbers: bool,
+    /// Window layout the settings were saved with (see [`Settings::load`]).
+    #[serde(default)]
+    pub layout_version: u32,
 }
+
+/// Current window layout.
+pub const LAYOUT_VERSION: u32 = 2;
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: Theme::Dark,
+            theme: Theme::Light,
             font_size: 13.0,
             result_row_limit: 5000,
             page_size: 200,
@@ -71,6 +77,7 @@ impl Default for Settings {
             stop_on_error: true,
             auto_lock_minutes: 0,
             show_line_numbers: true,
+            layout_version: LAYOUT_VERSION,
         }
     }
 }
@@ -79,7 +86,16 @@ impl Settings {
     pub fn load(dir: &Path) -> Result<Self> {
         let path = dir.join("settings.toml");
         match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(toml::from_str(&text)?),
+            Ok(text) => {
+                let mut s: Self = toml::from_str(&text)?;
+                // Layout 2 was designed around the light theme: switch once,
+                // after that the user's choice stands.
+                if s.layout_version < LAYOUT_VERSION {
+                    s.theme = Theme::Light;
+                    s.layout_version = LAYOUT_VERSION;
+                }
+                Ok(s)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }

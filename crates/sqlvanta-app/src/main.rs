@@ -8,6 +8,7 @@ mod connections;
 mod devshot;
 mod explorer;
 mod export;
+mod icons;
 mod login;
 mod plan_view;
 mod runtime;

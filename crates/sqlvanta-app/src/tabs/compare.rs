@@ -765,8 +765,8 @@ impl TabView for CompareTab {
             None => "Compare".into(),
         }
     }
-    fn icon(&self) -> &'static str {
-        "⬌"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::DbSync
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
-use crate::widgets::grid::{self, GridOptions, GridState};
+use crate::widgets::grid::{self, GridState};
 
 const FK_VALUE_CAP: u64 = 5000;
 const PREVIEW_ROWS: usize = 20;
@@ -704,8 +704,8 @@ impl TabView for DataGenTab {
     fn title(&self) -> String {
         format!("Test data: {}", self.table)
     }
-    fn icon(&self) -> &'static str {
-        "🎲"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::RowCopy
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
@@ -881,14 +881,7 @@ impl TabView for DataGenTab {
             self.preview_dirty = false;
         }
         if let Some(rs) = &self.preview {
-            grid::result_grid(
-                ui,
-                egui::Id::unique(self.id).with("dg-preview"),
-                rs,
-                &mut self.grid,
-                None,
-                &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None },
-            );
+            grid::simple_grid(ui, egui::Id::unique(self.id).with("dg-preview"), rs, &mut self.grid, ctx.settings.font_size);
         }
 
         if self.confirm {

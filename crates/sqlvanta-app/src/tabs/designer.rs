@@ -393,6 +393,18 @@ impl DesignerTab {
         }
     }
 
+    /// Start on the Indexes page.
+    pub fn on_indexes(mut self) -> Self {
+        self.page = Page::Indexes;
+        self
+    }
+
+    /// Start on the Foreign keys page.
+    pub fn on_foreign_keys(mut self) -> Self {
+        self.page = Page::ForeignKeys;
+        self
+    }
+
     fn start_load(&mut self, ctx: &egui::Context) {
         self.design = None;
         self.load_error = None;
@@ -1133,8 +1145,8 @@ impl TabView for DesignerTab {
             None => "New table".into(),
         }
     }
-    fn icon(&self) -> &'static str {
-        "🛠"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::TableEdit
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

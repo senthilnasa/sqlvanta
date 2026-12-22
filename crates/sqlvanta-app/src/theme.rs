@@ -8,6 +8,24 @@ pub const SUCCESS: Color32 = Color32::from_rgb(0x22, 0xa0, 0x6b);
 pub const WARNING: Color32 = Color32::from_rgb(0xe0, 0x9b, 0x1a);
 pub const DANGER: Color32 = Color32::from_rgb(0xe0, 0x4f, 0x4f);
 
+/// Coloured strip behind the query and result tabs.
+pub fn strip(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(0x24, 0x43, 0x68)
+    } else {
+        Color32::from_rgb(0x35, 0x72, 0xb0)
+    }
+}
+
+/// Background of the object browser.
+pub fn tree_bg(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(0x18, 0x1c, 0x24)
+    } else {
+        Color32::from_rgb(0xe9, 0xf1, 0xfb)
+    }
+}
+
 /// Syntax colours for the SQL editor.
 #[derive(Clone, Copy)]
 pub struct SyntaxColors {
@@ -73,16 +91,26 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
     v.selection.bg_fill = ACCENT.gamma_multiply(if dark { 0.55 } else { 0.35 });
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.hyperlink_color = ACCENT;
-    v.window_corner_radius = CornerRadius::same(8);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.window_corner_radius = CornerRadius::same(4);
+    v.menu_corner_radius = CornerRadius::same(3);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
-        w.corner_radius = CornerRadius::same(4);
+        w.corner_radius = CornerRadius::same(3);
+    }
+    // Visible outlines, so fields, buttons and check boxes read as controls.
+    let line = if dark { Color32::from_rgb(0x3d, 0x44, 0x50) } else { Color32::from_rgb(0xb4, 0xba, 0xc4) };
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    if !dark {
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xf4, 0xf5, 0xf7);
+        v.widgets.inactive.bg_fill = Color32::WHITE;
+        v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0x26, 0x2b, 0x33);
+        v.widgets.inactive.fg_stroke.color = Color32::from_rgb(0x26, 0x2b, 0x33);
     }
     ctx.set_visuals(v);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        style.spacing.item_spacing = egui::vec2(6.0, 3.0);
         style.spacing.button_padding = egui::vec2(8.0, 3.0);
-        style.spacing.interact_size.y = 22.0;
+        style.spacing.interact_size.y = 20.0;
         let fs = font_size;
         style.text_styles = [
             (TextStyle::Small, FontId::new(fs - 2.0, FontFamily::Proportional)),

@@ -1720,11 +1720,11 @@ fn browse_select_sql(req: &BrowseRequest, key_columns: &[String]) -> (String, Ve
     let (w, p) = browse_where(req);
     let mut sql = format!("SELECT * FROM {}{w}", qualified(&req.db, &req.table));
     let mut order: Vec<String> = Vec::new();
-    if let Some((col, desc)) = &req.order_by {
+    for (col, desc) in &req.order_by {
         order.push(format!("{}{}", qi(col), if *desc { " DESC" } else { "" }));
     }
     for k in key_columns {
-        if req.order_by.as_ref().map(|(c, _)| c != k).unwrap_or(true) {
+        if req.order_by.iter().all(|(c, _)| c != k) {
             order.push(qi(k));
         }
     }
@@ -2519,7 +2519,7 @@ mod tests {
                 Filter { column: "deleted".into(), op: FilterOp::IsNull, value: String::new() },
             ],
             raw_where: "x > 1".into(),
-            order_by: Some(("id".into(), true)),
+            order_by: vec![("id".into(), true)],
             limit: 100,
             offset: 200,
         };

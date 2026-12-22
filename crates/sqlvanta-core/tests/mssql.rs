@@ -199,7 +199,7 @@ async fn sql_server_end_to_end() {
 
         // Browse: filter, sort, paging.
         let mut req = BrowseRequest { db: db.clone(), table: "users".into(), limit: 2, ..Default::default() };
-        req.order_by = Some(("email".into(), true));
+        req.order_by = vec![("email".into(), true)];
         let p = c.browse(&req).await.unwrap();
         assert_eq!(p.total, 4);
         assert_eq!(p.result.rows.len(), 2);
@@ -211,7 +211,7 @@ async fn sql_server_end_to_end() {
         let p2 = c.browse(&req).await.unwrap();
         assert_eq!(text(&p2.result.rows[0][email]), "alan@example.com");
         req.offset = 0;
-        req.order_by = None;
+        req.order_by.clear();
         req.filters = vec![Filter { column: "email".into(), op: FilterOp::Contains, value: "example".into() }, Filter { column: "score".into(), op: FilterOp::Greater, value: "98".into() }];
         let p3 = c.browse(&req).await.unwrap();
         assert_eq!(p3.total, 2);

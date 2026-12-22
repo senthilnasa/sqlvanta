@@ -182,7 +182,7 @@ async fn metadata() {
 async fn browse_filter_sort_page() {
     let (_d, _s, mut c) = setup().await;
     let mut req =
-        BrowseRequest { db: "main".into(), table: "books".into(), order_by: Some(("pages".into(), true)), limit: 2, ..Default::default() };
+        BrowseRequest { db: "main".into(), table: "books".into(), order_by: vec![("pages".into(), true)], limit: 2, ..Default::default() };
     let p = c.browse(&req).await.unwrap();
     assert_eq!(p.total, 3);
     assert_eq!(p.key_columns, ["id"]);

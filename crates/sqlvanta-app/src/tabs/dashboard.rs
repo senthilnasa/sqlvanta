@@ -478,8 +478,8 @@ impl TabView for DashboardTab {
     fn title(&self) -> String {
         "Dashboard".into()
     }
-    fn icon(&self) -> &'static str {
-        "📈"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::Chart
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

@@ -1,16 +1,23 @@
-//! Table / view tab: paged data browser with filters and inline editing,
-//! plus structure (columns, indexes, foreign keys), DDL and information.
+//! Table data: paged browser with server-side filters, sorting and inline
+//! editing, plus structure and DDL pages. Used as its own tab and as the
+//! "Table Data" pane under the editor.
+
+use std::sync::Arc;
 
 use egui::RichText;
-use sqlvanta_core::db::data::{BrowseRequest, Filter, FilterOp, Page, RowChange};
+use sqlvanta_core::db::data::{BrowseRequest, RowChange};
 use sqlvanta_core::db::meta::{ColumnInfo, ForeignKeyInfo, IndexInfo, ObjectKind};
-use sqlvanta_core::db::Cell;
+use sqlvanta_core::db::ResultSet;
+use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
-use super::{Action, AppCtx, ServerHandle, TabView};
+use super::{Action, AppCtx, Cmd, ServerHandle, TabStatus, TabView};
+use crate::export::{ExportJob, ExportSource};
+use crate::icons::Icon;
 use crate::runtime::{self, Task};
 use crate::theme;
-use crate::widgets::grid::{self, GridEdits, GridOptions, GridState};
+use crate::widgets::data::{self, DataAct, DataOpts, DataView, Paging, ViewMode};
+use crate::widgets::grid;
 
 #[derive(PartialEq, Clone, Copy)]
 enum View {
@@ -26,26 +33,34 @@ struct Structure {
     referenced_by: Vec<ForeignKeyInfo>,
 }
 
+struct Loaded {
+    rs: Arc<ResultSet>,
+    total: u64,
+    keys: Vec<String>,
+}
+
 pub struct TableTab {
     id: Uuid,
     server: ServerHandle,
     pub database: String,
     pub table: String,
     is_view: bool,
+    /// Drawn inside a query tab: no structure pages.
+    embedded: bool,
     view: View,
     req: BrowseRequest,
-    page: Option<Page>,
-    page_task: Task<Result<Page, String>>,
+    limit: bool,
+    page: Option<Loaded>,
+    page_task: Task<Result<sqlvanta_core::db::data::Page, String>>,
+    elapsed: Option<std::time::Duration>,
+    started: std::time::Instant,
     error: Option<String>,
-    grid: GridState,
-    edits: GridEdits,
+    pub data: DataView,
     save_task: Task<Result<String, String>>,
     structure: Option<Result<Structure, String>>,
     structure_task: Task<Result<Structure, String>>,
     ddl: Option<Result<String, String>>,
     ddl_task: Task<Result<String, String>>,
-    filter_draft: Vec<Filter>,
-    where_draft: String,
     preview: Option<String>,
 }
 
@@ -54,30 +69,41 @@ impl TableTab {
         Self {
             id: Uuid::new_v4(),
             req: BrowseRequest { db: database.clone(), table: table.clone(), limit: page_size as u64, ..Default::default() },
+            limit: true,
             server,
             database,
             table,
             is_view,
+            embedded: false,
             view: View::Data,
             page: None,
             page_task: Task::idle(),
+            elapsed: None,
+            started: std::time::Instant::now(),
             error: None,
-            grid: GridState::default(),
-            edits: GridEdits::default(),
+            data: DataView::default(),
             save_task: Task::idle(),
             structure: None,
             structure_task: Task::idle(),
             ddl: None,
             ddl_task: Task::idle(),
-            filter_draft: Vec::new(),
-            where_draft: String::new(),
             preview: None,
         }
     }
 
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
+    }
+
     fn load(&mut self, ctx: &egui::Context) {
         let session = self.server.session.clone();
-        let req = self.req.clone();
+        let mut req = self.req.clone();
+        if !self.limit {
+            req.limit = 0;
+            req.offset = 0;
+        }
+        self.started = std::time::Instant::now();
         self.page_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             c.browse(&req).await.map_err(|e| e.to_string())
@@ -106,56 +132,17 @@ impl TableTab {
         });
     }
 
-    /// Turn grid edits into row changes keyed by the primary key (or the
-    /// whole original row when the table has none).
-    fn build_changes(&self) -> Option<(Vec<RowChange>, bool)> {
-        let page = self.page.as_ref()?;
-        let rs = &page.result;
-        let names: Vec<String> = rs.columns.iter().map(|c| c.name.clone()).collect();
-        let whole_row = page.key_columns.is_empty();
-        let key_of = |r: usize| -> Vec<(String, Cell)> {
-            if whole_row {
-                names.iter().cloned().zip(rs.rows[r].iter().cloned()).collect()
-            } else {
-                page.key_columns
-                    .iter()
-                    .filter_map(|k| names.iter().position(|n| n == k).map(|i| (k.clone(), rs.rows[r][i].clone())))
-                    .collect()
-            }
-        };
-        let mut changes = Vec::new();
-        let mut rows: Vec<usize> = self.edits.changed.keys().map(|(r, _)| *r).collect();
-        rows.sort();
-        rows.dedup();
-        for r in rows {
-            if self.edits.deleted.contains(&r) {
-                continue;
-            }
-            let set: Vec<(String, Cell)> =
-                self.edits.changed.iter().filter(|((rr, _), _)| *rr == r).map(|((_, c), v)| (names[*c].clone(), v.clone())).collect();
-            changes.push(RowChange::Update { key: key_of(r), set });
-        }
-        for &r in &self.edits.deleted {
-            changes.push(RowChange::Delete { key: key_of(r) });
-        }
-        for row in &self.edits.new_rows {
-            let values: Vec<(String, Cell)> = names
-                .iter()
-                .cloned()
-                .zip(row.iter().cloned())
-                .zip(rs.columns.iter())
-                // Leave NULL auto-increment columns out so the server assigns them.
-                .filter(|((_, v), col)| !(v.is_null() && col.auto_increment))
-                .map(|(nv, _)| nv)
-                .collect();
-            changes.push(RowChange::Insert { values });
-        }
-        Some((changes, whole_row))
+    /// Pending edits keyed by the primary key, or by the whole row without one.
+    fn changes(&self) -> (Vec<RowChange>, bool) {
+        let Some(p) = &self.page else { return (Vec::new(), false) };
+        let names: Vec<Option<String>> = p.rs.columns.iter().map(|c| Some(c.name.clone())).collect();
+        let whole = p.keys.is_empty();
+        (data::build_changes(&p.rs, &self.data.edits, &names, &p.keys, whole), whole)
     }
 
     fn save(&mut self, ctx: &egui::Context) {
-        let Some((changes, whole_row)) = self.build_changes() else { return };
-        if changes.is_empty() {
+        let (changes, whole_row) = self.changes();
+        if changes.is_empty() || self.save_task.is_running() {
             return;
         }
         let session = self.server.session.clone();
@@ -167,189 +154,138 @@ impl TableTab {
         });
     }
 
-    fn new_row(&mut self) {
-        if let Some(p) = &self.page {
-            self.edits.new_rows.push(vec![Cell::Null; p.result.columns.len()]);
-            self.grid.selected = Some((p.result.rows.len() + self.edits.new_rows.len() - 1, 0));
+    fn poll(&mut self, ctx: &mut AppCtx, egui: &egui::Context) {
+        if self.page.is_none() && !self.page_task.is_running() && self.error.is_none() {
+            self.load(egui);
+        }
+        if let Some(r) = self.page_task.take() {
+            self.elapsed = Some(self.started.elapsed());
+            match r {
+                Ok(p) => {
+                    self.page = Some(Loaded { rs: Arc::new(p.result), total: p.total, keys: p.key_columns });
+                    self.error = None;
+                    self.data.reset();
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if let Some(r) = self.save_task.take() {
+            match r {
+                Ok(msg) => {
+                    ctx.toasts.success(msg);
+                    self.data.edits.clear();
+                    self.load(egui);
+                }
+                Err(e) => ctx.toasts.error(e),
+            }
+        }
+        if let Some(s) = self.structure_task.take() {
+            self.structure = Some(s);
+        }
+        if let Some(d) = self.ddl_task.take() {
+            self.ddl = Some(d);
+        }
+    }
+
+    fn preview_sql(&mut self) {
+        let (changes, whole) = self.changes();
+        let Some(p) = &self.page else { return };
+        let numeric: Vec<String> = p.rs.columns.iter().filter(|c| c.numeric).map(|c| c.name.clone()).collect();
+        let (db, t, s) = (self.database.clone(), self.table.clone(), self.server.session.clone());
+        self.preview = Some(runtime::handle().block_on(async move {
+            match s.conn().await {
+                Ok(c) => c.preview_changes(&db, &t, &changes, whole, &numeric),
+                Err(e) => format!("-- {e}"),
+            }
+        }));
+    }
+
+    fn export(&self, ctx: &mut AppCtx) {
+        let mut req = self.req.clone();
+        req.limit = 0;
+        req.offset = 0;
+        ctx.push(Action::Export(Box::new(ExportJob::new(
+            ExportSource::Table { session: self.server.session.clone(), req },
+            self.page.as_ref().map(|p| p.rs.clone()),
+            &self.table,
+            self.server.session.dialect(),
+        ))));
+    }
+
+    fn act(&mut self, a: DataAct, ctx: &mut AppCtx, egui: &egui::Context) {
+        // Loading new rows would throw away pending edits.
+        let reload = matches!(a, DataAct::Refresh | DataAct::Page(_) | DataAct::Filters(_) | DataAct::Sort(_));
+        if reload && self.data.dirty() {
+            ctx.toasts.warn("Save or cancel your changes first.");
+            return;
+        }
+        match a {
+            DataAct::Save => self.save(egui),
+            DataAct::PreviewSql => self.preview_sql(),
+            DataAct::ExportAll => self.export(ctx),
+            DataAct::PickSource(_) => {}
+            DataAct::Refresh => self.load(egui),
+            DataAct::Page(p) => {
+                self.limit = p.limit;
+                self.req.offset = p.first;
+                self.req.limit = p.rows;
+                self.load(egui);
+            }
+            DataAct::Filters(f) => {
+                self.req.filters = f;
+                self.req.offset = 0;
+                self.load(egui);
+            }
+            DataAct::Sort(s) => {
+                self.req.order_by = s;
+                self.load(egui);
+            }
         }
     }
 
     fn data_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        let egui_ctx = ui.ctx().clone();
-        let columns: Vec<String> =
-            self.page.as_ref().map(|p| p.result.columns.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
-        let editable = !self.is_view && !self.server.session.profile().read_only;
-
-        // Toolbar.
-        ui.horizontal(|ui| {
-            if ui.button("⟳ Refresh").on_hover_text("F5").clicked() || ui.input(|i| i.key_pressed(egui::Key::F5)) {
-                if self.edits.is_empty() {
-                    self.load(&egui_ctx);
-                } else {
-                    ctx.toasts.warn("Save or discard your changes before refreshing.");
-                }
-            }
-            if editable {
-                ui.separator();
-                if ui.button("➕ Row").clicked() {
-                    self.new_row();
-                }
-                let n = self.edits.count();
-                let save_label = if n > 0 { format!("💾 Save ({n})") } else { "💾 Save".to_string() };
-                if ui
-                    .add_enabled(
-                        n > 0 && !self.save_task.is_running(),
-                        egui::Button::new(RichText::new(save_label).color(if n > 0 { theme::SUCCESS } else { ui.visuals().text_color() })),
-                    )
-                    .on_hover_text("Write all pending changes in one transaction (Ctrl+S)")
-                    .clicked()
-                    || (n > 0 && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)))
-                {
-                    self.save(&egui_ctx);
-                }
-                if ui.add_enabled(n > 0, egui::Button::new("↺ Discard")).clicked() {
-                    self.edits.clear();
-                }
-                if ui.add_enabled(n > 0, egui::Button::new("SQL")).on_hover_text("Preview the statements").clicked() {
-                    if let (Some((changes, whole)), Some(p)) = (self.build_changes(), &self.page) {
-                        let numeric: Vec<String> = p.result.columns.iter().filter(|c| c.numeric).map(|c| c.name.clone()).collect();
-                        let db = self.database.clone();
-                        let t = self.table.clone();
-                        let s = self.server.session.clone();
-                        // Preview does not need a live connection for MySQL; other engines format their own.
-                        let text = runtime::handle().block_on(async move {
-                            match s.conn().await {
-                                Ok(c) => c.preview_changes(&db, &t, &changes, whole, &numeric),
-                                Err(e) => format!("-- {e}"),
-                            }
-                        });
-                        self.preview = Some(text);
-                    }
-                }
-            }
-            ui.separator();
-            if let Some(p) = &self.page {
-                let start = if p.total == 0 { 0 } else { self.req.offset + 1 };
-                let end = (self.req.offset + p.result.rows.len() as u64).min(p.total.max(self.req.offset + p.result.rows.len() as u64));
-                ui.label(format!("{start}–{end} of {}", p.total));
-                if p.key_columns.is_empty() && editable {
-                    ui.label(RichText::new("⚠ no primary key: rows are matched by all values").color(theme::WARNING).small());
-                }
-                let total = p.total;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let lim = self.req.limit.max(1);
-                    let last = if total == 0 { 0 } else { (total - 1) / lim * lim };
-                    let mut go = None;
-                    if ui.add_enabled(self.req.offset < last, egui::Button::new("⏭")).clicked() {
-                        go = Some(last);
-                    }
-                    if ui.add_enabled(self.req.offset + lim < total, egui::Button::new("▶")).clicked() {
-                        go = Some(self.req.offset + lim);
-                    }
-                    ui.label(format!("page {}/{}", self.req.offset / lim + 1, last / lim + 1));
-                    if ui.add_enabled(self.req.offset > 0, egui::Button::new("◀")).clicked() {
-                        go = Some(self.req.offset.saturating_sub(lim));
-                    }
-                    if ui.add_enabled(self.req.offset > 0, egui::Button::new("⏮")).clicked() {
-                        go = Some(0);
-                    }
-                    if let Some(o) = go {
-                        if self.edits.is_empty() {
-                            self.req.offset = o;
-                            self.load(&egui_ctx);
-                        } else {
-                            ctx.toasts.warn("Save or discard your changes first.");
-                        }
-                    }
-                    if let Some(rs) = self.page.as_ref().map(|p| p.result.clone()) {
-                        crate::export::export_menu(ui, ctx, &rs, &self.table);
-                    }
-                });
-            }
-        });
-
-        // Filters.
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Filter:");
-            let mut remove = None;
-            for (i, f) in self.filter_draft.iter_mut().enumerate() {
-                egui::ComboBox::from_id_salt((self.id, "fcol", i))
-                    .selected_text(if f.column.is_empty() { "column" } else { &f.column })
-                    .width(130.0)
-                    .show_ui(ui, |ui| {
-                        for c in &columns {
-                            ui.selectable_value(&mut f.column, c.clone(), c);
-                        }
-                    });
-                egui::ComboBox::from_id_salt((self.id, "fop", i)).selected_text(f.op.label()).width(90.0).show_ui(ui, |ui| {
-                    for op in FilterOp::ALL {
-                        ui.selectable_value(&mut f.op, op, op.label());
-                    }
-                });
-                if f.op.needs_value() {
-                    ui.add(egui::TextEdit::singleline(&mut f.value).desired_width(120.0));
-                }
-                if ui.small_button("✖").clicked() {
-                    remove = Some(i);
-                }
-            }
-            if let Some(i) = remove {
-                self.filter_draft.remove(i);
-            }
-            if ui.small_button("➕ condition").clicked() {
-                self.filter_draft.push(Filter { column: columns.first().cloned().unwrap_or_default(), ..Default::default() });
-            }
-            ui.label("WHERE");
-            let w = ui.add(
-                egui::TextEdit::singleline(&mut self.where_draft).hint_text("raw SQL condition, e.g. score > 90").desired_width(220.0),
-            );
-            let enter = w.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Apply").clicked() || enter {
-                self.req.filters = self.filter_draft.clone();
-                self.req.raw_where = self.where_draft.clone();
-                self.req.offset = 0;
-                self.edits.clear();
-                self.load(&egui_ctx);
-            }
-            if (!self.req.filters.is_empty() || !self.req.raw_where.is_empty()) && ui.button("Clear").clicked() {
-                self.filter_draft.clear();
-                self.where_draft.clear();
-                self.req.filters.clear();
-                self.req.raw_where.clear();
-                self.req.offset = 0;
-                self.load(&egui_ctx);
-            }
-        });
-
+        let egui = ui.ctx().clone();
+        let ro = self.is_view || self.server.session.profile().read_only;
         if let Some(e) = &self.error {
             ui.colored_label(theme::DANGER, e);
         }
-        if self.page_task.is_running() {
-            ui.horizontal(|ui| {
+        let Some(p) = &self.page else {
+            if self.page_task.is_running() {
                 ui.spinner();
-                ui.label("Loading…");
-            });
-        }
-        if let Some(p) = &self.page {
-            let rs = p.result.clone();
-            let opts = GridOptions {
-                editable,
-                font_size: ctx.settings.font_size,
-                server_sort: Some(self.req.order_by.clone().unwrap_or_default()),
-            };
-            let r = grid::result_grid(ui, egui::Id::unique(self.id).with("grid"), &rs, &mut self.grid, Some(&mut self.edits), &opts);
-            if let Some(ci) = r.sort_clicked {
-                let name = rs.columns[ci].name.clone();
-                self.req.order_by = match &self.req.order_by {
-                    Some((n, false)) if *n == name => Some((name, true)),
-                    Some((n, true)) if *n == name => None,
-                    _ => Some((name, false)),
-                };
-                if self.edits.is_empty() {
-                    self.load(&egui_ctx);
-                }
             }
+            return;
+        };
+        let rs = p.rs.clone();
+        let editable: Vec<bool> = rs.columns.iter().map(|_| !ro).collect();
+        let (order, filters) = (self.req.order_by.clone(), self.req.filters.clone());
+        let opts = DataOpts {
+            id: egui::Id::unique(self.id).with("data"),
+            font_size: ctx.settings.font_size,
+            editable: &editable,
+            sources: &[],
+            source: None,
+            server: Some((&order, &filters)),
+            paging: Some(Paging { limit: self.limit, first: self.req.offset, rows: self.req.limit.max(1) }),
+            total: Some(p.total),
+            busy: self.page_task.is_running() || self.save_task.is_running(),
+        };
+        let dialect = self.server.session.dialect();
+        let nokey = p.keys.is_empty() && !ro;
+        let footer = 22.0;
+        let rect = ui.available_rect_before_wrap();
+        let mut body = ui.new_child(egui::UiBuilder::new().max_rect(rect.with_max_y(rect.bottom() - footer)));
+        body.set_clip_rect(rect.with_max_y(rect.bottom() - footer).intersect(ui.clip_rect()));
+        let acts = self.data.ui(&mut body, &rs, &opts, &mut |ui, g| copy_menu(ui, &rs, g, dialect));
+        for a in acts {
+            self.act(a, ctx, &egui);
         }
+        let total = self.page.as_ref().map(|p| p.total).unwrap_or(0);
+        let mut text = format!("Database: {}    Table: {}    Rows: {total}", self.database, self.table);
+        if nokey {
+            text.push_str("    No primary key: rows are matched by all their values");
+        }
+        footer_strip(ui, rect.with_min_y(rect.bottom() - footer), &text);
+        ui.advance_cursor_after_rect(rect);
 
         if let Some(text) = self.preview.clone() {
             let mut open = true;
@@ -358,7 +294,7 @@ impl TableTab {
                 .open(&mut open)
                 .default_size([600.0, 300.0])
                 .show(ui.ctx(), |ui| {
-                    if ui.button("📋 Copy").clicked() {
+                    if ui.button("Copy").clicked() {
                         ui.ctx().copy_text(text.clone());
                     }
                     egui::ScrollArea::both().show(ui, |ui| {
@@ -457,92 +393,114 @@ impl TableTab {
     }
 }
 
+/// Coloured line under a result, as in "Database: x  Table: y".
+pub fn footer_strip(ui: &egui::Ui, rect: egui::Rect, text: &str) {
+    ui.painter().rect_filled(rect, 0.0, theme::strip(ui.visuals().dark_mode));
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+    let line = if text.contains("    ") { text.to_string() } else { line };
+    ui.painter().with_clip_rect(rect).text(
+        rect.left_center() + egui::vec2(8.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        line,
+        font,
+        egui::Color32::WHITE,
+    );
+}
+
+/// The toolbar's "Copy" menu.
+pub fn copy_menu(ui: &mut egui::Ui, rs: &ResultSet, g: &grid::GridState, dialect: Dialect) {
+    use crate::export::{render, Format};
+    let selected = g.targets();
+    let picked: Vec<usize> = g.order().iter().copied().filter(|r| selected.contains(r)).collect();
+    for (label, rows) in [("All rows", g.order().to_vec()), ("Selected rows", picked)] {
+        ui.add_enabled_ui(!rows.is_empty(), |ui| {
+            ui.menu_button(label, |ui| {
+                for f in Format::ALL {
+                    if ui.button(f.label()).clicked() {
+                        ui.close();
+                        let sub = ResultSet {
+                            columns: rs.columns.clone(),
+                            rows: rows.iter().filter_map(|r| rs.rows.get(*r).cloned()).collect(),
+                            truncated: false,
+                            total_rows: rows.len() as u64,
+                        };
+                        let name = rs.columns.iter().map(|c| &c.org_table).find(|t| !t.is_empty()).cloned();
+                        ui.ctx().copy_text(render(&sub, f, name.as_deref().unwrap_or("result"), dialect));
+                    }
+                }
+            });
+        });
+    }
+}
+
 impl TabView for TableTab {
     fn title(&self) -> String {
-        if self.edits.is_empty() {
-            self.table.clone()
-        } else {
+        if self.data.dirty() {
             format!("{} •", self.table)
+        } else {
+            self.table.clone()
         }
     }
-    fn icon(&self) -> &'static str {
+    fn tip(&self) -> String {
+        format!("{}.{}", self.database, self.table)
+    }
+    fn icon(&self) -> Icon {
         if self.is_view {
-            "👁"
+            Icon::View
         } else {
-            "⊞"
+            Icon::Table
         }
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }
     fn dirty(&self) -> bool {
-        !self.edits.is_empty()
+        self.data.dirty()
     }
     fn key(&self) -> Option<String> {
         Some(format!("table:{}:{}:{}", self.server.id, self.database, self.table))
     }
+    fn database(&self) -> Option<String> {
+        Some(self.database.clone())
+    }
+    fn status(&self) -> TabStatus {
+        TabStatus {
+            message: if self.page_task.is_running() { "Loading…".into() } else { String::new() },
+            total: self.elapsed,
+            rows: self.page.as_ref().map(|p| p.rs.rows.len() as u64),
+            ..Default::default()
+        }
+    }
+
+    fn command(&mut self, cmd: &Cmd, ctx: &mut AppCtx, egui: &egui::Context) -> bool {
+        match cmd {
+            Cmd::Save => self.save(egui),
+            Cmd::RefreshData => self.act(DataAct::Refresh, ctx, egui),
+            Cmd::ExportResult => self.export(ctx),
+            Cmd::NextView => self.data.mode = next_view(self.data.mode),
+            Cmd::ShowTable { database, table, .. } if *database == self.database && *table == self.table => {}
+            _ => return false,
+        }
+        true
+    }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        let egui_ctx = ui.ctx().clone();
-        if self.page.is_none() && !self.page_task.is_running() && self.error.is_none() {
-            self.load(&egui_ctx);
+        let egui = ui.ctx().clone();
+        self.poll(ctx, &egui);
+        if self.embedded {
+            self.data_ui(ui, ctx);
+            return;
         }
-        if let Some(r) = self.page_task.take() {
-            match r {
-                Ok(p) => {
-                    self.page = Some(p);
-                    self.error = None;
-                    self.grid = GridState::default();
-                }
-                Err(e) => self.error = Some(e),
-            }
-        }
-        if let Some(r) = self.save_task.take() {
-            match r {
-                Ok(msg) => {
-                    ctx.toasts.success(msg);
-                    self.edits.clear();
-                    self.load(&egui_ctx);
-                }
-                Err(e) => ctx.toasts.error(e),
-            }
-        }
-        if let Some(s) = self.structure_task.take() {
-            self.structure = Some(s);
-        }
-        if let Some(d) = self.ddl_task.take() {
-            self.ddl = Some(d);
-        }
-
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{}.{}", self.database, self.table)).strong());
-            ui.separator();
             ui.selectable_value(&mut self.view, View::Data, "Data");
             if ui.selectable_value(&mut self.view, View::Structure, "Structure").clicked() && self.structure.is_none() {
-                self.load_structure(&egui_ctx);
+                self.load_structure(&egui);
             }
             if ui.selectable_value(&mut self.view, View::Ddl, "DDL").clicked() && self.ddl.is_none() {
-                self.load_ddl(&egui_ctx);
+                self.load_ddl(&egui);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("🖹 Query").on_hover_text("Open a query tab on this table").clicked() {
-                    let d = self.server.session.dialect();
-                    ctx.push(Action::OpenQuery {
-                        server: self.server.id,
-                        database: Some(self.database.clone()),
-                        sql: format!("{};\n", d.select_limit(&self.database, &self.table, 100)),
-                    });
-                }
-                if !self.is_view && ui.button("✏ Design").clicked() {
-                    ctx.push(Action::OpenTab(Box::new(crate::tabs::designer::DesignerTab::open(
-                        self.server.clone(),
-                        self.database.clone(),
-                        Some(self.table.clone()),
-                    ))));
-                }
-            });
         });
-        ui.separator();
         match self.view {
             View::Data => self.data_ui(ui, ctx),
             View::Structure => self.structure_ui(ui),
@@ -556,23 +514,28 @@ impl TabView for TableTab {
                 Some(Ok(d)) => {
                     let d = d.clone();
                     ui.horizontal(|ui| {
-                        if ui.button("📋 Copy").clicked() {
+                        if ui.button("Copy").clicked() {
                             ui.ctx().copy_text(d.clone());
                         }
-                        if ui.button("🖹 Open in editor").clicked() {
+                        if ui.button("Open in editor").clicked() {
                             ctx.push(Action::OpenQuery { server: self.server.id, database: Some(self.database.clone()), sql: d.clone() });
                         }
                     });
                     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                        let job = crate::widgets::highlight::layout(
-                            &d,
-                            egui::FontId::monospace(ctx.settings.font_size),
-                            &theme::syntax(ctx.dark),
-                        );
+                        let font = egui::FontId::monospace(ctx.settings.font_size);
+                        let job = crate::widgets::highlight::layout(&d, font, &theme::syntax(ctx.dark));
                         ui.add(egui::Label::new(job).selectable(true));
                     });
                 }
             },
         }
+    }
+}
+
+pub fn next_view(m: ViewMode) -> ViewMode {
+    match m {
+        ViewMode::Grid => ViewMode::Form,
+        ViewMode::Form => ViewMode::Text,
+        ViewMode::Text => ViewMode::Grid,
     }
 }

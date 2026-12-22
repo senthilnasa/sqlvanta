@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
-use crate::widgets::grid::{self, GridOptions, GridState};
+use crate::widgets::grid::{self, GridState};
 
 const INTERVALS: [u64; 4] = [1, 2, 5, 10];
 
@@ -94,7 +94,7 @@ impl ProcessTab {
         }
         v.total_rows = v.rows.len() as u64;
         self.view = v;
-        let sort = self.grid.client_sort;
+        let sort = self.grid.client_sort.clone();
         self.grid = GridState::default();
         self.grid.client_sort = sort;
         // Restore selection by process id.
@@ -135,8 +135,8 @@ impl TabView for ProcessTab {
     fn title(&self) -> String {
         format!("Processes · {}", self.server.name)
     }
-    fn icon(&self) -> &'static str {
-        "⚙"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::Clock
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
@@ -285,14 +285,7 @@ impl TabView for ProcessTab {
             }
         } else {
             let before = self.grid.selected;
-            grid::result_grid(
-                ui,
-                egui::Id::unique(self.uid).with("grid"),
-                &self.view,
-                &mut self.grid,
-                None,
-                &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None },
-            );
+            grid::simple_grid(ui, egui::Id::unique(self.uid).with("grid"), &self.view, &mut self.grid, ctx.settings.font_size);
             if self.grid.selected != before {
                 self.selected_id = self.selected_row().and_then(|row| col_index(&self.view, "id").map(|c| row[c].display()));
             }

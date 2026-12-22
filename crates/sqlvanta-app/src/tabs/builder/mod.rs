@@ -17,7 +17,7 @@ use super::er::model::{self, EdgeStyle, ROW_H};
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
-use crate::widgets::grid::{self, GridOptions, GridState};
+use crate::widgets::grid::{self, GridState};
 
 struct Catalog {
     /// (name, is_view)
@@ -1042,14 +1042,7 @@ impl QueryBuilderTab {
                     if rs.truncated { " (truncated)" } else { "" },
                     self.elapsed.as_secs_f64() * 1000.0
                 ));
-                grid::result_grid(
-                    ui,
-                    egui::Id::unique(self.id).with("qb_grid"),
-                    rs,
-                    &mut self.grid,
-                    None,
-                    &GridOptions { editable: false, font_size: ctx.settings.font_size, server_sort: None },
-                );
+                grid::simple_grid(ui, egui::Id::unique(self.id).with("qb_grid"), rs, &mut self.grid, ctx.settings.font_size);
             }
         }
     }
@@ -1088,8 +1081,8 @@ impl TabView for QueryBuilderTab {
     fn title(&self) -> String {
         format!("Builder · {}", self.database)
     }
-    fn icon(&self) -> &'static str {
-        "🔧"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::Builder
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

@@ -750,8 +750,8 @@ impl TabView for BackupTab {
             None => "Backup".into(),
         }
     }
-    fn icon(&self) -> &'static str {
-        "💾"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::DbExport
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

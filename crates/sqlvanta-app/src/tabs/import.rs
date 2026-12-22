@@ -391,8 +391,8 @@ impl TabView for ImportTab {
     fn title(&self) -> String {
         format!("Import · {}", self.table)
     }
-    fn icon(&self) -> &'static str {
-        "⬇"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::DbImport
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)

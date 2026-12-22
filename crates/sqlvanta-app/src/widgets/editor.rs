@@ -57,7 +57,50 @@ pub struct EditorState {
     pub selection: Option<std::ops::Range<usize>>,
     /// Byte range to highlight as an error (from the last execution).
     pub error_range: Option<std::ops::Range<usize>>,
-    pending_cursor: Option<usize>,
+    pending_select: Option<std::ops::Range<usize>>,
+    pub find: Option<FindBar>,
+    pub goto: Option<String>,
+    id: Option<egui::Id>,
+}
+
+/// Find / replace bar.
+#[derive(Default, Clone)]
+pub struct FindBar {
+    pub needle: String,
+    pub replacement: String,
+    pub replace: bool,
+    pub case: bool,
+    pub focus: bool,
+    pub message: String,
+}
+
+/// Next occurrence of `needle` at or after `from`, wrapping around.
+pub fn find_next(text: &str, needle: &str, from: usize, case: bool) -> Option<std::ops::Range<usize>> {
+    if needle.is_empty() {
+        return None;
+    }
+    // ASCII lower-casing keeps byte offsets valid.
+    let (t, n) = if case { (text.to_string(), needle.to_string()) } else { (text.to_ascii_lowercase(), needle.to_ascii_lowercase()) };
+    let from = (from.min(t.len())..=t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(t.len());
+    let i = t[from..].find(&n).map(|i| i + from).or_else(|| t.find(&n))?;
+    Some(i..i + n.len())
+}
+
+/// Replace every occurrence; returns the new text and the count.
+pub fn replace_all(text: &str, needle: &str, with: &str, case: bool) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let (mut pos, mut count) = (0, 0);
+    while let Some(r) = find_next(text, needle, pos, case) {
+        if r.start < pos {
+            break;
+        }
+        out.push_str(&text[pos..r.start]);
+        out.push_str(with);
+        pos = r.end;
+        count += 1;
+    }
+    out.push_str(&text[pos..]);
+    (out, count)
 }
 
 #[allow(dead_code)] // part of the widget API; callers read what they need
@@ -83,7 +126,151 @@ impl EditorState {
 
     /// Move the cursor to a byte offset on the next frame.
     pub fn set_cursor(&mut self, byte: usize) {
-        self.pending_cursor = Some(byte);
+        self.pending_select = Some(byte..byte);
+    }
+
+    /// Select a byte range (and scroll to it) on the next frame.
+    pub fn select(&mut self, r: std::ops::Range<usize>) {
+        self.pending_select = Some(r);
+    }
+
+    /// Give the editor the keyboard focus.
+    pub fn focus(&self, ctx: &egui::Context) {
+        if let Some(id) = self.id {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    /// Widget id of the text field, once drawn.
+    pub fn widget_id(&self) -> Option<egui::Id> {
+        self.id
+    }
+
+    /// Line and column of the cursor, from 1.
+    pub fn line_col(&self, text: &str) -> (usize, usize) {
+        let before = text.get(..self.cursor.min(text.len())).unwrap_or(text);
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+        (line, col)
+    }
+
+    /// Replace the selection (or the word range given) and move behind it.
+    pub fn insert(&mut self, text: &mut String, s: &str) {
+        let r = self.selection.take().unwrap_or(self.cursor..self.cursor);
+        let r = r.start.min(text.len())..r.end.min(text.len());
+        text.replace_range(r.clone(), s);
+        self.cursor = r.start + s.len();
+        self.set_cursor(self.cursor);
+    }
+
+    /// Rewrite the selected lines (or the cursor's line) with `f`.
+    pub fn map_lines(&mut self, text: &mut String, f: impl Fn(&str) -> String) {
+        let r = self.selection.clone().unwrap_or(self.cursor..self.cursor);
+        let start = text[..r.start.min(text.len())].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let end = text[r.end.min(text.len())..].find('\n').map(|i| i + r.end).unwrap_or(text.len());
+        let new = text[start..end].split('\n').map(&f).collect::<Vec<_>>().join("\n");
+        text.replace_range(start..end, &new);
+        self.selection = Some(start..start + new.len());
+        self.select(start..start + new.len());
+    }
+
+    /// Rewrite the selected text.
+    pub fn map_selection(&mut self, text: &mut String, f: impl Fn(&str) -> String) {
+        if let Some(r) = self.selection.clone().filter(|r| r.end <= text.len()) {
+            let new = f(&text[r.clone()]);
+            text.replace_range(r.clone(), &new);
+            self.selection = Some(r.start..r.start + new.len());
+            self.select(r.start..r.start + new.len());
+        }
+    }
+
+    pub fn find_from_cursor(&mut self, text: &str) {
+        let from = self.selection.as_ref().map(|s| s.end).unwrap_or(self.cursor);
+        let Some(f) = &mut self.find else { return };
+        match find_next(text, &f.needle, from, f.case) {
+            Some(r) => {
+                f.message.clear();
+                self.selection = Some(r.clone());
+                self.select(r);
+            }
+            None => f.message = "Not found".into(),
+        }
+    }
+
+    /// Draw the find / replace and go-to-line bars, if open.
+    pub fn bars(&mut self, ui: &mut egui::Ui, text: &mut String) {
+        let esc = ui.input(|i| i.key_pressed(Key::Escape));
+        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+        if let Some(mut f) = self.find.take() {
+            let (mut close, mut next, mut one, mut all) = (false, false, false, false);
+            ui.horizontal(|ui| {
+                ui.label("Find");
+                let r = ui.add(TextEdit::singleline(&mut f.needle).desired_width(180.0));
+                if std::mem::take(&mut f.focus) {
+                    r.request_focus();
+                }
+                next |= r.lost_focus() && enter;
+                close |= r.lost_focus() && esc;
+                if f.replace {
+                    ui.label("Replace with");
+                    ui.add(TextEdit::singleline(&mut f.replacement).desired_width(180.0));
+                }
+                ui.checkbox(&mut f.case, "Match case");
+                next |= ui.button("Find next").on_hover_text("F3").clicked();
+                if f.replace {
+                    one = ui.button("Replace").clicked();
+                    all = ui.button("Replace all").clicked();
+                }
+                close |= ui.button("Close").clicked();
+                ui.label(RichText::new(&f.message).color(theme::muted(ui)));
+            });
+            if one {
+                if let Some(r) = self
+                    .selection
+                    .clone()
+                    .filter(|r| text.get(r.clone()).is_some_and(|s| if f.case { s == f.needle } else { s.eq_ignore_ascii_case(&f.needle) }))
+                {
+                    text.replace_range(r.clone(), &f.replacement);
+                    self.cursor = r.start + f.replacement.len();
+                    self.selection = None;
+                }
+                next = true;
+            }
+            if all {
+                let (t, n) = replace_all(text, &f.needle, &f.replacement, f.case);
+                *text = t;
+                self.selection = None;
+                f.message = format!("{n} replaced");
+            }
+            self.find = Some(f);
+            if next {
+                self.find_from_cursor(text);
+            }
+            if close {
+                self.find = None;
+                self.focus(ui.ctx());
+            }
+        }
+        if let Some(mut g) = self.goto.take() {
+            let mut done = esc;
+            ui.horizontal(|ui| {
+                ui.label("Go to line");
+                let r = ui.add(TextEdit::singleline(&mut g).desired_width(70.0));
+                if (r.lost_focus() && enter) || ui.button("Go").clicked() {
+                    if let Ok(n) = g.trim().parse::<usize>() {
+                        let b: usize = text.split_inclusive('\n').take(n.saturating_sub(1)).map(str::len).sum();
+                        self.set_cursor(b);
+                    }
+                    done = true;
+                } else if !r.has_focus() && g.is_empty() {
+                    r.request_focus();
+                }
+                done |= ui.button("Close").clicked();
+            });
+            if !done {
+                self.goto = Some(g);
+            }
+        }
     }
 }
 
@@ -129,7 +316,7 @@ pub fn code_editor(
             let start = state.completions.replace_start.min(state.cursor).min(text.len());
             let end = state.cursor.min(text.len());
             text.replace_range(start..end, &item.insert);
-            state.pending_cursor = Some(start + item.insert.len());
+            state.set_cursor(start + item.insert.len());
         }
         state.popup_open = false;
     }
@@ -174,16 +361,17 @@ pub fn code_editor(
     changed |= out.response.response.changed();
 
     // Apply a requested cursor position.
-    if let Some(b) = state.pending_cursor.take() {
+    state.id = Some(id);
+    if let Some(r) = state.pending_select.take() {
         if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
-            let c = CCursor::new(byte_to_char(text, b));
-            st.cursor.set_char_range(Some(CCursorRange::one(c)));
+            let (a, b) = (CCursor::new(byte_to_char(text, r.start)), CCursor::new(byte_to_char(text, r.end)));
+            st.cursor.set_char_range(Some(CCursorRange::two(a, b)));
             st.store(ui.ctx(), id);
             ui.ctx().memory_mut(|m| m.request_focus(id));
         }
     }
 
-    if let Some(r) = out.cursor_range {
+    if let Some(r) = out.cursor_range.filter(|_| out.response.has_focus()) {
         let a = char_to_byte(text, r.primary.index.0);
         let b = char_to_byte(text, r.secondary.index.0);
         state.cursor = a;
@@ -243,7 +431,7 @@ pub fn code_editor(
                 let start = state.completions.replace_start.min(state.cursor).min(text.len());
                 let end = state.cursor.min(text.len());
                 text.replace_range(start..end, &item.insert);
-                state.pending_cursor = Some(start + item.insert.len());
+                state.set_cursor(start + item.insert.len());
                 changed = true;
             }
             state.popup_open = false;
@@ -256,6 +444,25 @@ pub fn code_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_and_replace() {
+        let t = "é Foo foo";
+        assert_eq!(find_next(t, "foo", 0, false), Some(3..6));
+        assert_eq!(find_next(t, "foo", 0, true), Some(7..10));
+        assert_eq!(find_next(t, "foo", 8, false), Some(3..6));
+        assert_eq!(replace_all(t, "foo", "xfoo", false), ("é xfoo xfoo".into(), 2));
+        assert_eq!(replace_all(t, "", "x", false).1, 0);
+    }
+
+    #[test]
+    fn line_edits() {
+        let mut t = "a\nb\nc".to_string();
+        let mut e = EditorState { cursor: 2, ..Default::default() };
+        e.map_lines(&mut t, |l| format!("-- {l}"));
+        assert_eq!(t, "a\n-- b\nc");
+        assert_eq!(EditorState { cursor: 3, ..Default::default() }.line_col("ab\ncd"), (2, 1));
+    }
 
     #[test]
     fn icons() {

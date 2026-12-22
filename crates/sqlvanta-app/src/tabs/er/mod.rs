@@ -1118,6 +1118,7 @@ impl ErTab {
                 database: k.database.clone(),
                 table: k.table.clone(),
                 is_view: self.nodes[i].is_view,
+                new_tab: true,
             });
         }
         if let Some(d) = deferred {
@@ -1129,6 +1130,7 @@ impl ErTab {
                         database: k.database.clone(),
                         table: k.table.clone(),
                         is_view: self.nodes[i].is_view,
+                        new_tab: true,
                     });
                 }
                 Deferred::OpenDesigner(i) => {
@@ -1348,8 +1350,8 @@ impl TabView for ErTab {
     fn title(&self) -> String {
         format!("ER · {}", self.database)
     }
-    fn icon(&self) -> &'static str {
-        "🔗"
+    fn icon(&self) -> crate::icons::Icon {
+        crate::icons::Icon::Diagram
     }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
