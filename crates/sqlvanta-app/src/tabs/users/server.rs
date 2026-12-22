@@ -4,6 +4,7 @@
 //! writes only the difference and shows the SQL first.
 
 mod dialogs;
+mod oracle;
 mod panes;
 
 use std::collections::{HashMap, HashSet};
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use egui::RichText;
 use sqlvanta_core::engine::Dialect;
 use sqlvanta_core::users::mssql::{self as ms, Access, DbState, LoginState, PrincipalEntry};
+use sqlvanta_core::users::oracle as ora;
 use sqlvanta_core::users::postgres::{self as pg, RoleEntry, RoleState};
 use sqlvanta_core::users::{self, Kind, Permissions, Securable, State, States, Stmt};
 use uuid::Uuid;
@@ -47,6 +49,7 @@ enum Edit {
     Role(RoleState),
     Login(Box<LoginState>),
     Principal(DbState),
+    Oracle(Box<ora::Account>),
 }
 
 impl Edit {
@@ -55,6 +58,7 @@ impl Edit {
             Edit::Role(r) => &r.name,
             Edit::Login(l) => &l.name,
             Edit::Principal(p) => &p.name,
+            Edit::Oracle(a) => &a.name,
         }
     }
 
@@ -63,6 +67,7 @@ impl Edit {
             Edit::Role(r) => Who::Role { name: r.name.clone(), public: r.public },
             Edit::Login(l) => Who::Login(l.name.clone()),
             Edit::Principal(p) => Who::Principal { db: p.db.clone(), name: p.name.clone() },
+            Edit::Oracle(a) => Who::Role { name: a.name.clone(), public: a.public },
         }
     }
 
@@ -72,6 +77,7 @@ impl Edit {
             Edit::Role(r) => vec![&r.perms],
             Edit::Login(l) => std::iter::once(&l.perms).chain(l.databases.values().map(|d| &d.perms)).collect(),
             Edit::Principal(p) => vec![&p.perms],
+            Edit::Oracle(a) => vec![&a.perms],
         }
     }
 
@@ -93,6 +99,7 @@ impl Edit {
         let map = match self {
             Edit::Role(r) => &mut r.perms,
             Edit::Principal(p) => &mut p.perms,
+            Edit::Oracle(a) => &mut a.perms,
             Edit::Login(l) => match Self::database_of(on) {
                 None => &mut l.perms,
                 Some(db) => {
@@ -115,6 +122,7 @@ impl Edit {
         match &mut e {
             Edit::Role(r) => r.perms = users::pruned(&r.perms),
             Edit::Principal(p) => p.perms = users::pruned(&p.perms),
+            Edit::Oracle(a) => a.perms = users::pruned(&a.perms),
             Edit::Login(l) => {
                 l.perms = users::pruned(&l.perms);
                 for u in l.databases.values_mut() {
@@ -140,6 +148,7 @@ fn map_user(user: &mut DbState, login: &str) {
 enum Engine {
     Pg(Arc<pg::Server>),
     Ms(Arc<ms::Server>),
+    Ora(Arc<ora::Server>),
 }
 
 impl Engine {
@@ -147,12 +156,14 @@ impl Engine {
         match self {
             Engine::Pg(s) => pg::privileges(s, on).into_iter().map(str::to_string).collect(),
             Engine::Ms(s) => ms::privileges(s, on),
+            Engine::Ora(s) => ora::privileges(s, on),
         }
     }
     fn dialect(&self) -> Dialect {
         match self {
             Engine::Pg(_) => Dialect::Postgres,
             Engine::Ms(_) => Dialect::SqlServer,
+            Engine::Ora(_) => Dialect::Oracle,
         }
     }
 }
@@ -171,6 +182,8 @@ struct Lists {
     /// PostgreSQL: every role, for membership and ownership.
     roles: Vec<RoleEntry>,
     logins: Vec<ms::LoginEntry>,
+    /// Oracle: every user and role.
+    oracle: Vec<ora::Principal>,
 }
 
 /// The selected principal as the server has it.
@@ -344,6 +357,16 @@ async fn lists(c: &mut sqlvanta_core::engine::Connection, engine: &Engine, scope
                     .map(|r| Entry { who: Who::Role { name: r.name.clone(), public: false }, note: if r.login { "" } else { "group" } }),
             );
         }
+        Engine::Ora(_) => {
+            out.oracle = ora::list(c).await?;
+            out.entries.push(Entry { who: Who::Role { name: ora::PUBLIC.into(), public: true }, note: "everyone" });
+            out.entries.extend(
+                out.oracle
+                    .iter()
+                    .filter(|p| !p.builtin)
+                    .map(|p| Entry { who: Who::Role { name: p.name.clone(), public: false }, note: if p.role { "role" } else { "" } }),
+            );
+        }
         Engine::Ms(s) => {
             if s.logins != Access::Unavailable {
                 out.logins = ms::list_logins(c).await?;
@@ -405,6 +428,7 @@ impl ServerUsers {
     /// Read the server and the list of the scope again.
     pub fn reload(&mut self, egui_ctx: &egui::Context) {
         let session = self.handle.session.clone();
+        let major = session.info().major;
         let scope = self.scope.clone();
         self.cache.clear();
         self.error = None;
@@ -413,6 +437,7 @@ impl ServerUsers {
             let mut c = session.conn().await.map_err(err)?;
             let engine = match session.dialect() {
                 Dialect::Postgres => Engine::Pg(Arc::new(pg::server(&mut c).await.map_err(err)?)),
+                Dialect::Oracle => Engine::Ora(Arc::new(ora::server(&mut c, major).await.map_err(err)?)),
                 _ => Engine::Ms(Arc::new(ms::server(&mut c).await.map_err(err)?)),
             };
             // Without server logins only databases can be shown.
@@ -442,6 +467,7 @@ impl ServerUsers {
                     }
                     Edit::Role(pg::role(&mut c, s, name, *everyone).await.map_err(err)?)
                 }
+                (Engine::Ora(_), Who::Role { name, .. }) => Edit::Oracle(Box::new(ora::state(&mut c, name).await.map_err(err)?)),
                 (Engine::Ms(s), Who::Login(name)) => Edit::Login(Box::new(ms::login(&mut c, s, name).await.map_err(err)?)),
                 (Engine::Ms(s), Who::Principal { db, name }) => {
                     let found = ms::principal(&mut c, s, db, name).await.map_err(err)?;
@@ -479,6 +505,7 @@ impl ServerUsers {
         let password = (!self.pw.is_empty()).then(|| self.pw.as_str());
         let statements = match (engine, &held.state, edit) {
             (Engine::Pg(s), Edit::Role(old), Edit::Role(new)) => pg::changes(s, old, new, password).map_err(err)?,
+            (Engine::Ora(_), Edit::Oracle(old), Edit::Oracle(new)) => ora::changes(old, new, password).map_err(err)?,
             (Engine::Ms(s), Edit::Login(old), Edit::Login(new)) => {
                 ms::login_changes(s, old, new, password, self.must_change).map_err(err)?
             }
@@ -619,6 +646,8 @@ impl ServerUsers {
             (Some(Edit::Principal(_)), Node::Defaults) => false,
             (Some(Edit::Login(_)), Node::Defaults) => false,
             (Some(Edit::Role(r)), Node::Membership) => !r.public,
+            (Some(Edit::Oracle(a)), Node::Membership) => !a.public,
+            (Some(Edit::Oracle(_)), Node::Defaults) => false,
             (Some(Edit::Role(_)), Node::On(Securable::Server)) => false,
             _ => true,
         };
@@ -690,6 +719,18 @@ impl ServerUsers {
                     }
                 }
             }
+            Edit::Oracle(a) => {
+                let what = match (a.public, a.role) {
+                    (true, _) => "About PUBLIC",
+                    (_, true) => "Role",
+                    _ => "User and quotas",
+                };
+                out.push(line(0, Node::Account, what, Icon::User));
+                if !a.public {
+                    out.push(line(0, Node::Membership, "Roles", Icon::Folder));
+                }
+                out.push(line(0, Node::On(Securable::Server), "System privileges", Icon::Server));
+            }
             Edit::Login(_) => {
                 out.push(line(0, Node::Account, "Login", Icon::User));
                 out.push(line(0, Node::Membership, "Server roles", Icon::Folder));
@@ -720,6 +761,22 @@ impl ServerUsers {
                             self.schema_rows(egui_ctx, "", schema, &mut out);
                         }
                     }
+                }
+            }
+            Engine::Ora(s) => {
+                // Schemas of Oracle's own appear when something is held there.
+                let mut schemas = s.schemas.clone();
+                let held = self.held.as_ref().map(|h| h.state.maps()).unwrap_or_default();
+                for on in edit.maps().into_iter().chain(held).flat_map(|m| m.keys()) {
+                    if let Securable::Object { schema, .. } | Securable::Column { schema, .. } = on {
+                        if !schemas.contains(schema) {
+                            schemas.push(schema.clone());
+                        }
+                    }
+                }
+                schemas.sort();
+                for schema in &schemas {
+                    self.schema_rows(egui_ctx, "", schema, &mut out);
                 }
             }
             Engine::Ms(s) => {
@@ -789,6 +846,7 @@ impl ServerUsers {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             let r = match session.dialect() {
                 Dialect::Postgres => pg::schema_objects(&mut c, &k.1).await,
+                Dialect::Oracle => ora::schema_objects(&mut c, &k.1).await,
                 _ => ms::schema_objects(&mut c, &k.0, &k.1).await,
             };
             r.map_err(|e| e.to_string())
@@ -811,6 +869,7 @@ impl ServerUsers {
                 Kind::Sequence => Icon::Index,
                 Kind::Function | Kind::TableFunction => Icon::Function,
                 Kind::Procedure => Icon::Procedure,
+                Kind::Package => Icon::Function,
                 Kind::Type => Icon::Text,
             };
             let table = matches!(kind, Kind::Table | Kind::View);
@@ -825,6 +884,7 @@ impl ServerUsers {
                 let mut c = session.conn().await.map_err(|e| e.to_string())?;
                 let r = match session.dialect() {
                     Dialect::Postgres => pg::columns(&mut c, &k.1, &k.2).await,
+                    Dialect::Oracle => ora::columns(&mut c, &k.1, &k.2).await,
                     _ => ms::columns(&mut c, &k.0, &k.1, &k.2).await,
                 };
                 r.map_err(|e| e.to_string())
@@ -891,6 +951,7 @@ impl ServerUsers {
     fn noun(&self) -> &'static str {
         match (&self.engine, &self.scope) {
             (Some(Engine::Pg(_)), _) => "Role",
+            (Some(Engine::Ora(_)), _) => "User or role",
             (_, None) => "Login",
             _ => "User or role",
         }
@@ -1017,6 +1078,7 @@ impl ServerUsers {
         match self.held.as_ref().map(|h| &h.state) {
             Some(Edit::Role(r)) => r.public,
             Some(Edit::Principal(p)) => p.fixed,
+            Some(Edit::Oracle(a)) => a.public || a.builtin,
             _ => false,
         }
     }
@@ -1054,6 +1116,7 @@ impl ServerUsers {
                     self.expanded.insert(on.clone());
                     self.node = Node::On(on);
                 } else {
+                    // Server permissions, or Oracle's system privileges.
                     self.node = Node::On(Securable::Server);
                 }
             }

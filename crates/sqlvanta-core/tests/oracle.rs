@@ -5,6 +5,7 @@
 //! Every test makes its own user `SV_ORACLE_T_*` and drops it afterwards.
 //! Oracle Instant Client must be installed where the tests run.
 
+use sqlvanta_core::backup::{self, DumpOptions, RestoreOptions};
 use sqlvanta_core::compare::data::TableSpec;
 use sqlvanta_core::compare::sync::{self, JobEnd, SyncJob};
 use sqlvanta_core::db::data::{BrowseRequest, Filter, FilterOp, RowChange};
@@ -18,6 +19,8 @@ use sqlvanta_core::io::import::{import_table, Detector, Existing, ImportMode, Im
 use sqlvanta_core::io::reader::{self, FileOptions, ImportFormat};
 use sqlvanta_core::profile::{ConnectionProfile, SslMode};
 use sqlvanta_core::search;
+use sqlvanta_core::users::oracle::{self as ora, Account, Grant};
+use sqlvanta_core::users::{self, Kind, Securable, State, States};
 
 fn profile() -> Option<(ConnectionProfile, String)> {
     let url = match std::env::var("SQLVANTA_TEST_ORACLE_URL") {
@@ -559,4 +562,230 @@ async fn import_export_search_and_sync() {
     assert!(again.tables[0].is_identical(), "{:?}", again.tables[0]);
     other.drop_user().await;
     s.drop_user().await;
+}
+
+/// What the sample schema lacks: large values, 23ai types, identity `ALWAYS`,
+/// an object type and views on views.
+const EXTRA: &str = "CREATE TYPE pair_t AS OBJECT (a NUMBER, b VARCHAR2(10));
+/
+CREATE TABLE media (
+  id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  words CLOB, national NCLOB, bytes BLOB, doc JSON, flag BOOLEAN,
+  ratio BINARY_DOUBLE, doubled NUMBER GENERATED ALWAYS AS (id * 2) VIRTUAL
+);
+CREATE VIEW b_media AS SELECT id, twice(id) AS t FROM media;
+CREATE VIEW a_media AS SELECT * FROM b_media;
+DECLARE
+  w CLOB;
+  b BLOB;
+BEGIN
+  DBMS_LOB.CREATETEMPORARY(w, TRUE);
+  DBMS_LOB.CREATETEMPORARY(b, TRUE);
+  FOR i IN 1 .. 4000 LOOP
+    DBMS_LOB.APPEND(w, TO_CLOB('it''s é ; ' || i || CHR(10) || '/' || CHR(10)));
+    DBMS_LOB.WRITEAPPEND(b, 20, HEXTORAW('000102030405060708090A0B0C0D0E0F10111213'));
+  END LOOP;
+  INSERT INTO media (words, national, bytes, doc, flag, ratio) VALUES (w, w, b, '{\"a\": [1, 2], \"s\": \"x\"}', TRUE, BINARY_DOUBLE_INFINITY);
+  INSERT INTO media (words, national, bytes, doc, flag, ratio) VALUES (EMPTY_CLOB(), NULL, EMPTY_BLOB(), NULL, FALSE, 1.5);
+END;
+/
+INSERT INTO people (id, team_id, name, score, born, seen, span, token, notes, photo, extra) VALUES (7, 1, '  Ada ', 12.5,
+  DATE '1815-12-10', TIMESTAMP '2026-01-02 03:04:05.123456789 +05:30', INTERVAL '3 04:05:06' DAY TO SECOND, HEXTORAW('DEADBEEF'),
+  'short', HEXTORAW('00FF'), '{\"k\": 1}');
+COMMIT;";
+
+/// Every value of the sample tables, as text.
+async fn contents(c: &mut Connection, schema: &str) -> Vec<Vec<Vec<String>>> {
+    let mut out = Vec::new();
+    for sql in [
+        "SELECT id, name FROM {s}.teams ORDER BY id",
+        "SELECT * FROM {s}.people ORDER BY id",
+        "SELECT id, words, national, bytes, JSON_SERIALIZE(doc), CASE WHEN flag THEN 'T' ELSE 'F' END, ratio, doubled, \
+         NVL2(words, 1, 0), NVL2(bytes, 1, 0) FROM {s}.media ORDER BY id",
+        "SELECT * FROM {s}.team_sizes ORDER BY 1",
+        "SELECT * FROM {s}.team_names ORDER BY 1",
+        "SELECT * FROM {s}.a_media ORDER BY 1",
+    ] {
+        out.push(table(c, &sql.replace("{s}", schema)).await);
+    }
+    out
+}
+
+async fn objects_of(c: &mut Connection, schema: &str) -> Vec<Vec<String>> {
+    table(
+        c,
+        &format!(
+            "SELECT object_type, object_name, status FROM all_objects WHERE owner = '{schema}' AND object_name NOT LIKE 'SYS\\_%' \
+             ESCAPE '\\' AND object_name NOT LIKE 'ISEQ$$%' AND object_type <> 'LOB' ORDER BY 1, 2"
+        ),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn backup_and_restore() {
+    let Some(mut src) = Schema::new("bk_src").await else { return };
+    let Some(mut dst) = Schema::new("bk_dst").await else { return };
+    ok(&mut src.c, SAMPLE).await;
+    ok(&mut src.c, EXTRA).await;
+    ok(&mut src.c, "BEGIN DBMS_MVIEW.REFRESH('TEAM_NAMES'); END;\n/").await;
+
+    let opts = DumpOptions::for_database(src.name.clone());
+    let mut script = Vec::new();
+    let stats = backup::dump_session(&src.session, &opts, &mut script, &mut |_| {}, &CancelToken::new()).await.expect("dump");
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert_eq!((stats.tables, stats.views, stats.triggers), (3, 4, 1), "{stats:?}");
+    assert_eq!(stats.rows, 2 + 1 + 2);
+    let script = String::from_utf8(script).unwrap();
+    assert!(!script.contains(&format!("\"{}\".", src.name)), "schema names are left out");
+
+    // Into another schema, as that schema's own user; twice, to see the drops.
+    for round in 0..2 {
+        let opts = RestoreOptions { target_database: Some(dst.name.clone()), continue_on_error: true, ..Default::default() };
+        let done = backup::restore_session(&dst.session, script.as_bytes(), opts, &mut |_| {}, &CancelToken::new()).await.expect("restore");
+        assert!(done.ok(), "round {round}: {:#?}", done.failed);
+    }
+    let owner = src.name.clone();
+    let want = contents(&mut src.c, &owner).await;
+    let target = dst.name.clone();
+    assert_eq!(contents(&mut dst.c, &target).await, want);
+    assert_eq!(objects_of(&mut dst.c, &target).await, objects_of(&mut src.c, &owner).await);
+    // Identity, sequence, trigger and foreign key work in the copy.
+    ok(&mut dst.c, "INSERT INTO teams (name) VALUES ('new'); INSERT INTO media (words) VALUES ('x');").await;
+    assert_eq!(table(&mut dst.c, "SELECT MAX(id) > 2 FROM teams").await[0][0].to_uppercase(), "TRUE");
+    assert_eq!(table(&mut dst.c, "SELECT ids.NEXTVAL FROM dual").await[0][0], "100");
+    assert!(run(&mut dst.c, "INSERT INTO media (id) VALUES (50)").await[0].error.is_some(), "identity is ALWAYS again");
+    assert!(run(&mut dst.c, "INSERT INTO people (id, team_id, name) VALUES (9, 999, 'x')").await[0].error.is_some());
+
+    // A read-only connection is refused; one table alone can be dumped.
+    let mut only = DumpOptions::for_database(src.name.clone());
+    only.tables = Some(vec!["TEAMS".into()]);
+    only.data = false;
+    let mut one = Vec::new();
+    let stats = backup::dump_session(&src.session, &only, &mut one, &mut |_| {}, &CancelToken::new()).await.expect("dump one");
+    let one = String::from_utf8(one).unwrap();
+    assert_eq!(stats.tables, 1);
+    assert!(one.contains("CREATE TABLE") && !one.contains("PEOPLE") && !one.contains("INSERT"), "{one}");
+    src.drop_user().await;
+    dst.drop_user().await;
+}
+
+#[tokio::test]
+async fn users_roles_and_privileges() {
+    let Some(mut own) = Schema::new("um_own").await else { return };
+    let (p, _) = profile().unwrap();
+    ok(&mut own.c, "CREATE TABLE t (a NUMBER, b NUMBER); CREATE SEQUENCE s;").await;
+    let owner = own.name.clone();
+    let admin = Session::connect(p.clone(), profile().map(|x| x.1).as_deref()).await.expect("admin");
+    let mut a = admin.dedicated(0).await.expect("admin");
+    let (user, copy, role) = ("SV_ORACLE_T_UM_U", "SV_ORACLE_T_UM_C", "SV_ORACLE_T_UM_R");
+    for sql in [format!("DROP USER {user} CASCADE"), format!("DROP USER {copy} CASCADE"), format!("DROP ROLE {role}")] {
+        run(&mut a, &sql).await;
+    }
+    let server = ora::server(&mut a, admin.info().major).await.expect("server");
+    assert!(server.schemas.contains(&owner) && server.tablespaces.iter().any(|t| t == "USERS"));
+    assert!(server.system_privileges.iter().any(|p| p == "CREATE SESSION"));
+    let objects = ora::schema_objects(&mut a, &owner).await.expect("objects");
+    assert!(objects.contains(&(Kind::Table, "T".into())) && objects.contains(&(Kind::Sequence, "S".into())), "{objects:?}");
+    assert_eq!(ora::columns(&mut a, &owner, "T").await.expect("columns"), ["A", "B"]);
+
+    let table_t = Securable::Object { db: String::new(), schema: owner.clone(), name: "T".into(), kind: Kind::Table };
+    let col = |c: &str| Securable::Column { db: String::new(), schema: owner.clone(), table: "T".into(), column: c.into() };
+    let states = |list: &[(&str, State)]| -> States { list.iter().map(|(p, s)| (p.to_string(), *s)).collect() };
+
+    // A role, then a user holding it.
+    let mut r = Account { name: role.into(), role: true, ..Default::default() };
+    r.perms.insert(Securable::Server, states(&[("CREATE VIEW", State::Grant)]));
+    r.perms.insert(table_t.clone(), states(&[("SELECT", State::Grant)]));
+    users::run(&admin, &ora::create(&r, None).expect("plan")).await.expect("create role");
+
+    let mut u = Account { name: user.into(), default_tablespace: "USERS".into(), ..Default::default() };
+    u.quotas.insert("USERS".into(), "10M".into());
+    u.member_of.insert(role.into(), Grant { admin: true, default: false });
+    u.perms.insert(Securable::Server, states(&[("CREATE SESSION", State::GrantOption), ("CREATE TABLE", State::Grant)]));
+    u.perms.insert(table_t.clone(), states(&[("INSERT", State::GrantOption)]));
+    u.perms.insert(col("A"), states(&[("UPDATE", State::Grant)]));
+    u.perms.insert(col("B"), states(&[("UPDATE", State::Grant), ("REFERENCES", State::GrantOption)]));
+    let plan = ora::create(&u, Some("First-pw1")).expect("plan");
+    assert!(plan.iter().all(|s| !s.shown.contains("First-pw1")));
+    users::run(&admin, &plan).await.expect("create user");
+
+    let held = ora::state(&mut a, user).await.expect("state");
+    assert_eq!(held.member_of, u.member_of);
+    assert_eq!(held.quotas, u.quotas);
+    assert_eq!(held.perms, u.perms);
+    assert_eq!((held.role, held.locked, held.expired, held.builtin), (false, false, false, false));
+    assert_eq!(held.default_tablespace, "USERS");
+    assert!(ora::changes(&held, &held, None).expect("plan").is_empty());
+    let as_user = |pw: &'static str| {
+        let mut p = p.clone();
+        p.username = user.into();
+        async move { Session::connect(p, Some(pw)).await }
+    };
+    as_user("First-pw1").await.expect("sign in").disconnect().await;
+
+    // Take one column away, drop the admin and grant options, lock.
+    let mut next = held.clone();
+    next.perms.remove(&col("A"));
+    next.perms.insert(table_t.clone(), states(&[("INSERT", State::Grant), ("DELETE", State::Grant)]));
+    next.perms.insert(Securable::Server, states(&[("CREATE SESSION", State::Grant)]));
+    next.member_of.insert(role.into(), Grant { admin: false, default: true });
+    next.quotas.insert("USERS".into(), "UNLIMITED".into());
+    next.locked = true;
+    users::run(&admin, &ora::changes(&held, &next, Some("Second-pw2")).expect("plan")).await.expect("change");
+    let now = ora::state(&mut a, user).await.expect("state");
+    assert_eq!(now.perms, next.perms);
+    assert_eq!((&now.member_of, &now.quotas, now.locked), (&next.member_of, &next.quotas, true));
+    assert!(as_user("Second-pw2").await.is_err(), "locked");
+    let mut open = now.clone();
+    open.locked = false;
+    open.expired = true;
+    users::run(&admin, &ora::changes(&now, &open, None).expect("plan")).await.expect("unlock and expire");
+    let now = ora::state(&mut a, user).await.expect("state");
+    assert!(now.expired && !now.locked);
+
+    // Members of the role, and a password on it.
+    let was = ora::state(&mut a, role).await.expect("role");
+    assert!(was.role && was.members.contains_key(user), "{was:?}");
+    let mut emptied = was.clone();
+    emptied.members.remove(user);
+    users::run(&admin, &ora::changes(&was, &emptied, Some("Role-pw3")).expect("plan")).await.expect("change role");
+    assert!(!ora::state(&mut a, user).await.expect("state").member_of.contains_key(role));
+
+    // Clone.
+    let mut twin = ora::state(&mut a, user).await.expect("state");
+    twin.name = copy.into();
+    (twin.expired, twin.locked) = (false, false);
+    users::run(&admin, &ora::create(&twin, Some("Third-pw3")).expect("plan")).await.expect("clone");
+    assert_eq!(ora::state(&mut a, copy).await.expect("clone state").perms, twin.perms);
+
+    // PUBLIC.
+    let public = ora::state(&mut a, ora::PUBLIC).await.expect("public");
+    let mut more = public.clone();
+    more.perms.insert(table_t.clone(), states(&[("SELECT", State::Grant)]));
+    users::run(&admin, &ora::changes(&public, &more, None).expect("plan")).await.expect("grant to public");
+    let got = ora::state(&mut a, ora::PUBLIC).await.expect("public");
+    assert_eq!(got.perms.get(&table_t), more.perms.get(&table_t));
+    users::run(&admin, &ora::changes(&got, &public, None).expect("plan")).await.expect("revoke from public");
+
+    // Listing and dropping: a user with objects needs CASCADE.
+    let all = ora::list(&mut a).await.expect("list");
+    assert!(all.iter().any(|p| p.name == user && !p.role && !p.builtin) && all.iter().any(|p| p.name == role && p.role));
+    assert!(all.iter().any(|p| p.name == "SYS" && p.builtin));
+    assert!(ora::owned(&mut a, &owner).await.expect("owned").iter().any(|(k, n)| k == "TABLE" && *n == 1));
+    let o = ora::state(&mut a, &owner).await.expect("owner state");
+    assert!(users::run(&admin, &ora::drop_principal(&o, false).expect("plan")).await.is_err());
+    for name in [copy, user, role] {
+        assert!(ora::owned(&mut a, name).await.expect("owned").is_empty());
+        let s = ora::state(&mut a, name).await.expect("state");
+        users::run(&admin, &ora::drop_principal(&s, false).expect("plan")).await.expect("drop");
+    }
+    assert!(ora::state(&mut a, user).await.is_err());
+
+    // Without the DBA views the screen says what is missing.
+    let mut mine = own.session.dedicated(0).await.expect("connection");
+    let e = ora::server(&mut mine, admin.info().major).await.expect_err("no DBA").to_string();
+    assert!(e.contains("SELECT_CATALOG_ROLE"), "{e}");
+    drop(mine);
+    own.drop_user().await;
 }

@@ -15,20 +15,24 @@ use crate::theme;
 /// The fields of "Add new" and "Clone".
 #[derive(Default)]
 pub struct NewForm {
-    name: String,
-    pw: Zeroizing<String>,
-    pw2: Zeroizing<String>,
-    can_login: bool,
+    pub(super) name: String,
+    pub(super) pw: Zeroizing<String>,
+    pub(super) pw2: Zeroizing<String>,
+    pub(super) can_login: bool,
     login_kind: LoginKind,
     check_policy: bool,
     check_expiration: bool,
     must_change: bool,
     default_database: String,
     /// A database role instead of a user.
-    role: bool,
+    pub(super) role: bool,
     user_kind: UserKind,
     login: String,
     default_schema: String,
+    /// Oracle account settings; empty for the server's own defaults.
+    pub(super) tablespace: String,
+    pub(super) temporary: String,
+    pub(super) profile: String,
 }
 
 pub enum Dialog {
@@ -39,6 +43,11 @@ pub enum Dialog {
         deps: Dependencies,
         reassign: bool,
         to: String,
+    },
+    DropOracle {
+        state: Box<sqlvanta_core::users::oracle::Account>,
+        owned: Vec<(String, u64)>,
+        cascade: bool,
     },
     DropLogin {
         state: Box<LoginState>,
@@ -63,7 +72,7 @@ pub fn remap_pending(user: &DbState, login: &str, statements: Vec<Stmt>) -> Pend
     }
 }
 
-fn delete_pending(title: String, warnings: Vec<String>, statements: Vec<Stmt>, ok: &'static str, name: &str) -> Pending {
+pub(super) fn delete_pending(title: String, warnings: Vec<String>, statements: Vec<Stmt>, ok: &'static str, name: &str) -> Pending {
     Pending { title, warnings, statements, success: format!("Deleted {name}"), ok, danger: true, then: None, expect: None }
 }
 
@@ -93,6 +102,7 @@ impl ServerUsers {
                 form.user_kind = p.kind;
                 form.default_schema = p.default_schema.clone();
             }
+            Some(Edit::Oracle(a)) => self.oracle_clone_form(&mut form, a),
             None => return,
         }
         self.dialog = Some(Dialog::Clone(form));
@@ -103,6 +113,11 @@ impl ServerUsers {
         let (Some(engine), Some(held)) = (self.engine.clone(), self.held.as_ref()) else { return };
         let session = self.handle.session.clone();
         self.error = None;
+        if let Edit::Oracle(a) = &held.state {
+            let a = a.clone();
+            self.open_oracle_delete(egui_ctx, &a);
+            return;
+        }
         match (&held.state, engine) {
             (Edit::Role(r), Engine::Pg(server)) => {
                 let name = r.name.clone();
@@ -156,6 +171,7 @@ impl ServerUsers {
         let err = |e: sqlvanta_core::Error| e.to_string();
         let password = (!f.pw.is_empty()).then(|| f.pw.as_str());
         let (statements, then) = match engine {
+            Engine::Ora(_) => self.oracle_create(f, clone, password)?,
             Engine::Pg(s) => {
                 let mut role = match held {
                     Some(Edit::Role(r)) => r.clone(),
@@ -233,6 +249,7 @@ impl ServerUsers {
                     check_row(ui, "Login", &mut f.can_login, "may connect");
                     password(ui, f);
                 }
+                Engine::Ora(s) => self.oracle_fields(ui, s, f, clone),
                 Engine::Ms(s) if database_scope.is_none() => {
                     if !clone {
                         ui.label("Authentication");
@@ -365,6 +382,10 @@ impl ServerUsers {
                             ui.colored_label(theme::WARNING, format!("It owns databases, which sa takes over: {}", owned.join(", ")));
                         }
                     }
+                    Dialog::DropOracle { state, owned, cascade } => {
+                        ui.heading(format!("Delete {} {}", if state.role { "role" } else { "user" }, state.name));
+                        egui::ScrollArea::vertical().max_height(max).show(ui, |ui| Self::oracle_delete_body(ui, state, owned, cascade));
+                    }
                     Dialog::Discard(who) => {
                         ui.heading("Unsaved changes");
                         ui.label(format!("Discard the changes and open {}?", who.name()));
@@ -382,7 +403,7 @@ impl ServerUsers {
                     let ok = match &d {
                         Dialog::New(_) => "Create…",
                         Dialog::Clone(_) => "Clone…",
-                        Dialog::DropRole { .. } | Dialog::DropLogin { .. } => "Continue…",
+                        Dialog::DropRole { .. } | Dialog::DropLogin { .. } | Dialog::DropOracle { .. } => "Continue…",
                         Dialog::Discard(_) | Dialog::DiscardScope(_) => "Discard",
                     };
                     if ui.button(ok).clicked() {
@@ -437,6 +458,7 @@ impl ServerUsers {
                 let title = format!("Delete role {name}? This cannot be undone.");
                 Some(delete_pending(title, warnings, statements, "Delete role", name))
             }
+            Dialog::DropOracle { state, owned, cascade } => Some(self.oracle_delete_plan(state, owned, *cascade)?),
             Dialog::DropLogin { state, owned, users } => Some(delete_pending(
                 format!("Delete login {}? This cannot be undone.", state.name),
                 Vec::new(),
