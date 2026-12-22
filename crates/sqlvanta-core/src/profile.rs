@@ -662,4 +662,34 @@ mod tests {
         p.host.clear();
         assert!(p.validate().is_err());
     }
+
+    #[test]
+    fn old_files_load_and_secrets_are_never_written_or_printed() {
+        let old = r#"{"id":"6f9619ff-8b86-d011-b42d-00cf4fc964ff","name":"Old","engine":"postgres","host":"h","port":5432,
+                      "username":"u","ssh":{"enabled":true,"host":"b","port":22,"username":"s","key_path":""}}"#;
+        let mut p: ConnectionProfile = serde_json::from_str(old).unwrap();
+        assert!(p.validate().is_ok());
+        assert_eq!((p.auth_kind(), p.ssh.jumps.len(), &p.auth_options), (AuthKind::Password, 0, &AuthOptions::default()));
+        p.ssh.jumps.push(JumpHost { secret: Secret::new("hop-password-42"), ..Default::default() });
+        let written = serde_json::to_string(&p).unwrap();
+        assert!(!written.contains("hop-password-42") && !written.contains("secret"));
+        assert!(!format!("{p:?}").contains("hop-password-42"));
+        let id = p.id;
+        assert_eq!(p.secret_suffixes(), ["".to_string(), ":ssh".into(), format!(":ssh:{}", p.ssh.jumps[0].id)]);
+        let mut q: ConnectionProfile = serde_json::from_str(&written).unwrap();
+        assert!(q.ssh.jumps[0].secret.is_empty());
+        q.load_jump_secrets(id, |k| k.ends_with(&q_suffix(&p)).then(|| Zeroizing::new("back".into())));
+        assert_eq!(q.ssh.jumps[0].secret.expose(), "back");
+    }
+
+    fn q_suffix(p: &ConnectionProfile) -> String {
+        format!(":ssh:{}", p.ssh.jumps[0].id)
+    }
+
+    #[test]
+    fn sign_in_from_a_url() {
+        let (p, _) = ConnectionProfile::from_url("x", "postgres://u@db/x?auth=aws_iam&aws-region=eu-west-1&aws-profile=dev").unwrap();
+        assert_eq!((p.auth_kind(), p.auth_options.aws_region.as_str()), (AuthKind::AwsIam, "eu-west-1"));
+        assert!(ConnectionProfile::from_url("x", "postgres://u@db?auth=magic").is_err());
+    }
 }
