@@ -213,9 +213,10 @@ fn shortcuts() -> Vec<(Modifiers, Key, Do, &'static str)> {
         (NONE, Key::F10, o(ObjCmd::ForeignKeys), "Relationships / foreign keys"),
         (ca, Key::E, o(ObjCmd::Backup), "Backup as SQL dump"),
         (cs, Key::Q, o(ObjCmd::Restore), "Restore from SQL dump"),
-        (cs, Key::M, o(ObjCmd::Import), "Import CSV or JSON data"),
+        (cs, Key::M, o(ObjCmd::Import), "Import data from a file"),
+        (ca, Key::O, o(ObjCmd::ImportExternal), "Import external data"),
         (CTRL, Key::Q, o(ObjCmd::Compare), "Schema synchronization"),
-        (ca, Key::W, o(ObjCmd::Compare), "Data synchronization"),
+        (ca, Key::W, o(ObjCmd::DataSync), "Data synchronization"),
         (ca, Key::D, o(ObjCmd::ErDiagram), "Schema designer"),
         (CTRL, Key::K, o(ObjCmd::QueryBuilder), "Query builder"),
         (CTRL, Key::U, o(ObjCmd::Users), "User manager"),
@@ -616,7 +617,7 @@ impl SqlVantaApp {
                         self.servers.insert(id, h.clone());
                         let mut w = Workspace::new(Some(h));
                         if !db.is_empty() {
-                            w.explorer.reveal(explorer::Node::Folder(db, ObjectKind::Table));
+                            w.explorer.reveal(explorer::Node::Folder(db.clone(), ObjectKind::Table));
                         }
                         w.new_query(None, String::new());
                         self.spaces.push(w);
@@ -1011,8 +1012,11 @@ impl SqlVantaApp {
             });
             ui.menu_button("Powertools", |ui| {
                 obj(ui, ObjCmd::Compare);
+                obj(ui, ObjCmd::DataSync);
+                obj(ui, ObjCmd::VisualCompare);
                 add(ui, true, Some(Icon::Clock), "Scheduled backups…", Do::Schedules);
                 obj(ui, ObjCmd::Import);
+                obj(ui, ObjCmd::ImportExternal);
                 ui.separator();
                 obj(ui, ObjCmd::QueryBuilder);
                 obj(ui, ObjCmd::ErDiagram);
@@ -1106,7 +1110,7 @@ impl SqlVantaApp {
         b(ui, Icon::Format, q, "Format current query (F12)", t(Cmd::FormatCurrent));
         b(ui, Icon::Builder, ok(ObjCmd::QueryBuilder), "Query builder (Ctrl+K)", Do::Obj(ObjCmd::QueryBuilder));
         b(ui, Icon::Diagram, ok(ObjCmd::ErDiagram), "Schema designer (Ctrl+Alt+D)", Do::Obj(ObjCmd::ErDiagram));
-        b(ui, Icon::DbSync, ok(ObjCmd::Compare), "Compare and synchronize (Ctrl+Q)", Do::Obj(ObjCmd::Compare));
+        b(ui, Icon::DbSync, ok(ObjCmd::Compare), "Schema synchronization (Ctrl+Q)", Do::Obj(ObjCmd::Compare));
         b(ui, Icon::Clock, true, "Scheduled backups (Ctrl+Alt+S)", Do::Schedules);
         b(ui, Icon::Chart, ok(ObjCmd::Dashboard), "Server dashboard", Do::Obj(ObjCmd::Dashboard));
         if let Some(d) = pick {
@@ -1476,7 +1480,7 @@ impl SqlVantaApp {
         self.goto_server(id);
         let db = self.servers[&id].session.profile().database.clone();
         if let Some(w) = self.workspace(id) {
-            w.explorer.reveal(explorer::Node::Folder(db, ObjectKind::Table));
+            w.explorer.reveal(explorer::Node::Folder(db.clone(), ObjectKind::Table));
         }
         let obj = |c| Do::Obj(c);
         match target.split_once(':').unwrap_or((target.as_str(), "")) {
@@ -1497,6 +1501,27 @@ impl SqlVantaApp {
             ("users", _) => self.perform(obj(ObjCmd::Users), ctx, actions),
             ("backup", _) => self.perform(obj(ObjCmd::Backup), ctx, actions),
             ("compare", _) => self.perform(obj(ObjCmd::Compare), ctx, actions),
+            // `sync:source>target`, `datasync:source>target`, `visual:source>target`, `import:file`.
+            (mode @ ("sync" | "datasync" | "visual"), dbs) => {
+                use crate::tabs::compare::{CompareTab, Mode};
+                let mode = match mode {
+                    "sync" => Mode::Schema,
+                    "datasync" => Mode::Data,
+                    _ => Mode::Visual,
+                };
+                let (a, b) = dbs.split_once('>').unwrap_or((dbs, ""));
+                let mut t = CompareTab::with_mode(self.servers[&id].clone(), Some(a.into()), mode);
+                t.preset(a, b);
+                actions.push(Action::OpenTab(Box::new(t)));
+            }
+            ("external", _) => self.perform(obj(ObjCmd::ImportExternal), ctx, actions),
+            ("import", file) => {
+                let mut t = crate::tabs::import::ImportTab::new(self.servers[&id].clone(), db.clone(), String::new());
+                if !file.is_empty() {
+                    t.preset_file(file);
+                }
+                actions.push(Action::OpenTab(Box::new(t)));
+            }
             (t, view) => {
                 if let Some((d, t)) = t.split_once('.') {
                     let (database, table) = (d.to_string(), t.to_string());

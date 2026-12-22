@@ -106,6 +106,9 @@ pub enum ObjCmd {
     Import,
     DataGen,
     Compare,
+    DataSync,
+    VisualCompare,
+    ImportExternal,
     ErDiagram,
     QueryBuilder,
     Users,
@@ -709,7 +712,7 @@ impl Explorer {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare] {
+                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare, ObjCmd::DataSync] {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
@@ -733,7 +736,11 @@ impl Explorer {
                     }
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare] {
+                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare, ObjCmd::DataSync] {
+                    item(ui, self, s, &mut cmd, c);
+                }
+                ui.separator();
+                for c in [ObjCmd::VisualCompare, ObjCmd::Import, ObjCmd::ImportExternal] {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
@@ -784,6 +791,7 @@ impl Explorer {
                 ui.separator();
                 item(ui, self, s, &mut cmd, ObjCmd::Backup);
                 item(ui, self, s, &mut cmd, ObjCmd::Import);
+                item(ui, self, s, &mut cmd, ObjCmd::VisualCompare);
                 ui.separator();
                 item(ui, self, s, &mut cmd, ObjCmd::Create(ObjectKind::Trigger));
                 item(ui, self, s, &mut cmd, ObjCmd::Refresh);
@@ -831,7 +839,9 @@ impl Explorer {
                     && (table || (mysql && matches!(self.selected, Node::Object(_, ObjectKind::View, _))))
             }
             ObjCmd::Duplicate | ObjCmd::Maintenance(_) => mysql && table && !ro,
-            ObjCmd::Truncate | ObjCmd::Import | ObjCmd::DataGen => table && !ro,
+            ObjCmd::Truncate | ObjCmd::DataGen => table && !ro,
+            ObjCmd::Import | ObjCmd::ImportExternal => db && !ro,
+            ObjCmd::DataSync | ObjCmd::VisualCompare => true,
             ObjCmd::Drop => (object || table) && !ro,
             ObjCmd::ShowCreate => object || table,
             ObjCmd::Backup | ObjCmd::Restore => caps.backup,
@@ -1051,9 +1061,18 @@ impl Explorer {
                 actions.push(tab(Box::new(b)));
             }
             ObjCmd::Import => {
-                if let Some((d, _, t)) = target {
-                    actions.push(tab(Box::new(tabs::import::ImportTab::new(s.clone(), d, t))));
+                let table = target.filter(|t| t.1 == ObjectKind::Table).map(|t| t.2).unwrap_or_default();
+                actions.push(tab(Box::new(tabs::import::ImportTab::new(s.clone(), db, table))));
+            }
+            ObjCmd::ImportExternal => actions.push(tab(Box::new(tabs::import::ImportTab::external(s.clone(), db)))),
+            ObjCmd::DataSync | ObjCmd::VisualCompare => {
+                use tabs::compare::{CompareTab, Mode};
+                let mode = if cmd == ObjCmd::DataSync { Mode::Data } else { Mode::Visual };
+                let mut t = CompareTab::with_mode(s.clone(), (!db.is_empty()).then_some(db), mode);
+                if let Some((_, ObjectKind::Table, table)) = target {
+                    t.show_table(&table);
                 }
+                actions.push(tab(Box::new(t)));
             }
             ObjCmd::DataGen => {
                 if let Some((d, _, t)) = target {
@@ -1218,9 +1237,12 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::ShowCreate => ("Show CREATE statement", None, ""),
         ObjCmd::Backup => ("Backup as SQL dump…", Some(Icon::DbExport), "Ctrl+Alt+E"),
         ObjCmd::Restore => ("Restore from SQL dump…", Some(Icon::DbImport), "Ctrl+Shift+Q"),
-        ObjCmd::Import => ("Import CSV / JSON data…", Some(Icon::DbImport), "Ctrl+Shift+M"),
+        ObjCmd::Import => ("Import data from a file…", Some(Icon::DbImport), "Ctrl+Shift+M"),
+        ObjCmd::ImportExternal => ("Import external data (ODBC, other connection)…", Some(Icon::DbImport), "Ctrl+Alt+O"),
+        ObjCmd::DataSync => ("Data synchronization…", Some(Icon::DbSync), "Ctrl+Alt+W"),
+        ObjCmd::VisualCompare => ("Visual data compare…", Some(Icon::DbSync), ""),
         ObjCmd::DataGen => ("Generate test data…", None, ""),
-        ObjCmd::Compare => ("Compare and synchronize…", Some(Icon::DbSync), "Ctrl+Q"),
+        ObjCmd::Compare => ("Schema synchronization…", Some(Icon::DbSync), "Ctrl+Q"),
         ObjCmd::ErDiagram => ("Schema designer (ER diagram)", Some(Icon::Diagram), "Ctrl+Alt+D"),
         ObjCmd::QueryBuilder => ("Query builder", Some(Icon::Builder), "Ctrl+K"),
         ObjCmd::Users => ("User manager", Some(Icon::User), "Ctrl+U"),
