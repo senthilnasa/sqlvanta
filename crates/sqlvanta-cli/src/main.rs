@@ -227,6 +227,12 @@ enum JobCommand {
 }
 
 fn main() -> ExitCode {
+    // Windows gives the main thread 1 MB, too little for the futures of dumps and jobs.
+    let cli = std::thread::Builder::new().stack_size(8 << 20).spawn(cli_main);
+    cli.ok().and_then(|t| t.join().ok()).unwrap_or(ExitCode::FAILURE)
+}
+
+fn cli_main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| "warn".into()))
         .with_writer(io::stderr)
