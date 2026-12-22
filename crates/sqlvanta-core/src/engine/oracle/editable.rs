@@ -30,7 +30,8 @@ fn name(sql: &str, p: &Piece) -> Option<String> {
     let t = p.text(sql);
     match p.kind {
         Kind::Quoted => t.strip_prefix('"')?.strip_suffix('"').map(str::to_string),
-        Kind::Word if !t.starts_with(|c: char| c.is_ascii_digit()) => Some(t.to_uppercase()),
+        // `@` names a database link.
+        Kind::Word if !t.starts_with(|c: char| c.is_ascii_digit()) && !t.contains('@') => Some(t.to_uppercase()),
         _ => None,
     }
 }
