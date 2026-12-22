@@ -157,6 +157,9 @@ pub(super) async fn dump(session: &Session, dump: &mut Dump<'_, '_>) -> Result<(
     )
     .await?;
     let opts = dump.opts;
+    if opts.drop_database {
+        return Err(Error::invalid("An Oracle dump cannot drop its schema: that is the user manager's DROP USER"));
+    }
     let databases = opts.databases.clone();
     for owner in &databases {
         if conn.rows("SELECT 1 FROM all_users WHERE username = :1", vec![ora::text(owner)]).await?.is_empty() {

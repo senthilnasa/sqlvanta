@@ -164,6 +164,8 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineKind>) {
     let mysql = matches!(engine, None | Some(EngineKind::MySql));
     let postgres = engine == Some(EngineKind::Postgres);
+    // A schema is a user: the script neither creates nor drops it.
+    let oracle = engine == Some(EngineKind::Oracle);
     let sqlite = engine == Some(EngineKind::Sqlite);
     heading(ui, "Export as SQL");
     ui.horizontal_wrapped(|ui| {
@@ -192,10 +194,13 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineK
 
     heading(ui, "Options written to file");
     ui.horizontal_wrapped(|ui| {
-        if !postgres && !sqlite {
+        if oracle {
+            let text = "Include \"ALTER SESSION SET CURRENT_SCHEMA\"";
+            ui.checkbox(&mut o.use_database, text).on_hover_text("Without it the script runs in the schema that is signed in");
+        } else if !postgres && !sqlite {
             ui.checkbox(&mut o.use_database, "Include \"USE database\"");
         }
-        if !sqlite {
+        if !sqlite && !oracle {
             let create = if postgres { "Include \"CREATE SCHEMA\"" } else { "Include \"CREATE DATABASE\"" };
             ui.checkbox(&mut o.create_database, create);
         }
@@ -209,6 +214,10 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineK
         ui.checkbox(&mut o.version_comment, "Write version and date comment");
     });
     ui.horizontal_wrapped(|ui| {
+        // Oracle takes one row per INSERT.
+        if oracle {
+            return;
+        }
         ui.checkbox(&mut o.bulk_insert, "Create bulk INSERT statements");
         ui.add_enabled_ui(o.bulk_insert, |ui| {
             let mut kb = (o.max_insert_bytes / 1024).max(1);
@@ -219,7 +228,7 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineK
             }
         });
     });
-    if !sqlite {
+    if !sqlite && !oracle {
         let (label, what) = if postgres { ("Include \"DROP SCHEMA\"", "schema") } else { ("Include \"DROP DATABASE\"", "database") };
         ui.checkbox(&mut o.drop_database, label);
         if o.drop_database {
@@ -536,7 +545,7 @@ impl BackupTab {
                 ui.vertical(|ui| {
                     // Leaves the options room in a narrow window.
                     ui.set_width((size.x * 0.4).clamp(200.0, 300.0));
-                    let what = if self.server.session.kind() == EngineKind::Postgres { "Schemas" } else { "Databases" };
+                    let what = if schemas(self.server.session.kind()) { "Schemas" } else { "Databases" };
                     ui.label(RichText::new(what).strong());
                     ui.horizontal(|ui| {
                         if ui.small_button("All").clicked() {
@@ -561,7 +570,7 @@ impl BackupTab {
                     if self.selected_dbs().len() == 1 {
                         self.tree.ui(ui, "bk_objects", (height - 210.0).max(140.0));
                     } else {
-                        let one = if self.server.session.kind() == EngineKind::Postgres { "schema" } else { "database" };
+                        let one = noun(self.server.session.kind());
                         ui.label(RichText::new(format!("Every object. Select one {one} to choose objects.")).color(theme::muted(ui)));
                     }
                 });
@@ -589,7 +598,7 @@ impl BackupTab {
 
         let options = self.build_options();
         let problem = if options.databases.is_empty() {
-            let what = if self.kind() == EngineKind::Postgres { "schema" } else { "database" };
+            let what = noun(self.kind());
             Some(format!("Select at least one {what}"))
         } else if options.objects.as_ref().is_some_and(Vec::is_empty) {
             Some("Select at least one object".to_string())
@@ -642,7 +651,7 @@ impl BackupTab {
             Some(Ok(s)) => {
                 ui.add_space(6.0);
                 let kind = self.server.session.kind();
-                let what = if kind == EngineKind::Postgres { "schema(s)" } else { "database(s)" };
+                let what = if schemas(kind) { "schema(s)" } else { "database(s)" };
                 // Only MySQL has events.
                 let events = if kind == EngineKind::MySql { format!("{} events, ", s.events) } else { String::new() };
                 ui.colored_label(
@@ -710,7 +719,7 @@ impl BackupTab {
                 });
                 ui.end_row();
                 let kind = self.server.session.kind();
-                let what = if kind == EngineKind::Postgres { "schema" } else { "database" };
+                let what = noun(kind);
                 ui.label(format!("Target {what}"));
                 ui.horizontal(|ui| {
                     if kind == EngineKind::Sqlite {
@@ -728,7 +737,10 @@ impl BackupTab {
                         for (d, _) in &self.dbs {
                             ui.selectable_value(&mut self.restore_target, RestoreTarget::Existing(d.clone()), d);
                         }
-                        ui.selectable_value(&mut self.restore_target, RestoreTarget::New, &new);
+                        // A new Oracle schema is a new user: the user manager makes it.
+                        if kind != EngineKind::Oracle {
+                            ui.selectable_value(&mut self.restore_target, RestoreTarget::New, &new);
+                        }
                     });
                     if self.restore_target == RestoreTarget::New {
                         ui.add(egui::TextEdit::singleline(&mut self.new_db).hint_text(format!("{what} name")).desired_width(160.0));
@@ -828,7 +840,7 @@ impl BackupTab {
         }
 
         if self.confirm_restore {
-            let what = if self.kind() == EngineKind::Postgres { "schema" } else { "database" };
+            let what = noun(self.kind());
             let target = match &self.restore_target {
                 _ if self.kind() == EngineKind::Sqlite => "its database file".to_string(),
                 RestoreTarget::FromFile => format!("the {what}s named in the file"),
@@ -941,6 +953,19 @@ impl BackupTab {
                 None => {}
             }
         }
+    }
+}
+
+/// Whether the engine's dumps are per schema.
+fn schemas(kind: EngineKind) -> bool {
+    matches!(kind, EngineKind::Postgres | EngineKind::Oracle)
+}
+
+fn noun(kind: EngineKind) -> &'static str {
+    if schemas(kind) {
+        "schema"
+    } else {
+        "database"
     }
 }
 

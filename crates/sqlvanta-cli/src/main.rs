@@ -90,10 +90,10 @@ enum Command {
         #[arg(long)]
         read_only: bool,
     },
-    /// SQL dump of databases (schemas on PostgreSQL).
+    /// SQL dump of databases (schemas on PostgreSQL and Oracle).
     Dump {
         target: String,
-        /// Databases (PostgreSQL: schemas) to dump. SQLite: none needed.
+        /// Databases (PostgreSQL, Oracle: schemas) to dump. SQLite: none needed.
         databases: Vec<String>,
         /// Output file (.sql or .sql.gz). Default: generated name.
         #[arg(short, long)]
@@ -142,7 +142,8 @@ enum Command {
     Restore {
         target: String,
         input: PathBuf,
-        /// Restore into this database, or PostgreSQL schema (one-database dumps).
+        /// Restore into this database, or schema (one-database dumps). An Oracle
+        /// schema must exist.
         #[arg(short, long)]
         database: Option<String>,
         #[arg(long)]
@@ -412,7 +413,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             let mut databases = databases;
             if databases.is_empty() {
                 if s.kind() != EngineKind::Sqlite {
-                    let what = if s.kind() == EngineKind::Postgres { "schemas" } else { "databases" };
+                    let what = if matches!(s.kind(), EngineKind::Postgres | EngineKind::Oracle) { "schemas" } else { "databases" };
                     bail!("name the {what} to dump (see `sqlvanta-cli databases`)");
                 }
                 databases.push("main".into());
