@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::info::InfoPane;
-use super::table::{copy_menu, footer_strip, next_view, TableTab};
+use super::table::{copy_menu, footer_strip, next_view, toggle_chart, TableTab};
 use super::{self as tabs};
 use super::{Action, AppCtx, Cmd, ServerHandle, TabStatus, TabView};
 use crate::export::{ExportJob, ExportSource};
@@ -39,7 +39,7 @@ use crate::icons::Icon;
 use crate::plan_view::{profile_html, profile_ui, Profile};
 use crate::runtime::{self, Task};
 use crate::theme;
-use crate::widgets::data::{self, DataAct, DataOpts, DataView, Paging};
+use crate::widgets::data::{self, DataAct, DataOpts, DataView, Paging, ViewMode};
 use crate::widgets::editor::{self, CompletionItem, Completions, EditorOptions, EditorState};
 use crate::widgets::highlight;
 use crate::widgets::strip::{strip, StripEvent, StripTab};
@@ -184,6 +184,8 @@ pub struct QueryTab {
     started: Option<Instant>,
     outcomes: Vec<StatementOutcome>,
     results: Vec<ResultItem>,
+    /// Views of earlier runs by result number, so that charts stay set up.
+    charts: Vec<DataView>,
     /// Make the next result editable (Execute and edit).
     edit_next: bool,
     /// The session holds state a reconnect would lose (transaction, SET...).
@@ -250,6 +252,7 @@ impl QueryTab {
             started: None,
             outcomes: Vec::new(),
             results: Vec::new(),
+            charts: Vec::new(),
             edit_next: false,
             stateful: false,
             messages: MessageFilter::All,
@@ -509,7 +512,12 @@ impl QueryTab {
         }
         self.outcomes = r.outcomes;
         let rows = ctx.settings.page_size as u64;
-        self.results.clear();
+        for (i, r) in self.results.drain(..).enumerate() {
+            match self.charts.get_mut(i) {
+                Some(kept) => *kept = r.view,
+                None => self.charts.push(r.view),
+            }
+        }
         for (i, o) in self.outcomes.iter_mut().enumerate() {
             for rs in std::mem::take(&mut o.result_sets) {
                 let mut it = ResultItem::new(i, o.sql.clone(), rs, rows);
@@ -518,6 +526,9 @@ impl QueryTab {
                     if it.source.is_none() {
                         ctx.toasts.warn("This result cannot be edited: it needs a table's primary key columns.");
                     }
+                }
+                if let Some(kept) = self.charts.get_mut(self.results.len()) {
+                    it.view.carry_chart(std::mem::take(kept));
                 }
                 self.results.push(it);
             }
@@ -1109,6 +1120,8 @@ impl QueryTab {
                         }));
                     }
                 }
+                DataAct::Notice(Ok(m)) => ctx.toasts.success(m),
+                DataAct::Notice(Err(e)) => ctx.toasts.error(e),
                 DataAct::Filters(_) | DataAct::Sort(_) | DataAct::Stop => {}
             }
         }
@@ -1580,6 +1593,21 @@ impl TabView for QueryTab {
                     }
                 }
                 _ => {}
+            },
+            Cmd::ShowChart => match self.bottom {
+                Bottom::TableData => return self.table.as_mut().is_some_and(|t| t.command(cmd, ctx, egui)),
+                bottom => {
+                    let i = if let Bottom::Result(i) = bottom { i } else { 0 };
+                    match self.results.get_mut(i) {
+                        Some(r) => {
+                            // From another pane this always shows the chart.
+                            let here = bottom == Bottom::Result(i);
+                            r.view.mode = if here { toggle_chart(r.view.mode) } else { ViewMode::Chart };
+                            self.bottom = Bottom::Result(i);
+                        }
+                        None => ctx.toasts.warn("Run a query that returns rows, then chart its result."),
+                    }
+                }
             },
             Cmd::ReloadCompletion => self.refresh_catalog(),
             Cmd::Rename(t) => self.title = t.clone(),

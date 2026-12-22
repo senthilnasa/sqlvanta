@@ -306,6 +306,8 @@ impl TableTab {
                 self.req.order_by = s;
                 self.load(egui);
             }
+            DataAct::Notice(Ok(m)) => ctx.toasts.success(m),
+            DataAct::Notice(Err(e)) => ctx.toasts.error(e),
         }
     }
 
@@ -560,6 +562,7 @@ impl TabView for TableTab {
             Cmd::Find => self.data.find(false),
             Cmd::FindNext => self.data.find(true),
             Cmd::NextView => self.data.mode = next_view(self.data.mode),
+            Cmd::ShowChart => self.data.mode = toggle_chart(self.data.mode),
             Cmd::ShowTable { database, table, .. } if *database == self.database && *table == self.table => {}
             _ => return false,
         }
@@ -617,6 +620,16 @@ pub fn next_view(m: ViewMode) -> ViewMode {
     match m {
         ViewMode::Grid => ViewMode::Form,
         ViewMode::Form => ViewMode::Text,
-        ViewMode::Text => ViewMode::Grid,
+        ViewMode::Text => ViewMode::Chart,
+        ViewMode::Chart => ViewMode::Grid,
+    }
+}
+
+/// The chart shortcut goes to the chart and back.
+pub fn toggle_chart(m: ViewMode) -> ViewMode {
+    if m == ViewMode::Chart {
+        ViewMode::Grid
+    } else {
+        ViewMode::Chart
     }
 }

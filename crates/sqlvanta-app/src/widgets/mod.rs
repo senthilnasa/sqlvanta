@@ -1,5 +1,6 @@
 pub mod blob;
 pub mod cells;
+pub mod chart;
 pub mod data;
 pub mod editor;
 pub mod fk;

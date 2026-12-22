@@ -149,6 +149,8 @@ pub enum Cmd {
     FocusResults,
     /// Cycle grid, form and text view.
     NextView,
+    /// Show the result as a chart, or go back to the grid.
+    ShowChart,
     /// Lower tab by number, from 1; 9 = last.
     LowerTab(usize),
     ShowTable {

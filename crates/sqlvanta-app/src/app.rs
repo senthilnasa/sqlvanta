@@ -255,7 +255,8 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
         (ALT, Key::C, t(Cmd::CopyOneLine), "Copy the statement as one line"),
         (CTRL, Key::E, t(Cmd::FocusEditor), "Go to the SQL editor"),
         (CTRL, Key::R, t(Cmd::FocusResults), "Go to the result"),
-        (CTRL, Key::L, t(Cmd::NextView), "Switch grid, form and text view"),
+        (CTRL, Key::L, t(Cmd::NextView), "Switch grid, form, text and chart view"),
+        (cs, Key::G, t(Cmd::ShowChart), "Chart the result or table data"),
         (cs, Key::E, t(Cmd::ExportResult), "Export the result or table data"),
         (ALT, Key::F5, t(Cmd::RefreshData), "Refresh the result or table data"),
         (cs, Key::I, t(Cmd::ShowInfo), "Show the Info tab"),
@@ -1288,7 +1289,8 @@ impl SqlVantaApp {
                 ui.separator();
                 add(ui, on, Some(Icon::Export), "Export result / table data…", t(Cmd::ExportResult));
                 add(ui, on, None, "Refresh result / table data", t(Cmd::RefreshData));
-                add(ui, on, None, "Switch grid / form / text view", t(Cmd::NextView));
+                add(ui, on, None, "Switch grid / form / text / chart view", t(Cmd::NextView));
+                add(ui, on, Some(Icon::Chart), "Chart of the result", t(Cmd::ShowChart));
                 ui.separator();
                 add(ui, on, None, "Refresh object browser", Do::Obj(ObjCmd::Refresh));
                 add(ui, on, None, "Collapse all in object browser", Do::CollapseAll);
