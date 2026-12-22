@@ -285,7 +285,10 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
         (ca, Key::W, o(ObjCmd::Compare), "Data synchronization"),
         (ca, Key::D, o(ObjCmd::ErDiagram), "Schema designer"),
         (CTRL, Key::K, o(ObjCmd::QueryBuilder), "Query builder"),
-        (CTRL, Key::U, o(ObjCmd::Users), "User manager"),
+        (CTRL, Key::U, o(ObjCmd::AddUser), "Add a new user"),
+        (ca, Key::U, o(ObjCmd::EditUser), "Edit a user"),
+        (cs, Key::W, o(ObjCmd::Privileges), "Manage privileges"),
+        (cs, Key::D, o(ObjCmd::DataSearch), "Data search"),
         (ca, Key::S, Do::Schedules, "Scheduled jobs"),
         (ca, Key::N, Do::Report, "SQL scheduler and reporting"),
         (cs, Key::Num1, Do::Pane(1), "Show or hide the object browser"),
@@ -614,6 +617,14 @@ impl SqlVantaApp {
                     self.query_command(&Cmd::ShowInfo, ctx, &mut more);
                 }
                 Action::SetColor { server, color } => self.set_color(server, color),
+                Action::TableCommand { server, database, table, is_view, cmd } => {
+                    self.goto_server(server);
+                    if let Some(w) = self.workspace(server) {
+                        let kind = if is_view { ObjectKind::View } else { ObjectKind::Table };
+                        w.explorer.reveal(explorer::Node::Object(database, kind, table));
+                    }
+                    more.push(Action::Command { server, cmd });
+                }
                 Action::Command { server, cmd } => {
                     if let Some(w) = self.workspace(server) {
                         if let Some(s) = w.server.clone() {
@@ -1204,6 +1215,7 @@ impl SqlVantaApp {
                 add(ui, on, Some(Icon::NewQuery), "New query editor", Do::NewQuery);
                 obj(ui, ObjCmd::QueryBuilder);
                 obj(ui, ObjCmd::ErDiagram);
+                obj(ui, ObjCmd::DataSearch);
                 ui.separator();
                 add(ui, on, Some(Icon::Folder), "Open in new tab…", Do::OpenFile);
                 add(ui, is_query, None, "Open in current tab…", Do::Tab(Cmd::OpenHere));
@@ -1400,6 +1412,12 @@ impl SqlVantaApp {
                 obj(ui, ObjCmd::Flush);
                 obj(ui, ObjCmd::Diagnostics(Diagnostic::Analyze));
                 obj(ui, ObjCmd::Restore);
+                ui.menu_button("      Users", |ui| {
+                    for c in [ObjCmd::AddUser, ObjCmd::EditUser, ObjCmd::Privileges] {
+                        obj(ui, c);
+                    }
+                });
+                obj(ui, ObjCmd::DataSearch);
                 ui.separator();
                 add(ui, on, Some(Icon::Info), "Info", Do::Tab(Cmd::ShowInfo));
                 add(ui, on, Some(Icon::Clock), "History", Do::Tab(Cmd::ShowHistory));
@@ -1429,6 +1447,7 @@ impl SqlVantaApp {
                 ui.separator();
                 obj(ui, ObjCmd::QueryBuilder);
                 obj(ui, ObjCmd::ErDiagram);
+                obj(ui, ObjCmd::DataSearch);
                 obj(ui, ObjCmd::DataGen);
             });
             ui.menu_button("Transaction", |ui| {
@@ -1948,9 +1967,21 @@ impl SqlVantaApp {
             }
             ("shortcuts", _) => self.show_shortcuts = true,
             ("dashboard", _) => self.perform(obj(ObjCmd::Dashboard), ctx, actions),
-            ("builder", _) => self.perform(obj(ObjCmd::QueryBuilder), ctx, actions),
+            ("builder", tables) => {
+                self.perform(obj(ObjCmd::QueryBuilder), ctx, actions);
+                if !tables.is_empty() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dev-builder"), tables.to_string()));
+                }
+            }
             ("er", _) => self.perform(obj(ObjCmd::ErDiagram), ctx, actions),
-            ("users", _) => self.perform(obj(ObjCmd::Users), ctx, actions),
+            ("users", "") => self.perform(obj(ObjCmd::Users), ctx, actions),
+            ("users", "add") => self.perform(obj(ObjCmd::AddUser), ctx, actions),
+            ("search", text) => {
+                self.perform(obj(ObjCmd::DataSearch), ctx, actions);
+                if !text.is_empty() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dev-search"), text.to_string()));
+                }
+            }
             ("backup", _) => self.perform(obj(ObjCmd::Backup), ctx, actions),
             ("script", _) => self.perform(obj(ObjCmd::Restore), ctx, actions),
             ("copy", _) => self.perform(obj(ObjCmd::CopyDatabase), ctx, actions),
@@ -2047,6 +2078,10 @@ fn selection_of(e: &Explorer) -> Selection {
         object: match &e.selected {
             explorer::Node::Object(_, k, n) if !matches!(k, ObjectKind::Table | ObjectKind::View) => Some((*k, n.clone())),
             explorer::Node::TableTrigger(_, _, n) => Some((ObjectKind::Trigger, n.clone())),
+            _ => None,
+        },
+        column: match &e.selected {
+            explorer::Node::Column(_, _, c) => Some(c.clone()),
             _ => None,
         },
     }

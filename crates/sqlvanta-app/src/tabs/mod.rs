@@ -17,6 +17,7 @@ pub mod processes;
 pub mod query;
 pub mod report;
 pub mod schedules;
+pub mod search;
 pub mod snippets;
 pub mod table;
 pub mod users;
@@ -108,6 +109,14 @@ pub enum Action {
         server: Uuid,
         color: Option<[u8; 3]>,
     },
+    /// Run a command of the object browser's table menu from another screen.
+    TableCommand {
+        server: Uuid,
+        database: String,
+        table: String,
+        is_view: bool,
+        cmd: crate::explorer::ObjCmd,
+    },
 }
 
 /// Commands from the menus, toolbar and shortcuts to the current tab.
@@ -180,6 +189,18 @@ pub struct Selection {
     pub table: Option<(String, bool)>,
     /// A selected routine, trigger or event.
     pub object: Option<(sqlvanta_core::db::meta::ObjectKind, String)>,
+    pub column: Option<String>,
+}
+
+/// A table or view dragged out of the object browser (egui `dnd` payload),
+/// dropped on the schema designer or the query builder.
+#[derive(Clone, Debug)]
+pub struct DraggedTable {
+    pub server: Uuid,
+    pub database: String,
+    pub table: String,
+    #[allow(dead_code)]
+    pub is_view: bool,
 }
 
 /// Which parts of the window are visible (Ctrl+Shift+1/2/3).

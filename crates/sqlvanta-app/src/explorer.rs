@@ -220,6 +220,10 @@ pub enum ObjCmd {
     ErDiagram,
     QueryBuilder,
     Users,
+    AddUser,
+    EditUser,
+    Privileges,
+    DataSearch,
     Processes,
     Dashboard,
     CopyName,
@@ -894,10 +898,17 @@ impl Explorer {
         ui.painter().galley(pos, galley, color);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, true, selected, &r.label));
 
-        // Drag a name into the SQL editor.
+        // Drag a table onto the designer, the builder or the SQL editor; other
+        // names into the SQL editor.
         if let Some(name) = r.node.name() {
             if resp.drag_started() {
-                resp.dnd_set_drag_payload(DragName(s.session.dialect().quote_ident(name)));
+                match &r.node {
+                    Node::Object(d, k @ (ObjectKind::Table | ObjectKind::View), t) => {
+                        let (database, table) = (d.clone(), t.clone());
+                        resp.dnd_set_drag_payload(tabs::DraggedTable { server: s.id, database, table, is_view: *k == ObjectKind::View });
+                    }
+                    _ => resp.dnd_set_drag_payload(DragName(s.session.dialect().quote_ident(name))),
+                }
             }
             if resp.dragged() {
                 if let Some(p) = ui.ctx().pointer_interact_pos() {
@@ -908,7 +919,6 @@ impl Explorer {
                 }
             }
         }
-
         let on_toggle = resp.interact_pointer_pos().is_some_and(|p| toggle.expand(4.0).contains(p));
         if resp.clicked() || resp.secondary_clicked() {
             ui.memory_mut(|m| m.request_focus(tree_id));
@@ -1036,7 +1046,7 @@ impl Explorer {
             Node::Server => {
                 items!(ui, C::CreateDatabase, C::Restore);
                 ui.separator();
-                items!(ui, C::Users, C::Processes, C::Dashboard, C::Flush);
+                items!(ui, C::Users, C::DataSearch, C::Processes, C::Dashboard, C::Flush);
                 ui.separator();
                 items!(ui, C::Backup, C::ScheduledBackup, C::Compare);
                 ui.separator();
@@ -1062,7 +1072,7 @@ impl Explorer {
                     items!(ui, C::Restore);
                 });
                 ui.separator();
-                items!(ui, C::Diagnostics(Diagnostic::Analyze), C::Compare, C::QueryBuilder, C::ErDiagram);
+                items!(ui, C::Diagnostics(Diagnostic::Analyze), C::Compare, C::DataSearch, C::QueryBuilder, C::ErDiagram);
                 ui.separator();
                 items!(ui, C::SchemaDoc, C::Refresh, C::CollapseAll, C::ChangeColour);
             }
@@ -1100,6 +1110,7 @@ impl Explorer {
                 ui.menu_button("      Import", |ui| {
                     items!(ui, C::Import, C::Restore);
                 });
+                items!(ui, C::DataSearch);
                 ui.separator();
                 items!(ui, C::Create(ObjectKind::Trigger), C::Refresh);
             }
@@ -1190,7 +1201,7 @@ impl Explorer {
         let trigger = matches!(self.selected, Node::TableTrigger(..));
         let tables = !self.target_tables().is_empty();
         match cmd {
-            ObjCmd::Refresh | ObjCmd::Disconnect | ObjCmd::Dashboard => true,
+            ObjCmd::Refresh | ObjCmd::Disconnect | ObjCmd::Dashboard | ObjCmd::DataSearch => true,
             ObjCmd::CollapseAll | ObjCmd::ChangeColour | ObjCmd::ScheduledBackup => true,
             ObjCmd::OpenTable | ObjCmd::OpenTableNewTab | ObjCmd::ViewProperties => self.selected.table().is_some(),
             ObjCmd::Paste(Paste::Select) => self.selected.table().is_some(),
@@ -1224,7 +1235,7 @@ impl Explorer {
             ObjCmd::BackupTable => caps.backup && self.selected.table().is_some(),
             ObjCmd::Compare => caps.schema_compare,
             ObjCmd::ErDiagram | ObjCmd::QueryBuilder => db,
-            ObjCmd::Users => caps.users,
+            ObjCmd::Users | ObjCmd::AddUser | ObjCmd::EditUser | ObjCmd::Privileges => caps.users,
             ObjCmd::Processes => caps.processlist,
             ObjCmd::CopyName => self.selected.name().is_some(),
         }
@@ -1488,6 +1499,11 @@ impl Explorer {
             ObjCmd::ErDiagram => actions.push(tab(Box::new(tabs::er::ErTab::new(s.clone(), db)))),
             ObjCmd::QueryBuilder => actions.push(tab(Box::new(tabs::builder::QueryBuilderTab::new(s.clone(), db)))),
             ObjCmd::Users => actions.push(tab(Box::new(tabs::users::UsersTab::new(s.clone())))),
+            ObjCmd::AddUser | ObjCmd::EditUser | ObjCmd::Privileges => {
+                tabs::users::request(ctx, cmd);
+                actions.push(tab(Box::new(tabs::users::UsersTab::new(s.clone()))));
+            }
+            ObjCmd::DataSearch => actions.push(tab(Box::new(tabs::search::SearchTab::new(s.clone())))),
             ObjCmd::Processes => actions.push(tab(Box::new(tabs::processes::ProcessTab::new(s.clone())))),
             ObjCmd::Dashboard => actions.push(tab(Box::new(tabs::dashboard::DashboardTab::new(s.clone())))),
             ObjCmd::CopyName => {
@@ -1756,7 +1772,11 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Compare => ("Compare and synchronize…", Some(Icon::DbSync), "Ctrl+Q"),
         ObjCmd::ErDiagram => ("Schema designer (ER diagram)", Some(Icon::Diagram), "Ctrl+Alt+D"),
         ObjCmd::QueryBuilder => ("Query builder", Some(Icon::Builder), "Ctrl+K"),
-        ObjCmd::Users => ("User manager", Some(Icon::User), "Ctrl+U"),
+        ObjCmd::Users => ("User manager", Some(Icon::User), ""),
+        ObjCmd::AddUser => ("Add new user…", None, "Ctrl+U"),
+        ObjCmd::EditUser => ("Edit user…", None, "Ctrl+Alt+U"),
+        ObjCmd::Privileges => ("Manage privileges", None, "Ctrl+Shift+W"),
+        ObjCmd::DataSearch => ("Data search", Some(Icon::Search), "Ctrl+Shift+D"),
         ObjCmd::Processes => ("Process list", None, ""),
         ObjCmd::Dashboard => ("Server dashboard", Some(Icon::Chart), ""),
         ObjCmd::CopyName => ("Copy name", None, ""),
@@ -1768,6 +1788,13 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
 }
 
 /// A menu entry for `cmd`; sets `out` when chosen.
+/// The object browser's context menu of one table or view, for other screens.
+pub fn table_menu(ui: &mut egui::Ui, s: &ServerHandle, database: &str, table: &str, is_view: bool) -> Option<ObjCmd> {
+    let kind = if is_view { ObjectKind::View } else { ObjectKind::Table };
+    let ex = Explorer { selected: Node::Object(database.into(), kind, table.into()), ..Explorer::default() };
+    ex.node_menu(ui, s)
+}
+
 pub fn item(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option<ObjCmd>, cmd: ObjCmd) {
     item_as(ui, ex, s, out, cmd, &describe(cmd).0);
 }

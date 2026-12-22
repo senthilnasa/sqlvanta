@@ -20,6 +20,7 @@ pub mod jobs;
 pub mod mail;
 pub mod profile;
 pub mod schedule;
+pub mod search;
 pub mod snippets;
 pub mod sql;
 pub mod store;

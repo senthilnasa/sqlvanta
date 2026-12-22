@@ -1651,7 +1651,13 @@ impl QueryTab {
         });
         self.sql = sql;
         // An object name dragged from the tree lands at the cursor.
-        if let Some(name) = out.inner.response.dnd_release_payload::<crate::explorer::DragName>() {
+        // (Asking for the wrong payload type would discard it.)
+        if egui::DragAndDrop::has_payload_of_type::<super::DraggedTable>(&egui_ctx) {
+            if let Some(t) = out.inner.response.dnd_release_payload::<super::DraggedTable>() {
+                let name = self.server.session.dialect().quote_ident(&t.table);
+                self.editor.insert(&mut self.sql, &name);
+            }
+        } else if let Some(name) = out.inner.response.dnd_release_payload::<crate::explorer::DragName>() {
             self.editor.insert(&mut self.sql, &name.0);
         }
         let mut cmd = None;

@@ -5059,6 +5059,7 @@ dependencies = [
  "lettre",
  "mysql_async",
  "rand 0.8.8",
+ "regex",
  "rusqlite",
  "russh",
  "rust_xlsxwriter",

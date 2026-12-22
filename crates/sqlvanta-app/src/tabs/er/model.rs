@@ -42,6 +42,7 @@ pub enum EdgeStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EndStyle {
     #[default]
+    Numbers,
     CrowsFoot,
     Arrow,
 }
