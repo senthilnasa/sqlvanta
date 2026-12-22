@@ -584,4 +584,5 @@ async fn later_connections_stay_in_the_tunnel() {
     s.profile.host = "server.invalid".into();
     let c = s.dedicated(0).await.expect("a second connection");
     s.cancel(c.id()).await.expect("cancel");
+    s.conn_to("postgres").await.expect("a connection to another database");
 }

@@ -336,8 +336,6 @@ pub struct PgSession {
     /// Where to connect: the local end of the SSH tunnel when one is used.
     link: Box<ConnectionProfile>,
     pub info: ServerInfo,
-    /// Where new connections go (the tunnel's end, when there is one).
-    link: Box<ConnectionProfile>,
     password: Zeroizing<String>,
 }
 
@@ -382,7 +380,7 @@ impl PgSession {
 
     /// A connection to another database of the same server.
     pub async fn conn_to(&self, database: &str) -> Result<PgConn> {
-        let mut profile = self.profile.clone();
+        let mut profile = (*self.link).clone();
         profile.database = database.to_string();
         // The init SQL is written for the profile's own database.
         profile.init_sql = String::new();
