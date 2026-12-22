@@ -119,6 +119,14 @@ impl Expr {
         let same = || self.text();
         let s = |v: &str| v.to_string();
         let out = match (self.name(), d) {
+            ("DEFAULT", Oracle) => same(),
+            ("CURRENT_TIMESTAMP" | "CURRENT_DATE" | "LOCALTIMESTAMP", Oracle) => same(),
+            ("NOW", Oracle) => s("CURRENT_TIMESTAMP"),
+            ("SYSDATE", Oracle) => s("SYSDATE"),
+            ("CURDATE", Oracle) => s("CURRENT_DATE"),
+            ("UTC_TIMESTAMP", Oracle) => s("SYS_EXTRACT_UTC(SYSTIMESTAMP)"),
+            ("UUID" | "GEN_RANDOM_UUID" | "NEWID", Oracle) => s("SYS_GUID()"),
+            ("USER" | "CURRENT_USER" | "SESSION_USER", Oracle) => s("USER"),
             (_, MySql) if !matches!(self.name(), "GETDATE" | "GETUTCDATE" | "SYSDATETIME" | "NEWID" | "GEN_RANDOM_UUID") => same(),
             ("DEFAULT", _) => same(),
             ("CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME", Postgres) => same(),

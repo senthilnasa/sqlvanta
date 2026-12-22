@@ -43,6 +43,8 @@ async fn run_cases(c: &mut Connection, db: &str, table: &str) {
         Dialect::Postgres => ("BYTEA", ["'\\x414243'", "'\\x00ff'"]),
         Dialect::SqlServer => ("VARBINARY(20)", ["0x414243", "0x00FF"]),
         Dialect::Sqlite => ("BLOB", ["X'414243'", "X'00FF'"]),
+        // The Oracle cases are in tests/oracle.rs.
+        Dialect::Oracle => ("RAW(20)", ["HEXTORAW('414243')", "HEXTORAW('00FF')"]),
     };
     let text = if d == Dialect::SqlServer { "NVARCHAR(100)" } else { "VARCHAR(100)" };
     exec(c, &format!("CREATE TABLE {table} (id INT NOT NULL PRIMARY KEY, name {text}, note {text}, age INT, data {bin})")).await;

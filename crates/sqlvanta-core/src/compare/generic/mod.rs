@@ -437,6 +437,7 @@ pub async fn compare_databases(
         EngineKind::Postgres => postgres::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::SqlServer => mssql::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::Sqlite => sqlite::compare(src, src_db, dst, dst_db, opts).await,
+        EngineKind::Oracle => Err(crate::engine::unsupported(a, "schema synchronisation")),
     }
 }
 

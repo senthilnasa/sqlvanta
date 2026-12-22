@@ -73,6 +73,7 @@ impl TxnCommand {
             Self::Autocommit(on) => match d {
                 MySql => format!("SET autocommit = {}", u8::from(*on)),
                 SqlServer => format!("SET IMPLICIT_TRANSACTIONS {}", if *on { "OFF" } else { "ON" }),
+                Oracle => format!("SET AUTOCOMMIT {}", if *on { "ON" } else { "OFF" }),
                 Postgres | Sqlite => return None,
             },
             Self::Isolation(i) => {
@@ -81,7 +82,11 @@ impl TxnCommand {
                     MySql => format!("SET SESSION TRANSACTION ISOLATION LEVEL {level}"),
                     Postgres => format!("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL {level}"),
                     SqlServer => format!("SET TRANSACTION ISOLATION LEVEL {level}"),
-                    Sqlite => return None,
+                    Oracle if matches!(i, Isolation::ReadCommitted | Isolation::Serializable) => {
+                        format!("ALTER SESSION SET ISOLATION_LEVEL = {}", level.replace(' ', "_"))
+                            .replace("READ_COMMITTED", "READ COMMITTED")
+                    }
+                    Oracle | Sqlite => return None,
                 }
             }
             Self::Start(m) => match (d, m) {
@@ -94,6 +99,8 @@ impl TxnCommand {
                 (Postgres, StartMode::ReadWrite) => "BEGIN READ WRITE".into(),
                 (SqlServer, StartMode::Plain) => "BEGIN TRANSACTION".into(),
                 (Sqlite, StartMode::Plain) => "BEGIN".into(),
+                (Oracle, StartMode::Plain | StartMode::ReadWrite) => "SET TRANSACTION READ WRITE".into(),
+                (Oracle, StartMode::ReadOnly) => "SET TRANSACTION READ ONLY".into(),
                 _ => return None,
             },
             Self::Commit(e) => format!("COMMIT{}", end(e)?),
@@ -103,7 +110,7 @@ impl TxnCommand {
                 _ => format!("SAVEPOINT {}", name(n)),
             },
             Self::ReleaseSavepoint(n) => match d {
-                SqlServer => return None,
+                SqlServer | Oracle => return None,
                 _ => format!("RELEASE SAVEPOINT {}", name(n)),
             },
             Self::RollbackTo(n) => match d {
@@ -135,6 +142,16 @@ impl Default for TxnState {
 
 /// Whether `sql` ends an open MySQL transaction by itself (DDL and friends).
 pub fn implicit_commit(sql: &str, d: Dialect) -> bool {
+    if d == Dialect::Oracle {
+        // Every DDL statement commits; ALTER SESSION and ALTER SYSTEM are not DDL.
+        let w = words(sql);
+        let at = |i: usize| w.get(i).map(String::as_str).unwrap_or("");
+        return match at(0) {
+            "ALTER" => !matches!(at(1), "SESSION" | "SYSTEM"),
+            "CREATE" | "DROP" | "TRUNCATE" | "RENAME" | "GRANT" | "REVOKE" | "COMMENT" | "ANALYZE" | "PURGE" | "FLASHBACK" => true,
+            _ => false,
+        };
+    }
     if d != Dialect::MySql {
         return false;
     }
@@ -197,6 +214,8 @@ impl TxnState {
         };
         let chained = || w.windows(2).any(|x| x[0] == "AND" && x[1] == "CHAIN");
         match at(0) {
+            // A PL/SQL block, not a transaction.
+            "BEGIN" if d == Dialect::Oracle => {}
             "BEGIN" => {
                 let txn = d != Dialect::SqlServer || matches!(at(1), "TRAN" | "TRANSACTION" | "DISTRIBUTED");
                 if txn {
@@ -249,6 +268,10 @@ impl TxnState {
             self.open = true;
             self.opened_by_savepoint = true;
         }
+        // In Oracle a savepoint starts the transaction.
+        if d == Dialect::Oracle {
+            self.open = true;
+        }
         // Outside a transaction MySQL forgets the savepoint at once.
         if self.open || !self.autocommit {
             if let Some(i) = self.position(&name) {
@@ -260,6 +283,19 @@ impl TxnState {
 
     fn apply_set(&mut self, w: &[String], d: Dialect) {
         let has = |x: &str| w.iter().any(|y| y == x);
+        if d == Dialect::Oracle {
+            if has("TRANSACTION") && w.get(1).map(String::as_str) == Some("TRANSACTION") {
+                self.begin();
+                return;
+            }
+            if has("AUTOCOMMIT") {
+                self.autocommit = has("ON");
+                if self.autocommit {
+                    self.close();
+                }
+                return;
+            }
+        }
         if d == Dialect::SqlServer && has("IMPLICIT_TRANSACTIONS") {
             self.autocommit = has("OFF");
             return;

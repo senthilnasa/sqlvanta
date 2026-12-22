@@ -32,7 +32,8 @@ fn ddl(d: Dialect, name: &str) -> (String, String) {
         Dialect::MySql => (format!("CREATE DATABASE `{name}` CHARACTER SET utf8mb4"), format!("DROP DATABASE IF EXISTS `{name}`")),
         Dialect::Postgres => (format!("CREATE SCHEMA {name}"), format!("DROP SCHEMA IF EXISTS {name} CASCADE")),
         Dialect::SqlServer => (format!("CREATE DATABASE [{name}]"), format!("DROP DATABASE IF EXISTS [{name}]")),
-        Dialect::Sqlite => (String::new(), String::new()),
+        // Oracle data sync is tested in tests/oracle.rs.
+        Dialect::Sqlite | Dialect::Oracle => (String::new(), String::new()),
     }
 }
 

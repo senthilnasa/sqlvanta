@@ -143,6 +143,8 @@ pub struct Settings {
     /// Syntax and editor background colours that replace the theme's, by name.
     pub light_colors: BTreeMap<String, [u8; 3]>,
     pub dark_colors: BTreeMap<String, [u8; 3]>,
+    /// Folder of Oracle Instant Client; empty = the system's library path.
+    pub oracle_client_dir: String,
     /// The optional AI assistant; off until set up.
     pub assistant: crate::assist::AssistConfig,
 }
@@ -187,6 +189,7 @@ impl Default for Settings {
             fonts: Fonts::default(),
             light_colors: BTreeMap::new(),
             dark_colors: BTreeMap::new(),
+            oracle_client_dir: String::new(),
             assistant: Default::default(),
         }
     }

@@ -1004,7 +1004,7 @@ fn module_type_filter(kind: ObjectKind) -> Option<&'static str> {
         ObjectKind::Procedure => Some("'P', 'PC'"),
         ObjectKind::Function => Some("'FN', 'IF', 'TF', 'FS', 'FT'"),
         ObjectKind::Trigger => Some("'TR'"),
-        ObjectKind::Event => None,
+        _ => None,
     }
 }
 
@@ -1287,7 +1287,7 @@ impl MsConn {
             }
         }
 
-        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new() })
+        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new(), ..Default::default() })
     }
 
     pub async fn columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {

@@ -25,6 +25,48 @@ pub fn is_system_schema(name: &str) -> bool {
     SYSTEM_SCHEMAS.iter().any(|s| *s == l) || l.starts_with("pg_temp_") || l.starts_with("pg_toast_temp_")
 }
 
+/// Schemas Oracle creates and looks after (also flagged by
+/// `ALL_USERS.ORACLE_MAINTAINED`, which only some screens can ask).
+pub fn is_oracle_system(name: &str) -> bool {
+    const NAMES: [&str; 34] = [
+        "ANONYMOUS",
+        "APPQOSSYS",
+        "AUDSYS",
+        "BAASSYS",
+        "CTXSYS",
+        "DBSFWUSER",
+        "DBSNMP",
+        "DGPDB_INT",
+        "DIP",
+        "DVF",
+        "DVSYS",
+        "GGSHAREDCAP",
+        "GGSYS",
+        "GSMADMIN_INTERNAL",
+        "GSMCATUSER",
+        "GSMUSER",
+        "LBACSYS",
+        "MDDATA",
+        "MDSYS",
+        "OJVMSYS",
+        "OLAPSYS",
+        "ORACLE_OCM",
+        "ORDDATA",
+        "ORDPLUGINS",
+        "ORDSYS",
+        "OUTLN",
+        "REMOTE_SCHEDULER_AGENT",
+        "SI_INFORMTN_SCHEMA",
+        "SYS",
+        "SYSTEM",
+        "SYSBACKUP",
+        "WMSYS",
+        "XDB",
+        "XS$NULL",
+    ];
+    NAMES.contains(&name) || name.starts_with("APEX_") || matches!(name, "SYSDG" | "SYSKM" | "SYSRAC" | "SYS$UMF" | "VECSYS")
+}
+
 fn s(row: &Row, idx: usize) -> String {
     row.as_ref(idx).and_then(value_to_string).unwrap_or_default()
 }
@@ -67,6 +109,10 @@ pub enum ObjectKind {
     Function,
     Trigger,
     Event,
+    MaterializedView,
+    Package,
+    Sequence,
+    Synonym,
 }
 
 impl ObjectKind {
@@ -78,6 +124,10 @@ impl ObjectKind {
             ObjectKind::Function => "FUNCTION",
             ObjectKind::Trigger => "TRIGGER",
             ObjectKind::Event => "EVENT",
+            ObjectKind::MaterializedView => "MATERIALIZED VIEW",
+            ObjectKind::Package => "PACKAGE",
+            ObjectKind::Sequence => "SEQUENCE",
+            ObjectKind::Synonym => "SYNONYM",
         }
     }
 
@@ -89,6 +139,10 @@ impl ObjectKind {
             ObjectKind::Function => "Functions",
             ObjectKind::Trigger => "Triggers",
             ObjectKind::Event => "Events",
+            ObjectKind::MaterializedView => "Materialized Views",
+            ObjectKind::Package => "Packages",
+            ObjectKind::Sequence => "Sequences",
+            ObjectKind::Synonym => "Synonyms",
         }
     }
 }
@@ -139,6 +193,11 @@ pub struct DbObjects {
     pub functions: Vec<RoutineInfo>,
     pub triggers: Vec<TriggerInfo>,
     pub events: Vec<EventInfo>,
+    /// Oracle only, as are the three below.
+    pub materialized_views: Vec<String>,
+    pub packages: Vec<String>,
+    pub sequences: Vec<String>,
+    pub synonyms: Vec<String>,
 }
 
 pub async fn list_tables(conn: &mut Conn, db: &str) -> Result<Vec<TableInfo>> {
@@ -218,7 +277,7 @@ pub async fn list_objects(conn: &mut Conn, db: &str) -> Result<DbObjects> {
             }
         })
         .collect();
-    Ok(DbObjects { tables, views, procedures, functions, triggers, events })
+    Ok(DbObjects { tables, views, procedures, functions, triggers, events, ..Default::default() })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,6 +522,8 @@ pub async fn show_create(conn: &mut Conn, kind: ObjectKind, db: &str, name: &str
         ObjectKind::Function => &["Create Function"][..],
         ObjectKind::Trigger => &["SQL Original Statement"][..],
         ObjectKind::Event => &["Create Event"][..],
+        // Oracle kinds.
+        _ => &[][..],
     };
     let cols = row.columns_ref();
     for w in wanted {

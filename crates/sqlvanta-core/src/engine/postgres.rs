@@ -980,7 +980,7 @@ impl PgConn {
                 TriggerInfo { name: s(r, 0), table: s(r, 1), timing, event }
             })
             .collect();
-        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new() })
+        Ok(DbObjects { tables, views, procedures, functions, triggers, events: Vec::new(), ..Default::default() })
     }
 
     pub async fn columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
@@ -1218,6 +1218,7 @@ impl PgConn {
                 Ok(rows.iter().map(|r| format!("{};", s(r, 0))).collect::<Vec<_>>().join("\n\n"))
             }
             ObjectKind::Event => Err(super::unsupported(EngineKind::Postgres, "events")),
+            other => Err(super::unsupported(EngineKind::Postgres, other.plural())),
         }
     }
 

@@ -154,6 +154,7 @@ impl Connection {
             Dialect::Postgres => "SELECT to_char(localtimestamp, 'YYYY-MM-DD HH24:MI:SS')",
             Dialect::SqlServer => "SELECT CONVERT(varchar(19), GETDATE(), 120)",
             Dialect::Sqlite => "SELECT datetime('now', 'localtime')",
+            Dialect::Oracle => "SELECT TO_CHAR(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS') FROM dual",
         };
         let out = self.execute_script(sql, &Default::default(), &Default::default(), |_, _| {}).await;
         let out = out.into_iter().next().ok_or_else(|| Error::invalid("The server returned no time"))?;

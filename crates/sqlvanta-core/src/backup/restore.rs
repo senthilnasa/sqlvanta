@@ -136,6 +136,7 @@ pub(super) async fn restore(
             (Target::Sqlite(Some(lite.separate().await?)), Flavor::Sqlite)
         }
         Connection::MySql(_) => return Err(Error::invalid("MySQL scripts use the MySQL restore")),
+        Connection::Oracle(_) => return Err(crate::engine::unsupported(session.kind(), "restoring SQL scripts")),
     };
     let mut redirect = Redirect { flavor, target: wanted.map(str::to_string), source: None };
     let mut splitter = Splitter::new(flavor);

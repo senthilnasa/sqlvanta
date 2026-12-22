@@ -179,6 +179,8 @@ impl ColType {
         let unsigned = n.contains("unsigned");
         let base = base.split_whitespace().next().unwrap_or("");
         match base {
+            "binary_double" | "binary_float" => ColType::Double,
+            "raw" => ColType::Binary,
             "bool" | "boolean" | "bit" if size.unwrap_or(1) <= 1 => ColType::Bool,
             "tinyint" if size == Some(1) => ColType::Bool,
             "tinyint" | "smallint" | "mediumint" | "int2" | "year" | "smallserial" | "byte" | "short" => ColType::Int,
@@ -211,6 +213,18 @@ impl ColType {
     pub fn in_dialect(self, d: Dialect) -> (String, String) {
         use Dialect::*;
         let (t, len): (&str, String) = match (self, d) {
+            (ColType::Bool, Oracle) => ("number", "1".into()),
+            (ColType::Int, Oracle) => ("number", "10".into()),
+            (ColType::BigInt, Oracle) => ("number", "19".into()),
+            (ColType::Decimal(p, s), Oracle) => ("number", format!("{},{}", p.min(38), s.min(p.min(38)))),
+            (ColType::Double, Oracle) => ("binary_double", String::new()),
+            (ColType::Date, Oracle) => ("date", String::new()),
+            (ColType::DateTime, Oracle) => ("timestamp", String::new()),
+            // Oracle has no time-of-day type.
+            (ColType::Time, Oracle) => ("varchar2", "18".into()),
+            (ColType::Text(n), Oracle) => ("varchar2", n.min(4000).to_string()),
+            (ColType::LongText, Oracle) => ("clob", String::new()),
+            (ColType::Binary, Oracle) => ("blob", String::new()),
             (ColType::Bool, MySql) => ("tinyint", "1".into()),
             (ColType::Bool, Postgres) => ("boolean", String::new()),
             (ColType::Bool, SqlServer) => ("bit", String::new()),
@@ -840,6 +854,9 @@ impl Writer<'_> {
         let cols = self.columns.iter().map(|c| d.quote_ident(c)).collect::<Vec<_>>().join(", ");
         let t = &self.table;
         let mode = self.opts.mode;
+        if d == Dialect::Oracle {
+            return self.oracle_statements(rows);
+        }
         if d == Dialect::SqlServer && mode == ImportMode::InsertIgnore {
             let one = |r: &Record| {
                 let v = self.values(r);
@@ -888,6 +905,59 @@ impl Writer<'_> {
         self.identity_wrap(batch(&head, tuples, ", ", &tail, self.max_bytes).into_iter().map(|s| s.0).collect())
     }
 
+    /// Oracle takes one row per `VALUES`. Plain inserts go in one PL/SQL
+    /// block per batch (all or nothing, one round trip); the other modes send
+    /// one statement per row so that the row count stays exact.
+    fn oracle_statements(&self, rows: &[Record]) -> Vec<String> {
+        let d = self.dialect;
+        let t = &self.table;
+        let cols: Vec<String> = self.columns.iter().map(|c| d.quote_ident(c)).collect();
+        let list = cols.join(", ");
+        let keys: Vec<usize> = self.key.iter().filter_map(|k| self.columns.iter().position(|c| c == k)).collect();
+        match self.opts.mode {
+            ImportMode::InsertIgnore if !keys.is_empty() => rows
+                .iter()
+                .map(|r| {
+                    let v = self.values(r);
+                    let cond: Vec<String> = keys.iter().map(|&i| format!("{} = {}", cols[i], v[i])).collect();
+                    format!(
+                        "INSERT INTO {t} ({list}) SELECT {} FROM dual WHERE NOT EXISTS (SELECT 1 FROM {t} WHERE {})",
+                        v.join(", "),
+                        cond.join(" AND ")
+                    )
+                })
+                .collect(),
+            ImportMode::Upsert if !keys.is_empty() => rows
+                .iter()
+                .map(|r| {
+                    let v = self.values(r);
+                    let source: Vec<String> = v.iter().zip(&cols).map(|(v, c)| format!("{v} AS {c}")).collect();
+                    let on: Vec<String> = keys.iter().map(|&i| format!("d.{0} = s.{0}", cols[i])).collect();
+                    let set: Vec<String> =
+                        (0..cols.len()).filter(|i| !keys.contains(i)).map(|i| format!("d.{0} = s.{0}", cols[i])).collect();
+                    let update = if set.is_empty() { String::new() } else { format!(" WHEN MATCHED THEN UPDATE SET {}", set.join(", ")) };
+                    let from: Vec<String> = cols.iter().map(|c| format!("s.{c}")).collect();
+                    format!(
+                        "MERGE INTO {t} d USING (SELECT {} FROM dual) s ON ({}){update} WHEN NOT MATCHED THEN INSERT ({list}) VALUES ({})",
+                        source.join(", "),
+                        on.join(" AND "),
+                        from.join(", ")
+                    )
+                })
+                .collect(),
+            _ => {
+                let one = |r: &Record| format!("INSERT INTO {t} ({list}) VALUES ({})", self.values(r).join(", "));
+                match rows {
+                    [r] => vec![one(r)],
+                    _ => {
+                        let body: String = rows.iter().map(|r| format!("  {};\n", one(r))).collect();
+                        vec![format!("BEGIN\n{body}END;")]
+                    }
+                }
+            }
+        }
+    }
+
     fn identity_wrap(&self, sql: Vec<String>) -> Vec<String> {
         if !self.identity {
             return sql;
@@ -913,6 +983,10 @@ impl Writer<'_> {
                     break;
                 }
             }
+        }
+        // A block reports one affected row; it either inserted all or nothing.
+        if self.dialect == Dialect::Oracle && self.opts.mode == ImportMode::Insert && rows.len() > 1 {
+            n = rows.len() as u64;
         }
         if savepoint {
             let end = if outcome.is_ok() { "RELEASE SAVEPOINT sv_import" } else { "ROLLBACK TO SAVEPOINT sv_import" };
@@ -1004,8 +1078,13 @@ pub async fn import_table(
     if !opts.mode.supported(dialect) {
         return Err(Error::invalid(format!("'{}' is not available on this server", opts.mode.label())));
     }
-    let table = dialect.qualified(db, &job.name);
-    let mut existing = conn.columns(db, &job.name).await?;
+    let mut name = job.name.clone();
+    let mut existing = conn.columns(db, &name).await?;
+    if existing.is_empty() && dialect.new_name(&name) != name {
+        name = dialect.new_name(&name);
+        existing = conn.columns(db, &name).await?;
+    }
+    let table = dialect.qualified(db, &name);
     if !existing.is_empty() {
         match job.existing {
             Existing::Skip => {
@@ -1031,7 +1110,7 @@ pub async fn import_table(
         }
         conn.apply_ddl(&job.create).await?;
         report.created = true;
-        existing = conn.columns(db, &job.name).await?;
+        existing = conn.columns(db, &name).await?;
         if existing.is_empty() {
             return Err(Error::invalid(format!("The statements did not create {db}.{}", job.name)));
         }
@@ -1059,7 +1138,7 @@ pub async fn import_table(
         numeric: Vec::new(),
         empty_null: Vec::new(),
         no_offset: Vec::new(),
-        key: conn.primary_key(db, &job.name).await?,
+        key: conn.primary_key(db, &name).await?,
         identity: false,
         overriding: false,
         max_bytes: crate::compare::sync::max_statement_bytes(conn).await,
@@ -1106,7 +1185,7 @@ pub async fn import_table(
         }
         let sql = match (dialect, opts.transaction) {
             // MySQL's TRUNCATE commits at once.
-            (Dialect::Sqlite, _) | (Dialect::MySql, true) => format!("DELETE FROM {}", w.table),
+            (Dialect::Sqlite, _) | (Dialect::MySql | Dialect::Oracle, true) => format!("DELETE FROM {}", w.table),
             _ => format!("TRUNCATE TABLE {}", w.table),
         };
         exec(w.conn, &sql).await?;

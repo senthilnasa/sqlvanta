@@ -20,10 +20,13 @@ pub enum EngineKind {
     SqlServer,
     /// `host` holds the database file path.
     Sqlite,
+    /// `database` holds the service name (or SID).
+    Oracle,
 }
 
 impl EngineKind {
-    pub const ALL: [EngineKind; 4] = [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite];
+    pub const ALL: [EngineKind; 5] =
+        [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer, EngineKind::Sqlite, EngineKind::Oracle];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -31,6 +34,7 @@ impl EngineKind {
             EngineKind::Postgres => "PostgreSQL",
             EngineKind::SqlServer => "SQL Server",
             EngineKind::Sqlite => "SQLite",
+            EngineKind::Oracle => "Oracle",
         }
     }
 
@@ -40,6 +44,7 @@ impl EngineKind {
             EngineKind::Postgres => 5432,
             EngineKind::SqlServer => 1433,
             EngineKind::Sqlite => 0,
+            EngineKind::Oracle => 1521,
         }
     }
 
@@ -49,6 +54,7 @@ impl EngineKind {
             EngineKind::Postgres => "postgres",
             EngineKind::SqlServer => "sa",
             EngineKind::Sqlite => "",
+            EngineKind::Oracle => "system",
         }
     }
 
@@ -208,6 +214,8 @@ pub struct ConnectionProfile {
     /// accept several separated by `;`: the first is selected and only these
     /// are listed (see [`ConnectionProfile::databases`]).
     pub database: String,
+    /// Oracle: `database` is a SID, not a service name.
+    pub oracle_sid: bool,
     pub ssl_mode: SslMode,
     /// PEM file with the CA certificate(s) for `VerifyCa` / `VerifyIdentity`.
     pub ssl_ca_path: String,
@@ -263,6 +271,7 @@ impl Default for ConnectionProfile {
             port: 3306,
             username: "root".into(),
             database: String::new(),
+            oracle_sid: false,
             ssl_mode: SslMode::Preferred,
             ssl_ca_path: String::new(),
             connect_timeout_secs: 10,
@@ -387,6 +396,9 @@ impl ConnectionProfile {
         if self.ssh.enabled && self.ssh.jumps.iter().any(|j| j.host.trim().is_empty() || j.username.trim().is_empty() || j.port == 0) {
             return Err(Error::invalid("Every SSH jump host needs a host, a port and a user name"));
         }
+        if self.engine == EngineKind::Oracle && self.database.trim().is_empty() {
+            return Err(Error::invalid("The service name (or SID) is required"));
+        }
         if self.engine == EngineKind::MySql {
             let plain = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || more.contains(c));
             if !plain(self.charset.trim(), "") {
@@ -440,8 +452,10 @@ impl ConnectionProfile {
             (EngineKind::Postgres, r)
         } else if let Some(r) = url.strip_prefix("sqlserver://").or_else(|| url.strip_prefix("mssql://")) {
             (EngineKind::SqlServer, r)
+        } else if let Some(r) = url.strip_prefix("oracle://") {
+            (EngineKind::Oracle, r)
         } else {
-            return Err(Error::invalid("URL must start with mysql://, mariadb://, postgres://, sqlserver:// or sqlite://"));
+            return Err(Error::invalid("URL must start with mysql://, mariadb://, postgres://, sqlserver://, oracle:// or sqlite://"));
         };
         let (main, query) = match rest.split_once('?') {
             Some((m, q)) => (m, Some(q)),
@@ -487,6 +501,13 @@ impl ConnectionProfile {
             ephemeral: true,
             ..Default::default()
         };
+        if engine == EngineKind::Oracle {
+            // `?sid=NAME` connects by SID instead of the service name.
+            if let Some(sid) = query.and_then(|q| q.split('&').find_map(|p| p.strip_prefix("sid="))) {
+                p.database = percent_decode(sid);
+                p.oracle_sid = true;
+            }
+        }
         if let Some(q) = query {
             for pair in q.split('&') {
                 if let Some((k, v)) = pair.split_once('=') {
@@ -608,6 +629,15 @@ mod tests {
     }
 
     #[test]
+    fn parse_oracle() {
+        let (p, pw) = ConnectionProfile::from_url("x", "oracle://scott:ti%40ger@db/FREEPDB1").unwrap();
+        assert_eq!((p.engine, p.port, p.database.as_str(), p.oracle_sid), (EngineKind::Oracle, 1521, "FREEPDB1", false));
+        assert_eq!(pw.as_deref(), Some("ti@ger"));
+        let (p, _) = ConnectionProfile::from_url("x", "oracle://system@db:1600?sid=ORCL").unwrap();
+        assert_eq!((p.port, p.database.as_str(), p.oracle_sid), (1600, "ORCL", true));
+    }
+
+    #[test]
     fn parse_ipv6() {
         let (p, _) = ConnectionProfile::from_url("x", "mysql://u@[::1]:3310").unwrap();
         assert_eq!(p.host, "::1");
@@ -616,7 +646,8 @@ mod tests {
 
     #[test]
     fn bad_urls() {
-        assert!(ConnectionProfile::from_url("x", "oracle://a").is_err());
+        assert!(ConnectionProfile::from_url("x", "oracle://a").is_err()); // no service name
+        assert!(ConnectionProfile::from_url("x", "db2://a").is_err());
         assert!(ConnectionProfile::from_url("x", "mysql://u@h:99999").is_err());
         assert!(ConnectionProfile::from_url("x", "mysql://u@h?ssl=bogus").is_err());
     }

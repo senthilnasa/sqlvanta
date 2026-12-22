@@ -81,6 +81,10 @@ impl From<ObjectKind> for DiffKind {
             ObjectKind::Function => DiffKind::Function,
             ObjectKind::Trigger => DiffKind::Trigger,
             ObjectKind::Event => DiffKind::Event,
+            // Oracle kinds; schema comparison is not offered there.
+            ObjectKind::MaterializedView => DiffKind::View,
+            ObjectKind::Package => DiffKind::Procedure,
+            ObjectKind::Sequence | ObjectKind::Synonym => DiffKind::Table,
         }
     }
 }

@@ -123,6 +123,8 @@ pub(crate) fn transaction_sql(d: Dialect) -> (&'static str, &'static str, &'stat
     match d {
         Dialect::MySql => ("START TRANSACTION", "COMMIT", "ROLLBACK"),
         Dialect::SqlServer => ("BEGIN TRANSACTION", "COMMIT TRANSACTION", "ROLLBACK TRANSACTION"),
+        // `BEGIN` alone opens a PL/SQL block in Oracle.
+        Dialect::Oracle => ("SET TRANSACTION READ WRITE", "COMMIT", "ROLLBACK"),
         _ => ("BEGIN", "COMMIT", "ROLLBACK"),
     }
 }
