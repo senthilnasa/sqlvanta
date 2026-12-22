@@ -333,6 +333,8 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
 pub struct PgSession {
     /// For display: the user's host and port.
     pub profile: ConnectionProfile,
+    /// Where to connect: the local end of the SSH tunnel when one is used.
+    link: Box<ConnectionProfile>,
     pub info: ServerInfo,
     /// Where new connections go (the tunnel's end, when there is one).
     link: Box<ConnectionProfile>,
