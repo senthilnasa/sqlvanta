@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Weekday};
 use egui::RichText;
+use sqlvanta_core::backup::is_system_database_for;
 use sqlvanta_core::compare::TableSpec;
 use sqlvanta_core::db::CancelToken;
 use sqlvanta_core::engine::Session;
@@ -18,7 +19,7 @@ use sqlvanta_core::jobs::{
     self, BackupTask, DataSyncTask, DbSelect, Endpoint, ImportTask, Job, QueryTask, RunBy, Saved, SchemaSyncTask, Task as JobTask,
 };
 use sqlvanta_core::mail::{Mail, MailSettings, NotifyWhen, Security, SubjectDate};
-use sqlvanta_core::profile::profiles_from_env;
+use sqlvanta_core::profile::{profiles_from_env, EngineKind};
 use sqlvanta_core::schedule::Schedule;
 use sqlvanta_core::store::ProfileStore;
 
@@ -284,12 +285,26 @@ impl Editor {
     fn backup_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut BackupTask, connections: &[String]) {
         egui::Grid::new("job_backup").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             self.endpoint(ui, ctx, "Source", &mut t.source, false, connections);
-            ui.label("Databases");
+            let engine = ctx.servers.values().find(|s| s.name.eq_ignore_ascii_case(&t.source.connection)).map(|s| s.session.kind());
+            ui.label(if engine == Some(EngineKind::Postgres) { "Schemas" } else { "Databases" });
             ui.vertical(|ui| {
-                ui.radio_value(&mut t.databases, DbSelect::AllUser, "All user data (without mysql), including new databases");
-                ui.radio_value(&mut t.databases, DbSelect::All, "All databases, including new ones");
+                match engine {
+                    // Only MySQL tells user data and the `mysql` database apart.
+                    Some(EngineKind::Postgres | EngineKind::SqlServer | EngineKind::Sqlite) => {
+                        let all = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
+                        if t.databases == DbSelect::All {
+                            t.databases = DbSelect::AllUser;
+                        }
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, format!("All {all}, including new ones"));
+                    }
+                    _ => {
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, "All user data (without mysql), including new databases");
+                        ui.radio_value(&mut t.databases, DbSelect::All, "All databases, including new ones");
+                    }
+                }
                 let named = matches!(t.databases, DbSelect::Named(_));
-                if ui.radio(named, "Selected databases").clicked() && !named {
+                let what = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
+                if ui.radio(named, format!("Selected {what}")).clicked() && !named {
                     t.databases = DbSelect::Named(comma_list(&self.databases_text));
                 }
                 if let DbSelect::Named(list) = &mut t.databases {
@@ -300,7 +315,11 @@ impl Editor {
                             *list = comma_list(&self.databases_text);
                         }
                         ui.menu_button("Pick…", |ui| {
-                            for d in known.iter().filter(|d| !is_system_schema(d) || *d == "mysql") {
+                            let own = |d: &&String| match engine {
+                                None | Some(EngineKind::MySql) => !is_system_schema(d) || *d == "mysql",
+                                Some(kind) => !is_system_database_for(kind, d),
+                            };
+                            for d in known.iter().filter(own) {
                                 let mut on = list.contains(d);
                                 if ui.checkbox(&mut on, d).changed() {
                                     if on {
@@ -373,13 +392,14 @@ impl Editor {
                     }
                 }
                 None => {
-                    ui.label(
-                        RichText::new("All objects. To choose some, pick one database of a connected server.").color(theme::muted(ui)),
-                    );
+                    let one = if server.is_some_and(|s| s.session.kind() == EngineKind::Postgres) { "schema" } else { "database" };
+                    let text = format!("All objects. To choose some, pick one {one} of a connected server.");
+                    ui.label(RichText::new(text).color(theme::muted(ui)));
                 }
             },
         }
-        egui::CollapsingHeader::new("Export options").id_salt("job_dump_options").show(ui, |ui| options_ui(ui, &mut t.options));
+        let engine = server.map(|s| s.session.kind());
+        egui::CollapsingHeader::new("Export options").id_salt("job_dump_options").show(ui, |ui| options_ui(ui, &mut t.options, engine));
     }
 
     fn data_sync_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut DataSyncTask, connections: &[String]) {

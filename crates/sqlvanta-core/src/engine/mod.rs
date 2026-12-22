@@ -36,9 +36,7 @@ use crate::{Error, Result};
 /// What an engine supports. Used by the UI to enable or hide features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// What the desktop app and CLI may offer for an engine. Flags reflect what
-/// SQLvanta implements, not what the server could do: logical dumps are
-/// MySQL/MariaDB-only for now;
-/// SQLite backups are file copies through the online backup API.
+/// SQLvanta implements, not what the server could do.
 pub struct Capabilities {
     pub multiple_databases: bool,
     pub create_database: bool,
@@ -83,7 +81,7 @@ impl Capabilities {
                 users: true,
                 processlist: true,
                 table_designer: true,
-                backup: false,
+                backup: true,
                 schema_compare: true,
                 explain_json: true,
                 kill_query: true,
@@ -98,7 +96,7 @@ impl Capabilities {
                 users: true,
                 processlist: true,
                 table_designer: true,
-                backup: false,
+                backup: true,
                 schema_compare: true,
                 explain_json: false,
                 kill_query: true,

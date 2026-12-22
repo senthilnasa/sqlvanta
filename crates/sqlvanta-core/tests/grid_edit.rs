@@ -299,7 +299,7 @@ async fn sql_server_grid_edits() {
     assert_eq!(value(&rs, 0, "raw"), &Cell::Null);
     save(&mut c, &db, "t", vec![update(&id, &[("name", text("hello"))])]).await;
     search_and_export(&mut c, &db, "t").await;
-    run(&mut c, &format!("USE master; DROP DATABASE [{db}]")).await;
+    run(&mut c, &format!("USE master; ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}]")).await;
     drop(c);
     s.disconnect().await;
 }

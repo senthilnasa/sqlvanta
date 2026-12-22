@@ -10,7 +10,7 @@ use std::time::Instant;
 use chrono::{Local, Utc};
 
 use super::*;
-use crate::backup::{self, is_system_database};
+use crate::backup::{self, is_system_database_for};
 use crate::compare::compare_databases;
 use crate::compare::schema::{DiffStatus, SyncOptions};
 use crate::compare::sync::{self, JobEnd, SyncJob};
@@ -20,6 +20,7 @@ use crate::io::export::{export_result, ExportFormat, ExportOptions};
 use crate::io::import::{import_table, Existing, RowSource, TargetTable};
 use crate::io::reader;
 use crate::mail::{self, Attachment, Mail};
+use crate::profile::EngineKind;
 use crate::schedule::{job_slug, prune_old_backups};
 
 #[derive(Default)]
@@ -118,7 +119,8 @@ pub async fn run(job: &Job, data_dir: &Path, opts: RunOptions) -> RunReport {
     let outcome = match job.validate() {
         Err(e) => Err(e),
         Ok(()) => match &job.task {
-            Task::Backup(t) => backup_task(&mut run, &job.name, t).await,
+            // Boxed: a large future, and Windows gives the main thread 1 MB.
+            Task::Backup(t) => Box::pin(backup_task(&mut run, &job.name, t)).await,
             Task::DataSync(t) => data_sync(&mut run, t).await,
             Task::SchemaSync(t) => schema_sync(&mut run, t).await,
             Task::Import(t) => import_task(&mut run, t).await,
@@ -196,12 +198,17 @@ async fn send_report(job: &Job, report: &RunReport) -> Result<()> {
 
 async fn backup_task(run: &mut Run<'_>, name: &str, t: &BackupTask) -> Result<()> {
     let session = run.connect(&t.source).await?;
-    let my = backup::mysql_session(&session)?;
-    let mut conn = my.conn().await?;
-    let on_server: Vec<String> = crate::db::meta::list_databases(&mut conn).await?.into_iter().map(|d| d.name).collect();
+    let kind = session.kind();
+    let mut conn = session.conn().await?;
+    let on_server: Vec<String> = conn.list_databases().await?.into_iter().map(|d| d.name).collect();
     drop(conn);
+    // The "all" choices leave out what belongs to the server.
+    let own: Vec<String> = match kind {
+        EngineKind::MySql => on_server.clone(),
+        _ => on_server.iter().filter(|d| !is_system_database_for(kind, d)).cloned().collect(),
+    };
     let mut databases = Vec::new();
-    for d in t.databases.pick(&on_server) {
+    for d in t.databases.pick(if matches!(t.databases, DbSelect::Named(_)) { &on_server } else { &own }) {
         if on_server.contains(&d) {
             databases.push(d);
         } else {
@@ -214,7 +221,7 @@ async fn backup_task(run: &mut Run<'_>, name: &str, t: &BackupTask) -> Result<()
     let mut options = t.options.clone();
     options.databases = databases;
     options.abort_on_error = run.abort;
-    if options.drop_database && options.databases.iter().any(|d| is_system_database(d)) {
+    if options.drop_database && options.databases.iter().any(|d| is_system_database_for(kind, d)) {
         return Err(Error::invalid("\"Drop database\" cannot be used with system databases"));
     }
     std::fs::create_dir_all(&t.output_dir).map_err(|e| Error::invalid(format!("Cannot create {}: {e}", t.output_dir.display())))?;
@@ -235,8 +242,8 @@ async fn backup_task(run: &mut Run<'_>, name: &str, t: &BackupTask) -> Result<()
     run.log(format!("Backing up {}", options.databases.join(", ")));
     let mut current = String::new();
     let mut objects = Vec::new();
-    let stats = backup::dump_to_file(
-        my,
+    let stats = backup::dump_session_to_file(
+        &session,
         &options,
         &path,
         &mut |p| {

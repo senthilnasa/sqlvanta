@@ -1,5 +1,10 @@
-//! Backup (SQL dump) and restore for MySQL and MariaDB.
+//! Backup (SQL dump) and restore.
 //!
+//! The MySQL / MariaDB dump lives here; PostgreSQL, SQL Server and SQLite have
+//! their own modules. [`dump_session_to_file`] and [`restore_session_file`]
+//! work with any engine.
+//!
+//! For MySQL and MariaDB,
 //! [`dump`] writes a self-contained SQL script that [`restore`] (or the
 //! `mysql` client) can replay. The format follows `mysqldump` conventions:
 //! `SET` header, `DROP`/`CREATE` per table, extended `INSERT`s, and routines,
@@ -28,10 +33,19 @@ use serde::{Deserialize, Serialize};
 use crate::db::meta::{self, ColumnInfo, ObjectKind};
 use crate::db::value::{value_to_string, Cell, ColumnMeta};
 use crate::db::{CancelToken, Session};
+use crate::engine::Session as AnySession;
+use crate::profile::EngineKind;
 use crate::sql::classify::leading_keywords;
 use crate::sql::splitter::StreamSplitter;
 use crate::sql::{qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
+
+mod mssql;
+mod postgres;
+mod restore;
+mod shared;
+mod split;
+mod sqlite;
 
 /// One object to dump, when only some objects are chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +214,17 @@ pub fn is_system_database(name: &str) -> bool {
     matches!(name.to_ascii_lowercase().as_str(), "information_schema" | "performance_schema" | "mysql" | "sys")
 }
 
+/// Databases (schemas for PostgreSQL) that belong to the server.
+pub fn is_system_database_for(kind: EngineKind, name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    match kind {
+        EngineKind::MySql => is_system_database(name),
+        EngineKind::Postgres => n == "information_schema" || n.starts_with("pg_"),
+        EngineKind::SqlServer => matches!(n.as_str(), "master" | "model" | "msdb" | "tempdb"),
+        EngineKind::Sqlite => n == "temp",
+    }
+}
+
 /// Replace collations in a `CREATE` statement that the receiving server does
 /// not know. Returns the statement and the names that were replaced.
 pub fn map_collations(sql: &str, known: &BTreeSet<String>) -> (String, Vec<String>) {
@@ -352,15 +377,21 @@ impl Sink<'_> {
         if !self.out.split() {
             return Ok(());
         }
+        let context = use_db.map(|db| format!("USE {};\n\n", quote_ident(db))).unwrap_or_default();
+        self.file_with(name, &context)
+    }
+
+    /// As [`Sink::file`], with the statements that set the context.
+    fn file_with(&mut self, name: &str, context: &str) -> Result<()> {
+        if !self.out.split() {
+            return Ok(());
+        }
         self.finish_file()?;
         self.out.next_file(name)?;
         self.open = true;
         let header = self.header.clone();
         self.w(&header)?;
-        if let Some(db) = use_db {
-            self.w(&format!("USE {};\n\n", quote_ident(db)))?;
-        }
-        Ok(())
+        self.w(context)
     }
 
     fn finish_file(&mut self) -> Result<()> {
@@ -541,17 +572,46 @@ pub async fn dump(
     progress: &mut (dyn FnMut(DumpProgress) + Send),
     cancel: &CancelToken,
 ) -> Result<DumpStats> {
-    dump_into(session, opts, &mut Stream(out), progress, cancel).await
+    dump_into(Source::MySql(session), opts, &mut Stream(out), progress, cancel).await
+}
+
+/// Write a dump of a connection of any engine to `out`.
+pub async fn dump_session(
+    session: &AnySession,
+    opts: &DumpOptions,
+    out: &mut (dyn Write + Send),
+    progress: &mut (dyn FnMut(DumpProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<DumpStats> {
+    dump_into(Source::of(session), opts, &mut Stream(out), progress, cancel).await
+}
+
+/// What a dump reads from.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    MySql(&'a Session),
+    /// PostgreSQL, SQL Server or SQLite.
+    Other(&'a AnySession),
+}
+
+impl<'a> Source<'a> {
+    fn of(session: &'a AnySession) -> Self {
+        session.as_mysql().map_or(Source::Other(session), Source::MySql)
+    }
 }
 
 async fn dump_into(
-    session: &Session,
+    source: Source<'_>,
     opts: &DumpOptions,
     out: &mut dyn DumpOut,
     progress: &mut (dyn FnMut(DumpProgress) + Send),
     cancel: &CancelToken,
 ) -> Result<DumpStats> {
     opts.validate()?;
+    let session = match source {
+        Source::MySql(s) => s,
+        Source::Other(s) => return dump_other(s, opts, out, progress, cancel).await,
+    };
     let started = Instant::now();
     let mut conn = session.dedicated().await?;
     conn.query_drop("SET NAMES utf8mb4").await?;
@@ -581,6 +641,59 @@ async fn dump_into(
     }
     let _ = conn.disconnect().await;
     result?;
+    sink.out.flush()?;
+    stats.bytes = sink.bytes;
+    stats.duration = started.elapsed();
+    Ok(stats)
+}
+
+/// The PostgreSQL, SQL Server and SQLite dumps.
+async fn dump_other(
+    session: &AnySession,
+    opts: &DumpOptions,
+    out: &mut dyn DumpOut,
+    progress: &mut (dyn FnMut(DumpProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<DumpStats> {
+    let started = Instant::now();
+    let kind = session.kind();
+    let (header, footer) = match kind {
+        EngineKind::Postgres => (postgres::HEADER, ""),
+        EngineKind::SqlServer => (mssql::HEADER, ""),
+        EngineKind::Sqlite => (sqlite::HEADER, sqlite::FOOTER),
+        EngineKind::MySql => return Err(Error::invalid("MySQL connections use the MySQL dump")),
+    };
+    let mut intro = String::new();
+    if opts.version_comment {
+        intro = format!(
+            "-- SQLvanta {} dump\n-- Server: {} {}\n-- Date: {}\n\n",
+            env!("CARGO_PKG_VERSION"),
+            kind.label(),
+            session.info().version,
+            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
+        );
+    }
+    let mut stats = DumpStats::default();
+    let mut sink = Sink { out, bytes: 0, header: header.to_string(), footer: footer.to_string(), open: false };
+    if sink.out.split() {
+        sink.header.insert_str(0, &intro);
+    } else {
+        sink.w(&intro)?;
+        sink.w(header)?;
+    }
+    let mut dump = shared::Dump::new(opts, &mut sink, progress, cancel, &mut stats);
+    // Boxed: these futures are large, and Windows gives the main thread 1 MB.
+    match kind {
+        EngineKind::Postgres => Box::pin(postgres::dump(session, &mut dump)).await?,
+        EngineKind::SqlServer => Box::pin(mssql::dump(session, &mut dump)).await?,
+        _ => Box::pin(sqlite::dump(session, &mut dump)).await?,
+    }
+    dump.progress(DumpPhase::Done, "", 0, 0);
+    if sink.out.split() {
+        sink.finish_file()?;
+    } else {
+        sink.w(footer)?;
+    }
     sink.out.flush()?;
     stats.bytes = sink.bytes;
     stats.duration = started.elapsed();
@@ -1130,6 +1243,27 @@ pub async fn dump_to_file(
     progress: &mut (dyn FnMut(DumpProgress) + Send),
     cancel: &CancelToken,
 ) -> Result<DumpStats> {
+    write_dump_file(Source::MySql(session), opts, path, progress, cancel).await
+}
+
+/// [`dump_to_file`] for a connection of any engine.
+pub async fn dump_session_to_file(
+    session: &AnySession,
+    opts: &DumpOptions,
+    path: &Path,
+    progress: &mut (dyn FnMut(DumpProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<DumpStats> {
+    write_dump_file(Source::of(session), opts, path, progress, cancel).await
+}
+
+async fn write_dump_file(
+    session: Source<'_>,
+    opts: &DumpOptions,
+    path: &Path,
+    progress: &mut (dyn FnMut(DumpProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<DumpStats> {
     opts.validate()?;
     let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
@@ -1175,7 +1309,7 @@ pub async fn dump_to_file(
         let before = file.metadata()?.len();
         let undo = file.try_clone()?;
         let mut out = FileOut::new(file, opts.gzip);
-        let mut result = dump(session, opts, &mut SendWrite(&mut out), progress, cancel).await;
+        let mut result = dump_into(session, opts, &mut Stream(&mut SendWrite(&mut out)), progress, cancel).await;
         if let (Ok(_), Err(e)) = (&result, out.finish()) {
             result = Err(e.into());
         }
@@ -1207,7 +1341,7 @@ pub async fn dump_to_file(
             stats
         } else {
             let mut out = FileOut::new(file, opts.gzip);
-            let stats = dump(session, opts, &mut SendWrite(&mut out), progress, cancel).await?;
+            let stats = dump_into(session, opts, &mut Stream(&mut SendWrite(&mut out)), progress, cancel).await?;
             out.finish()?;
             stats
         };
@@ -1317,6 +1451,8 @@ pub struct RestoreStats {
     /// Stopped at the first error (`continue_on_error` was off).
     pub aborted: bool,
     pub cancelled: bool,
+    /// SQLite: the script's transaction was undone, so nothing changed.
+    pub rolled_back: bool,
     pub bytes_read: u64,
     pub duration: Duration,
 }
@@ -1351,6 +1487,49 @@ fn log_failure(path: &Path, index: u64, sql: &str, error: &Error) -> Result<()> 
     let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
     writeln!(f, "-- {time}  statement {index}\n-- {}\n{sql};\n", error.to_string().replace('\n', " "))?;
     Ok(())
+}
+
+/// Record a failed statement. `false` when the restore has to stop.
+fn fail_statement(stats: &mut RestoreStats, opts: &RestoreOptions, sql: &str, error: &Error) -> Result<bool> {
+    stats.error_count += 1;
+    if let Some(path) = &opts.error_log {
+        log_failure(path, stats.statements, sql, error)?;
+    }
+    if stats.failed.len() < 100 {
+        stats.failed.push(FailedStatement { index: stats.statements, sql: truncate_sql(sql), error: error.to_string() });
+    }
+    stats.aborted = !opts.continue_on_error;
+    Ok(!stats.aborted)
+}
+
+/// [`restore`] for a connection of any engine. The target database is a schema
+/// on PostgreSQL; SQLite has none.
+pub async fn restore_session(
+    session: &AnySession,
+    reader: impl BufRead + Send,
+    opts: RestoreOptions,
+    progress: &mut (dyn FnMut(RestoreProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<RestoreStats> {
+    match session.as_mysql() {
+        Some(my) => restore(my, reader, opts, progress, cancel).await,
+        None => Box::pin(restore::restore(session, reader, opts, progress, cancel)).await,
+    }
+}
+
+/// [`restore_file`] for a connection of any engine.
+pub async fn restore_session_file(
+    session: &AnySession,
+    path: &Path,
+    mut opts: RestoreOptions,
+    progress: &mut (dyn FnMut(RestoreProgress) + Send),
+    cancel: &CancelToken,
+) -> Result<RestoreStats> {
+    if opts.total_bytes.is_none() {
+        opts.total_bytes = std::fs::metadata(path).ok().map(|m| m.len());
+    }
+    let reader = open_backup_reader(path)?;
+    restore_session(session, reader, opts, progress, cancel).await
 }
 
 /// Replay a SQL script, statement by statement, from `reader`.
@@ -1402,15 +1581,7 @@ pub async fn restore(
                     if err.is_connection_lost() {
                         return Err(err);
                     }
-                    stats.error_count += 1;
-                    if let Some(path) = &opts.error_log {
-                        log_failure(path, stats.statements, &sql, &err)?;
-                    }
-                    if stats.failed.len() < 100 {
-                        stats.failed.push(FailedStatement { index: stats.statements, sql: truncate_sql(&sql), error: err.to_string() });
-                    }
-                    if !opts.continue_on_error {
-                        stats.aborted = true;
+                    if !fail_statement(&mut stats, &opts, &sql, &err)? {
                         break;
                     }
                 }

@@ -73,7 +73,7 @@ fn db_message(e: &tokio_postgres::error::DbError) -> String {
     s
 }
 
-fn map_err(e: tokio_postgres::Error) -> Error {
+pub(crate) fn map_err(e: tokio_postgres::Error) -> Error {
     if let Some(db) = e.as_db_error() {
         return Error::Server { code: 0, state: db.code().code().to_string(), message: db_message(db) };
     }
@@ -696,6 +696,16 @@ impl PgConn {
         self.pid
     }
 
+    /// The driver connection, for backups.
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// Run statements and discard what they return.
+    pub(crate) async fn batch(&self, sql: &str) -> Result<()> {
+        self.client.batch_execute(sql).await.map_err(map_err)
+    }
+
     /// Run text-protocol SQL and collect every result set.
     async fn run(&self, sql: &str, row_limit: usize) -> Result<RunResult> {
         let msgs = self.client.simple_query(sql).await.map_err(map_err)?;
@@ -871,11 +881,6 @@ impl PgConn {
 
     /// Run a query returning text-castable columns as optional strings.
     /// Non-text columns must be cast to `text` in the SQL.
-    /// Run statements with the simple protocol.
-    pub(crate) async fn batch(&self, sql: &str) -> Result<()> {
-        self.client.batch_execute(sql).await.map_err(map_err)
-    }
-
     pub(crate) async fn rows(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Vec<Vec<Option<String>>>> {
         let rows = self.client.query(sql, params).await.map_err(map_err)?;
         let mut out = Vec::with_capacity(rows.len());

@@ -58,7 +58,7 @@ use crate::sql::ident::{validate_data_type, validate_ident};
 use crate::sql::split_statements;
 use crate::{Error, Result};
 
-type MsClient = Client<Compat<TcpStream>>;
+pub(crate) type MsClient = Client<Compat<TcpStream>>;
 
 fn unsupported(what: &str) -> Error {
     super::unsupported(EngineKind::SqlServer, what)
@@ -72,7 +72,7 @@ fn code_u16(c: u32) -> u16 {
     u16::try_from(c).unwrap_or(u16::MAX)
 }
 
-fn map_err(e: TdsError) -> Error {
+pub(crate) fn map_err(e: TdsError) -> Error {
     match e {
         TdsError::Server(t) => Error::Server { code: code_u16(t.code()), state: t.state().to_string(), message: t.message().to_string() },
         TdsError::Io { message, .. } => Error::ConnectionLost(message),
@@ -629,7 +629,8 @@ fn go_line(line: &str) -> Option<usize> {
 pub(crate) fn split_batches(script: &str) -> Vec<Batch> {
     let mut out = Vec::new();
     let mut in_block = false;
-    let mut in_str = false;
+    // The closing character of an open string or quoted identifier.
+    let mut quote: Option<u8> = None;
     let mut batch_start = 0usize;
     let mut offset = 0usize;
     let mut line_no = 0usize;
@@ -651,7 +652,7 @@ pub(crate) fn split_batches(script: &str) -> Vec<Batch> {
         let line_start = offset;
         offset += raw_line.len();
         let content = raw_line.trim_end_matches(['\n', '\r']);
-        if !in_block && !in_str {
+        if !in_block && quote.is_none() {
             if let Some(count) = go_line(content) {
                 push(&mut out, batch_start, line_start, batch_line, count);
                 batch_start = offset;
@@ -668,17 +669,24 @@ pub(crate) fn split_batches(script: &str) -> Vec<Batch> {
                     in_block = false;
                     i += 1;
                 }
-            } else if in_str {
-                if b[i] == b'\'' {
-                    in_str = false;
+            } else if let Some(end) = quote {
+                if b[i] == end {
+                    // Doubled, it stands for itself.
+                    if b.get(i + 1) == Some(&end) {
+                        i += 1;
+                    } else {
+                        quote = None;
+                    }
                 }
             } else if b[i] == b'-' && b.get(i + 1) == Some(&b'-') {
                 break;
             } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
                 in_block = true;
                 i += 1;
-            } else if b[i] == b'\'' {
-                in_str = true;
+            } else if matches!(b[i], b'\'' | b'"') {
+                quote = Some(b[i]);
+            } else if b[i] == b'[' {
+                quote = Some(b']');
             }
             i += 1;
         }
@@ -814,7 +822,7 @@ fn parse_default_ms(text: Option<&str>) -> DefaultValue {
     DefaultValue::Expression(d.to_string())
 }
 
-fn format_type(name: &str, max_len: i64, precision: i64, scale: i64) -> String {
+pub(crate) fn format_type(name: &str, max_len: i64, precision: i64, scale: i64) -> String {
     match name.to_ascii_lowercase().as_str() {
         "char" | "varchar" | "binary" | "varbinary" => {
             if max_len < 0 {
@@ -1004,6 +1012,21 @@ impl MsConn {
     /// Server session id (`@@SPID`), used for [`MsSession::cancel`] and `KILL`.
     pub fn id(&self) -> u64 {
         self.spid
+    }
+
+    /// The driver connection, for backups.
+    pub(crate) fn client(&mut self) -> &mut MsClient {
+        &mut self.client
+    }
+
+    /// Run a batch and discard what it returns.
+    pub(crate) async fn batch(&mut self, sql: &str) -> Result<()> {
+        self.exec(sql).await
+    }
+
+    /// The rows of a metadata query without parameters.
+    pub(crate) async fn rows(&mut self, sql: &str) -> Result<Vec<Vec<Cell>>> {
+        self.fetch(sql, &[]).await
     }
 
     pub(crate) async fn fetch(&mut self, sql: &str, params: &[Param]) -> Result<Vec<Vec<Cell>>> {
@@ -2523,6 +2546,12 @@ mod tests {
         assert_eq!(b.len(), 2);
         assert!(b[0].sql.contains("GO"));
         assert!(b[1].sql.contains("SELECT 2"));
+    }
+
+    #[test]
+    fn quotes_inside_identifiers_do_not_open_strings() {
+        let b = split_batches("SELECT [a]] it's], \"o'k\"\nGO\nSELECT 2\nGO\n");
+        assert_eq!(b.len(), 2);
     }
 
     #[test]

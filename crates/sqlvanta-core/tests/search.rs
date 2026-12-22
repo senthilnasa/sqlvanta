@@ -112,7 +112,11 @@ async fn on_server(var: &str) {
     let (create, table, drop) = match session.dialect() {
         Dialect::MySql => (format!("CREATE DATABASE {db}"), format!("{db}.people"), format!("DROP DATABASE {db}")),
         Dialect::Postgres => (format!("CREATE SCHEMA {db}"), format!("{db}.people"), format!("DROP SCHEMA {db} CASCADE")),
-        _ => (format!("CREATE DATABASE {db}"), format!("{db}.dbo.people"), format!("DROP DATABASE {db}")),
+        _ => (
+            format!("CREATE DATABASE {db}"),
+            format!("{db}.dbo.people"),
+            format!("USE master; ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {db}"),
+        ),
     };
     exec(&mut c, &create).await;
     let (s2, d2, t2) = (session, db.clone(), table);

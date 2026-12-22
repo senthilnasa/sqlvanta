@@ -203,6 +203,16 @@ impl LiteSession {
         Ok(LiteConn { db: self.db.clone(), current: "main".into(), version: (self.info.major, self.info.minor, self.info.patch) })
     }
 
+    /// A connection of its own on the same file, so that a dump or restore has
+    /// its own transaction and does not block the query tabs.
+    pub(crate) async fn separate(&self) -> Result<Connection> {
+        if self.profile.host.trim() == ":memory:" {
+            return Err(Error::invalid("An in-memory database cannot be dumped or restored"));
+        }
+        let profile = self.profile.clone();
+        tokio::task::spawn_blocking(move || open_connection(&profile)).await.map_err(join_err)?
+    }
+
     /// Interrupt the running statement. `id` is ignored: there is one
     /// connection per session.
     pub async fn cancel(&self, id: u64) -> Result<()> {
