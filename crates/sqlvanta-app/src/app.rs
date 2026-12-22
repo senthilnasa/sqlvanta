@@ -214,6 +214,7 @@ fn shortcuts() -> Vec<(Modifiers, Key, Do, &'static str)> {
         (ca, Key::E, o(ObjCmd::Backup), "Backup as SQL dump"),
         (cs, Key::Q, o(ObjCmd::Restore), "Restore from SQL dump"),
         (cs, Key::M, o(ObjCmd::Import), "Import data from a file"),
+        (cs, Key::X, o(ObjCmd::Import), "Import XML data"),
         (ca, Key::O, o(ObjCmd::ImportExternal), "Import external data"),
         (CTRL, Key::Q, o(ObjCmd::Compare), "Schema synchronization"),
         (ca, Key::W, o(ObjCmd::DataSync), "Data synchronization"),

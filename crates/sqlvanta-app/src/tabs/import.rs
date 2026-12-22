@@ -25,7 +25,7 @@ use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
 
-const TEXT_FILES: [&str; 8] = ["csv", "tsv", "txt", "json", "xml", "xlsx", "xls", "ods"];
+const TEXT_FILES: [&str; 10] = ["csv", "tsv", "txt", "json", "xml", "xlsx", "xlsm", "xlsb", "xls", "ods"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 enum Kind {
