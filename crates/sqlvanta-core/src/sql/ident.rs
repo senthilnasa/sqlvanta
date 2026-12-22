@@ -75,8 +75,8 @@ pub fn unquote_plain(sql: &str) -> String {
             }
         } else if rest.starts_with("--") || c == '#' {
             take = rest.find('\n').unwrap_or(rest.len());
-        } else if rest.starts_with("/*") {
-            take = rest[2..].find("*/").map_or(rest.len(), |i| i + 4);
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            take = body.find("*/").map_or(rest.len(), |i| i + 4);
         }
         let (token, tail) = rest.split_at(take);
         match token.strip_prefix('`').and_then(|t| t.strip_suffix('`')) {
