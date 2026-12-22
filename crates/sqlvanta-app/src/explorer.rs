@@ -103,6 +103,9 @@ pub enum ObjCmd {
     ShowCreate,
     Backup,
     Restore,
+    CopyDatabase,
+    CopyTable,
+    BackupTable,
     Import,
     DataGen,
     Compare,
@@ -733,7 +736,7 @@ impl Explorer {
                     }
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare] {
+                for c in [ObjCmd::CopyDatabase, ObjCmd::Backup, ObjCmd::Restore, ObjCmd::Compare] {
                     item(ui, self, s, &mut cmd, c);
                 }
                 ui.separator();
@@ -782,7 +785,8 @@ impl Explorer {
                     }
                 });
                 ui.separator();
-                item(ui, self, s, &mut cmd, ObjCmd::Backup);
+                item(ui, self, s, &mut cmd, ObjCmd::CopyTable);
+                item(ui, self, s, &mut cmd, ObjCmd::BackupTable);
                 item(ui, self, s, &mut cmd, ObjCmd::Import);
                 ui.separator();
                 item(ui, self, s, &mut cmd, ObjCmd::Create(ObjectKind::Trigger));
@@ -835,6 +839,9 @@ impl Explorer {
             ObjCmd::Drop => (object || table) && !ro,
             ObjCmd::ShowCreate => object || table,
             ObjCmd::Backup | ObjCmd::Restore => caps.backup,
+            ObjCmd::CopyDatabase => mysql && db,
+            ObjCmd::CopyTable => mysql && self.selected.table().is_some(),
+            ObjCmd::BackupTable => caps.backup && self.selected.table().is_some(),
             ObjCmd::Compare => caps.schema_compare,
             ObjCmd::ErDiagram | ObjCmd::QueryBuilder => db,
             ObjCmd::Users => caps.users,
@@ -1043,12 +1050,21 @@ impl Explorer {
                     self.open_definition(ctx, s, &d, &n, k);
                 }
             }
-            ObjCmd::Backup | ObjCmd::Restore => {
+            ObjCmd::Backup | ObjCmd::BackupTable | ObjCmd::Restore => {
                 let mut b = tabs::backup::BackupTab::new(s.clone(), (!db.is_empty()).then_some(db));
-                if let (ObjCmd::Backup, Some((_, ObjectKind::Table, t))) = (cmd, target) {
+                if cmd == ObjCmd::Restore {
+                    b.show_script();
+                } else if let Some((_, ObjectKind::Table, t)) = target {
                     b.select_tables(vec![t]);
                 }
                 actions.push(tab(Box::new(b)));
+            }
+            ObjCmd::CopyDatabase | ObjCmd::CopyTable => {
+                let mut c = tabs::copy::CopyTab::new(s.clone(), db);
+                if let (ObjCmd::CopyTable, Some((_, _, t))) = (cmd, target) {
+                    c.select_tables(vec![t]);
+                }
+                actions.push(tab(Box::new(c)));
             }
             ObjCmd::Import => {
                 if let Some((d, _, t)) = target {
@@ -1217,7 +1233,10 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Maintenance(TableMaintenance::Repair) => ("Repair table", None, ""),
         ObjCmd::ShowCreate => ("Show CREATE statement", None, ""),
         ObjCmd::Backup => ("Backup as SQL dump…", Some(Icon::DbExport), "Ctrl+Alt+E"),
-        ObjCmd::Restore => ("Restore from SQL dump…", Some(Icon::DbImport), "Ctrl+Shift+Q"),
+        ObjCmd::Restore => ("Execute SQL script…", Some(Icon::DbImport), "Ctrl+Shift+Q"),
+        ObjCmd::CopyDatabase => ("Copy database to different host/database…", Some(Icon::Copy), ""),
+        ObjCmd::CopyTable => ("Copy table(s) to different host/database…", Some(Icon::Copy), ""),
+        ObjCmd::BackupTable => ("Backup table(s) as SQL dump…", Some(Icon::DbExport), ""),
         ObjCmd::Import => ("Import CSV / JSON data…", Some(Icon::DbImport), "Ctrl+Shift+M"),
         ObjCmd::DataGen => ("Generate test data…", None, ""),
         ObjCmd::Compare => ("Compare and synchronize…", Some(Icon::DbSync), "Ctrl+Q"),

@@ -1,24 +1,265 @@
-//! Backup and restore tab (MySQL / MariaDB SQL dumps, SQLite file copies).
+//! Backup as SQL dump and "Execute SQL script" (MySQL / MariaDB), SQLite file
+//! copies. The object tree and the dump options are also used by the copy
+//! dialog and the job editor.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use egui::RichText;
-use sqlvanta_core::backup::{self, DumpOptions, DumpProgress, DumpStats, RestoreOptions, RestoreProgress, RestoreStats};
+use sqlvanta_core::backup::{self, DumpObject, DumpOptions, DumpProgress, DumpStats, RestoreOptions, RestoreProgress, RestoreStats};
+use sqlvanta_core::db::meta::{DbObjects, ObjectKind};
 use sqlvanta_core::db::CancelToken;
+use sqlvanta_core::jobs::{BackupTask, DbSelect, Endpoint, Job, Task as JobTask};
 use sqlvanta_core::profile::EngineKind;
-use sqlvanta_core::schedule::ScheduleStore;
 use uuid::Uuid;
 
-use super::schedules::{schedule_fields, Draft, SchedulesTab};
+use super::schedules::SchedulesTab;
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
 
+const KINDS: [ObjectKind; 6] =
+    [ObjectKind::Table, ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event];
+
+// ---------------------------------------------------------------------------
+// Object tree
+// ---------------------------------------------------------------------------
+
+/// Every object of one database with a checkbox each.
+#[derive(Default)]
+pub struct ObjectTree {
+    items: Vec<(ObjectKind, String, bool)>,
+    filter: String,
+    task: Task<Result<DbObjects, String>>,
+    loaded_for: Option<(Uuid, String)>,
+    error: Option<String>,
+    /// Selection to apply when the list arrives.
+    pending: Option<Vec<DumpObject>>,
+}
+
+impl ObjectTree {
+    /// List the objects of `db`, unless they are listed already.
+    pub fn load(&mut self, ctx: &egui::Context, server: &ServerHandle, db: &str) {
+        let key = (server.id, db.to_string());
+        if self.loaded_for.as_ref() != Some(&key) {
+            self.loaded_for = Some(key);
+            self.items.clear();
+            self.error = None;
+            let (session, db) = (server.session.clone(), db.to_string());
+            self.task = runtime::spawn(ctx, async move {
+                let mut c = session.conn().await.map_err(|e| e.to_string())?;
+                c.list_objects(&db).await.map_err(|e| e.to_string())
+            });
+        }
+        if let Some(r) = self.task.take() {
+            match r {
+                Ok(o) => self.fill(o),
+                Err(e) => self.error = Some(e),
+            }
+        }
+    }
+
+    fn fill(&mut self, o: DbObjects) {
+        let mut items: Vec<(ObjectKind, String)> = o.tables.into_iter().map(|t| (ObjectKind::Table, t.name)).collect();
+        items.extend(o.views.into_iter().map(|v| (ObjectKind::View, v)));
+        items.extend(o.procedures.into_iter().map(|r| (ObjectKind::Procedure, r.name)));
+        items.extend(o.functions.into_iter().map(|r| (ObjectKind::Function, r.name)));
+        items.extend(o.triggers.into_iter().map(|t| (ObjectKind::Trigger, t.name)));
+        items.extend(o.events.into_iter().map(|e| (ObjectKind::Event, e.name)));
+        let pending = self.pending.take();
+        self.items = items
+            .into_iter()
+            .map(|(k, n)| {
+                let on = pending.as_ref().is_none_or(|p| p.iter().any(|o| o.kind == k && o.name == n));
+                (k, n, on)
+            })
+            .collect();
+    }
+
+    /// Tick exactly these objects (once the list is there).
+    pub fn select(&mut self, objects: Vec<DumpObject>) {
+        for (k, n, on) in &mut self.items {
+            *on = objects.iter().any(|o| o.kind == *k && o.name == *n);
+        }
+        if self.items.is_empty() {
+            self.pending = Some(objects);
+        }
+    }
+
+    /// The ticked objects; `None` = all of them, so that new ones are included.
+    pub fn selection(&self) -> Option<Vec<DumpObject>> {
+        if self.items.is_empty() {
+            return self.pending.clone();
+        }
+        if self.items.iter().all(|i| i.2) {
+            return None;
+        }
+        Some(self.items.iter().filter(|i| i.2).map(|(k, n, _)| DumpObject { kind: *k, name: n.clone() }).collect())
+    }
+
+    pub fn ticked(&self) -> usize {
+        self.items.iter().filter(|i| i.2).count()
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, salt: &str, height: f32) {
+        if self.task.is_running() {
+            ui.spinner();
+            return;
+        }
+        if let Some(e) = &self.error {
+            ui.colored_label(theme::DANGER, e);
+            return;
+        }
+        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter objects").desired_width(f32::INFINITY));
+        let needle = self.filter.to_lowercase();
+        let shown = |n: &str| needle.is_empty() || n.to_lowercase().contains(&needle);
+        ui.horizontal(|ui| {
+            if ui.small_button("Select all").clicked() {
+                self.items.iter_mut().filter(|i| shown(&i.1)).for_each(|i| i.2 = true);
+            }
+            if ui.small_button("Deselect all").clicked() {
+                self.items.iter_mut().filter(|i| shown(&i.1)).for_each(|i| i.2 = false);
+            }
+            ui.label(RichText::new(format!("{} of {}", self.ticked(), self.items.len())).color(theme::muted(ui)));
+        });
+        egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            for kind in KINDS {
+                let of_kind = |i: &(ObjectKind, String, bool)| i.0 == kind && shown(&i.1);
+                let total = self.items.iter().filter(|i| of_kind(i)).count();
+                if total == 0 {
+                    continue;
+                }
+                let ticked = self.items.iter().filter(|i| of_kind(i) && i.2).count();
+                let id = ui.make_persistent_id((salt, kind.keyword()));
+                egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, kind == ObjectKind::Table)
+                    .show_header(ui, |ui| {
+                        let mut all = ticked == total;
+                        let label = format!("{} ({total})", kind.plural());
+                        if ui.add(egui::Checkbox::new(&mut all, label).indeterminate(ticked > 0 && ticked < total)).changed() {
+                            self.items.iter_mut().filter(|i| of_kind(i)).for_each(|i| i.2 = all);
+                        }
+                    })
+                    .body(|ui| {
+                        for i in self.items.iter_mut().filter(|i| of_kind(i)) {
+                            ui.checkbox(&mut i.2, i.1.as_str());
+                        }
+                    });
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dump options
+// ---------------------------------------------------------------------------
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).strong());
+}
+
+/// Every option of a dump, in SQLyog's groups.
+pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions) {
+    heading(ui, "Export as SQL");
+    ui.horizontal_wrapped(|ui| {
+        for (label, s, d) in [("Structure and data", true, true), ("Structure only", true, false), ("Data only", false, true)] {
+            if ui.radio(o.structure == s && o.data == d, label).clicked() {
+                (o.structure, o.data) = (s, d);
+            }
+        }
+    });
+
+    heading(ui, "Options having effect on source");
+    ui.horizontal_wrapped(|ui| {
+        if ui.checkbox(&mut o.single_transaction, "Single transaction").changed() && o.single_transaction {
+            o.lock_tables = false;
+        }
+        if ui.checkbox(&mut o.lock_tables, "Lock all tables for read").changed() && o.lock_tables {
+            o.single_transaction = false;
+        }
+        ui.checkbox(&mut o.flush_logs, "Flush logs before dump");
+        ui.checkbox(&mut o.flush_master_logs, "Flush master log");
+        ui.checkbox(&mut o.flush_slave_logs, "Flush slave logs");
+    });
+
+    heading(ui, "Options written to file");
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut o.use_database, "Include \"USE database\"");
+        ui.checkbox(&mut o.create_database, "Include \"CREATE DATABASE\"");
+        ui.checkbox(&mut o.add_drop, "Include \"DROP\" for tables and objects");
+        ui.checkbox(&mut o.fk_checks_off, "Set FOREIGN_KEY_CHECKS=0");
+        ui.checkbox(&mut o.lock_inserts, "Add lock around INSERT statements");
+        ui.checkbox(&mut o.disable_keys, "Disable keys around INSERT statements");
+        ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
+        ui.checkbox(&mut o.version_comment, "Write version and date comment");
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut o.bulk_insert, "Create bulk INSERT statements");
+        ui.add_enabled_ui(o.bulk_insert, |ui| {
+            let mut kb = (o.max_insert_bytes / 1024).max(1);
+            ui.label("max. size");
+            if ui.add(egui::DragValue::new(&mut kb).range(1..=16384).suffix(" KB")).changed() {
+                o.max_insert_bytes = kb * 1024;
+                o.rows_per_insert = usize::MAX;
+            }
+        });
+    });
+    ui.checkbox(&mut o.drop_database, "Include \"DROP DATABASE\"");
+    if o.drop_database {
+        ui.colored_label(theme::DANGER, "Running the script deletes the whole database first, with everything in it.");
+    }
+
+    heading(ui, "Advanced");
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut o.timestamp, "Prefix with timestamp");
+        ui.checkbox(&mut o.file_per_object, "One file per object");
+        ui.add_enabled(!o.zip, egui::Checkbox::new(&mut o.append, "Append to an existing file"));
+        ui.checkbox(&mut o.abort_on_error, "Abort on error");
+    });
+    ui.horizontal(|ui| {
+        ui.label("Compression");
+        if ui.radio(!o.gzip && !o.zip, "None").clicked() {
+            (o.gzip, o.zip) = (false, false);
+        }
+        if ui.radio(o.gzip, "gzip").clicked() {
+            (o.gzip, o.zip) = (true, false);
+        }
+        if ui.radio(o.zip, "zip").clicked() {
+            (o.gzip, o.zip, o.append) = (false, true, false);
+        }
+    });
+}
+
+/// File extension that goes with the compression of `o`.
+fn extension(o: &DumpOptions) -> &'static str {
+    if o.zip {
+        ".zip"
+    } else if o.gzip {
+        ".sql.gz"
+    } else {
+        ".sql"
+    }
+}
+
+/// `path` with its `.sql` / `.sql.gz` / `.zip` ending matching the options.
+fn with_extension(path: &str, o: &DumpOptions) -> String {
+    for ext in [".sql.gz", ".sql", ".zip"] {
+        if let Some(stem) = path.strip_suffix(ext) {
+            return format!("{stem}{}", extension(o));
+        }
+    }
+    path.to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Tab
+// ---------------------------------------------------------------------------
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sub {
     Backup,
-    Restore,
+    Script,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -49,24 +290,23 @@ pub struct BackupTab {
     db_loaded: bool,
     dbs: Vec<(String, bool)>,
     db_error: Option<String>,
-
-    /// Table list of the single selected database.
-    tables_for: Option<String>,
-    tables_task: Task<(String, Result<Vec<String>, String>)>,
-    tables: Vec<(String, bool)>,
-    use_subset: bool,
-    pending_tables: Vec<String>,
+    /// Objects of the single selected database.
+    tree: ObjectTree,
+    /// "Backup table": tick only these once the tree is there.
+    tables_only: Option<BTreeSet<String>>,
 
     opts: DumpOptions,
     out_path: String,
     run: Option<DumpRun>,
     result: Option<Result<DumpStats, String>>,
 
-    // Restore
-    restore_file: String,
+    // Execute SQL script
+    script_file: String,
     restore_target: RestoreTarget,
     new_db: String,
     continue_on_error: bool,
+    log_errors: bool,
+    error_log: String,
     confirm_restore: bool,
     restore_run: Option<RestoreRun>,
     restore_result: Option<Result<RestoreStats, String>>,
@@ -75,8 +315,6 @@ pub struct BackupTab {
     lite_task: Task<Result<String, String>>,
     lite_message: Option<Result<String, String>>,
     confirm_lite_restore: Option<PathBuf>,
-
-    schedule_draft: Option<Draft>,
 }
 
 impl BackupTab {
@@ -89,47 +327,38 @@ impl BackupTab {
             db_loaded: false,
             dbs: Vec::new(),
             db_error: None,
-            tables_for: None,
-            tables_task: Task::idle(),
-            tables: Vec::new(),
-            use_subset: false,
-            pending_tables: Vec::new(),
+            tree: ObjectTree::default(),
+            tables_only: None,
             opts: DumpOptions::default(),
             out_path: String::new(),
             run: None,
             result: None,
-            restore_file: String::new(),
+            script_file: String::new(),
             restore_target: RestoreTarget::FromFile,
             new_db: String::new(),
             continue_on_error: false,
+            log_errors: true,
+            error_log: String::new(),
             confirm_restore: false,
             restore_run: None,
             restore_result: None,
             lite_task: Task::idle(),
             lite_message: None,
             confirm_lite_restore: None,
-            schedule_draft: None,
         }
     }
 
-    /// Preselect these tables (and restrict the dump to them).
+    /// Preselect these tables (and nothing else).
     pub fn select_tables(&mut self, t: Vec<String>) {
-        self.use_subset = !t.is_empty();
-        self.pending_tables = t;
-        self.apply_pending_tables();
+        if !t.is_empty() {
+            self.tree.select(t.iter().map(|n| DumpObject { kind: ObjectKind::Table, name: n.clone() }).collect());
+            self.tables_only = Some(t.into_iter().collect());
+        }
     }
 
-    fn apply_pending_tables(&mut self) {
-        if self.tables.is_empty() {
-            return;
-        }
-        let pending = std::mem::take(&mut self.pending_tables);
-        if pending.is_empty() {
-            return;
-        }
-        for (name, on) in &mut self.tables {
-            *on = pending.contains(name);
-        }
+    /// Open on "Execute SQL script".
+    pub fn show_script(&mut self) {
+        self.sub = Sub::Script;
     }
 
     fn selected_dbs(&self) -> Vec<String> {
@@ -139,20 +368,16 @@ impl BackupTab {
     fn build_options(&self) -> DumpOptions {
         let mut o = self.opts.clone();
         o.databases = self.selected_dbs();
-        o.tables = None;
-        if self.use_subset && o.databases.len() == 1 {
-            let t: Vec<String> = self.tables.iter().filter(|(_, on)| *on).map(|(n, _)| n.clone()).collect();
-            o.tables = Some(t);
-        }
+        o.objects = if o.databases.len() == 1 { self.tree.selection() } else { None };
         o
     }
 
     fn label(&self) -> String {
-        file_label(&self.selected_dbs(), &self.server.name)
-    }
-
-    fn kind(&self) -> EngineKind {
-        self.server.session.kind()
+        let dbs = self.selected_dbs();
+        match &self.tables_only {
+            Some(t) if t.len() == 1 => t.iter().next().cloned().unwrap_or_default(),
+            _ => file_label(&dbs, &self.server.name),
+        }
     }
 
     fn load_databases(&mut self, ctx: &egui::Context) {
@@ -181,32 +406,8 @@ impl BackupTab {
                 Err(e) => self.db_error = Some(e),
             }
         }
-        if let Some((db, r)) = self.tables_task.take() {
-            if self.tables_for.as_deref() == Some(db.as_str()) {
-                self.tables = r.unwrap_or_default().into_iter().map(|n| (n, true)).collect();
-                self.apply_pending_tables();
-            }
-        }
-        // Keep the table list in step with the selection.
-        let sel = self.selected_dbs();
-        let want = if sel.len() == 1 { Some(sel[0].clone()) } else { None };
-        if want != self.tables_for {
-            self.tables_for = want.clone();
-            self.tables.clear();
-            if let Some(db) = want {
-                let sess = self.server.session.clone();
-                self.tables_task = runtime::spawn(ctx, async move {
-                    let r = async {
-                        let mut c = sess.conn().await.map_err(|e| e.to_string())?;
-                        let o = c.list_objects(&db).await.map_err(|e| e.to_string())?;
-                        let mut names: Vec<String> = o.tables.into_iter().map(|t| t.name).collect();
-                        names.extend(o.views);
-                        Ok::<_, String>(names)
-                    }
-                    .await;
-                    (db, r)
-                });
-            }
+        if let [db] = &self.selected_dbs()[..] {
+            self.tree.load(ctx, &self.server, db);
         }
         if let Some(run) = &mut self.run {
             if let Some(r) = run.task.take() {
@@ -227,14 +428,6 @@ impl BackupTab {
 
     fn start_backup(&mut self, ctx: &egui::Context) {
         let opts = self.build_options();
-        if opts.databases.is_empty() {
-            self.result = Some(Err("Select at least one database".into()));
-            return;
-        }
-        if self.out_path.trim().is_empty() {
-            self.result = Some(Err("Choose an output file".into()));
-            return;
-        }
         let path = PathBuf::from(self.out_path.trim());
         let sess = self.server.session.clone();
         let progress = Arc::new(Mutex::new(None));
@@ -263,8 +456,18 @@ impl BackupTab {
             RestoreTarget::Existing(d) => Some(d.clone()),
             RestoreTarget::New => Some(self.new_db.trim().to_string()),
         };
-        let opts = RestoreOptions { target_database: target, continue_on_error: self.continue_on_error, total_bytes: None };
-        let path = PathBuf::from(self.restore_file.trim());
+        let file = self.script_file.trim().to_string();
+        let log = match self.error_log.trim() {
+            "" => format!("{file}.errors.log"),
+            l => l.to_string(),
+        };
+        let opts = RestoreOptions {
+            target_database: target,
+            continue_on_error: self.continue_on_error,
+            total_bytes: None,
+            error_log: self.log_errors.then(|| PathBuf::from(log)),
+        };
+        let path = PathBuf::from(file);
         let sess = self.server.session.clone();
         let progress = Arc::new(Mutex::new(None));
         let cancel = CancelToken::new();
@@ -285,122 +488,107 @@ impl BackupTab {
 
     // ---------------------------------------------------------------- UI
 
+    /// A job with the choices made on this screen.
+    fn job(&self) -> Job {
+        let o = self.build_options();
+        let task = BackupTask {
+            source: Endpoint::new(self.server.name.clone(), ""),
+            databases: DbSelect::Named(o.databases.clone()),
+            options: DumpOptions { databases: Vec::new(), timestamp: true, ..o },
+            output_dir: PathBuf::from(self.out_path.trim()).parent().map(PathBuf::from).unwrap_or_default(),
+            keep_last: 7,
+        };
+        Job::new(format!("{} backup", self.label()), JobTask::Backup(Box::new(task)))
+    }
+
     fn backup_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let busy = self.run.is_some();
         ui.add_enabled_ui(!busy, |ui| {
-            ui.label(RichText::new("Databases").strong());
-            ui.horizontal(|ui| {
-                if ui.small_button("All").clicked() {
-                    self.dbs.iter_mut().for_each(|d| d.1 = true);
-                }
-                if ui.small_button("None").clicked() {
-                    self.dbs.iter_mut().for_each(|d| d.1 = false);
-                }
-                if self.db_task.is_running() {
-                    ui.spinner();
-                }
-            });
-            if let Some(e) = &self.db_error {
-                ui.colored_label(theme::DANGER, e);
-            }
-            egui::ScrollArea::vertical().id_salt("bk_dbs").max_height(150.0).show(ui, |ui| {
-                for (name, on) in &mut self.dbs {
-                    ui.checkbox(on, name.as_str());
-                }
-            });
-
-            if self.tables_for.is_some() {
-                ui.add_space(4.0);
-                ui.checkbox(&mut self.use_subset, "Only back up some tables of this database");
-                if self.use_subset {
+            let height = (ui.available_height() - 190.0).max(220.0);
+            let size = egui::vec2(ui.available_width(), height);
+            ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(300.0);
+                    ui.label(RichText::new("Databases").strong());
                     ui.horizontal(|ui| {
                         if ui.small_button("All").clicked() {
-                            self.tables.iter_mut().for_each(|t| t.1 = true);
+                            self.dbs.iter_mut().for_each(|d| d.1 = true);
                         }
                         if ui.small_button("None").clicked() {
-                            self.tables.iter_mut().for_each(|t| t.1 = false);
+                            self.dbs.iter_mut().for_each(|d| d.1 = false);
                         }
-                        let n = self.tables.iter().filter(|t| t.1).count();
-                        ui.label(RichText::new(format!("{n} of {} selected", self.tables.len())).color(theme::muted(ui)));
+                        if self.db_task.is_running() {
+                            ui.spinner();
+                        }
                     });
-                    egui::ScrollArea::vertical().id_salt("bk_tables").max_height(150.0).show(ui, |ui| {
-                        for (name, on) in &mut self.tables {
+                    if let Some(e) = &self.db_error {
+                        ui.colored_label(theme::DANGER, e);
+                    }
+                    egui::ScrollArea::vertical().id_salt("bk_dbs").max_height(120.0).auto_shrink([false, true]).show(ui, |ui| {
+                        for (name, on) in &mut self.dbs {
                             ui.checkbox(on, name.as_str());
                         }
                     });
-                }
-            }
-
-            ui.add_space(8.0);
-            ui.label(RichText::new("Contents").strong());
-            let o = &mut self.opts;
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut o.structure, "Structure");
-                ui.checkbox(&mut o.data, "Data");
-                ui.checkbox(&mut o.views, "Views");
-                ui.checkbox(&mut o.routines, "Routines");
-                ui.checkbox(&mut o.triggers, "Triggers");
-                ui.checkbox(&mut o.events, "Events");
-            });
-            ui.label(RichText::new("Options").strong());
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut o.add_drop, "Add DROP before CREATE");
-                ui.checkbox(&mut o.create_database, "CREATE DATABASE / USE");
-                ui.checkbox(&mut o.single_transaction, "Single transaction");
-                ui.checkbox(&mut o.strip_definer, "Strip DEFINER");
-                ui.checkbox(&mut o.gzip, "Compress (gzip)");
-            });
-            ui.horizontal(|ui| {
-                ui.label("Rows per INSERT");
-                ui.add(egui::DragValue::new(&mut o.rows_per_insert).range(1..=100_000));
-            });
-
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label("Output file");
-                ui.add(egui::TextEdit::singleline(&mut self.out_path).desired_width(ui.available_width() - 100.0));
-                if ui.button("Browse…").clicked() {
-                    let gz = self.opts.gzip;
-                    let name = backup::backup_file_name(&self.label(), gz);
-                    let mut dlg = rfd::FileDialog::new().set_file_name(name);
-                    dlg = if gz { dlg.add_filter("Gzip SQL", &["gz"]) } else { dlg.add_filter("SQL", &["sql"]) };
-                    if let Some(p) = dlg.save_file() {
-                        self.out_path = p.display().to_string();
+                    heading(ui, "Objects to export");
+                    if self.selected_dbs().len() == 1 {
+                        self.tree.ui(ui, "bk_objects", (height - 210.0).max(140.0));
+                    } else {
+                        ui.label(RichText::new("Every object. Select one database to choose objects.").color(theme::muted(ui)));
                     }
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical().id_salt("bk_options").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                        let before = extension(&self.opts);
+                        options_ui(ui, &mut self.opts);
+                        if extension(&self.opts) != before {
+                            self.out_path = with_extension(&self.out_path, &self.opts);
+                        }
+                    });
+                });
+            });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Export to file");
+                ui.add(egui::TextEdit::singleline(&mut self.out_path).desired_width((ui.available_width() - 90.0).max(120.0)));
+                if ui.button("Browse…").clicked() {
+                    self.browse();
                 }
             });
         });
 
-        ui.add_space(8.0);
+        let options = self.build_options();
+        let problem = if options.databases.is_empty() {
+            Some("Select at least one database".to_string())
+        } else if options.objects.as_ref().is_some_and(Vec::is_empty) {
+            Some("Select at least one object".to_string())
+        } else {
+            options.validate().err().map(|e| e.to_string())
+        };
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             if busy {
-                if ui.button("Cancel").clicked() {
+                if ui.button("Stop").clicked() {
                     if let Some(r) = &self.run {
                         r.cancel.cancel();
                     }
                 }
             } else {
-                let ok = !self.selected_dbs().is_empty();
-                if ui.add_enabled(ok, egui::Button::new("💾 Start backup")).clicked() {
+                let ok = problem.is_none();
+                if ui.add_enabled(ok, egui::Button::new("💾 Export")).clicked() {
                     if self.out_path.trim().is_empty() {
-                        let name = backup::backup_file_name(&self.label(), self.opts.gzip);
-                        if let Some(p) = rfd::FileDialog::new().set_file_name(name).save_file() {
-                            self.out_path = p.display().to_string();
-                        }
+                        self.browse();
                     }
                     if !self.out_path.trim().is_empty() {
                         self.start_backup(&ui.ctx().clone());
                     }
                 }
                 if ui.add_enabled(ok, egui::Button::new("⏰ Schedule this backup…")).clicked() {
-                    let d = Draft {
-                        profile_id: Some(self.server.id),
-                        databases: self.selected_dbs().join(", "),
-                        name: format!("{} backup", self.label()),
-                        compress: self.opts.gzip,
-                        ..Default::default()
-                    };
-                    self.schedule_draft = Some(d);
+                    ctx.push(Action::OpenTab(Box::new(SchedulesTab::editing(self.job()))));
+                }
+                if let Some(p) = &problem {
+                    ui.label(RichText::new(p).color(theme::muted(ui)));
                 }
             }
         });
@@ -426,7 +614,8 @@ impl BackupTab {
                 ui.colored_label(
                     theme::SUCCESS,
                     format!(
-                        "Backup written: {} database(s), {} tables, {} rows, {} views, {} routines, {} triggers, {} events, {} in {:.1}s",
+                        "Backup written to {}: {} database(s), {} tables, {} rows, {} views, {} routines, {} triggers, {} events, {} in {:.1}s",
+                        s.path.display(),
                         s.databases,
                         s.tables,
                         s.rows,
@@ -451,89 +640,84 @@ impl BackupTab {
             }
             None => {}
         }
-
-        self.schedule_dialog(ui, ctx);
     }
 
-    fn schedule_dialog(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        let Some(d) = &mut self.schedule_draft else { return };
-        let mut save = false;
-        let mut cancel = false;
-        egui::Modal::new(egui::Id::unique("bk_schedule")).show(ui.ctx(), |ui| {
-            ui.heading("Schedule this backup");
-            ui.label(format!("Databases: {}  ·  Connection: {}", d.databases, self.server.name));
-            schedule_fields(ui, d);
-            ui.horizontal(|ui| {
-                save = ui.button("Create schedule").clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-        if cancel {
-            self.schedule_draft = None;
-        } else if save {
-            let draft = self.schedule_draft.clone().unwrap();
-            match draft.to_job(None) {
-                Err(e) => ctx.toasts.error(e),
-                Ok(job) => match ScheduleStore::load(ctx.data_dir).and_then(|mut s| s.add(job)) {
-                    Ok(_) => {
-                        ctx.toasts.success("Backup schedule saved");
-                        ctx.push(Action::OpenTab(Box::new(SchedulesTab::new())));
-                        self.schedule_draft = None;
-                    }
-                    Err(e) => ctx.toasts.error(e.to_string()),
-                },
-            }
+    fn browse(&mut self) {
+        let o = &self.opts;
+        let name = backup::backup_file_name(&self.label(), false).replace(".sql", extension(o));
+        let dlg = rfd::FileDialog::new().set_file_name(name);
+        let dlg = if o.zip {
+            dlg.add_filter("Zip", &["zip"])
+        } else if o.gzip {
+            dlg.add_filter("Gzip SQL", &["gz"])
+        } else {
+            dlg.add_filter("SQL", &["sql"])
+        };
+        if let Some(p) = dlg.save_file() {
+            self.out_path = p.display().to_string();
         }
     }
 
-    fn restore_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    fn script_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let read_only = self.server.session.profile().read_only;
         let busy = self.restore_run.is_some();
         if read_only {
-            ui.colored_label(theme::WARNING, "This connection is read-only; restoring is disabled.");
+            ui.colored_label(theme::WARNING, "This connection is read-only; executing a script is disabled.");
         }
         ui.add_enabled_ui(!busy && !read_only, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Backup file");
-                ui.add(egui::TextEdit::singleline(&mut self.restore_file).desired_width(ui.available_width() - 100.0));
-                if ui.button("Browse…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("SQL dump", &["sql", "gz"]).pick_file() {
-                        self.restore_file = p.display().to_string();
+            egui::Grid::new("rs_fields").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                ui.label("File to execute");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.script_file).desired_width(460.0));
+                    if ui.button("Browse…").clicked() {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("SQL script", &["sql", "gz", "zip"]).pick_file() {
+                            self.script_file = p.display().to_string();
+                        }
                     }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Target database");
-                let text = match &self.restore_target {
-                    RestoreTarget::FromFile => "As named in the file".to_string(),
-                    RestoreTarget::Existing(d) => d.clone(),
-                    RestoreTarget::New => "New database…".to_string(),
-                };
-                egui::ComboBox::from_id_salt("rs_target").selected_text(text).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.restore_target, RestoreTarget::FromFile, "As named in the file");
-                    for (d, _) in &self.dbs {
-                        ui.selectable_value(&mut self.restore_target, RestoreTarget::Existing(d.clone()), d);
-                    }
-                    ui.selectable_value(&mut self.restore_target, RestoreTarget::New, "New database…");
                 });
-                if self.restore_target == RestoreTarget::New {
-                    ui.add(egui::TextEdit::singleline(&mut self.new_db).hint_text("database name").desired_width(160.0));
-                }
+                ui.end_row();
+                ui.label("Target database");
+                ui.horizontal(|ui| {
+                    let text = match &self.restore_target {
+                        RestoreTarget::FromFile => "As named in the file".to_string(),
+                        RestoreTarget::Existing(d) => d.clone(),
+                        RestoreTarget::New => "New database…".to_string(),
+                    };
+                    egui::ComboBox::from_id_salt("rs_target").selected_text(text).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.restore_target, RestoreTarget::FromFile, "As named in the file");
+                        for (d, _) in &self.dbs {
+                            ui.selectable_value(&mut self.restore_target, RestoreTarget::Existing(d.clone()), d);
+                        }
+                        ui.selectable_value(&mut self.restore_target, RestoreTarget::New, "New database…");
+                    });
+                    if self.restore_target == RestoreTarget::New {
+                        ui.add(egui::TextEdit::singleline(&mut self.new_db).hint_text("database name").desired_width(160.0));
+                    }
+                });
+                ui.end_row();
+                ui.label("On error");
+                ui.checkbox(&mut self.continue_on_error, "Continue with the next statement");
+                ui.end_row();
+                ui.checkbox(&mut self.log_errors, "Error log file");
+                ui.add_enabled(
+                    self.log_errors,
+                    egui::TextEdit::singleline(&mut self.error_log).desired_width(460.0).hint_text("<script>.errors.log"),
+                );
+                ui.end_row();
             });
-            ui.checkbox(&mut self.continue_on_error, "Continue after errors");
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if busy {
-                if ui.button("Cancel").clicked() {
+                if ui.button("Stop").clicked() {
                     if let Some(r) = &self.restore_run {
                         r.cancel.cancel();
                     }
                 }
             } else {
                 let new_ok = self.restore_target != RestoreTarget::New || !self.new_db.trim().is_empty();
-                let ok = !read_only && new_ok && !self.restore_file.trim().is_empty();
-                if ui.add_enabled(ok, egui::Button::new(RichText::new("♻ Restore…").color(theme::DANGER))).clicked() {
+                let ok = !read_only && new_ok && !self.script_file.trim().is_empty();
+                if ui.add_enabled(ok, egui::Button::new("▶ Execute…")).clicked() {
                     self.confirm_restore = true;
                 }
             }
@@ -558,7 +742,7 @@ impl BackupTab {
                 ui.add_space(6.0);
                 let colour = if s.ok() { theme::SUCCESS } else { theme::WARNING };
                 let state = if s.cancelled {
-                    "Cancelled"
+                    "Stopped"
                 } else if s.aborted {
                     "Aborted at the first error"
                 } else {
@@ -608,15 +792,16 @@ impl BackupTab {
             };
             let mut decision = None;
             egui::Modal::new(egui::Id::unique("rs_confirm")).show(ui.ctx(), |ui| {
-                ui.heading("Restore backup?");
+                ui.set_max_width(480.0);
+                ui.heading("Execute SQL script?");
                 ui.label(format!(
                     "The script '{}' will be executed on {} into {}. Existing objects and rows can be dropped or overwritten. This cannot be undone.",
-                    self.restore_file.trim(),
+                    self.script_file.trim(),
                     self.server.name,
                     target
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Restore").color(theme::DANGER)).clicked() {
+                    if ui.button(RichText::new("Execute").color(theme::DANGER)).clicked() {
                         decision = Some(true);
                     }
                     if ui.button("Cancel").clicked() {
@@ -628,7 +813,7 @@ impl BackupTab {
                 Some(true) => {
                     self.confirm_restore = false;
                     self.start_restore(&ui.ctx().clone());
-                    let _ = ctx;
+                    ctx.push(Action::Refresh { server: self.server.id, database: None });
                 }
                 Some(false) => self.confirm_restore = false,
                 None => {}
@@ -716,7 +901,7 @@ impl BackupTab {
 
 /// Names that are part of the server, not of the user's data.
 pub fn is_system_schema(name: &str) -> bool {
-    matches!(name.to_ascii_lowercase().as_str(), "information_schema" | "performance_schema" | "mysql" | "sys")
+    backup::is_system_database(name)
 }
 
 /// Label for default file names: the single database, or the server name.
@@ -745,9 +930,10 @@ pub fn human_bytes(n: u64) -> String {
 
 impl TabView for BackupTab {
     fn title(&self) -> String {
+        let what = if self.sub == Sub::Script { "Execute SQL script" } else { "Backup" };
         match &self.database {
-            Some(d) => format!("Backup · {d}"),
-            None => "Backup".into(),
+            Some(d) => format!("{what} · {d}"),
+            None => what.into(),
         }
     }
     fn icon(&self) -> crate::icons::Icon {
@@ -758,11 +944,11 @@ impl TabView for BackupTab {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        match self.kind() {
+        match self.server.session.kind() {
             EngineKind::MySql => {}
             EngineKind::Sqlite => {
                 ui.heading("Backup and restore");
-                self.poll(&ui.ctx().clone());
+                self.poll_lite();
                 self.sqlite_ui(ui, ctx);
                 return;
             }
@@ -781,18 +967,26 @@ impl TabView for BackupTab {
             egui_ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.sub, Sub::Backup, "Backup");
-            ui.selectable_value(&mut self.sub, Sub::Restore, "Restore");
+            ui.selectable_value(&mut self.sub, Sub::Backup, "Backup as SQL dump");
+            ui.selectable_value(&mut self.sub, Sub::Script, "Execute SQL script");
         });
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.sub {
             Sub::Backup => self.backup_ui(ui, ctx),
-            Sub::Restore => self.restore_ui(ui, ctx),
+            Sub::Script => self.script_ui(ui, ctx),
         });
     }
 
     fn dirty(&self) -> bool {
         self.run.is_some() || self.restore_run.is_some()
+    }
+}
+
+impl BackupTab {
+    fn poll_lite(&mut self) {
+        if let Some(r) = self.lite_task.take() {
+            self.lite_message = Some(r);
+        }
     }
 }
 
@@ -819,5 +1013,22 @@ mod tests {
         assert_eq!(file_label(&["shop".into()], "srv"), "shop");
         assert_eq!(file_label(&["a".into(), "b".into()], "srv"), "srv");
         assert_eq!(file_label(&[], "srv"), "srv");
+    }
+
+    #[test]
+    fn extension_follows_compression() {
+        let zip = DumpOptions { zip: true, ..Default::default() };
+        assert_eq!(with_extension("a/b.sql.gz", &zip), "a/b.zip");
+        assert_eq!(with_extension("b.zip", &DumpOptions::default()), "b.sql");
+        assert_eq!(with_extension("b.txt", &zip), "b.txt");
+    }
+
+    #[test]
+    fn a_table_backup_selects_only_that_table() {
+        let mut tree = ObjectTree::default();
+        tree.select(vec![DumpObject { kind: ObjectKind::Table, name: "a".into() }]);
+        assert_eq!(tree.selection().unwrap().len(), 1, "before the list is loaded");
+        tree.fill(DbObjects { views: vec!["a".into()], tables: vec![Default::default()], ..Default::default() });
+        assert_eq!(tree.selection(), Some(vec![]), "the view of the same name is not the table");
     }
 }

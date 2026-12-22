@@ -124,6 +124,7 @@ enum Do {
     Lock,
     Quit,
     Schedules,
+    Report,
     Snippets,
     Shortcuts,
     About,
@@ -212,14 +213,15 @@ fn shortcuts() -> Vec<(Modifiers, Key, Do, &'static str)> {
         (NONE, Key::F7, o(ObjCmd::ManageIndexes), "Manage indexes"),
         (NONE, Key::F10, o(ObjCmd::ForeignKeys), "Relationships / foreign keys"),
         (ca, Key::E, o(ObjCmd::Backup), "Backup as SQL dump"),
-        (cs, Key::Q, o(ObjCmd::Restore), "Restore from SQL dump"),
+        (cs, Key::Q, o(ObjCmd::Restore), "Execute SQL script"),
         (cs, Key::M, o(ObjCmd::Import), "Import CSV or JSON data"),
         (CTRL, Key::Q, o(ObjCmd::Compare), "Schema synchronization"),
         (ca, Key::W, o(ObjCmd::Compare), "Data synchronization"),
         (ca, Key::D, o(ObjCmd::ErDiagram), "Schema designer"),
         (CTRL, Key::K, o(ObjCmd::QueryBuilder), "Query builder"),
         (CTRL, Key::U, o(ObjCmd::Users), "User manager"),
-        (ca, Key::S, Do::Schedules, "Scheduled backups"),
+        (ca, Key::S, Do::Schedules, "Scheduled jobs"),
+        (ca, Key::N, Do::Report, "SQL scheduler and reporting"),
         (cs, Key::Num1, Do::Pane(1), "Show or hide the object browser"),
         (cs, Key::Num2, Do::Pane(2), "Show or hide the results"),
         (cs, Key::Num3, Do::Pane(3), "Show or hide the SQL editor"),
@@ -763,6 +765,11 @@ impl SqlVantaApp {
             Do::Lock => self.request_close(Closing::AllConnections, ctx),
             Do::Quit => self.request_close(Closing::Quit, ctx),
             Do::Schedules => self.add_tab(Box::new(crate::tabs::schedules::SchedulesTab::new())),
+            Do::Report => {
+                let server = self.current_server().map(|s| s.name.clone()).unwrap_or_default();
+                let db = self.spaces.get(self.cur).and_then(|w| w.explorer.selected.database().map(str::to_string));
+                self.add_tab(Box::new(crate::tabs::schedules::SchedulesTab::report(server, db.unwrap_or_default())));
+            }
             Do::Snippets => {
                 let s = self.current_server().map(|s| s.id);
                 self.add_tab(Box::new(crate::tabs::snippets::SnippetsTab::new(s)));
@@ -940,7 +947,7 @@ impl SqlVantaApp {
                     }
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Restore] {
+                for c in [ObjCmd::CopyDatabase, ObjCmd::Backup, ObjCmd::Restore] {
                     obj(ui, c);
                 }
                 ui.separator();
@@ -974,7 +981,7 @@ impl SqlVantaApp {
                     }
                 });
                 ui.separator();
-                for c in [ObjCmd::Backup, ObjCmd::Import, ObjCmd::DataGen] {
+                for c in [ObjCmd::CopyTable, ObjCmd::BackupTable, ObjCmd::Import, ObjCmd::DataGen] {
                     obj(ui, c);
                 }
                 ui.separator();
@@ -991,6 +998,7 @@ impl SqlVantaApp {
             });
             ui.menu_button("Tools", |ui| {
                 obj(ui, ObjCmd::Users);
+                obj(ui, ObjCmd::Restore);
                 ui.separator();
                 add(ui, on, Some(Icon::Info), "Info", Do::Tab(Cmd::ShowInfo));
                 add(ui, on, Some(Icon::Clock), "History", Do::Tab(Cmd::ShowHistory));
@@ -1011,7 +1019,8 @@ impl SqlVantaApp {
             });
             ui.menu_button("Powertools", |ui| {
                 obj(ui, ObjCmd::Compare);
-                add(ui, true, Some(Icon::Clock), "Scheduled backups…", Do::Schedules);
+                add(ui, true, Some(Icon::Clock), "Scheduled jobs and backups…", Do::Schedules);
+                add(ui, true, None, "SQL scheduler and reporting…", Do::Report);
                 obj(ui, ObjCmd::Import);
                 ui.separator();
                 obj(ui, ObjCmd::QueryBuilder);
@@ -1107,7 +1116,7 @@ impl SqlVantaApp {
         b(ui, Icon::Builder, ok(ObjCmd::QueryBuilder), "Query builder (Ctrl+K)", Do::Obj(ObjCmd::QueryBuilder));
         b(ui, Icon::Diagram, ok(ObjCmd::ErDiagram), "Schema designer (Ctrl+Alt+D)", Do::Obj(ObjCmd::ErDiagram));
         b(ui, Icon::DbSync, ok(ObjCmd::Compare), "Compare and synchronize (Ctrl+Q)", Do::Obj(ObjCmd::Compare));
-        b(ui, Icon::Clock, true, "Scheduled backups (Ctrl+Alt+S)", Do::Schedules);
+        b(ui, Icon::Clock, true, "Scheduled jobs (Ctrl+Alt+S)", Do::Schedules);
         b(ui, Icon::Chart, ok(ObjCmd::Dashboard), "Server dashboard", Do::Obj(ObjCmd::Dashboard));
         if let Some(d) = pick {
             if let Some(w) = self.spaces.get_mut(self.cur) {
@@ -1496,6 +1505,10 @@ impl SqlVantaApp {
             ("er", _) => self.perform(obj(ObjCmd::ErDiagram), ctx, actions),
             ("users", _) => self.perform(obj(ObjCmd::Users), ctx, actions),
             ("backup", _) => self.perform(obj(ObjCmd::Backup), ctx, actions),
+            ("script", _) => self.perform(obj(ObjCmd::Restore), ctx, actions),
+            ("copy", _) => self.perform(obj(ObjCmd::CopyDatabase), ctx, actions),
+            ("jobs", _) => self.perform(Do::Schedules, ctx, actions),
+            ("report", _) => self.perform(Do::Report, ctx, actions),
             ("compare", _) => self.perform(obj(ObjCmd::Compare), ctx, actions),
             (t, view) => {
                 if let Some((d, t)) = t.split_once('.') {
