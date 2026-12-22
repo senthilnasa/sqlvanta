@@ -1,5 +1,7 @@
 //! SQL Server: database to database, all its schemas, from the `sys` views.
 
+mod types;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{canonical, children, dependents, tokens, topo, widens, Builder, Mode, Part, Step, Tok};
@@ -8,11 +10,15 @@ use crate::db::{CancelToken, Cell};
 use crate::engine::mssql::MsConn;
 use crate::engine::{Backend, Dialect, Session};
 use crate::{Error, Result};
+use types::{Synonym, UserType, OWNERS};
 
 // Phases, in execution order.
 const SCHEMA: u16 = 5;
 const DROP_TRIGGER: u16 = 10;
 const DROP_DEPENDENT: u16 = 20;
+/// A changed type or synonym goes and comes back before anything uses it.
+const DROP_CHANGED_TYPE: u16 = 25;
+const TYPE: u16 = 27;
 const DROP_FK: u16 = 30;
 const DROP_CONSTRAINT: u16 = 40;
 const OBJECTS: u16 = 60;
@@ -25,7 +31,8 @@ const COMMENT: u16 = 93;
 const DROP_TABLE: u16 = 95;
 const DROP_SEQUENCE: u16 = 96;
 const DROP_MODULE: u16 = 97;
-const DROP_SCHEMA: u16 = 98;
+const DROP_TYPE: u16 = 98;
+const DROP_SCHEMA: u16 = 99;
 
 fn q(name: &str) -> String {
     Dialect::SqlServer.quote_ident(name)
@@ -235,6 +242,10 @@ struct Side {
     tables: BTreeMap<Name, Table>,
     modules: BTreeMap<Name, Module>,
     sequences: BTreeMap<Name, Sequence>,
+    types: BTreeMap<Name, UserType>,
+    synonyms: BTreeMap<Name, Synonym>,
+    /// `(module object id, user type id)` of parameters.
+    type_users: Vec<(i64, i64)>,
     /// `(dependent, dependency)` object ids.
     edges: Vec<(i64, i64)>,
     warnings: Vec<String>,
@@ -254,6 +265,14 @@ fn int(r: &[Cell], i: usize) -> i64 {
 
 fn flag(r: &[Cell], i: usize) -> bool {
     matches!(s(r, i).as_str(), "1" | "true")
+}
+
+fn grant_sql(state: &str, permission: &str, on: &str, to: &str) -> String {
+    let (state, option) = match state {
+        "GRANT_WITH_GRANT_OPTION" => ("GRANT", " WITH GRANT OPTION"),
+        other => (other, ""),
+    };
+    format!("{state} {permission} ON {on} TO {}{option}", q(to))
 }
 
 fn name_at(r: &[Cell], i: usize) -> Name {
@@ -330,21 +349,22 @@ async fn load(conn: &mut MsConn, db: &str, opts: &SchemaCompareOptions) -> Resul
         }
         side.tables.insert(name, Table { id: int(r, 2), comment: s(r, 3), ..Default::default() });
     }
+    types::load_types(conn, &mut side).await?;
 
     let columns = conn
         .fetch(
             &format!(
-                "SELECT s.name, t.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable, \
+                "SELECT t.schema_name, t.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable, \
                  CONVERT(nvarchar(50), ic.seed_value) + N',' + CONVERT(nvarchar(50), ic.increment_value), \
                  cc.definition, cc.is_persisted, dc.name, dc.definition, dc.is_system_named, \
                  CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) \
                    THEN c.collation_name END, {}, ty.is_user_defined, SCHEMA_NAME(ty.schema_id) \
-                 FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id \
+                 FROM sys.columns c JOIN {OWNERS} t ON t.object_id = c.object_id AND t.type <> 'V' \
                  JOIN sys.types ty ON ty.user_type_id = c.user_type_id \
                  LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
                  LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
                  LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
-                 ORDER BY s.name, t.name, c.column_id",
+                 ORDER BY t.schema_name, t.name, c.column_id",
                 comment("c.object_id", "c.column_id")
             ),
             &[],
@@ -362,7 +382,8 @@ async fn load(conn: &mut MsConn, db: &str, opts: &SchemaCompareOptions) -> Resul
             identity: (!s(r, 8).is_empty()).then(|| s(r, 8)),
             persisted: computed.is_some() && flag(r, 10),
             default: (!s(r, 11).is_empty()).then(|| (s(r, 11), s(r, 12), flag(r, 13))),
-            collation: if computed.is_some() || opts.ignore_charset { String::new() } else { s(r, 14) },
+            // An alias type takes no COLLATE clause.
+            collation: if computed.is_some() || flag(r, 16) || opts.ignore_charset { String::new() } else { s(r, 14) },
             computed,
             comment: s(r, 15),
         });
@@ -371,15 +392,14 @@ async fn load(conn: &mut MsConn, db: &str, opts: &SchemaCompareOptions) -> Resul
     // Keys and indexes, one row per column.
     let rows = conn
         .fetch(
-            "SELECT s.name, o.name, i.name, i.is_primary_key, i.is_unique_constraint, i.is_unique, i.type, i.filter_definition, \
+            &format!("SELECT o.schema_name, o.name, i.name, i.is_primary_key, i.is_unique_constraint, i.is_unique, i.type, i.filter_definition, \
              i.is_disabled, k.is_system_named, c.name, ic.is_descending_key, ic.is_included_column, o.type \
-             FROM sys.indexes i JOIN sys.objects o ON o.object_id = i.object_id AND o.type IN ('U', 'V') \
-             JOIN sys.schemas s ON s.schema_id = o.schema_id \
+             FROM sys.indexes i JOIN {OWNERS} o ON o.object_id = i.object_id \
              JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
              JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
              LEFT JOIN sys.key_constraints k ON k.parent_object_id = i.object_id AND k.unique_index_id = i.index_id \
-             WHERE o.is_ms_shipped = 0 AND i.type > 0 AND i.is_hypothetical = 0 \
-             ORDER BY s.name, o.name, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id",
+             WHERE i.type > 0 AND i.is_hypothetical = 0 \
+             ORDER BY o.schema_name, o.name, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id"),
             &[],
         )
         .await?;
@@ -447,8 +467,10 @@ async fn load(conn: &mut MsConn, db: &str, opts: &SchemaCompareOptions) -> Resul
 
     let checks = conn
         .fetch(
-            "SELECT s.name, t.name, k.name, k.definition, k.is_system_named, k.is_disabled FROM sys.check_constraints k \
-             JOIN sys.tables t ON t.object_id = k.parent_object_id JOIN sys.schemas s ON s.schema_id = t.schema_id",
+            &format!(
+                "SELECT t.schema_name, t.name, k.name, k.definition, k.is_system_named, k.is_disabled \
+                 FROM sys.check_constraints k JOIN {OWNERS} t ON t.object_id = k.parent_object_id"
+            ),
             &[],
         )
         .await?;
@@ -576,11 +598,7 @@ async fn load(conn: &mut MsConn, db: &str, opts: &SchemaCompareOptions) -> Resul
         .await?;
     for r in &grants {
         let name = name_at(r, 0);
-        let (state, option) = match s(r, 2).as_str() {
-            "GRANT_WITH_GRANT_OPTION" => ("GRANT".to_string(), " WITH GRANT OPTION"),
-            other => (other.to_string(), ""),
-        };
-        let sql = format!("{state} {} ON {} TO {}{option}", s(r, 3), name.sql(), q(&s(r, 4)));
+        let sql = grant_sql(&s(r, 2), &s(r, 3), &name.sql(), &s(r, 4));
         if let Some(m) = side.modules.get_mut(&name) {
             m.grants.push(sql);
         } else if let Some(t) = side.tables.get_mut(&name) {
@@ -616,14 +634,12 @@ async fn load(conn: &mut MsConn, db: &str, opts: &SchemaCompareOptions) -> Resul
         .await?;
     side.edges = edges.iter().filter(|r| int(r, 1) != 0).map(|r| (int(r, 0), int(r, 1))).collect();
 
-    let others = conn
-        .fetch(
-            "SELECT N'Synonym', name FROM sys.synonyms UNION ALL SELECT N'User type', name FROM sys.types WHERE is_user_defined = 1",
-            &[],
-        )
-        .await?;
-    for r in &others {
-        side.warnings.push(format!("{} {} is not compared", s(r, 0), s(r, 1)));
+    types::finish_load(conn, &mut side).await?;
+    // Permissions on synonyms were read with those of the objects.
+    for r in &grants {
+        if let Some(y) = side.synonyms.get_mut(&name_at(r, 0)) {
+            y.grants.push(grant_sql(&s(r, 2), &s(r, 3), &name_at(r, 0).sql(), &s(r, 4)));
+        }
     }
     Ok(side)
 }
@@ -828,6 +844,8 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
     let schema_items: Vec<(String, usize)> = out.items.iter().enumerate().map(|(i, it)| (it.name.clone(), i)).collect();
 
     if opts.tables {
+        types::synonyms(&ctx, &mut out, &schema_items);
+        types::types(&ctx, &mut out, &schema_items, &mut remake);
         sequences(&ctx, &mut out, &schema_items);
         tables(&ctx, &mut out, opts, &schema_items, &mut remake);
     }
@@ -1321,14 +1339,10 @@ fn modules(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, schema_ite
     }
 }
 
-/// Run the steps one by one, each as its own batch.
-pub(super) async fn apply(
-    target: &Session,
-    before: &[String],
-    steps: &[&Step],
-    stop_on_error: bool,
-    cancel: &CancelToken,
-) -> Result<ApplyReport> {
+/// Run the steps in one transaction, each as its own batch. Everything the
+/// script holds (tables, keys, indexes, modules, types, synonyms, permissions)
+/// can be rolled back.
+pub(super) async fn apply(target: &Session, before: &[String], steps: &[&Step], cancel: &CancelToken) -> Result<ApplyReport> {
     let Backend::SqlServer(session) = &target.backend else {
         return Err(Error::invalid("Not a SQL Server connection"));
     };
@@ -1344,14 +1358,21 @@ pub(super) async fn apply(
         }
         match conn.exec(&step.sql).await {
             Ok(()) => report.statements_executed += 1,
+            // The server rolls back what a lost session began.
             Err(e) if e.is_connection_lost() => return Err(e),
             Err(e) => {
                 report.failures.push(ApplyFailure { item: step.owners[0], sql: step.sql.clone(), error: e.to_string() });
-                if stop_on_error {
-                    break;
-                }
+                break;
             }
         }
+    }
+    report.rolled_back = report.cancelled || !report.failures.is_empty();
+    if report.rolled_back {
+        // XACT_ABORT may have done it already.
+        conn.exec("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await?;
+    } else if let Err(e) = conn.exec("COMMIT TRANSACTION").await {
+        report.failures.push(ApplyFailure { item: 0, sql: "COMMIT TRANSACTION".into(), error: e.to_string() });
+        report.rolled_back = true;
     }
     Ok(report)
 }
