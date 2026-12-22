@@ -8,8 +8,9 @@
 
 pub mod data;
 pub mod schema;
+pub mod sync;
 
-pub use data::{compare_table, DataCompareOptions, DataDiff};
+pub use data::{compare_table, DataCompareOptions, DataDiff, TableSpec};
 pub use schema::{compare_schemas, ChildDiff, DiffItem, DiffStatus, SchemaCompareOptions, SchemaDiff};
 
 /// MySQL `LIKE` matching, case-insensitive: `%` is any run of characters, `_`
