@@ -1,6 +1,7 @@
 //! SQL query tab: editor on top; numbered tabs below with the results,
 //! profiler, messages, table data, info and history.
 
+mod assist;
 mod dialogs;
 mod profile;
 mod txn;
@@ -226,6 +227,7 @@ pub struct QueryTab {
     started_tab: bool,
     last_ping: Instant,
     ping: Task<()>,
+    assist: assist::Panel,
 }
 
 impl QueryTab {
@@ -283,6 +285,7 @@ impl QueryTab {
             started_tab: false,
             last_ping: Instant::now(),
             ping: Task::idle(),
+            assist: Default::default(),
         }
     }
 
@@ -674,6 +677,7 @@ impl QueryTab {
         self.catalog_names_added = false;
         self.routines.lock().unwrap().clear();
         self.editor.routines = Arc::default();
+        self.assist.forget_schema();
     }
 
     fn save(&mut self, ctx: &mut AppCtx, save_as: bool) {
@@ -1583,6 +1587,7 @@ impl TabView for QueryTab {
             },
             Cmd::ReloadCompletion => self.refresh_catalog(),
             Cmd::Rename(t) => self.title = t.clone(),
+            Cmd::ToggleAssistant => self.toggle_assistant(),
             Cmd::SetDatabase(d) => self.set_database(d.clone()),
         }
         true
@@ -1601,7 +1606,8 @@ impl TabView for QueryTab {
         ui.spacing_mut().item_spacing.y = 0.0;
 
         // Editor (top) and results (bottom) with a draggable splitter.
-        let full = ui.available_rect_before_wrap();
+        let whole = ui.available_rect_before_wrap();
+        let full = self.assistant_split(ui, whole, ctx);
         let (show_editor, show_lower) = (ctx.panes.editor, ctx.panes.results || !ctx.panes.editor);
         let editor_h = match (show_editor, show_lower) {
             (true, true) => (full.height() * self.split).clamp(60.0, (full.height() - 80.0).max(60.0)),
@@ -1635,7 +1641,7 @@ impl TabView for QueryTab {
             low.set_clip_rect(rect.intersect(ui.clip_rect()));
             self.lower_ui(&mut low, ctx);
         }
-        ui.advance_cursor_after_rect(full);
+        ui.advance_cursor_after_rect(whole);
         self.confirm_ui(ctx, &egui_ctx);
         self.savepoint_ui(ctx, &egui_ctx);
         self.template_ui(ctx, &egui_ctx);

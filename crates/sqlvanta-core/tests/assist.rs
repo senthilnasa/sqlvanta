@@ -1,12 +1,16 @@
-//! The assistant against a mock server on this computer, in both formats.
-//! The live services are never contacted.
+//! The assistant against a mock server on this computer, in both formats; the
+//! live services are never contacted. What it reads from a database is checked
+//! against real servers (`SQLVANTA_TEST_{MYSQL,MARIADB,POSTGRES,MSSQL}_URL`,
+//! skipped when unset; databases are called `sv_assist_*` and dropped again).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sqlvanta_core::assist::*;
-use sqlvanta_core::profile::ConnectionProfile;
+use sqlvanta_core::db::{CancelToken, ExecOptions};
+use sqlvanta_core::engine::{Connection, Session};
+use sqlvanta_core::profile::{ConnectionProfile, EngineKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -363,4 +367,126 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
     let prepared = compose(&config, &Materials { samples: &none, ..materials }).unwrap();
     assert_eq!(prepared.missing_samples, ["orders"]);
     assert_eq!(prepared.tables, (1, 1));
+}
+
+fn server_profile(var: &str) -> Option<(ConnectionProfile, String)> {
+    let url = std::env::var(var).ok()?;
+    let (scheme, rest) = url.split_once("://")?;
+    let (auth, rest) = rest.rsplit_once('@')?;
+    let (user, password) = auth.split_once(':')?;
+    let (host, database) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port) = host.split_once(':')?;
+    let engine = match scheme {
+        "postgres" => EngineKind::Postgres,
+        "sqlserver" => EngineKind::SqlServer,
+        _ => EngineKind::MySql,
+    };
+    let profile = ConnectionProfile {
+        engine,
+        host: host.into(),
+        port: port.parse().ok()?,
+        username: user.into(),
+        database: database.into(),
+        ..Default::default()
+    };
+    Some((profile, password.into()))
+}
+
+async fn exec(c: &mut Connection, sql: &str) {
+    let out = c.execute_script(sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+    if let Some(e) = out.iter().find_map(|o| o.error.clone()) {
+        panic!("{sql}\n=> {e}");
+    }
+}
+
+/// Names, keys, rows and a plan, as the panel reads them.
+async fn check(session: Arc<Session>, db: &str) {
+    let schema = read_schema(session.clone(), db.to_string()).await.expect("schema");
+    let child = schema.tables.iter().find(|t| t.name == "sv_child").expect("the table");
+    assert!(child.columns.iter().any(|c| c.0 == "id" && c.2), "{:?}", child.columns);
+    assert_eq!(child.foreign_keys.iter().map(|f| f.ref_table.as_str()).collect::<Vec<_>>(), ["sv_parent"]);
+    let context = build_schema(&schema, &["rows of sv_child"], None, MAX_SCHEMA_CHARS);
+    assert_eq!(context.relevant, ["sv_child", "sv_parent"]);
+
+    let rows = read_samples(session.clone(), db.to_string(), vec!["sv_parent".into(), "sv_child".into(), "sv_missing".into()]).await;
+    assert!(rows[0].1.starts_with("sample rows of sv_parent:\nid | name\n"), "{rows:?}");
+    assert_eq!(rows[0].1.lines().count(), 5, "three rows: {rows:?}");
+    assert!(rows[1].1.is_empty() && rows[2].1.is_empty(), "{rows:?}");
+
+    let mut c = session.conn().await.expect("connection");
+    c.use_database(db).await.expect("use");
+    let sql = explainable("SELECT * FROM sv_parent WHERE name = 'a';").expect("explainable");
+    let sql = if session.kind() == EngineKind::Postgres { sql.replace("sv_parent", &format!("{db}.sv_parent")) } else { sql };
+    let plan = read_plan(&mut c, &sql).await.expect("plan");
+    assert!(plan.lines().count() >= 2, "{plan}");
+    // Explaining a change does not make it.
+    let delete =
+        if session.kind() == EngineKind::Postgres { format!("DELETE FROM {db}.sv_parent") } else { "DELETE FROM sv_parent".into() };
+    read_plan(&mut c, &delete).await.expect("plan of a delete");
+    let again = read_samples(session.clone(), db.to_string(), vec!["sv_parent".into()]).await;
+    assert_eq!(again[0].1.lines().count(), 5);
+}
+
+fn fill(prefix: &str) -> [String; 3] {
+    [
+        format!("CREATE TABLE {prefix}sv_parent (id INT PRIMARY KEY, name VARCHAR(20))"),
+        format!(
+            "CREATE TABLE {prefix}sv_child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES {prefix}sv_parent(id))"
+        ),
+        format!("INSERT INTO {prefix}sv_parent VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')"),
+    ]
+}
+
+#[tokio::test]
+async fn reads_from_real_servers() {
+    for var in ["MYSQL", "MARIADB", "POSTGRES", "MSSQL"] {
+        let Some((profile, password)) = server_profile(&format!("SQLVANTA_TEST_{var}_URL")) else { continue };
+        let session = Arc::new(Session::connect(profile, Some(&password)).await.expect("connect"));
+        let db = format!("sv_assist_{}", std::process::id());
+        let kind = session.kind();
+        let mut c = session.conn().await.expect("connection");
+        // A schema of the connection's database on PostgreSQL.
+        let (create, drop, prefix) = match kind {
+            EngineKind::Postgres => (format!("CREATE SCHEMA {db}"), format!("DROP SCHEMA {db} CASCADE"), format!("{db}.")),
+            _ => (format!("CREATE DATABASE {db}"), format!("DROP DATABASE {db}"), String::new()),
+        };
+        exec(&mut c, &create).await;
+        if kind != EngineKind::Postgres {
+            c.use_database(&db).await.expect("use");
+        }
+        for sql in fill(&prefix) {
+            exec(&mut c, &sql).await;
+        }
+        let checked = tokio::spawn({
+            let (session, db) = (session.clone(), db.clone());
+            async move { check(session, &db).await }
+        })
+        .await;
+        match kind {
+            EngineKind::Postgres => {}
+            EngineKind::SqlServer => c.use_database("master").await.expect("use"),
+            _ => c.use_database("mysql").await.expect("use"),
+        }
+        exec(&mut c, &drop).await;
+        checked.unwrap_or_else(|e| panic!("{var}: {e}"));
+    }
+}
+
+#[tokio::test]
+async fn reads_from_sqlite() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = ConnectionProfile {
+        engine: EngineKind::Sqlite,
+        host: dir.path().join("a.db").to_string_lossy().into_owned(),
+        port: 0,
+        username: String::new(),
+        ..Default::default()
+    };
+    let session = Arc::new(Session::connect(profile, None).await.expect("open"));
+    let mut c = session.conn().await.expect("connection");
+    for sql in fill("") {
+        exec(&mut c, &sql).await;
+    }
+    drop(c);
+    check(session, "main").await;
 }

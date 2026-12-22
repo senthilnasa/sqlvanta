@@ -4,6 +4,7 @@
 
 mod app;
 mod assets;
+mod assistant_prefs;
 mod connections;
 mod devscript;
 mod devshot;

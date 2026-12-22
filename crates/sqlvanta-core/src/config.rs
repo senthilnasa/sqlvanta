@@ -143,6 +143,8 @@ pub struct Settings {
     /// Syntax and editor background colours that replace the theme's, by name.
     pub light_colors: BTreeMap<String, [u8; 3]>,
     pub dark_colors: BTreeMap<String, [u8; 3]>,
+    /// The optional AI assistant; off until set up.
+    pub assistant: crate::assist::AssistConfig,
 }
 
 /// Current window layout.
@@ -185,6 +187,7 @@ impl Default for Settings {
             fonts: Fonts::default(),
             light_colors: BTreeMap::new(),
             dark_colors: BTreeMap::new(),
+            assistant: Default::default(),
         }
     }
 }
@@ -239,6 +242,7 @@ mod tests {
         s.fonts.editor = AreaFont { file: "x.ttf".into(), size: 15.0 };
         s.dark_colors.insert("keyword".into(), [9, 9, 9]);
         s.start_tab = StartTab::History;
+        s.assistant.enabled = true;
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), s);
     }

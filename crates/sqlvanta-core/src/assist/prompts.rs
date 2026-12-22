@@ -15,7 +15,7 @@ const MAX_PLAN_ROWS: usize = 100;
 /// Most tables whose rows are sent, when that is allowed.
 const MAX_SAMPLED: usize = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Action {
     #[default]
     Chat,
