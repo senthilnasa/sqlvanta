@@ -787,8 +787,8 @@ impl Ctx<'_> {
 }
 
 /// Modules to drop before and create after a change, with the items that
-/// need it.
-type Remake = BTreeMap<Name, BTreeSet<usize>>;
+/// need it and whether only the script with drops does.
+type Remake = BTreeMap<Name, BTreeSet<(usize, bool)>>;
 
 pub(super) async fn compare(src: &Session, src_db: &str, dst: &Session, dst_db: &str, opts: &SchemaCompareOptions) -> Result<SchemaDiff> {
     let (Backend::SqlServer(sa), Backend::SqlServer(sb)) = (&src.backend, &dst.backend) else {
@@ -914,7 +914,7 @@ fn tables(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, schema_item
                     out.step(Mode::Full, (DROP_FK, 0), item, c.drop(name));
                 }
                 for module in ctx.bound_to(t.id) {
-                    remake.entry(module).or_default().insert(item);
+                    remake.entry(module).or_default().insert((item, true));
                 }
                 let loss = format!("drops table {} and its rows", name.label());
                 let sql = format!("DROP TABLE IF EXISTS {}", name.sql());
@@ -990,17 +990,19 @@ fn alter_table(ctx: &Ctx, out: &mut Builder, item: usize, name: &Name, s: &Table
             altered.insert(c.name.clone());
         }
     }
-    let columns_change = !altered.is_empty() || !dropped.is_empty() || s.columns.iter().any(|c| find(&t.columns, &c.name).is_none());
+    let columns_change = !altered.is_empty() || s.columns.iter().any(|c| find(&t.columns, &c.name).is_none());
     if !altered.is_empty() || !dropped.is_empty() || rebuild {
+        let full_only = altered.is_empty() && !rebuild;
         for module in ctx.bound_to(t.id) {
-            remake.entry(module).or_default().insert(item);
+            remake.entry(module).or_default().insert((item, full_only));
         }
     }
-    if columns_change {
+    if columns_change || !dropped.is_empty() {
+        let mode = Mode::when(!columns_change);
         // Views that are not schema bound keep their old column list.
         for (view, m) in &ctx.b.modules {
             if m.kind == DiffKind::View && !m.schema_bound && ctx.a.modules.contains_key(view) && ctx.b.edges.contains(&(m.id, t.id)) {
-                out.step(Mode::Both, (REFRESH, 0), item, format!("EXEC sys.sp_refreshview {}", lit(&view.sql())));
+                out.step(mode, (REFRESH, 0), item, format!("EXEC sys.sp_refreshview {}", lit(&view.sql())));
             }
         }
     }
@@ -1084,14 +1086,14 @@ fn alter_table(ctx: &Ctx, out: &mut Builder, item: usize, name: &Name, s: &Table
     }
 
     // Keys, indexes and checks.
-    let changing: BTreeSet<String> = altered.iter().chain(&dropped).cloned().collect();
     let mut key_dropped = false;
     for (x, y) in pairs(&s.constraints, &t.constraints) {
-        let blocked = y.is_some_and(|y| {
-            y.kind != 'f' && (y.touches(&changing) || (y.kind == 'c' && (!changing.is_empty() || uses_changed(&y.condition))))
-        });
+        let blocked_by = |columns: &BTreeSet<String>| y.is_some_and(|y| y.kind != 'f' && y.touches(columns));
+        let blocked = blocked_by(&altered) || y.is_some_and(|y| y.kind == 'c' && uses_changed(&y.condition));
+        // In the way of a column that goes away.
+        let blocked_drop = !blocked && blocked_by(&dropped);
         let same = matches!((x, y), (Some(x), Some(y)) if x.cmp_text() == y.cmp_text());
-        if same && !blocked {
+        if same && !blocked && !blocked_drop {
             continue;
         }
         let drop_phase = |c: &Constraint| if c.kind == 'f' { DROP_FK } else { DROP_CONSTRAINT };
@@ -1099,12 +1101,13 @@ fn alter_table(ctx: &Ctx, out: &mut Builder, item: usize, name: &Name, s: &Table
         let drop_order = |c: &Constraint| u32::from(!c.def.contains("NONCLUSTERED"));
         match (x, y) {
             (Some(x), y) => {
+                let mode = Mode::when(same && blocked_drop);
                 if let Some(y) = y {
-                    out.step(Mode::Both, (drop_phase(y), drop_order(y)), item, y.drop(name));
-                    key_dropped |= matches!(y.kind, 'p' | 'u') || y.def.starts_with("CREATE UNIQUE");
+                    out.step(mode, (drop_phase(y), drop_order(y)), item, y.drop(name));
+                    key_dropped |= mode == Mode::Both && (matches!(y.kind, 'p' | 'u') || y.def.starts_with("CREATE UNIQUE"));
                 }
                 for sql in x.add(name) {
-                    out.step(Mode::Both, add_rank(x), item, sql);
+                    out.step(mode, add_rank(x), item, sql);
                 }
             }
             (None, Some(y)) => {
@@ -1122,19 +1125,24 @@ fn alter_table(ctx: &Ctx, out: &mut Builder, item: usize, name: &Name, s: &Table
     }
 
     // Foreign keys in the way, here and in the tables pointing here.
-    if !changing.is_empty() || key_dropped {
+    if !altered.is_empty() || !dropped.is_empty() || key_dropped {
         for (from, x) in &ctx.b.tables {
             for fk in x.constraints.iter().filter(|c| c.kind == 'f') {
-                let here = from == name && fk.columns.iter().any(|c| changing.contains(c));
-                let pointing = fk.ref_table.as_ref() == Some(name) && (key_dropped || fk.ref_columns.iter().any(|c| changing.contains(c)));
-                if !(here || pointing) {
+                let uses = |columns: &BTreeSet<String>| {
+                    (from == name && fk.columns.iter().any(|c| columns.contains(c)))
+                        || (fk.ref_table.as_ref() == Some(name) && fk.ref_columns.iter().any(|c| columns.contains(c)))
+                };
+                let both = uses(&altered) || (fk.ref_table.as_ref() == Some(name) && key_dropped);
+                if !both && !uses(&dropped) {
                     continue;
                 }
-                out.step(Mode::Both, (DROP_FK, 0), item, fk.drop(from));
+                out.step(Mode::when(!both), (DROP_FK, 0), item, fk.drop(from));
                 let source = ctx.a.tables.get(from).and_then(|x| x.constraints.iter().find(|c| c.kind == 'f' && c.name == fk.name));
                 let gone = from == name && fk.columns.iter().any(|c| dropped.contains(c));
                 for sql in source.unwrap_or(fk).add(from) {
-                    out.step(Mode::Safe, (FK, 0), item, &sql);
+                    if both {
+                        out.step(Mode::Safe, (FK, 0), item, &sql);
+                    }
                     if source.is_some() || !gone {
                         out.step(Mode::Full, (FK, 0), item, &sql);
                     }
@@ -1236,7 +1244,7 @@ fn modules(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, schema_ite
                 if let Some(t) = t.filter(|_| changed) {
                     // Schema-bound objects would block the change.
                     for m in ctx.bound_to(t.id) {
-                        remake.entry(m).or_default().insert(item);
+                        remake.entry(m).or_default().insert((item, false));
                     }
                     if s.type_code != t.type_code {
                         out.step(Mode::Both, ctx.drop_rank(DROP_DEPENDENT, t.id), item, module_drop(name, t));
@@ -1284,12 +1292,13 @@ fn modules(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, schema_ite
     for (name, owners) in &remake {
         let Some(t) = ctx.b.modules.get(name) else { continue };
         let source = ctx.a.modules.get(name);
-        let (module, mode, rank) = match source {
-            Some(s) => (s, Mode::Both, ctx.rank(OBJECTS, s.id)),
-            None => (t, Mode::Safe, (OBJECTS, u32::MAX)),
-        };
-        for &o in owners {
-            out.step(Mode::Both, ctx.drop_rank(DROP_DEPENDENT, t.id), o, module_drop(name, t));
+        for &(o, full_only) in owners {
+            out.step(Mode::when(full_only), ctx.drop_rank(DROP_DEPENDENT, t.id), o, module_drop(name, t));
+            let (module, mode, rank) = match source {
+                Some(s) => (s, Mode::when(full_only), ctx.rank(OBJECTS, s.id)),
+                None if full_only => continue,
+                None => (t, Mode::Safe, (OBJECTS, u32::MAX)),
+            };
             for sql in module_sql(name, module, "CREATE OR ALTER") {
                 out.step(mode, rank, o, sql);
             }

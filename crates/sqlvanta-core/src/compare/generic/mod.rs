@@ -77,6 +77,17 @@ pub(crate) enum Mode {
     Full,
 }
 
+impl Mode {
+    /// Statements only the drop script needs, or both.
+    pub fn when(full_only: bool) -> Self {
+        if full_only {
+            Mode::Full
+        } else {
+            Mode::Both
+        }
+    }
+}
+
 /// Collects the items and statements of one comparison.
 #[derive(Default)]
 pub(crate) struct Builder {

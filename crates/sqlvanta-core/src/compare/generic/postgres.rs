@@ -602,8 +602,10 @@ fn routine_ref(key: &str) -> String {
 /// What changing a table requires elsewhere.
 #[derive(Default)]
 struct Altered {
-    /// Columns whose type or generation changes, or which are removed.
+    /// Columns whose type or generation changes.
     columns: BTreeSet<String>,
+    /// Columns removed, with drops.
+    dropped: BTreeSet<String>,
     /// Columns dropped and added again, which loses their keys and indexes.
     recreated: BTreeSet<String>,
     /// Keys that foreign keys may point to are dropped.
@@ -619,7 +621,7 @@ fn alter_columns(b: &mut Builder, item: usize, rank: (u16, u32), table: &str, s:
         if !s.columns.iter().any(|c| c.name == old.name) {
             let loss = format!("drops column {table}.{} and its values", old.name);
             b.lossy_step(Mode::Full, rank, item, format!("ALTER TABLE {} DROP COLUMN {}", q(table), q(&old.name)), Some(&loss));
-            out.columns.insert(old.name.clone());
+            out.dropped.insert(old.name.clone());
         }
     }
     for new in &s.columns {
@@ -783,22 +785,23 @@ impl Ctx<'_> {
 /// need it.
 #[derive(Default)]
 struct Remake {
-    views: BTreeMap<String, BTreeSet<usize>>,
-    routines: BTreeMap<String, BTreeSet<usize>>,
+    /// Items, and whether only the script with drops needs it.
+    views: BTreeMap<String, BTreeSet<(usize, bool)>>,
+    routines: BTreeMap<String, BTreeSet<(usize, bool)>>,
 }
 
 impl Remake {
     /// Item `item` replaces `root`: what depends on it has to make way.
-    fn dependents(&mut self, ctx: &Ctx, item: usize, root: Key) {
+    fn dependents(&mut self, ctx: &Ctx, item: usize, root: Key, full_only: bool) {
         let b = ctx.b;
         let found = dependents(&[root], &b.edges, |k| {
             b.views.values().any(|v| ('r', v.oid) == *k) || b.routines.values().any(|r| ('p', r.oid) == *k)
         });
         for (name, _) in b.views.iter().filter(|(_, v)| found.contains(&('r', v.oid))) {
-            self.views.entry(name.clone()).or_default().insert(item);
+            self.views.entry(name.clone()).or_default().insert((item, full_only));
         }
         for (name, _) in b.routines.iter().filter(|(_, r)| found.contains(&('p', r.oid))) {
-            self.routines.entry(name.clone()).or_default().insert(item);
+            self.routines.entry(name.clone()).or_default().insert((item, full_only));
         }
     }
 }
@@ -847,8 +850,8 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
                     let changed = t.is_none_or(|t| trim_lines(&s.def) != trim_lines(&t.def) || s.procedure != t.procedure);
                     if let Some(t) = t.filter(|_| changed) {
                         if t.signature != s.signature || t.procedure != s.procedure {
-                            remake.dependents(&ctx, item, ('p', t.oid));
-                            remake.routines.entry(key.clone()).or_default().insert(item);
+                            remake.dependents(&ctx, item, ('p', t.oid), false);
+                            remake.routines.entry(key.clone()).or_default().insert((item, false));
                         }
                     }
                     if changed {
@@ -882,8 +885,8 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
             children(&mut out.items[item].children, "Index", &parts(s), &parts(t));
             match (s, t) {
                 (Some(s), Some(t)) if !view_same(s, t) => {
-                    remake.dependents(&ctx, item, ('r', t.oid));
-                    remake.views.entry(name.clone()).or_default().insert(item);
+                    remake.dependents(&ctx, item, ('r', t.oid), false);
+                    remake.views.entry(name.clone()).or_default().insert((item, false));
                 }
                 (Some(s), Some(t)) => {
                     for index in names(&s.indexes, &t.indexes) {
@@ -925,7 +928,7 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
     }
 
     // Triggers: the functions they call may be dropped under them.
-    let mut remake_triggers: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    let mut remake_triggers: BTreeMap<String, BTreeSet<(usize, bool)>> = BTreeMap::new();
     for (key, t) in &ctx.b.triggers {
         for (routine, owners) in &remake.routines {
             if ctx.b.routines.get(routine).is_some_and(|r| r.oid == t.function) {
@@ -942,12 +945,13 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
         let Some(t) = ctx.b.routines.get(key) else { continue };
         let source = ctx.a.routines.get(key);
         let drop = format!("DROP {} IF EXISTS {}", routine_keyword(t), routine_ref(key));
-        for &o in owners {
-            out.step(Mode::Both, ctx.drop_rank(DROP_ROUTINE, t.oid, 'p'), o, &drop);
+        for &(o, full_only) in owners {
+            out.step(Mode::when(full_only), ctx.drop_rank(DROP_ROUTINE, t.oid, 'p'), o, &drop);
             match source {
-                Some(s) => out.step(Mode::Both, ctx.rank(OBJECTS, s.oid, 'p'), o, &s.def),
+                Some(s) => out.step(Mode::when(full_only), ctx.rank(OBJECTS, s.oid, 'p'), o, &s.def),
                 // Kept unless drops are wanted.
-                None => out.step(Mode::Safe, (OBJECTS, u32::MAX), o, &t.def),
+                None if !full_only => out.step(Mode::Safe, (OBJECTS, u32::MAX), o, &t.def),
+                None => {}
             }
         }
     }
@@ -955,10 +959,11 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
         let Some(t) = ctx.b.views.get(name) else { continue };
         let source = ctx.a.views.get(name).filter(|_| opts.views);
         let drop = format!("DROP {} IF EXISTS {}", view_keyword(t), q(name));
-        for &o in owners {
-            out.step(Mode::Both, ctx.drop_rank(DROP_VIEW, t.oid, 'r'), o, &drop);
+        for &(o, full_only) in owners {
+            out.step(Mode::when(full_only), ctx.drop_rank(DROP_VIEW, t.oid, 'r'), o, &drop);
             let (view, rank, mode) = match source {
-                Some(s) => (s, ctx.rank(VIEW, s.oid, 'r'), Mode::Both),
+                Some(s) => (s, ctx.rank(VIEW, s.oid, 'r'), Mode::when(full_only)),
+                None if full_only => continue,
                 None => (t, (VIEW, u32::MAX), Mode::Safe),
             };
             out.step(mode, rank, o, view_sql(name, view));
@@ -992,9 +997,9 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
                 } else if changed {
                     out.step(Mode::Full, (DROP_TRIGGER, 0), item, &drop);
                 }
-                for &o in &remade {
-                    out.step(Mode::Both, (DROP_TRIGGER, 0), o, &drop);
-                    if s.is_none() {
+                for &(o, full_only) in &remade {
+                    out.step(Mode::when(full_only), (DROP_TRIGGER, 0), o, &drop);
+                    if s.is_none() && !full_only {
                         out.step(Mode::Safe, (TRIGGER, 0), o, &t.def);
                     }
                 }
@@ -1002,13 +1007,13 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
             if let Some(s) = s {
                 let mut owners = remade;
                 if changed {
-                    owners.insert(item);
+                    owners.insert((item, false));
                 }
-                for o in owners {
-                    out.step(Mode::Both, (TRIGGER, 0), o, &s.def);
+                for (o, full_only) in owners {
+                    out.step(Mode::when(full_only), (TRIGGER, 0), o, &s.def);
                     if s.disabled {
                         let sql = format!("ALTER TABLE {} DISABLE TRIGGER {}", q(&s.table), q(&s.name));
-                        out.step(Mode::Both, (TRIGGER, 0), o, sql);
+                        out.step(Mode::when(full_only), (TRIGGER, 0), o, sql);
                     }
                 }
             }
@@ -1069,12 +1074,17 @@ fn types(ctx: &Ctx, out: &mut Builder, remake: &mut Remake) {
                     continue;
                 }
                 // Replace the type and convert the columns that use it.
-                remake.dependents(ctx, item, ('t', t.oid));
                 let removed: Vec<&String> = t.labels.iter().filter(|l| !s.labels.contains(l)).collect();
+                // Without drops the extra labels stay, which may be all there is.
+                let extra_only = s.labels.iter().chain(removed.iter().copied()).eq(t.labels.iter());
+                remake.dependents(ctx, item, ('t', t.oid), extra_only);
                 for (mode, keep) in [(Mode::Safe, true), (Mode::Full, false)] {
                     let mut labels = s.labels.clone();
                     if keep {
                         labels.extend(removed.iter().map(|l| l.to_string()));
+                        if extra_only {
+                            continue;
+                        }
                     }
                     let old = format!("{name}__sv_old");
                     out.step(mode, rank, item, format!("ALTER TYPE {} RENAME TO {}", q(name), q(&old)));
@@ -1085,6 +1095,7 @@ fn types(ctx: &Ctx, out: &mut Builder, remake: &mut Remake) {
                             if c.data_type.trim_end_matches("[]") != q(name) && c.data_type.trim_end_matches("[]") != *name {
                                 continue;
                             }
+                            around_retype(ctx, out, item, mode, table, &c.name);
                             let alter = format!("ALTER TABLE {} ALTER COLUMN {}", q(table), q(&c.name));
                             let ty = format!("{}{}", q(name), if array { "[]" } else { "" });
                             let via = if array { "text[]" } else { "text" };
@@ -1151,29 +1162,58 @@ fn sequences(ctx: &Ctx, out: &mut Builder) {
     }
 }
 
+/// Checks, exclusions and partial indexes that use `column` compare it with
+/// values of its old type, so they make way while the type changes.
+fn around_retype(ctx: &Ctx, out: &mut Builder, item: usize, mode: Mode, table: &str, column: &str) {
+    let Some(t) = ctx.b.tables.get(table) else { return };
+    let source = ctx.a.tables.get(table);
+    let uses = |columns: &[String]| columns.iter().any(|c| c == column);
+    for (name, c) in t.constraints.iter().filter(|(_, c)| matches!(c.kind, 'c' | 'x') && uses(&c.columns)) {
+        out.step(mode, (DROP_CONSTRAINT, 0), item, drop_constraint_sql(table, name));
+        match source.and_then(|s| s.constraints.get(name)) {
+            Some(x) => out.step(mode, (CONSTRAINT, 1), item, add_constraint_sql(table, name, x)),
+            None if mode != Mode::Full => out.step(Mode::Safe, (CONSTRAINT, 1), item, add_constraint_sql(table, name, c)),
+            None => {}
+        }
+    }
+    for (name, i) in t.indexes.iter().filter(|(_, i)| i.def.contains(" WHERE ") && uses(&i.columns)) {
+        out.step(mode, (DROP_CONSTRAINT, 0), item, format!("DROP INDEX IF EXISTS {}", q(name)));
+        match source.and_then(|s| s.indexes.get(name)) {
+            Some(x) => out.step(mode, (INDEX, 0), item, &x.def),
+            None if mode != Mode::Full => out.step(Mode::Safe, (INDEX, 0), item, &i.def),
+            None => {}
+        }
+    }
+}
+
 /// Foreign keys of the target that must be out of the way while a key or a
 /// column changes, and how to put them back.
 fn drop_foreign_keys(ctx: &Ctx, out: &mut Builder, item: usize, table: &str, altered: &Altered) {
     for (from, t) in &ctx.b.tables {
         for (name, fk) in t.constraints.iter().filter(|(_, c)| c.kind == 'f') {
             let points_here = fk.ref_table.as_deref() == Some(table);
-            let hit = (from == table && fk.columns.iter().any(|c| altered.columns.contains(c)))
-                || (points_here && (altered.keys || fk.ref_columns.iter().any(|c| altered.columns.contains(c))));
-            if !hit {
+            let uses = |cols: &BTreeSet<String>| {
+                (from == table && fk.columns.iter().any(|c| cols.contains(c)))
+                    || (points_here && fk.ref_columns.iter().any(|c| cols.contains(c)))
+            };
+            let both = uses(&altered.columns) || (points_here && altered.keys);
+            if !both && !uses(&altered.dropped) {
                 continue;
             }
-            out.step(Mode::Both, (DROP_FK, 0), item, drop_constraint_sql(from, name));
+            let mode = Mode::when(!both);
+            out.step(mode, (DROP_FK, 0), item, drop_constraint_sql(from, name));
             let source = ctx.a.tables.get(from).and_then(|x| x.constraints.get(name));
             // A dropped column takes its foreign key with it.
-            let gone = from == table && fk.columns.iter().any(|c| altered.columns.contains(c));
+            let gone = from == table && fk.columns.iter().any(|c| altered.dropped.contains(c));
             match source {
-                Some(s) => out.step(Mode::Both, (FK, 0), item, add_constraint_sql(from, name, s)),
-                None => {
+                Some(s) => out.step(mode, (FK, 0), item, add_constraint_sql(from, name, s)),
+                None if both => {
                     out.step(Mode::Safe, (FK, 0), item, add_constraint_sql(from, name, fk));
                     if !gone {
                         out.step(Mode::Full, (FK, 0), item, add_constraint_sql(from, name, fk));
                     }
                 }
+                None => {}
             }
         }
     }
@@ -1228,7 +1268,7 @@ fn tables(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, major: u16,
                 for (cname, _) in t.constraints.iter().filter(|(_, c)| c.kind == 'f') {
                     out.step(Mode::Full, (DROP_FK, 0), item, drop_constraint_sql(name, cname));
                 }
-                remake.dependents(ctx, item, ('r', t.oid));
+                remake.dependents(ctx, item, ('r', t.oid), true);
                 let loss = format!("drops table {name} and its rows");
                 out.lossy_step(
                     Mode::Full,
@@ -1348,10 +1388,15 @@ fn tables(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, major: u16,
                     }
                 }
                 altered.keys = key_dropped;
-                if !altered.columns.is_empty() {
-                    remake.dependents(ctx, item, ('r', t.oid));
+                for column in &altered.columns {
+                    around_retype(ctx, out, item, Mode::Both, name, column);
                 }
-                if !altered.columns.is_empty() || altered.keys {
+                if !altered.columns.is_empty() {
+                    remake.dependents(ctx, item, ('r', t.oid), false);
+                } else if !altered.dropped.is_empty() {
+                    remake.dependents(ctx, item, ('r', t.oid), true);
+                }
+                if !altered.columns.is_empty() || !altered.dropped.is_empty() || altered.keys {
                     drop_foreign_keys(ctx, out, item, name, &altered);
                 }
             }
