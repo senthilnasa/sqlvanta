@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Weekday};
 use egui::RichText;
+use sqlvanta_core::backup::is_system_database_for;
 use sqlvanta_core::compare::TableSpec;
 use sqlvanta_core::db::CancelToken;
 use sqlvanta_core::engine::Session;
@@ -284,9 +285,9 @@ impl Editor {
     fn backup_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut BackupTask, connections: &[String]) {
         egui::Grid::new("job_backup").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             self.endpoint(ui, ctx, "Source", &mut t.source, false, connections);
-            ui.label("Databases");
+            let engine = ctx.servers.values().find(|s| s.name.eq_ignore_ascii_case(&t.source.connection)).map(|s| s.session.kind());
+            ui.label(if engine == Some(EngineKind::Postgres) { "Schemas" } else { "Databases" });
             ui.vertical(|ui| {
-                let engine = ctx.servers.values().find(|s| s.name.eq_ignore_ascii_case(&t.source.connection)).map(|s| s.session.kind());
                 match engine {
                     // Only MySQL tells user data and the `mysql` database apart.
                     Some(EngineKind::Postgres | EngineKind::SqlServer | EngineKind::Sqlite) => {
@@ -302,7 +303,8 @@ impl Editor {
                     }
                 }
                 let named = matches!(t.databases, DbSelect::Named(_));
-                if ui.radio(named, "Selected databases").clicked() && !named {
+                let what = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
+                if ui.radio(named, format!("Selected {what}")).clicked() && !named {
                     t.databases = DbSelect::Named(comma_list(&self.databases_text));
                 }
                 if let DbSelect::Named(list) = &mut t.databases {
@@ -313,7 +315,11 @@ impl Editor {
                             *list = comma_list(&self.databases_text);
                         }
                         ui.menu_button("Pick…", |ui| {
-                            for d in known.iter().filter(|d| !is_system_schema(d) || *d == "mysql") {
+                            let own = |d: &&String| match engine {
+                                None | Some(EngineKind::MySql) => !is_system_schema(d) || *d == "mysql",
+                                Some(kind) => !is_system_database_for(kind, d),
+                            };
+                            for d in known.iter().filter(own) {
                                 let mut on = list.contains(d);
                                 if ui.checkbox(&mut on, d).changed() {
                                     if on {
@@ -386,9 +392,9 @@ impl Editor {
                     }
                 }
                 None => {
-                    ui.label(
-                        RichText::new("All objects. To choose some, pick one database of a connected server.").color(theme::muted(ui)),
-                    );
+                    let one = if server.is_some_and(|s| s.session.kind() == EngineKind::Postgres) { "schema" } else { "database" };
+                    let text = format!("All objects. To choose some, pick one {one} of a connected server.");
+                    ui.label(RichText::new(text).color(theme::muted(ui)));
                 }
             },
         }

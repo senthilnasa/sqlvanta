@@ -208,7 +208,7 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineK
         }
         ui.checkbox(&mut o.version_comment, "Write version and date comment");
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut o.bulk_insert, "Create bulk INSERT statements");
         ui.add_enabled_ui(o.bulk_insert, |ui| {
             let mut kb = (o.max_insert_bytes / 1024).max(1);
@@ -534,7 +534,8 @@ impl BackupTab {
             let size = egui::vec2(ui.available_width(), height);
             ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(300.0);
+                    // Leaves the options room in a narrow window.
+                    ui.set_width((size.x * 0.4).clamp(200.0, 300.0));
                     let what = if self.server.session.kind() == EngineKind::Postgres { "Schemas" } else { "Databases" };
                     ui.label(RichText::new(what).strong());
                     ui.horizontal(|ui| {
@@ -640,10 +641,14 @@ impl BackupTab {
         match &self.result {
             Some(Ok(s)) => {
                 ui.add_space(6.0);
+                let kind = self.server.session.kind();
+                let what = if kind == EngineKind::Postgres { "schema(s)" } else { "database(s)" };
+                // Only MySQL has events.
+                let events = if kind == EngineKind::MySql { format!("{} events, ", s.events) } else { String::new() };
                 ui.colored_label(
                     theme::SUCCESS,
                     format!(
-                        "Backup written to {}: {} database(s), {} tables, {} rows, {} views, {} routines, {} triggers, {} events, {} in {:.1}s",
+                        "Backup written to {}: {} {what}, {} tables, {} rows, {} views, {} routines, {} triggers, {events}{} in {:.1}s",
                         s.path.display(),
                         s.databases,
                         s.tables,
@@ -651,7 +656,6 @@ impl BackupTab {
                         s.views,
                         s.routines,
                         s.triggers,
-                        s.events,
                         human_bytes(s.bytes),
                         s.duration.as_secs_f32()
                     ),

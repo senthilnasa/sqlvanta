@@ -682,10 +682,11 @@ async fn dump_other(
         sink.w(header)?;
     }
     let mut dump = shared::Dump::new(opts, &mut sink, progress, cancel, &mut stats);
+    // Boxed: these futures are large, and Windows gives the main thread 1 MB.
     match kind {
-        EngineKind::Postgres => postgres::dump(session, &mut dump).await?,
-        EngineKind::SqlServer => mssql::dump(session, &mut dump).await?,
-        _ => sqlite::dump(session, &mut dump).await?,
+        EngineKind::Postgres => Box::pin(postgres::dump(session, &mut dump)).await?,
+        EngineKind::SqlServer => Box::pin(mssql::dump(session, &mut dump)).await?,
+        _ => Box::pin(sqlite::dump(session, &mut dump)).await?,
     }
     dump.progress(DumpPhase::Done, "", 0, 0);
     if sink.out.split() {
@@ -1512,7 +1513,7 @@ pub async fn restore_session(
 ) -> Result<RestoreStats> {
     match session.as_mysql() {
         Some(my) => restore(my, reader, opts, progress, cancel).await,
-        None => restore::restore(session, reader, opts, progress, cancel).await,
+        None => Box::pin(restore::restore(session, reader, opts, progress, cancel)).await,
     }
 }
 
