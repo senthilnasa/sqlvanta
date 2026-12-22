@@ -1514,7 +1514,12 @@ impl SqlVantaApp {
             ("connections", _) => self.manager.open = true,
             ("shortcuts", _) => self.show_shortcuts = true,
             ("dashboard", _) => self.perform(obj(ObjCmd::Dashboard), ctx, actions),
-            ("builder", _) => self.perform(obj(ObjCmd::QueryBuilder), ctx, actions),
+            ("builder", tables) => {
+                self.perform(obj(ObjCmd::QueryBuilder), ctx, actions);
+                if !tables.is_empty() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dev-builder"), tables.to_string()));
+                }
+            }
             ("er", _) => self.perform(obj(ObjCmd::ErDiagram), ctx, actions),
             ("users", "") => self.perform(obj(ObjCmd::Users), ctx, actions),
             ("users", "add") => self.perform(obj(ObjCmd::AddUser), ctx, actions),

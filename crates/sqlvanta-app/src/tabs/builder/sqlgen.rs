@@ -3,9 +3,10 @@
 //! The generator only knows about a [`QuerySpec`] and a [`Dialect`]; it has no
 //! UI or database dependencies so every dialect can be unit tested.
 
+use serde::{Deserialize, Serialize};
 use sqlvanta_core::engine::Dialect;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum JoinKind {
     #[default]
     Inner,
@@ -57,32 +58,56 @@ impl JoinKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Agg {
     #[default]
     None,
     Count,
+    CountDistinct,
     Sum,
     Avg,
     Min,
     Max,
+    GroupConcat,
+    StdDev,
+    Variance,
 }
 
 impl Agg {
-    pub const ALL: [Agg; 6] = [Agg::None, Agg::Count, Agg::Sum, Agg::Avg, Agg::Min, Agg::Max];
+    pub const ALL: [Agg; 10] =
+        [Agg::None, Agg::Count, Agg::CountDistinct, Agg::Sum, Agg::Avg, Agg::Min, Agg::Max, Agg::GroupConcat, Agg::StdDev, Agg::Variance];
     pub fn label(self) -> &'static str {
         match self {
             Agg::None => "—",
             Agg::Count => "COUNT",
+            Agg::CountDistinct => "COUNT DISTINCT",
             Agg::Sum => "SUM",
             Agg::Avg => "AVG",
             Agg::Min => "MIN",
             Agg::Max => "MAX",
+            Agg::GroupConcat => "GROUP_CONCAT",
+            Agg::StdDev => "STDDEV",
+            Agg::Variance => "VARIANCE",
+        }
+    }
+    pub fn supported(self, d: Dialect) -> bool {
+        !(matches!(self, Agg::StdDev | Agg::Variance) && d == Dialect::Sqlite)
+    }
+    /// The aggregate of `x` in the engine's spelling.
+    fn apply(self, d: Dialect, x: &str) -> String {
+        match (self, d) {
+            (Agg::None, _) => x.to_string(),
+            (Agg::CountDistinct, _) => format!("COUNT(DISTINCT {x})"),
+            (Agg::GroupConcat, Dialect::Postgres) => format!("STRING_AGG(CAST({x} AS text), ',')"),
+            (Agg::GroupConcat, Dialect::SqlServer) => format!("STRING_AGG({x}, ',')"),
+            (Agg::StdDev, Dialect::SqlServer) => format!("STDEV({x})"),
+            (Agg::Variance, Dialect::SqlServer) => format!("VAR({x})"),
+            (a, _) => format!("{}({x})", a.label()),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SortDir {
     #[default]
     None,
@@ -98,62 +123,6 @@ impl SortDir {
             SortDir::Asc => "ASC",
             SortDir::Desc => "DESC",
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CmpOp {
-    #[default]
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Like,
-    NotLike,
-    In,
-    NotIn,
-    Between,
-    IsNull,
-    NotNull,
-}
-
-impl CmpOp {
-    pub const ALL: [CmpOp; 13] = [
-        CmpOp::Eq,
-        CmpOp::Ne,
-        CmpOp::Lt,
-        CmpOp::Le,
-        CmpOp::Gt,
-        CmpOp::Ge,
-        CmpOp::Like,
-        CmpOp::NotLike,
-        CmpOp::In,
-        CmpOp::NotIn,
-        CmpOp::Between,
-        CmpOp::IsNull,
-        CmpOp::NotNull,
-    ];
-    pub fn label(self) -> &'static str {
-        match self {
-            CmpOp::Eq => "=",
-            CmpOp::Ne => "<>",
-            CmpOp::Lt => "<",
-            CmpOp::Le => "<=",
-            CmpOp::Gt => ">",
-            CmpOp::Ge => ">=",
-            CmpOp::Like => "LIKE",
-            CmpOp::NotLike => "NOT LIKE",
-            CmpOp::In => "IN",
-            CmpOp::NotIn => "NOT IN",
-            CmpOp::Between => "BETWEEN",
-            CmpOp::IsNull => "IS NULL",
-            CmpOp::NotNull => "IS NOT NULL",
-        }
-    }
-    pub fn needs_value(self) -> bool {
-        !matches!(self, CmpOp::IsNull | CmpOp::NotNull)
     }
 }
 
@@ -174,37 +143,24 @@ pub struct JoinSpec {
     pub pairs: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One column of the query grid.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SelectItem {
     pub table: usize,
     /// Column name, or `*` (for `COUNT(*)`).
     pub column: String,
+    /// An expression typed by the user, used instead of the column.
+    pub expr: String,
     pub alias: String,
+    /// Listed in the output.
+    pub show: bool,
     pub agg: Agg,
     pub sort: SortDir,
     /// Position among the ORDER BY items (lower first).
     pub sort_order: u32,
     pub group: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cond {
-    pub table: usize,
-    pub column: String,
-    pub op: CmpOp,
-    pub value: String,
-    /// Combine with the previous condition using OR (otherwise AND).
-    pub or: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HavingCond {
-    pub table: usize,
-    pub column: String,
-    pub agg: Agg,
-    pub op: CmpOp,
-    pub value: String,
-    pub or: bool,
+    /// Filters by row: the same row across columns is ANDed, rows are ORed.
+    pub criteria: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,11 +169,13 @@ pub struct QuerySpec {
     pub tables: Vec<TableRef>,
     pub joins: Vec<JoinSpec>,
     pub select: Vec<SelectItem>,
-    pub wheres: Vec<Cond>,
-    pub havings: Vec<HavingCond>,
     pub distinct: bool,
     pub limit: Option<u64>,
     pub offset: Option<u64>,
+    /// Write the database (schema) before table names.
+    pub qualify: bool,
+    /// Quote every name, not only those that need it.
+    pub quote_all: bool,
 }
 
 impl QuerySpec {
@@ -227,11 +185,11 @@ impl QuerySpec {
             tables: Vec::new(),
             joins: Vec::new(),
             select: Vec::new(),
-            wheres: Vec::new(),
-            havings: Vec::new(),
             distinct: false,
             limit: None,
             offset: None,
+            qualify: true,
+            quote_all: true,
         }
     }
 }
@@ -259,60 +217,71 @@ pub fn literal(d: Dialect, v: &str) -> String {
     }
 }
 
+/// Words that must stay quoted when names are quoted only as needed.
+const RESERVED: &str = " add all alter and any as asc between by case check column constraint create cross current \
+    database default delete desc distinct drop else end exists false for foreign from full group having in index \
+    inner insert interval into is join key left like limit lock not null offset on or order outer primary references \
+    right select set table then to top true union unique update user using values view when where with ";
+
+fn quote(spec: &QuerySpec, name: &str) -> String {
+    let plain = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !RESERVED.contains(&format!(" {name} "));
+    if !spec.quote_all && plain {
+        name.to_string()
+    } else {
+        spec.dialect.quote_ident(name)
+    }
+}
+
 fn col_ref(spec: &QuerySpec, table: usize, column: &str) -> String {
-    let d = spec.dialect;
     if column == "*" {
         return "*".into();
     }
     match spec.tables.get(table) {
-        Some(t) => format!("{}.{}", d.quote_ident(&t.alias), d.quote_ident(column)),
-        None => d.quote_ident(column),
+        Some(t) => format!("{}.{}", quote(spec, &t.alias), quote(spec, column)),
+        None => quote(spec, column),
     }
 }
 
-fn agg_expr(spec: &QuerySpec, agg: Agg, table: usize, column: &str) -> String {
-    let c = col_ref(spec, table, column);
-    match agg {
-        Agg::None => c,
-        a => format!("{}({c})", a.label()),
-    }
+/// The column or expression of a grid column, aggregated.
+fn item_expr(spec: &QuerySpec, s: &SelectItem) -> String {
+    let base = match s.expr.trim() {
+        "" => col_ref(spec, s.table, &s.column),
+        e => e.to_string(),
+    };
+    s.agg.apply(spec.dialect, &base)
 }
 
-fn compare(d: Dialect, lhs: &str, op: CmpOp, value: &str) -> String {
-    match op {
-        CmpOp::IsNull => format!("{lhs} IS NULL"),
-        CmpOp::NotNull => format!("{lhs} IS NOT NULL"),
-        CmpOp::In | CmpOp::NotIn => {
-            let items: Vec<String> = value.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| literal(d, s)).collect();
-            let list = if items.is_empty() { "NULL".to_string() } else { items.join(", ") };
-            format!("{lhs} {} ({list})", op.label())
-        }
-        CmpOp::Between => {
-            let (a, b) = value.split_once(',').unwrap_or((value, value));
-            format!("{lhs} BETWEEN {} AND {}", literal(d, a.trim()), literal(d, b.trim()))
-        }
-        _ => format!("{lhs} {} {}", op.label(), literal(d, value)),
-    }
-}
+/// Comparison operators a criterion may start with.
+const OPERATORS: [&str; 16] =
+    ["=", "<>", "!=", "<", ">", "LIKE ", "NOT ", "IN ", "IN(", "BETWEEN ", "IS ", "REGEXP ", "RLIKE ", "ILIKE ", "~", "SOUNDS "];
 
-fn join_conditions(parts: Vec<(String, bool)>) -> String {
-    let mut out = String::new();
-    for (i, (p, or)) in parts.into_iter().enumerate() {
-        if i > 0 {
-            out.push_str(if or { " OR " } else { " AND " });
-        }
-        out.push_str(&p);
+/// A criterion typed in the grid. Text starting with an operator is SQL; any
+/// other value means "equals this value".
+pub fn condition(d: Dialect, lhs: &str, text: &str) -> String {
+    let text = text.trim();
+    let upper = text.to_ascii_uppercase();
+    if OPERATORS.iter().any(|o| upper.starts_with(o)) {
+        format!("{lhs} {text}")
+    } else {
+        format!("{lhs} = {}", literal(d, text))
     }
-    out
 }
 
 fn table_sql(spec: &QuerySpec, t: &TableRef) -> String {
     let d = spec.dialect;
-    let q = d.qualified(&t.db, &t.table);
-    if t.alias.is_empty() {
+    let q = if !spec.qualify {
+        quote(spec, &t.table)
+    } else if spec.quote_all || d == Dialect::SqlServer {
+        d.qualified(&t.db, &t.table)
+    } else {
+        format!("{}.{}", quote(spec, &t.db), quote(spec, &t.table))
+    };
+    if t.alias.is_empty() || (!spec.qualify && !spec.quote_all && t.alias == t.table) {
         q
     } else {
-        format!("{q} AS {}", d.quote_ident(&t.alias))
+        format!("{q} AS {}", quote(spec, &t.alias))
     }
 }
 
@@ -332,7 +301,42 @@ pub fn warnings(spec: &QuerySpec) -> Vec<String> {
             w.push("A join has no column pair".into());
         }
     }
+    let filtered = |agg: bool| -> std::collections::BTreeSet<usize> {
+        spec.select
+            .iter()
+            .filter(|s| (s.agg != Agg::None) == agg)
+            .flat_map(|s| s.criteria.iter().enumerate().filter(|c| !c.1.trim().is_empty()).map(|c| c.0))
+            .collect()
+    };
+    let (rows, grouped) = (filtered(false), filtered(true));
+    if !grouped.is_empty() && rows.union(&grouped).count() > 1 && !rows.is_empty() {
+        w.push("OR rows mixing plain and aggregated columns are applied to WHERE and HAVING separately".into());
+    }
     w
+}
+
+/// The WHERE (or HAVING) text of the criteria rows.
+fn filter(spec: &QuerySpec, aggregated: bool) -> String {
+    let items: Vec<&SelectItem> = spec.select.iter().filter(|s| (s.agg != Agg::None) == aggregated).collect();
+    let rows = items.iter().map(|s| s.criteria.len()).max().unwrap_or(0);
+    let groups: Vec<Vec<String>> = (0..rows)
+        .map(|r| {
+            items
+                .iter()
+                .filter_map(|s| {
+                    let c = s.criteria.get(r).filter(|c| !c.trim().is_empty())?;
+                    Some(condition(spec.dialect, &item_expr(spec, s), c))
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|g| !g.is_empty())
+        .collect();
+    let many = groups.len() > 1;
+    groups
+        .into_iter()
+        .map(|g| if many && g.len() > 1 { format!("({})", g.join(" AND ")) } else { g.join(" AND ") })
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 /// Build the SELECT statement. Returns an empty string when no table is used.
@@ -358,13 +362,14 @@ pub fn generate(spec: &QuerySpec) -> String {
     let items: Vec<String> = spec
         .select
         .iter()
+        .filter(|s| s.show)
         .map(|s| {
-            let e = agg_expr(spec, s.agg, s.table, &s.column);
+            let e = item_expr(spec, s);
             let alias = s.alias.trim();
-            if alias.is_empty() || (s.agg == Agg::None && alias == s.column) {
+            if alias.is_empty() || (s.agg == Agg::None && s.expr.is_empty() && alias == s.column) {
                 e
             } else {
-                format!("{e} AS {}", d.quote_ident(alias))
+                format!("{e} AS {}", quote(spec, alias))
             }
         })
         .collect();
@@ -393,28 +398,26 @@ pub fn generate(spec: &QuerySpec) -> String {
                 let mut conds = Vec::new();
                 for j in &mine {
                     for (ca, cb) in &j.pairs {
-                        conds.push((format!("{} = {}", col_ref(spec, j.a, ca), col_ref(spec, j.b, cb)), false));
+                        conds.push(format!("{} = {}", col_ref(spec, j.a, ca), col_ref(spec, j.b, cb)));
                     }
                 }
-                let on = if conds.is_empty() { "1 = 1".to_string() } else { join_conditions(conds) };
+                let on = if conds.is_empty() { "1 = 1".to_string() } else { conds.join(" AND ") };
                 sql.push_str(&format!("\n{} {} ON {on}", kind.keyword(), table_sql(spec, t)));
             }
         }
     }
 
-    // WHERE
-    let conds: Vec<(String, bool)> =
-        spec.wheres.iter().map(|c| (compare(d, &col_ref(spec, c.table, &c.column), c.op, &c.value), c.or)).collect();
-    if !conds.is_empty() {
-        sql.push_str(&format!("\nWHERE {}", join_conditions(conds)));
+    let wheres = filter(spec, false);
+    if !wheres.is_empty() {
+        sql.push_str(&format!("\nWHERE {wheres}"));
     }
 
     // GROUP BY: flagged columns, plus every plain column when aggregates are used.
     let any_agg = spec.select.iter().any(|s| s.agg != Agg::None);
     let mut groups: Vec<String> = Vec::new();
     for s in &spec.select {
-        if s.agg == Agg::None && s.column != "*" && (s.group || any_agg) {
-            let e = col_ref(spec, s.table, &s.column);
+        if s.agg == Agg::None && s.column != "*" && (s.group || (any_agg && s.show)) {
+            let e = item_expr(spec, s);
             if !groups.contains(&e) {
                 groups.push(e);
             }
@@ -424,13 +427,10 @@ pub fn generate(spec: &QuerySpec) -> String {
         sql.push_str(&format!("\nGROUP BY {}", groups.join(", ")));
     }
 
-    // HAVING
-    let having: Vec<(String, bool)> =
-        spec.havings.iter().map(|h| (compare(d, &agg_expr(spec, h.agg, h.table, &h.column), h.op, &h.value), h.or)).collect();
+    let having = filter(spec, true);
     if !having.is_empty() {
-        sql.push_str(&format!("\nHAVING {}", join_conditions(having)));
+        sql.push_str(&format!("\nHAVING {having}"));
     }
-
     // ORDER BY
     let mut order: Vec<(u32, usize, String)> = spec
         .select
@@ -439,7 +439,7 @@ pub fn generate(spec: &QuerySpec) -> String {
         .filter(|(_, s)| s.sort != SortDir::None)
         .map(|(i, s)| {
             let dir = if s.sort == SortDir::Desc { "DESC" } else { "ASC" };
-            (s.sort_order, i, format!("{} {dir}", agg_expr(spec, s.agg, s.table, &s.column)))
+            (s.sort_order, i, format!("{} {dir}", item_expr(spec, s)))
         })
         .collect();
     order.sort();
@@ -494,7 +494,7 @@ mod tests {
     }
 
     fn sel(table: usize, column: &str) -> SelectItem {
-        SelectItem { table, column: column.into(), alias: String::new(), agg: Agg::None, sort: SortDir::None, sort_order: 0, group: false }
+        SelectItem { table, column: column.into(), show: true, ..Default::default() }
     }
 
     fn base(d: Dialect) -> QuerySpec {
@@ -594,22 +594,48 @@ mod tests {
     }
 
     #[test]
-    fn where_literals() {
+    fn criteria_and_across_or_down() {
         let mut s = base(Dialect::MySql);
-        s.wheres = vec![
-            Cond { table: 0, column: "age".into(), op: CmpOp::Ge, value: "18".into(), or: false },
-            Cond { table: 0, column: "name".into(), op: CmpOp::Like, value: "O'Neil%".into(), or: false },
-            Cond { table: 1, column: "id".into(), op: CmpOp::In, value: "1, 2, x".into(), or: true },
-            Cond { table: 0, column: "deleted_at".into(), op: CmpOp::IsNull, value: String::new(), or: false },
-            Cond { table: 0, column: "zip".into(), op: CmpOp::Eq, value: "007".into(), or: false },
-            Cond { table: 0, column: "score".into(), op: CmpOp::Between, value: "1.5, 9".into(), or: false },
-        ];
+        let mut age = sel(0, "age");
+        age.show = false;
+        age.criteria = vec![">= 18".into(), String::new(), "BETWEEN 1 AND 9".into()];
+        s.select[0].criteria = vec!["LIKE 'a%'".into(), "O'Neil".into()];
+        s.select.push(age);
         let sql = generate(&s);
-        assert!(sql.contains("\nWHERE `u`.`age` >= 18 AND `u`.`name` LIKE 'O''Neil%' OR `t`.`id` IN (1, 2, 'x') AND `u`.`deleted_at` IS NULL AND `u`.`zip` = '007' AND `u`.`score` BETWEEN 1.5 AND 9"), "{sql}");
-        s.dialect = Dialect::Postgres;
-        assert!(generate(&s).contains("LIKE 'O''Neil%'"));
+        assert!(
+            sql.contains("\nWHERE (`u`.`name` LIKE 'a%' AND `u`.`age` >= 18) OR `u`.`name` = 'O''Neil' OR `u`.`age` BETWEEN 1 AND 9"),
+            "{sql}"
+        );
+        // Not shown, so not in the output.
+        assert!(!sql.contains("  `u`.`age`"), "{sql}");
+        assert_eq!(condition(Dialect::MySql, "x", " 42 "), "x = 42");
+        assert_eq!(condition(Dialect::MySql, "x", "is not null"), "x is not null");
+        assert_eq!(condition(Dialect::MySql, "x", "india"), "x = 'india'");
     }
-
+    #[test]
+    fn expressions_and_engine_aggregates() {
+        let mut s = base(Dialect::Postgres);
+        s.select[0].expr = "UPPER(u.name)".into();
+        s.select[0].alias = "n".into();
+        s.select[1].agg = Agg::GroupConcat;
+        let sql = generate(&s);
+        assert!(sql.contains("UPPER(u.name) AS \"n\""), "{sql}");
+        assert!(sql.contains("STRING_AGG(CAST(\"t\".\"name\" AS text), ',')"), "{sql}");
+        assert!(sql.contains("GROUP BY UPPER(u.name)"), "{sql}");
+        s.dialect = Dialect::MySql;
+        s.select[1].agg = Agg::CountDistinct;
+        assert!(generate(&s).contains("COUNT(DISTINCT `t`.`name`)"));
+        assert!(!Agg::StdDev.supported(Dialect::Sqlite));
+    }
+    #[test]
+    fn names_quoted_only_when_needed() {
+        let mut s = base(Dialect::MySql);
+        s.quote_all = false;
+        s.qualify = false;
+        s.tables[0] = t("shop", "Order Lines", "order");
+        let sql = generate(&s);
+        assert!(sql.contains("FROM `Order Lines` AS `order`\nINNER JOIN teams AS t ON `order`.team_id = t.id"), "{sql}");
+    }
     #[test]
     fn number_detection() {
         for ok in ["0", "12", "-3", "1.5", "2e10", "0.5", " 42 "] {
@@ -627,9 +653,9 @@ mod tests {
         s.select[1].agg = Agg::Count;
         s.select[1].alias = "members".into();
         s.select[1].sort = SortDir::Desc;
+        s.select[1].criteria = vec!["> 3".into()];
         s.select[0].sort = SortDir::Asc;
         s.select[0].sort_order = 1;
-        s.havings = vec![HavingCond { table: 0, column: "*".into(), agg: Agg::Count, op: CmpOp::Gt, value: "3".into(), or: false }];
         let sql = generate(&s);
         assert_eq!(
             sql,
