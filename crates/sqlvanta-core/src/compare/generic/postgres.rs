@@ -4,6 +4,8 @@
 //! server writes definitions without it; the script then sets the path to the
 //! target schema.
 
+mod types;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{children, dependents, topo, widens, Builder, Mode, Part, Step};
@@ -13,6 +15,7 @@ use crate::db::CancelToken;
 use crate::engine::postgres::{quote_ident as q, quote_literal as lit, PgConn};
 use crate::engine::{Backend, Dialect, Session};
 use crate::{Error, Result};
+use types::{types, UserType};
 
 // Phases, in execution order.
 const DROP_TRIGGER: u16 = 10;
@@ -30,17 +33,11 @@ const TRIGGER: u16 = 90;
 const COMMENT: u16 = 93;
 const DROP_TABLE: u16 = 95;
 const DROP_SEQUENCE: u16 = 96;
+/// Functions, aggregates and types, in the reverse order of their creation.
 const DROP_FUNCTION: u16 = 97;
-const DROP_TYPE: u16 = 98;
 
 /// A catalog object: class (`r`elation, `p`rocedure, `t`ype) and oid.
 type Key = (char, u64);
-
-struct Enum {
-    oid: u64,
-    labels: Vec<String>,
-    comment: String,
-}
 
 #[derive(Default)]
 struct Sequence {
@@ -131,9 +128,16 @@ struct View {
     grants: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RoutineKind {
+    Function,
+    Procedure,
+    Aggregate,
+}
+
 struct Routine {
     oid: u64,
-    procedure: bool,
+    kind: RoutineKind,
     def: String,
     /// Result and full argument list: a change needs `DROP` first.
     signature: String,
@@ -148,9 +152,21 @@ struct Trigger {
     function: u64,
 }
 
+struct Incoming {
+    schema: String,
+    table: String,
+    name: String,
+    def: String,
+    ref_table: String,
+    ref_columns: Vec<String>,
+    comment: String,
+}
+
 #[derive(Default)]
 struct Side {
-    types: BTreeMap<String, Enum>,
+    types: BTreeMap<String, UserType>,
+    /// Foreign keys of other schemas that point into this one.
+    incoming: Vec<Incoming>,
     sequences: BTreeMap<String, Sequence>,
     tables: BTreeMap<String, Table>,
     views: BTreeMap<String, View>,
@@ -310,6 +326,34 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
         );
     }
 
+    let incoming = conn
+        .rows(
+            &format!(
+                "SELECT n.nspname::text, c.relname::text, con.conname::text, pg_get_constraintdef(con.oid, true), \
+                 rc.relname::text, (SELECT string_agg(a.attname::text, chr(1) ORDER BY a.attnum) FROM pg_attribute a \
+                   WHERE a.attrelid = con.confrelid AND a.attnum = ANY (con.confkey)), \
+                 obj_description(con.oid, 'pg_constraint') \
+                 FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_class rc ON rc.oid = con.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
+                 WHERE rn.nspname = $1 AND n.nspname <> $1 AND con.contype = 'f' {}",
+                if major >= 11 { "AND con.conparentid = 0" } else { "" }
+            ),
+            &[&schema],
+        )
+        .await?;
+    side.incoming = incoming
+        .iter()
+        .map(|r| Incoming {
+            schema: s(r, 0),
+            table: s(r, 1),
+            name: s(r, 2),
+            def: s(r, 3),
+            ref_table: s(r, 4),
+            ref_columns: list(r, 5),
+            comment: s(r, 6),
+        })
+        .collect();
+
     let indexes = conn
         .rows(
             "SELECT c.relname::text, ic.relname::text, pg_get_indexdef(i.indexrelid, 0, true), \
@@ -354,38 +398,9 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
         }
     }
 
-    let enums = conn
-        .rows(
-            &format!(
-                "SELECT t.oid::text, t.typname::text, obj_description(t.oid, 'pg_type'), \
-                 (SELECT string_agg(e.enumlabel::text, chr(1) ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) \
-                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
-                 WHERE n.nspname = $1 AND t.typtype = 'e' AND {}",
-                own("pg_type", "t.oid")
-            ),
-            &[&schema],
-        )
-        .await?;
-    for r in &enums {
-        side.types.insert(s(r, 1), Enum { oid: n(r, 0), comment: s(r, 2), labels: list(r, 3) });
-    }
-
-    let others = conn
-        .rows(
-            &format!(
-                "SELECT CASE t.typtype WHEN 'd' THEN 'Domain' WHEN 'r' THEN 'Range type' ELSE 'Composite type' END, t.typname::text \
-                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace LEFT JOIN pg_class c ON c.oid = t.typrelid \
-                 WHERE n.nspname = $1 AND (t.typtype IN ('d','r') OR (t.typtype = 'c' AND c.relkind = 'c')) AND {} \
-                 UNION ALL SELECT 'Aggregate', p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
-                 WHERE n.nspname = $1 AND p.prokind = 'a' AND {}",
-                own("pg_type", "t.oid"),
-                own("pg_proc", "p.oid")
-            ),
-            &[&schema],
-        )
-        .await?;
-    for r in &others {
-        side.warnings.push(format!("{} {schema}.{} is not compared", s(r, 0), s(r, 1)));
+    types::load(conn, schema, &mut side).await?;
+    if opts.routines {
+        types::load_aggregates(conn, schema, &mut side).await?;
     }
 
     let sequences = conn
@@ -423,7 +438,9 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
                      COALESCE(pg_get_function_result(p.oid), '') || '|' || pg_get_function_arguments(p.oid), \
                      obj_description(p.oid, 'pg_proc') \
                      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
-                     WHERE n.nspname = $1 AND p.prokind IN ('f','p','w') AND {} ORDER BY p.proname, p.oid",
+                     WHERE n.nspname = $1 AND p.prokind IN ('f','p','w') AND {} \
+                     AND NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid = 'pg_proc'::regclass AND i.objid = p.oid \
+                       AND i.deptype = 'i') ORDER BY p.proname, p.oid",
                     own("pg_proc", "p.oid")
                 ),
                 &[&schema],
@@ -442,7 +459,13 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
             }
             side.routines.insert(
                 format!("{}({})", s(r, 1), s(r, 3)),
-                Routine { oid: n(r, 0), procedure: s(r, 2) == "p", def, signature: s(r, 5), comment: s(r, 6) },
+                Routine {
+                    oid: n(r, 0),
+                    kind: if s(r, 2) == "p" { RoutineKind::Procedure } else { RoutineKind::Function },
+                    def,
+                    signature: s(r, 5),
+                    comment: s(r, 6),
+                },
             );
         }
     }
@@ -469,18 +492,20 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
         .rows(
             "WITH d AS (SELECT classid::regclass::text AS class, objid, refclassid::regclass::text AS refclass, refobjid \
                         FROM pg_depend WHERE deptype = 'n') \
-             SELECT CASE WHEN d.class IN ('pg_proc','pg_type') THEN substr(d.class, 4, 1) ELSE 'r' END, \
+             SELECT CASE WHEN d.class = 'pg_proc' THEN 'p' WHEN d.class IN ('pg_type','pg_constraint') THEN 't' ELSE 'r' END, \
              (CASE d.class WHEN 'pg_rewrite' THEN (SELECT ev_class FROM pg_rewrite w WHERE w.oid = d.objid) \
                WHEN 'pg_attrdef' THEN (SELECT adrelid FROM pg_attrdef a WHERE a.oid = d.objid) \
                WHEN 'pg_class' THEN d.objid \
-               WHEN 'pg_proc' THEN d.objid END)::text, \
+               WHEN 'pg_proc' THEN d.objid WHEN 'pg_type' THEN d.objid \
+               WHEN 'pg_constraint' THEN (SELECT NULLIF(contypid, 0) FROM pg_constraint k WHERE k.oid = d.objid) END)::text, \
              CASE WHEN d.refclass = 'pg_proc' THEN 'p' WHEN d.refclass = 'pg_class' THEN 'r' \
                WHEN COALESCE(e.typtype, t.typtype) = 'c' THEN 'r' ELSE 't' END, \
              (CASE WHEN d.refclass <> 'pg_type' THEN d.refobjid \
                WHEN COALESCE(e.typtype, t.typtype) = 'c' THEN COALESCE(e.typrelid, t.typrelid) ELSE COALESCE(e.oid, t.oid) END)::text \
              FROM d LEFT JOIN pg_type t ON d.refclass = 'pg_type' AND t.oid = d.refobjid \
              LEFT JOIN pg_type e ON t.typcategory = 'A' AND e.oid = t.typelem \
-             WHERE d.class IN ('pg_class','pg_rewrite','pg_attrdef','pg_proc') AND d.refclass IN ('pg_class','pg_proc','pg_type')",
+             WHERE d.class IN ('pg_class','pg_rewrite','pg_attrdef','pg_proc','pg_type','pg_constraint') \
+             AND d.refclass IN ('pg_class','pg_proc','pg_type')",
             &[],
         )
         .await?;
@@ -584,10 +609,10 @@ fn trim_lines(s: &str) -> String {
 }
 
 fn routine_keyword(r: &Routine) -> &'static str {
-    if r.procedure {
-        "PROCEDURE"
-    } else {
-        "FUNCTION"
+    match r.kind {
+        RoutineKind::Function => "FUNCTION",
+        RoutineKind::Procedure => "PROCEDURE",
+        RoutineKind::Aggregate => "AGGREGATE",
     }
 }
 
@@ -819,7 +844,7 @@ pub(super) async fn compare(src: &Session, src_db: &str, dst: &Session, dst_db: 
 
 fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOptions, major: u16) -> SchemaDiff {
     let nodes = |s: &Side| -> Vec<Key> {
-        let mut v: Vec<Key> = s.types.values().map(|t| ('t', t.oid)).collect();
+        let mut v: Vec<Key> = s.types.values().map(|t| (t.class(), t.oid)).collect();
         v.extend(s.sequences.values().map(|q| ('r', q.oid)));
         v.extend(s.routines.values().map(|r| ('p', r.oid)));
         v.extend(s.tables.values().map(|t| ('r', t.oid)));
@@ -841,20 +866,24 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
     if opts.routines {
         for key in names(&ctx.a.routines, &ctx.b.routines) {
             let (s, t) = (ctx.a.routines.get(key), ctx.b.routines.get(key));
-            let kind = if s.or(t).is_some_and(|r| r.procedure) { DiffKind::Procedure } else { DiffKind::Function };
+            let procedure = s.or(t).is_some_and(|r| r.kind == RoutineKind::Procedure);
+            let kind = if procedure { DiffKind::Procedure } else { DiffKind::Function };
             let item = out.item(kind, key, s.map(|r| format!("{};", r.def)), t.map(|r| format!("{};", r.def)));
             routine_items.insert(key, item);
             match (s, t) {
                 (Some(s), t) => {
                     let comment = if opts.ignore_comments { None } else { Some(&s.comment) };
-                    let changed = t.is_none_or(|t| trim_lines(&s.def) != trim_lines(&t.def) || s.procedure != t.procedure);
+                    let changed = t.is_none_or(|t| trim_lines(&s.def) != trim_lines(&t.def) || s.kind != t.kind);
+                    // An aggregate is dropped and created again.
+                    let aggregate = |r: &Routine| r.kind == RoutineKind::Aggregate;
+                    let replaced = changed && t.is_some_and(|t| aggregate(s) || aggregate(t));
                     if let Some(t) = t.filter(|_| changed) {
-                        if t.signature != s.signature || t.procedure != s.procedure {
+                        if replaced || t.signature != s.signature || t.kind != s.kind {
                             remake.dependents(&ctx, item, ('p', t.oid), false);
                             remake.routines.entry(key.clone()).or_default().insert((item, false));
                         }
                     }
-                    if changed {
+                    if changed && !replaced {
                         out.step(Mode::Both, ctx.rank(OBJECTS, s.oid, 'p'), item, &s.def);
                     }
                     if comment.is_some_and(|c| *c != t.map(|t| t.comment.clone()).unwrap_or_default()) {
@@ -953,6 +982,15 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
                 None if !full_only => out.step(Mode::Safe, (OBJECTS, u32::MAX), o, &t.def),
                 None => {}
             }
+            // Its comment went with it.
+            let comment = source.map_or(&t.comment, |s| &s.comment);
+            if !comment.is_empty() {
+                let what = format!("{} {}", routine_keyword(source.unwrap_or(t)), routine_ref(key));
+                let mode = if source.is_some() { Mode::when(full_only) } else { Mode::Safe };
+                if source.is_some() || !full_only {
+                    out.step(mode, (COMMENT, 0), o, comment_sql(&what, comment));
+                }
+            }
         }
     }
     for (name, owners) in &remake.views {
@@ -1020,113 +1058,6 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
         }
     }
     out.finish(Dialect::Postgres, src_db, dst_db)
-}
-
-/// Enum types.
-fn types(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, remake: &mut Remake) {
-    for name in names(&ctx.a.types, &ctx.b.types) {
-        let (s, t) = (ctx.a.types.get(name), ctx.b.types.get(name));
-        let text = |e: &Enum| format!("{};", enum_sql(name, &e.labels));
-        let item = out.item(DiffKind::Type, name, s.map(text), t.map(text));
-        let labels = |e: Option<&Enum>| e.map(|e| e.labels.iter().map(|l| Part::new(l, lit(l))).collect()).unwrap_or_default();
-        let (la, lb): (Vec<Part>, Vec<Part>) = (labels(s), labels(t));
-        children(&mut out.items[item].children, "Value", &la, &lb);
-        let what = format!("TYPE {}", q(name));
-        match (s, t) {
-            (Some(s), None) => {
-                out.step(Mode::Both, ctx.rank(OBJECTS, s.oid, 't'), item, enum_sql(name, &s.labels));
-                if !s.comment.is_empty() {
-                    out.step(Mode::Both, (COMMENT, 0), item, comment_sql(&what, &s.comment));
-                }
-            }
-            (None, Some(t)) => {
-                out.step(Mode::Full, (DROP_TYPE, 0), item, format!("DROP TYPE IF EXISTS {}", q(name)));
-                let _ = t;
-            }
-            (Some(s), Some(t)) => {
-                if s.comment != t.comment && !opts.ignore_comments {
-                    out.step(Mode::Both, (COMMENT, 0), item, comment_sql(&what, &s.comment));
-                }
-                if s.labels == t.labels {
-                    continue;
-                }
-                let rank = ctx.rank(OBJECTS, s.oid, 't');
-                // New labels only, in the same order: add them, unless the
-                // script would use one in the same transaction.
-                let mut rest = s.labels.iter();
-                let additions_only = t.labels.iter().all(|l| rest.any(|x| x == l));
-                let used = s.labels.iter().filter(|l| !t.labels.contains(l)).any(|l| {
-                    let quoted = lit(l);
-                    ctx.a.tables.values().any(|x| {
-                        x.columns.iter().any(|c| c.default.as_ref().is_some_and(|d| d.contains(&quoted)))
-                            || x.constraints.values().any(|c| c.def.contains(&quoted))
-                            || x.indexes.values().any(|i| i.def.contains(&quoted))
-                    }) || ctx.a.views.values().any(|v| v.body.contains(&quoted))
-                });
-                if additions_only && !used {
-                    for (i, l) in s.labels.iter().enumerate().filter(|(_, l)| !t.labels.contains(l)) {
-                        let place = match i.checked_sub(1) {
-                            Some(p) => format!("AFTER {}", lit(&s.labels[p])),
-                            None => format!("BEFORE {}", lit(&t.labels[0])),
-                        };
-                        out.step(Mode::Both, rank, item, format!("ALTER TYPE {} ADD VALUE {} {place}", q(name), lit(l)));
-                    }
-                    continue;
-                }
-                // Replace the type and convert the columns that use it.
-                let removed: Vec<&String> = t.labels.iter().filter(|l| !s.labels.contains(l)).collect();
-                // Without drops the extra labels stay, which may be all there is.
-                let extra_only = s.labels.iter().chain(removed.iter().copied()).eq(t.labels.iter());
-                remake.dependents(ctx, item, ('t', t.oid), extra_only);
-                for (mode, keep) in [(Mode::Safe, true), (Mode::Full, false)] {
-                    let mut labels = s.labels.clone();
-                    if keep {
-                        labels.extend(removed.iter().map(|l| l.to_string()));
-                        if extra_only {
-                            continue;
-                        }
-                    }
-                    let old = format!("{name}__sv_old");
-                    out.step(mode, rank, item, format!("ALTER TYPE {} RENAME TO {}", q(name), q(&old)));
-                    out.step(mode, rank, item, enum_sql(name, &labels));
-                    // Partitions change with their parent.
-                    for (table, x) in ctx.b.tables.iter().filter(|(_, x)| x.partition_of.is_none()) {
-                        for c in &x.columns {
-                            let array = c.data_type.ends_with("[]");
-                            if c.data_type.trim_end_matches("[]") != q(name) && c.data_type.trim_end_matches("[]") != *name {
-                                continue;
-                            }
-                            around_retype(ctx, out, item, mode, table, &c.name);
-                            let alter = format!("ALTER TABLE {} ALTER COLUMN {}", q(table), q(&c.name));
-                            let ty = format!("{}{}", q(name), if array { "[]" } else { "" });
-                            let via = if array { "text[]" } else { "text" };
-                            if c.default.is_some() {
-                                out.step(mode, rank, item, format!("{alter} DROP DEFAULT"));
-                            }
-                            let loss = (!keep && !removed.is_empty()).then(|| format!("removes values of type {name}"));
-                            let sql = format!("{alter} TYPE {ty} USING {}::{via}::{ty}", q(&c.name));
-                            out.lossy_step(mode, rank, item, sql, loss.as_deref());
-                            // The source default where there is one.
-                            let wanted = ctx
-                                .a
-                                .tables
-                                .get(table)
-                                .and_then(|a| a.columns.iter().find(|a| a.name == c.name))
-                                .map_or(c.default.as_ref(), |a| a.default.as_ref());
-                            if let Some(d) = wanted {
-                                out.step(mode, rank, item, format!("{alter} SET DEFAULT {d}"));
-                            }
-                        }
-                    }
-                    out.step(mode, rank, item, format!("DROP TYPE {}", q(&old)));
-                    if !s.comment.is_empty() {
-                        out.step(mode, (COMMENT, 0), item, comment_sql(&what, &s.comment));
-                    }
-                }
-            }
-            (None, None) => {}
-        }
-    }
 }
 
 fn sequences(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions) {
@@ -1219,6 +1150,51 @@ fn drop_foreign_keys(ctx: &Ctx, out: &mut Builder, item: usize, table: &str, alt
             }
         }
     }
+    incoming_foreign_keys(ctx, out, item, table, altered);
+}
+
+/// The source table has a key or unique index on exactly these columns.
+fn has_key(t: Option<&Table>, columns: &[String]) -> bool {
+    let same = |c: &[String]| c.len() == columns.len() && columns.iter().all(|x| c.contains(x));
+    t.is_some_and(|t| {
+        t.constraints.values().any(|c| matches!(c.kind, 'p' | 'u') && same(&c.columns))
+            || t.indexes.values().any(|i| i.def.starts_with("CREATE UNIQUE") && !i.def.contains(" WHERE ") && same(&i.columns))
+    })
+}
+
+/// Foreign keys of other schemas are dropped and put back as they were, or
+/// the change is refused when they could not be.
+fn incoming_foreign_keys(ctx: &Ctx, out: &mut Builder, item: usize, table: &str, altered: &Altered) {
+    let source = ctx.a.tables.get(table);
+    for fk in ctx.b.incoming.iter().filter(|fk| fk.ref_table == table) {
+        let from = format!("{}.{}", q(&fk.schema), q(&fk.table));
+        let who = format!("foreign key {} of {}.{}", fk.name, fk.schema, fk.table);
+        if fk.ref_columns.iter().any(|c| altered.dropped.contains(c)) {
+            out.refuse(Mode::Full, item, format!("{who} references a column that would be removed"));
+        }
+        if !(altered.keys || fk.ref_columns.iter().any(|c| altered.columns.contains(c))) {
+            continue;
+        }
+        if !has_key(source, &fk.ref_columns) {
+            // Without drops a key only the target has stays; one the source
+            // defines differently is replaced either way.
+            let replaced = source.is_some_and(|s| {
+                let t = &ctx.b.tables[table];
+                t.constraints.iter().any(|(n, c)| c.columns == fk.ref_columns && s.constraints.contains_key(n))
+                    || t.indexes.iter().any(|(n, i)| i.columns == fk.ref_columns && s.indexes.contains_key(n))
+            });
+            let mode = if replaced { Mode::Both } else { Mode::Full };
+            out.refuse(mode, item, format!("{who} needs a unique key on ({}), which would go", fk.ref_columns.join(", ")));
+            continue;
+        }
+        let name = q(&fk.name);
+        out.step(Mode::Both, (DROP_FK, 0), item, format!("ALTER TABLE {from} DROP CONSTRAINT IF EXISTS {name}"));
+        out.step(Mode::Both, (FK, 0), item, format!("ALTER TABLE {from} ADD CONSTRAINT {name} {}", fk.def));
+        if !fk.comment.is_empty() {
+            let what = format!("CONSTRAINT {name} ON {from}");
+            out.step(Mode::Both, (COMMENT, 0), item, comment_sql(&what, &fk.comment));
+        }
+    }
 }
 
 fn tables(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, major: u16, remake: &mut Remake) {
@@ -1269,6 +1245,10 @@ fn tables(ctx: &Ctx, out: &mut Builder, opts: &SchemaCompareOptions, major: u16,
             (None, Some(t)) => {
                 for (cname, _) in t.constraints.iter().filter(|(_, c)| c.kind == 'f') {
                     out.step(Mode::Full, (DROP_FK, 0), item, drop_constraint_sql(name, cname));
+                }
+                for fk in ctx.b.incoming.iter().filter(|fk| fk.ref_table == *name) {
+                    let why = format!("foreign key {} of {}.{} points to it; drop that first", fk.name, fk.schema, fk.table);
+                    out.refuse(Mode::Full, item, why);
                 }
                 remake.dependents(ctx, item, ('r', t.oid), true);
                 let loss = format!("drops table {name} and its rows");
