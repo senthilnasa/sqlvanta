@@ -23,7 +23,7 @@ use sqlvanta_core::snippets::{self, SnippetStore};
 use sqlvanta_core::sql::encoding::{decode, encode, Encoding};
 use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
 use sqlvanta_core::sql::text::one_line;
-use sqlvanta_core::sql::txn::TxnState;
+use sqlvanta_core::sql::txn::{implicit_commit, TxnState};
 use sqlvanta_core::sql::{classify, split_statements, StatementKind};
 use sqlvanta_core::store::HistoryEntry;
 use tokio::sync::Mutex;
@@ -466,6 +466,10 @@ impl QueryTab {
         });
         let dialect = self.server.session.dialect();
         for o in &r.outcomes {
+            if self.txn.open && implicit_commit(&o.sql, dialect) {
+                let database = self.database.clone().unwrap_or_default();
+                tabs::log_note(&self.server.name, &database, "The open transaction was committed implicitly");
+            }
             self.txn.apply(&o.sql, dialect, o.error.as_deref());
             if o.ok() && txn::releases(&o.sql) {
                 // The server has closed the session.

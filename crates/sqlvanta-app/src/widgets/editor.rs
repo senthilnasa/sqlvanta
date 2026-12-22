@@ -687,7 +687,8 @@ pub fn code_editor(
 
     // Apply a requested cursor position.
     state.id = Some(id);
-    if let Some(r) = state.pending_select.take() {
+    let requested = state.pending_select.take();
+    if let Some(r) = requested.clone() {
         if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
             let (a, b) = (CCursor::new(byte_to_char(text, r.start)), CCursor::new(byte_to_char(text, r.end)));
             st.cursor.set_char_range(Some(CCursorRange::two(a, b)));
@@ -701,6 +702,12 @@ pub fn code_editor(
         let b = char_to_byte(text, r.secondary.index.0);
         state.cursor = a;
         state.selection = if a != b { Some(a.min(b)..a.max(b)) } else { None };
+    }
+    // What was asked for counts at once; the widget shows it next frame.
+    if let Some(r) = requested {
+        state.cursor = r.end;
+        state.selection = (r.start != r.end).then_some(r);
+        ui.ctx().request_repaint();
     }
 
     // Folded blocks below an edit move with their lines.
@@ -828,6 +835,61 @@ mod tests {
         e.map_lines(&mut t, |l| format!("-- {l}"));
         assert_eq!(t, "a\n-- b\nc");
         assert_eq!(EditorState { cursor: 3, ..Default::default() }.line_col("ab\ncd"), (2, 1));
+    }
+
+    /// Drives the real widget: keys, cursor and folding.
+    #[test]
+    fn keys_in_the_widget() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("editor-under-test");
+        let mut state = EditorState { opts: EditorOptions { spaces: true, tab_width: 2, ..Default::default() }, ..Default::default() };
+        let mut text = "BEGIN".to_string();
+        let mut frame = |text: &mut String, state: &mut EditorState, events: Vec<egui::Event>| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+            let input = egui::RawInput { events, screen_rect: Some(rect), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                code_editor(ui, id, text, state, 14.0, true, false, &mut |_, _| Completions::default());
+            });
+            out.textures_delta.clear();
+        };
+        let key = |key, modifiers| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }];
+        let typed = |t: &str| vec![egui::Event::Text(t.into())];
+
+        frame(&mut text, &mut state, vec![]);
+        state.focus(&ctx);
+        state.set_cursor(5);
+        frame(&mut text, &mut state, vec![]);
+        frame(&mut text, &mut state, key(Key::Enter, Modifiers::NONE));
+        frame(&mut text, &mut state, typed("x"));
+        assert_eq!(text, "BEGIN\n  x", "Enter indents and typing continues there");
+        frame(&mut text, &mut state, key(Key::Tab, Modifiers::NONE));
+        frame(&mut text, &mut state, typed("y"));
+        assert_eq!(text, "BEGIN\n  x y", "Tab reaches the next stop");
+        frame(&mut text, &mut state, key(Key::Tab, Modifiers::SHIFT));
+        frame(&mut text, &mut state, typed("z"));
+        assert_eq!(text, "BEGIN\nx yz", "Shift+Tab outdents and the cursor stays behind");
+
+        state.select(0..text.len());
+        frame(&mut text, &mut state, vec![]);
+        frame(&mut text, &mut state, key(Key::Tab, Modifiers::NONE));
+        assert_eq!(text, "  BEGIN\n  x yz", "Tab indents the selection");
+
+        text = "SELECT round(".into();
+        state.set_cursor(text.len());
+        frame(&mut text, &mut state, vec![]);
+        frame(&mut text, &mut state, key(Key::Space, Modifiers::COMMAND | Modifiers::SHIFT));
+        frame(&mut text, &mut state, vec![]);
+        assert!(state.hint_open, "parameter hint is shown");
+
+        text = "BEGIN\n a;\n b;\nEND".into();
+        state.set_cursor(0);
+        state.folded.insert(0);
+        frame(&mut text, &mut state, vec![]);
+        frame(&mut text, &mut state, vec![]);
+        assert!(state.folded.contains(&0));
+        state.set_cursor(8);
+        frame(&mut text, &mut state, vec![]);
+        assert!(state.folded.is_empty(), "moving into a fold opens it");
     }
 
     #[test]
