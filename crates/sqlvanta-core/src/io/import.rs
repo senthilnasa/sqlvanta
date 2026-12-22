@@ -269,6 +269,37 @@ fn date_ok(s: &str) -> bool {
     s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
 }
 
+/// `2026-01-02 03:04:05.6+05:30` (or `Z`, `+05`, ` +05:30`) as UTC without the
+/// offset; `None` when there is no offset.
+fn to_utc(s: &str) -> Option<String> {
+    let s = s.trim();
+    let time = s.get(10..)?;
+    let at = 10 + time.rfind(['+', '-']).or_else(|| time.ends_with(['Z', 'z']).then(|| time.len() - 1))?;
+    let base = s[..at].trim_end().replacen('T', " ", 1);
+    let naive = chrono::NaiveDateTime::parse_from_str(&base, "%Y-%m-%d %H:%M:%S%.f").ok()?;
+    let offset = &s[at..];
+    let secs = match offset {
+        "Z" | "z" => 0,
+        _ => {
+            let digits: Vec<i64> = offset[1..].split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+            let secs = match digits[..] {
+                [n] if offset.len() == 5 => (n / 100) * 3600 + (n % 100) * 60,
+                [h] => h * 3600,
+                [h, m] => h * 3600 + m * 60,
+                [h, m, s] => h * 3600 + m * 60 + s,
+                _ => return None,
+            };
+            if offset.starts_with('-') {
+                -secs
+            } else {
+                secs
+            }
+        }
+    };
+    let utc = naive.checked_sub_signed(chrono::TimeDelta::seconds(secs))?;
+    Some(utc.format("%Y-%m-%d %H:%M:%S%.f").to_string())
+}
+
 fn time_ok(s: &str) -> bool {
     chrono::NaiveTime::parse_from_str(s, "%H:%M:%S%.f").is_ok() || chrono::NaiveTime::parse_from_str(s, "%H:%M").is_ok()
 }
@@ -551,6 +582,10 @@ pub async fn describe_table(conn: &mut Connection, db: &str, table: &str, target
                     if primary && ty == ColType::LongText {
                         n = NewColumn::of(&c.name, ColType::Text(255), target);
                     }
+                    // MySQL drops fractions of a second unless told otherwise.
+                    if ty == ColType::DateTime && target == Dialect::MySql {
+                        n.length = "6".into();
+                    }
                     n.primary = primary;
                     n.not_null = !c.nullable;
                     n.auto_increment = c.is_auto_increment() && primary && matches!(ty, ColType::Int | ColType::BigInt);
@@ -724,6 +759,35 @@ pub fn auto_mapping(source: &[String], target: &[String], by_position: bool) -> 
         .collect()
 }
 
+/// What happens to `+02:00` in a value for a column that cannot keep it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoOffset {
+    /// The column keeps offsets, or is no date and time.
+    Keep,
+    /// The value is written as UTC.
+    Utc,
+    /// MySQL `timestamp`: the same moment, in the session's time zone.
+    MySqlTimestamp,
+}
+
+impl NoOffset {
+    fn of(dialect: Dialect, column_type: &str) -> NoOffset {
+        let t = column_type.to_ascii_lowercase();
+        if ColType::parse(&t, None, None) != ColType::DateTime
+            || dialect == Dialect::Sqlite
+            || t.contains("with time zone")
+            || t.starts_with("timestamptz")
+            || t.starts_with("datetimeoffset")
+        {
+            NoOffset::Keep
+        } else if dialect == Dialect::MySql && t.starts_with("timestamp") {
+            NoOffset::MySqlTimestamp
+        } else {
+            NoOffset::Utc
+        }
+    }
+}
+
 struct Writer<'a> {
     conn: &'a mut Connection,
     opts: &'a ImportOptions,
@@ -735,6 +799,8 @@ struct Writer<'a> {
     numeric: Vec<bool>,
     /// Per imported column: empty text means NULL (new typed columns).
     empty_null: Vec<bool>,
+    /// Per imported column: a date and time type that keeps no UTC offset.
+    no_offset: Vec<NoOffset>,
     key: Vec<String>,
     identity: bool,
     overriding: bool,
@@ -748,10 +814,23 @@ impl Writer<'_> {
             .iter()
             .zip(&self.numeric)
             .zip(&self.empty_null)
-            .map(|((&i, &numeric), &empty_null)| match r.values.get(i) {
-                Some(Cell::Text(t)) if empty_null && t.is_empty() => "NULL".into(),
-                Some(c) => literal(self.dialect, c, numeric),
-                None => "NULL".into(),
+            .zip(&self.no_offset)
+            .map(|(((&i, &numeric), &empty_null), &no_offset)| {
+                let Some(c) = r.values.get(i) else { return "NULL".into() };
+                if empty_null && matches!(c, Cell::Text(t) if t.is_empty()) {
+                    return "NULL".into();
+                }
+                let utc = match (no_offset, c) {
+                    (NoOffset::Keep, _) | (_, Cell::Null | Cell::Bytes(_)) => None,
+                    (_, c) => to_utc(&c.display()),
+                };
+                match utc {
+                    None => literal(self.dialect, c, numeric),
+                    Some(t) => match (self.dialect.quote_literal(&t), no_offset) {
+                        (t, NoOffset::MySqlTimestamp) => format!("CONVERT_TZ({t}, '+00:00', @@session.time_zone)"),
+                        (t, _) => t,
+                    },
+                }
             })
             .collect()
     }
@@ -979,6 +1058,7 @@ pub async fn import_table(
         source: Vec::new(),
         numeric: Vec::new(),
         empty_null: Vec::new(),
+        no_offset: Vec::new(),
         key: conn.primary_key(db, &job.name).await?,
         identity: false,
         overriding: false,
@@ -1005,6 +1085,7 @@ pub async fn import_table(
         w.numeric.push(numeric);
         let typed = !matches!(ColType::parse(&c.column_type, None, None), ColType::Text(_) | ColType::LongText | ColType::Binary);
         w.empty_null.push(w.report.created && typed);
+        w.no_offset.push(NoOffset::of(dialect, &c.column_type));
         let extra = c.extra.to_ascii_lowercase();
         w.identity |= dialect == Dialect::SqlServer && extra.contains("auto_increment");
         w.overriding |= extra.contains("identity always");
@@ -1181,6 +1262,26 @@ mod tests {
         assert_eq!(detect(&["2024-02-30"]), ColType::Text(10));
         assert_eq!(detect(&["ü€ long string é"]), ColType::Text(20));
         assert_eq!(detect(&[""]), ColType::Text(255));
+    }
+
+    #[test]
+    fn offsets_become_utc() {
+        for (from, to) in [
+            ("2026-12-21 16:39:44.191417+00", Some("2026-12-21 16:39:44.191417")),
+            ("2026-01-01 03:00:00+05:30", Some("2025-12-31 21:30:00")),
+            ("2026-01-01T03:00:00-0230", Some("2026-01-01 05:30:00")),
+            ("2026-01-01T03:00:00Z", Some("2026-01-01 03:00:00")),
+            ("2026-01-01 03:00:00.5 +01:00", Some("2026-01-01 02:00:00.500")),
+            ("2026-01-01 03:00:00", None),
+            ("2026-01-01", None),
+            ("caf\u{e9} \u{e9}\u{e9}\u{e9}\u{e9} +01", None),
+        ] {
+            assert_eq!(to_utc(from).as_deref(), to, "{from}");
+        }
+        assert_eq!(NoOffset::of(Dialect::MySql, "datetime(6)"), NoOffset::Utc);
+        assert_eq!(NoOffset::of(Dialect::MySql, "timestamp"), NoOffset::MySqlTimestamp);
+        assert_eq!(NoOffset::of(Dialect::Postgres, "timestamp with time zone"), NoOffset::Keep);
+        assert_eq!(NoOffset::of(Dialect::SqlServer, "datetimeoffset(7)"), NoOffset::Keep);
     }
 
     #[test]

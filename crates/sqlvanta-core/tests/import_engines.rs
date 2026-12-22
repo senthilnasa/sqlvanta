@@ -102,8 +102,16 @@ async fn copy_between(source: &Arc<Session>, sdb: &str, target: &Session, tdb: &
     let d = s.dialect();
     let name = d.qualified(sdb, "src");
     let text = if d == Dialect::Sqlite { "TEXT" } else { "varchar(40)" };
-    run_sql(&mut s, &format!("CREATE TABLE {name} (id int NOT NULL PRIMARY KEY, name {text} NOT NULL, qty int NULL)")).await;
-    run_sql(&mut s, &format!("INSERT INTO {name} (id, name, qty) VALUES (1,'a',1),(2,'it''s',NULL),(3,'c',3),(4,'d',4)")).await;
+    // A moment with an offset, where the engine has a type for it.
+    let (moment, value) = match d {
+        Dialect::Postgres => ("timestamptz", "2026-01-02 03:04:05.5+02"),
+        Dialect::SqlServer => ("datetimeoffset", "2026-01-02 03:04:05.5 +02:00"),
+        _ => ("datetime", "2026-01-02 01:04:05"),
+    };
+    let columns = format!("id int NOT NULL PRIMARY KEY, name {text} NOT NULL, qty int NULL, happened {moment} NULL");
+    run_sql(&mut s, &format!("CREATE TABLE {name} ({columns})")).await;
+    let values = format!("(1,'a',1,'{value}'),(2,'it''s',NULL,NULL),(3,'c',3,NULL),(4,'d',4,NULL)");
+    run_sql(&mut s, &format!("INSERT INTO {name} (id, name, qty, happened) VALUES {values}")).await;
     let index = format!(
         "CREATE INDEX ix_src_name ON {} (name)",
         match d {
@@ -125,6 +133,10 @@ async fn copy_between(source: &Arc<Session>, sdb: &str, target: &Session, tdb: &
     assert_eq!((rep.rows_affected, rep.keys.len()), (3, 3), "{label}");
     let copy = t.dialect().qualified(tdb, "copy");
     assert_eq!(rows(&mut t, &format!("SELECT name FROM {copy} WHERE id = 2")).await, [["it's"]], "{label}");
+    let happened = rows(&mut t, &format!("SELECT happened FROM {copy} WHERE id = 1")).await[0][0].clone();
+    if matches!(d, Dialect::Postgres | Dialect::SqlServer) && !matches!(t.dialect(), Dialect::Sqlite) && t.dialect() != d {
+        assert!(happened.starts_with("2026-01-02 01:04:05.5"), "{label}: {happened}");
+    }
 
     // Delete exactly the imported rows from the source.
     let n = run_source_action(source, sdb, "src", &SourceAction::Delete, &["id".into()], &rep.keys).await.unwrap();
@@ -142,10 +154,7 @@ async fn on_server(var: &str) {
     let mut c = s.dedicated(0).await.unwrap();
     let d = c.dialect();
     let names = [format!("sv_imp_{engine}_{}_a", std::process::id()), format!("sv_imp_{engine}_{}_b", std::process::id())];
-    let (create, drop): (&str, &str) = match d {
-        Dialect::Postgres => ("CREATE SCHEMA {}", "DROP SCHEMA IF EXISTS {} CASCADE"),
-        _ => ("CREATE DATABASE {}", "DROP DATABASE IF EXISTS {}"),
-    };
+    let (create, drop) = create_drop(d);
     for n in &names {
         run_sql(&mut c, &drop.replace("{}", n)).await;
         run_sql(&mut c, &create.replace("{}", n)).await;
@@ -164,6 +173,47 @@ async fn on_server(var: &str) {
     }
     if let Err(e) = result {
         std::panic::resume_unwind(e);
+    }
+}
+
+fn create_drop(d: Dialect) -> (&'static str, &'static str) {
+    match d {
+        Dialect::Postgres => ("CREATE SCHEMA {}", "DROP SCHEMA IF EXISTS {} CASCADE"),
+        _ => ("CREATE DATABASE {}", "DROP DATABASE IF EXISTS {}"),
+    }
+}
+
+/// Every server into every other one.
+#[tokio::test]
+async fn between_different_servers() {
+    use futures_util::FutureExt;
+    let mut servers = Vec::new();
+    for (label, var) in [
+        ("mysql", "SQLVANTA_TEST_MYSQL_URL"),
+        ("mariadb", "SQLVANTA_TEST_MARIADB_URL"),
+        ("postgres", "SQLVANTA_TEST_POSTGRES_URL"),
+        ("mssql", "SQLVANTA_TEST_MSSQL_URL"),
+    ] {
+        if let Some(s) = connect(var).await {
+            servers.push((label, Arc::new(s)));
+        }
+    }
+    for (from, source) in &servers {
+        for (to, target) in servers.iter().filter(|(to, _)| to != from) {
+            let mut s = source.dedicated(0).await.unwrap();
+            let mut t = target.dedicated(0).await.unwrap();
+            let (sdb, tdb) = (format!("sv_x_{from}_{to}_{}_s", std::process::id()), format!("sv_x_{from}_{to}_{}_t", std::process::id()));
+            let ((sc, sd), (tc, td)) = (create_drop(s.dialect()), create_drop(t.dialect()));
+            run_sql(&mut s, &sc.replace("{}", &sdb)).await;
+            run_sql(&mut t, &tc.replace("{}", &tdb)).await;
+            let label = format!("{from} to {to}");
+            let result = std::panic::AssertUnwindSafe(copy_between(source, &sdb, target, &tdb, &label)).catch_unwind().await;
+            run_sql(&mut s, &sd.replace("{}", &sdb)).await;
+            run_sql(&mut t, &td.replace("{}", &tdb)).await;
+            if let Err(e) = result {
+                std::panic::resume_unwind(e);
+            }
+        }
     }
 }
 

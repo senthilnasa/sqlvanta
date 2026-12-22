@@ -196,6 +196,9 @@ impl Default for ConnectionProfile {
 impl ConnectionProfile {
     /// `user@host:port` — safe to display and log (no password).
     pub fn display_target(&self) -> String {
+        if self.engine == EngineKind::Sqlite {
+            return self.host.clone();
+        }
         format!("{}@{}:{}", self.username, self.host, self.port)
     }
 
@@ -265,6 +268,11 @@ impl ConnectionProfile {
     /// Returns the profile and the password, if one was given.
     pub fn from_url(name: &str, url: &str) -> Result<(Self, Option<String>)> {
         if let Some(path) = url.strip_prefix("sqlite://") {
+            // `sqlite:///C:/data/a.db` is the usual way to write a Windows path.
+            let path = match path.as_bytes() {
+                [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => &path[1..],
+                _ => path,
+            };
             let p = ConnectionProfile {
                 name: name.to_string(),
                 engine: EngineKind::Sqlite,
@@ -438,6 +446,9 @@ mod tests {
         assert_eq!((p.engine, p.port, p.username.as_str()), (EngineKind::SqlServer, 1433, "sa"));
         let (p, _) = ConnectionProfile::from_url("x", "sqlite:///tmp/a.db").unwrap();
         assert_eq!((p.engine, p.host.as_str()), (EngineKind::Sqlite, "/tmp/a.db"));
+        let (p, _) = ConnectionProfile::from_url("x", "sqlite:///C:/data/a.db").unwrap();
+        assert_eq!(p.host, "C:/data/a.db");
+        assert_eq!(p.display_target(), "C:/data/a.db");
     }
 
     #[test]
