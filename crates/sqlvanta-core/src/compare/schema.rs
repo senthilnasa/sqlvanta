@@ -37,6 +37,8 @@ pub enum DiffKind {
     MaterializedView,
     Function,
     Procedure,
+    /// Oracle package: specification and body.
+    Package,
     Trigger,
     Event,
 }
@@ -53,6 +55,7 @@ impl DiffKind {
             DiffKind::MaterializedView => "MATERIALIZED VIEW",
             DiffKind::Function => "FUNCTION",
             DiffKind::Procedure => "PROCEDURE",
+            DiffKind::Package => "PACKAGE",
             DiffKind::Trigger => "TRIGGER",
             DiffKind::Event => "EVENT",
         }
@@ -69,6 +72,7 @@ impl DiffKind {
             DiffKind::MaterializedView => "Materialized Views",
             DiffKind::Function => "Functions",
             DiffKind::Procedure => "Stored Procedures",
+            DiffKind::Package => "Packages",
             DiffKind::Trigger => "Triggers",
             DiffKind::Event => "Events",
         }

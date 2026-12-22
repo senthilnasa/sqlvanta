@@ -41,7 +41,7 @@ use crate::sql::{qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
 mod mssql;
-mod oracle;
+pub(crate) mod oracle;
 mod postgres;
 mod restore;
 mod shared;

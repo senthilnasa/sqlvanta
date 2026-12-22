@@ -126,25 +126,6 @@ impl Redirect {
     }
 }
 
-/// Compile what is invalid in the current schema; returns what stays so.
-async fn invalid_objects(c: &OraConn) -> Result<Vec<String>> {
-    let invalid = "SELECT object_type, object_name FROM all_objects WHERE status = 'INVALID' \
-                   AND owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') ORDER BY 1, 2";
-    for r in c.rows(invalid, Vec::new()).await? {
-        let (kind, name) = (r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default());
-        let (word, part) = match kind.as_str() {
-            "PACKAGE BODY" => ("PACKAGE", " BODY"),
-            "TYPE BODY" => ("TYPE", " BODY"),
-            "PACKAGE" | "TYPE" | "VIEW" | "MATERIALIZED VIEW" | "PROCEDURE" | "FUNCTION" | "TRIGGER" | "SYNONYM" => (kind.as_str(), ""),
-            _ => continue,
-        };
-        // Failing to compile is what the second look reports.
-        let _ = c.run(format!("ALTER {word} {} COMPILE{part}", Dialect::Oracle.quote_ident(&name))).await;
-    }
-    let left = c.rows(invalid, Vec::new()).await?;
-    Ok(left.iter().map(|r| format!("{} {}", r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default())).collect())
-}
-
 pub(super) async fn restore(
     session: &Session,
     mut reader: impl BufRead + Send,
@@ -255,7 +236,7 @@ pub(super) async fn restore(
     if let Target::Oracle(c) = &target {
         if !stats.cancelled && !stats.aborted {
             c.run("COMMIT").await?;
-            for name in invalid_objects(c).await? {
+            for name in crate::engine::oracle::compile_invalid(c).await? {
                 stats.error_count += 1;
                 stats.failed.push(super::FailedStatement {
                     index: stats.statements,

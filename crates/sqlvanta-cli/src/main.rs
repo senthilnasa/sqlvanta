@@ -534,6 +534,9 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     if r.rolled_back { "; rolled back, nothing was changed" } else { "" }
                 );
                 if !r.failures.is_empty() {
+                    if b.kind() == EngineKind::Oracle {
+                        eprintln!("Oracle commits each statement: what ran before the failure stays applied.");
+                    }
                     return Ok(ExitCode::FAILURE);
                 }
             }

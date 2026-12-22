@@ -223,7 +223,7 @@ impl OraConn {
     }
 
     /// Columns without the key markers.
-    async fn bare_columns(&mut self, db: &str, table: Option<&str>) -> Result<Vec<(String, ColumnInfo)>> {
+    pub(crate) async fn bare_columns(&mut self, db: &str, table: Option<&str>) -> Result<Vec<(String, ColumnInfo)>> {
         let mut binds = vec![text(db)];
         binds.extend(table.map(text));
         let rows = self.rows(columns_sql(table.is_some(), self.major), binds).await?;
@@ -246,7 +246,7 @@ impl OraConn {
             .rows(
                 format!(
                     "SELECT i.table_name, c.column_name, i.uniqueness, k.constraint_type, c.column_position, \
-                     (SELECT COUNT(*) FROM all_ind_columns n WHERE n.index_owner = i.owner AND n.index_name = i.index_name) \
+                     COUNT(*) OVER (PARTITION BY i.owner, i.index_name) \
                      FROM all_indexes i JOIN all_ind_columns c ON c.index_owner = i.owner AND c.index_name = i.index_name \
                      LEFT JOIN all_constraints k ON k.owner = i.table_owner AND k.table_name = i.table_name \
                      AND k.index_name = i.index_name AND k.constraint_type = 'P' \

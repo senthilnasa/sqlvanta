@@ -339,6 +339,25 @@ impl OraConn {
     }
 }
 
+/// Compile what is invalid in the current schema; returns what stays so.
+pub(crate) async fn compile_invalid(c: &OraConn) -> Result<Vec<String>> {
+    let invalid = "SELECT object_type, object_name FROM all_objects WHERE status = 'INVALID' \
+                   AND owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') ORDER BY 1, 2";
+    for r in c.rows(invalid, Vec::new()).await? {
+        let (kind, name) = (r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default());
+        let (word, part) = match kind.as_str() {
+            "PACKAGE BODY" => ("PACKAGE", " BODY"),
+            "TYPE BODY" => ("TYPE", " BODY"),
+            "PACKAGE" | "TYPE" | "VIEW" | "MATERIALIZED VIEW" | "PROCEDURE" | "FUNCTION" | "TRIGGER" | "SYNONYM" => (kind.as_str(), ""),
+            _ => continue,
+        };
+        // Failing to compile is what the second look reports.
+        let _ = c.run(format!("ALTER {word} {} COMPILE{part}", crate::engine::Dialect::Oracle.quote_ident(&name))).await;
+    }
+    let left = c.rows(invalid, Vec::new()).await?;
+    Ok(left.iter().map(|r| format!("{} {}", r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default())).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

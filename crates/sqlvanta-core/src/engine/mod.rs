@@ -130,7 +130,7 @@ impl Capabilities {
                 processlist: true,
                 table_designer: true,
                 backup: true,
-                schema_compare: false,
+                schema_compare: true,
                 explain_json: true,
                 kill_query: true,
             },
