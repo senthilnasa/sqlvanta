@@ -1,0 +1,170 @@
+//! The SSH page of the connection dialog: the tunnel's server, the jump
+//! hosts before it, and filling both from `~/.ssh/config`.
+
+use std::path::PathBuf;
+
+use egui::RichText;
+use sqlvanta_core::profile::{ConnectionProfile, JumpHost, Secret};
+use sqlvanta_core::ssh_config;
+use zeroize::Zeroizing;
+
+use crate::theme;
+
+#[derive(Default)]
+pub struct SshImport {
+    open: bool,
+    path: String,
+    config: Option<ssh_config::Config>,
+    error: Option<String>,
+}
+
+/// How a server is signed in to: the agent, a key or a password.
+fn sign_in_rows(ui: &mut egui::Ui, use_agent: &mut bool, key_path: &mut String, secret: &mut String) -> bool {
+    ui.label("SSH agent");
+    ui.checkbox(use_agent, "Sign in with the SSH agent's keys").on_hover_text("The OpenSSH agent (ssh-add), or Pageant on Windows");
+    ui.end_row();
+    if *use_agent {
+        return false;
+    }
+    ui.label("Private key file");
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(key_path).hint_text("empty = use a password"));
+        if ui.button("…").clicked() {
+            if let Some(p) = rfd::FileDialog::new().pick_file() {
+                *key_path = p.display().to_string();
+            }
+        }
+    });
+    ui.end_row();
+    ui.label(if key_path.is_empty() { "SSH password" } else { "Key passphrase" });
+    let changed = ui.add(egui::TextEdit::singleline(secret).password(true)).changed();
+    ui.end_row();
+    changed
+}
+
+fn server_rows(ui: &mut egui::Ui, host: &mut String, port: &mut u16, username: &mut String, locked: bool) {
+    ui.label("SSH host address");
+    ui.add_enabled(!locked, egui::TextEdit::singleline(host));
+    ui.end_row();
+    ui.label("SSH port");
+    ui.add_enabled(!locked, egui::DragValue::new(port).range(1..=65535));
+    ui.end_row();
+    ui.label("SSH username");
+    ui.text_edit_singleline(username);
+    ui.end_row();
+}
+
+/// `locked`: the servers come from a team file that is not edited here; user
+/// names, keys and passwords stay the person's own.
+pub fn ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, secret: &mut Zeroizing<String>, import: &mut SshImport, locked: bool) {
+    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.ssh.enabled, "Use SSH tunneling"));
+    ui.add_space(4.0);
+    if !d.ssh.enabled {
+        if !locked && ui.button("Import from SSH config…").clicked() {
+            (d.ssh.enabled, import.open) = (true, true);
+        }
+        return;
+    }
+    if !locked {
+        import_ui(ui, d, secret, import);
+    }
+    egui::Grid::new("ssh_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+        let s = &mut d.ssh;
+        server_rows(ui, &mut s.host, &mut s.port, &mut s.username, locked);
+        sign_in_rows(ui, &mut s.use_agent, &mut s.key_path, secret);
+    });
+    ui.add_space(6.0);
+    ui.separator();
+    ui.label(RichText::new("Jump hosts").strong());
+    let mut remove = None;
+    let mut up = None;
+    for (i, j) in d.ssh.jumps.iter_mut().enumerate() {
+        ui.push_id(j.id, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("Hop {}", i + 1));
+                if ui.add_enabled(!locked && i > 0, egui::Button::new("⬆").small()).on_hover_text("Move earlier").clicked() {
+                    up = Some(i);
+                }
+                if ui.add_enabled(!locked, egui::Button::new("Remove").small()).clicked() {
+                    remove = Some(i);
+                }
+            });
+            egui::Grid::new("hop").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
+                server_rows(ui, &mut j.host, &mut j.port, &mut j.username, locked);
+                let mut text = Zeroizing::new(j.secret.expose().to_string());
+                if sign_in_rows(ui, &mut j.use_agent, &mut j.key_path, &mut text) {
+                    j.secret = Secret::new(text.as_str());
+                }
+            });
+            ui.add_space(4.0);
+        });
+    }
+    if let Some(i) = up {
+        d.ssh.jumps.swap(i - 1, i);
+    }
+    if let Some(i) = remove {
+        d.ssh.jumps.remove(i);
+    }
+    if ui.add_enabled(!locked, egui::Button::new("Add jump host")).clicked() {
+        d.ssh.jumps.push(JumpHost::default());
+    }
+    let note = "Hop 1 is reached from this computer, each next one through the one before, and the SSH server last. \
+                Keys may be OpenSSH, PEM or PuTTY (.ppk) files. New host keys are remembered; a changed key blocks the connection.";
+    ui.label(RichText::new(note).small().color(theme::muted(ui)));
+}
+
+fn import_ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, secret: &mut Zeroizing<String>, import: &mut SshImport) {
+    if !import.open {
+        if ui.button("Import from SSH config…").clicked() {
+            import.open = true;
+        }
+        return;
+    }
+    let default = ssh_config::default_path().map(|p| p.display().to_string()).unwrap_or_default();
+    ui.group(|ui| {
+        ui.horizontal(|ui| {
+            ui.label("File");
+            ui.add(egui::TextEdit::singleline(&mut import.path).hint_text(&default).desired_width(250.0));
+            if ui.button("Read").clicked() {
+                let path = if import.path.trim().is_empty() { PathBuf::from(&default) } else { PathBuf::from(import.path.trim()) };
+                // `~` in the file means the folder that holds `.ssh`.
+                let parent = path.parent().filter(|p| p.ends_with(".ssh")).and_then(|p| p.parent());
+                let home = parent.map(PathBuf::from).or_else(|| ssh_config::default_path()?.parent()?.parent().map(PathBuf::from));
+                match ssh_config::Config::load(&path, &home.unwrap_or_default()) {
+                    Ok(c) => (import.config, import.error) = (Some(c), None),
+                    Err(e) => (import.config, import.error) = (None, Some(e.to_string())),
+                }
+            }
+            if ui.button("Close").clicked() {
+                (import.open, import.config, import.error) = (false, None, None);
+            }
+        });
+        let mut pick = None;
+        if let Some(c) = &import.config {
+            ui.horizontal(|ui| {
+                ui.label("Host");
+                egui::ComboBox::from_id_salt("ssh-host").selected_text("choose…").width(250.0).show_ui(ui, |ui| {
+                    for h in c.hosts() {
+                        if ui.selectable_label(false, &h).clicked() {
+                            pick = Some(h);
+                        }
+                    }
+                });
+            });
+        }
+        if let (Some(alias), Some(c)) = (pick, &import.config) {
+            let me = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
+            match c.resolve(&alias, &me) {
+                Ok(ssh) => {
+                    d.ssh = ssh;
+                    *secret = Zeroizing::new(String::new());
+                    (import.open, import.config, import.error) = (false, None, None);
+                }
+                Err(e) => import.error = Some(e.to_string()),
+            }
+        }
+        if let Some(e) = &import.error {
+            ui.colored_label(theme::DANGER, e);
+        }
+    });
+}

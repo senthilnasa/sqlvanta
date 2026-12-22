@@ -481,7 +481,10 @@ impl SqlVantaApp {
         let ssh = ssh.or_else(|| {
             self.vault.as_ref().and_then(|v| v.get(&format!("{}:ssh", profile.id)).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
         });
-        if password.is_none() && !profile.save_password && profile.engine.is_networked() {
+        let mut profile = profile;
+        let origin = self.session.origin(profile.id);
+        profile.load_jump_secrets(origin, |k| self.vault.as_ref().and_then(|v| v.get(k).ok().flatten()));
+        if password.is_none() && !profile.save_password && profile.needs_password() {
             self.pw_prompt.profile = Some(profile);
             return;
         }
@@ -834,6 +837,8 @@ impl SqlVantaApp {
             self.disconnect(0);
         }
         self.vault = None;
+        self.manager.lock();
+        sqlvanta_core::cloud::forget();
         // Restore again after the next unlock.
         self.session.started = false;
     }
@@ -847,6 +852,7 @@ impl SqlVantaApp {
         let old = s.session.profile().clone();
         let secret = |k: String| self.vault.as_ref().and_then(|v| v.get(&k).ok().flatten()).map(|s| Zeroizing::new(s.to_string()));
         let pw = self.env_passwords.get(&old.id).cloned().or_else(|| secret(old.id.to_string()));
+        let pw = pw.or_else(|| self.manager.team_password(self.session.origin(old.id)));
         let ssh = secret(format!("{}:ssh", old.id));
         let base = old.name.split(" (").next().unwrap_or(&old.name).to_string();
         let name = (2..).map(|n| format!("{base} ({n})")).find(|n| !self.servers.values().any(|s| s.name == *n)).unwrap_or(base);
@@ -880,7 +886,7 @@ impl SqlVantaApp {
     }
 
     fn has_secret(&self, p: &ConnectionProfile) -> bool {
-        !p.engine.is_networked()
+        !p.needs_password()
             || self.env_passwords.contains_key(&p.id)
             || p.save_password
             || self.vault.as_ref().is_some_and(|v| v.get(&p.id.to_string()).ok().flatten().is_some())
