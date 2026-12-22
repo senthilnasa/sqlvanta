@@ -106,7 +106,7 @@ impl Server {
 }
 
 /// Run one statement or batch and return its first result as text.
-async fn rows(conn: &mut Connection, sql: &str) -> Result<Vec<Vec<Option<String>>>> {
+pub(crate) async fn rows(conn: &mut Connection, sql: &str) -> Result<Vec<Vec<Option<String>>>> {
     let opts = ExecOptions { row_limit: 0, stop_on_error: true, read_only: false };
     let out = conn.execute_script(sql, &opts, &CancelToken::new(), |_, _| {}).await;
     let mut result = Vec::new();
@@ -129,11 +129,11 @@ fn text(c: Cell) -> Option<String> {
     }
 }
 
-fn at(r: &[Option<String>], i: usize) -> String {
+pub(crate) fn at(r: &[Option<String>], i: usize) -> String {
     r.get(i).cloned().flatten().unwrap_or_default()
 }
 
-fn truthy(s: &str) -> bool {
+pub(crate) fn truthy(s: &str) -> bool {
     matches!(s.to_ascii_lowercase().as_str(), "1" | "t" | "true" | "y")
 }
 

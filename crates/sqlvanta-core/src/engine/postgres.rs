@@ -367,6 +367,17 @@ impl PgSession {
         Ok(PgConn { client, pid: pid as u64, major: self.info.major })
     }
 
+    /// A connection to another database of the same server.
+    pub async fn conn_to(&self, database: &str) -> Result<PgConn> {
+        let mut profile = self.profile.clone();
+        profile.database = database.to_string();
+        // The init SQL is written for the profile's own database.
+        profile.init_sql = String::new();
+        let client = open(&profile, &self.password).await?;
+        let pid: i32 = client.query_one("SELECT pg_backend_pid()", &[]).await.map_err(map_err)?.try_get(0).map_err(map_err)?;
+        Ok(PgConn { client, pid: pid as u64, major: self.info.major })
+    }
+
     /// Cancel the statement running on backend `id`.
     pub async fn cancel(&self, id: u64) -> Result<()> {
         let client = open(&self.profile, &self.password).await?;
