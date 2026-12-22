@@ -602,7 +602,7 @@ async fn contents(c: &mut Connection, schema: &str) -> Vec<Vec<Vec<String>>> {
     for sql in [
         "SELECT id, name FROM {s}.teams ORDER BY id",
         "SELECT * FROM {s}.people ORDER BY id",
-        "SELECT id, words, national, bytes, JSON_SERIALIZE(doc), CASE WHEN flag THEN 'T' ELSE 'F' END, ratio, doubled, \
+        "SELECT id, words, national, bytes, JSON_SERIALIZE(doc), flag, ratio, doubled, \
          NVL2(words, 1, 0), NVL2(bytes, 1, 0) FROM {s}.media ORDER BY id",
         "SELECT * FROM {s}.team_sizes ORDER BY 1",
         "SELECT * FROM {s}.team_names ORDER BY 1",
@@ -629,7 +629,12 @@ async fn backup_and_restore() {
     let Some(mut src) = Schema::new("bk_src").await else { return };
     let Some(mut dst) = Schema::new("bk_dst").await else { return };
     ok(&mut src.c, SAMPLE).await;
-    ok(&mut src.c, EXTRA).await;
+    let extra = match src.admin.info().major {
+        23.. => EXTRA.to_string(),
+        // `BOOLEAN` came with 23ai.
+        _ => EXTRA.replace("flag BOOLEAN", "flag NUMBER(1)").replace("TRUE, BINARY", "1, BINARY").replace("FALSE, 1.5", "0, 1.5"),
+    };
+    ok(&mut src.c, &extra).await;
     ok(&mut src.c, "BEGIN DBMS_MVIEW.REFRESH('TEAM_NAMES'); END;\n/").await;
 
     let opts = DumpOptions::for_database(src.name.clone());
@@ -654,7 +659,7 @@ async fn backup_and_restore() {
     assert_eq!(objects_of(&mut dst.c, &target).await, objects_of(&mut src.c, &owner).await);
     // Identity, sequence, trigger and foreign key work in the copy.
     ok(&mut dst.c, "INSERT INTO teams (name) VALUES ('new'); INSERT INTO media (words) VALUES ('x');").await;
-    assert_eq!(table(&mut dst.c, "SELECT MAX(id) > 2 FROM teams").await[0][0].to_uppercase(), "TRUE");
+    assert_eq!(table(&mut dst.c, "SELECT CASE WHEN MAX(id) > 2 THEN 'TRUE' END FROM teams").await[0][0], "TRUE");
     assert_eq!(table(&mut dst.c, "SELECT ids.NEXTVAL FROM dual").await[0][0], "100");
     assert!(run(&mut dst.c, "INSERT INTO media (id) VALUES (50)").await[0].error.is_some(), "identity is ALWAYS again");
     assert!(run(&mut dst.c, "INSERT INTO people (id, team_id, name) VALUES (9, 999, 'x')").await[0].error.is_some());
