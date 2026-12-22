@@ -323,7 +323,10 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
 /// A PostgreSQL server session: a connection factory (no pool; connections
 /// are opened on demand and closed when dropped).
 pub struct PgSession {
+    /// For display: the user's host and port.
     pub profile: ConnectionProfile,
+    /// Where to connect: the local end of the SSH tunnel when one is used.
+    link: Box<ConnectionProfile>,
     pub info: ServerInfo,
     password: Zeroizing<String>,
 }
@@ -348,7 +351,7 @@ impl PgSession {
         let info = read_info(&client).await?;
         drop(client);
         tracing::info!("connected to {} (PostgreSQL {})", profile.display_target(), info.version);
-        Ok(PgSession { profile, info, password })
+        Ok(PgSession { link: Box::new(profile.clone()), profile, info, password })
     }
 
     /// A connection for metadata and background work.
@@ -359,7 +362,7 @@ impl PgSession {
     /// A connection for a query tab. `timeout_secs` > 0 sets
     /// `statement_timeout`.
     pub async fn dedicated(&self, timeout_secs: u64) -> Result<PgConn> {
-        let client = open(&self.profile, &self.password).await?;
+        let client = open(&self.link, &self.password).await?;
         if timeout_secs > 0 {
             client.batch_execute(&format!("SET statement_timeout = {}", timeout_secs * 1000)).await.map_err(map_err)?;
         }
@@ -369,7 +372,7 @@ impl PgSession {
 
     /// Cancel the statement running on backend `id`.
     pub async fn cancel(&self, id: u64) -> Result<()> {
-        let client = open(&self.profile, &self.password).await?;
+        let client = open(&self.link, &self.password).await?;
         client.query("SELECT pg_cancel_backend($1::int)", &[&(id as i32)]).await.map_err(map_err)?;
         Ok(())
     }
