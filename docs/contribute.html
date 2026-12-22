@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Contribute to SQLvanta — Rust Workspace, Tests &amp; Pull Requests</title>
-  <meta name="description" content="Contribute to SQLvanta, the free open-source Rust database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite. Build with Cargo, run cargo fmt, clippy and the tests, use docker compose for integration tests, and open a pull request.">
+  <meta name="description" content="Contribute to SQLvanta, the free open-source Rust database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis. Build with Cargo, run cargo fmt, clippy and the tests, use docker compose for integration tests, and open a pull request.">
   <meta name="keywords" content="SQLvanta contribute, open source database client contribution, Rust pull request guide, cargo clippy, SQLvanta GitHub, egui desktop app, Rust workspace, sqlvanta-core, integration tests docker compose, free database client open source">
   <meta name="author" content="Senthilnasa">
   <link rel="canonical" href="https://sqlvanta.senthilnasa.me/contribute.html">
@@ -257,13 +257,18 @@
 
           <pre class="code-block" style="margin-top:1rem;">crates/
   sqlvanta-core   engine-independent library: no UI
-    engine/       Session/Connection dispatch over the four drivers, capabilities, SQL dialects
+    engine/       Session/Connection dispatch over the SQL drivers, capabilities, SQL dialects
       postgres.rs   tokio-postgres + rustls
       mssql.rs      tiberius + rustls
       sqlite.rs     rusqlite (bundled SQLite)
+      oracle/       ODPI-C, with Instant Client loaded at run time
+    mongo/, kv/   MongoDB and Redis: sessions, data, files, administration
     db/           MySQL/MariaDB driver (mysql_async): metadata, DDL, data editing, users, admin
     sql/          statement splitter, classifier (destructive / read-only), formatter, quoting
-    backup.rs     dump &amp; restore          compare/   schema and data diff
+    backup/       dump &amp; restore          compare/   schema (generic/ per engine) and data diff
+    users/        users and permissions   auth.rs, cloud/, krb/   sign-in methods
+    chart/        chart model             assist/    AI assistant (optional)
+    shared.rs     team connections        ssh_config.rs  import of ~/.ssh/config
     io/           import &amp; export         complete.rs  autocomplete
     datagen.rs    test data               snippets.rs, schedule.rs, dashboard.rs
     vault.rs      encrypted credentials   tunnel.rs  SSH (russh)   store.rs  profiles &amp; history
@@ -362,11 +367,6 @@
       <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Browse open issues on GitHub. The <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a> list is another good source, for example:</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;">
         <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">📦</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Logical dump, compare and import</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">PostgreSQL, SQL Server and SQLite don't have them yet.</p>
-        </div>
-        <div class="glass-card" style="padding:1.25rem;">
           <div style="font-size:1.5rem;margin-bottom:0.5rem;">👥</div>
           <h3 style="font-size:1rem;margin-bottom:0.3rem;">Privilege matrix</h3>
           <p style="font-size:0.85rem;color:var(--text-secondary);">Pre-tick the user manager's matrix from existing grants.</p>
@@ -377,8 +377,8 @@
           <p style="font-size:0.85rem;color:var(--text-secondary);">Resolve the columns of CTEs and derived tables.</p>
         </div>
         <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🔐</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">SSH agent forwarding &amp; jump hosts</h3>
+          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🧩</div>
+          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Redis Cluster</h3>
           <p style="font-size:0.85rem;color:var(--text-secondary);">Not implemented yet.</p>
         </div>
       </div>

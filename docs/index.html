@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SQLvanta — Free Open-Source Database Client for MySQL, MariaDB, PostgreSQL, SQL Server &amp; SQLite</title>
+    <title>SQLvanta — Free Open-Source Database Client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB &amp; Redis</title>
     <meta name="title" content="SQLvanta — Free Open-Source Database Client Written in Rust">
-    <meta name="description" content="SQLvanta is a free, open-source, native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS &amp; Linux. SQL editor, ER diagram, query builder, table designer, backups and a CLI. A free alternative to SQLyog, Navicat and TablePlus.">
+    <meta name="description" content="SQLvanta is a free, open-source, native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis on Windows, macOS &amp; Linux. SQL editor, ER diagram, query builder, table designer, backups and a CLI. A free alternative to SQLyog, Navicat and TablePlus.">
     <meta name="keywords" content="open source database client, Rust database client, free MySQL GUI, PostgreSQL GUI, SQL Server client, SQLite GUI, MariaDB GUI, SQLyog alternative free, Navicat alternative free, TablePlus alternative free, ER diagram tool, visual query builder, SQL editor autocomplete, database CLI, egui, open source SQL tool, free SQL client desktop">
     <meta name="author" content="Senthilnasa">
     <link rel="canonical" href="https://sqlvanta.senthilnasa.me/">
@@ -14,16 +14,16 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://sqlvanta.senthilnasa.me/">
     <meta property="og:title" content="SQLvanta — Free Open-Source Database Client in Rust">
-    <meta property="og:description" content="Fast native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS &amp; Linux. SQL editor, ER diagram, query builder, backups and a CLI. No telemetry.">
+    <meta property="og:description" content="Fast native client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis on Windows, macOS &amp; Linux. SQL editor, ER diagram, query builder, backups and a CLI. No telemetry.">
     <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image">
     <meta property="twitter:url" content="https://sqlvanta.senthilnasa.me/">
     <meta property="twitter:title" content="SQLvanta — Free Open-Source Database Client in Rust">
-    <meta property="twitter:description" content="Native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite. SQL editor, ER diagram, query builder, CLI. Open-source SQLyog &amp; Navicat alternative.">
+    <meta property="twitter:description" content="Native client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis. SQL editor, ER diagram, query builder, CLI. Open-source SQLyog &amp; Navicat alternative.">
     <meta property="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
-    <meta name="twitter:image:alt" content="SQLvanta — Free Open-Source Database Client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite">
+    <meta name="twitter:image:alt" content="SQLvanta — Free Open-Source Database Client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis">
 
     <!-- Robots -->
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
@@ -41,9 +41,9 @@
           "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
           "downloadUrl": "https://sqlvanta.senthilnasa.me/download.html",
           "url": "https://sqlvanta.senthilnasa.me/",
-          "description": "Free, open-source native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, with a SQL editor, ER diagram, visual query builder, table designer, backups and a command-line tool.",
+          "description": "Free, open-source native database client written in Rust for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, with a SQL editor, ER diagram, visual query builder, table designer, backups and a command-line tool.",
           "featureList": [
-            "MySQL, MariaDB, PostgreSQL, SQL Server and SQLite",
+            "MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis",
             "SQL editor with schema-aware autocomplete and formatting",
             "ER diagram across databases and connections, export to SVG and PNG",
             "Visual query builder",
@@ -67,7 +67,7 @@
             {
               "@type": "Question",
               "name": "Which databases does SQLvanta support?",
-              "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as SQL dump/restore and schema synchronization, are MySQL/MariaDB-only for now." }
+              "acceptedAnswer": { "@type": "Answer", "text": "MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey. Oracle needs the free Oracle Instant Client." }
             },
             {
               "@type": "Question",
@@ -97,7 +97,7 @@
       "@type": "WebSite",
       "name": "SQLvanta",
       "url": "https://sqlvanta.senthilnasa.me/",
-      "description": "Free open-source database client in Rust for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS and Linux."
+      "description": "Free open-source database client in Rust for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis on Windows, macOS and Linux."
     }
     </script>
 
@@ -438,7 +438,7 @@
                     Free Open-Source<br><span class="gradient-text">Database Client in Rust</span>
                 </h1>
                 <p class="hero-subtitle">
-                    A fast, native client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite.
+                    A fast, native client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis.
                     SQL editor with schema-aware autocomplete, ER diagram, visual query builder,
                     table designer and backups — a free alternative to SQLyog, Navicat and TablePlus.
                 </p>
@@ -467,7 +467,7 @@
                     <div class="feature-icon">🔌</div>
                     <div>
                         <h3>Connections</h3>
-                        <p>MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, several open at once. TLS modes, SSH tunnels, read-only connections, colour tags, folders and init SQL.</p>
+                        <p>MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, several open at once. TLS modes, SSH tunnels, read-only connections, colour tags, folders and init SQL.</p>
                     </div>
                 </div>
 
@@ -571,7 +571,7 @@
         <!-- ── Engines ────────────────────────────────────────────────── -->
         <section id="engines" class="section container">
             <div class="section-heading">
-                <h2>Five Engines, <span class="gradient-text">One Client</span></h2>
+                <h2>Eight Databases, <span class="gradient-text">One Client</span></h2>
                 <p>Features an engine doesn't support are hidden or show a short note, rather than failing.</p>
             </div>
             <div class="stack-grid">
@@ -580,6 +580,9 @@
                 <div class="stack-chip"><span class="concern">PostgreSQL</span><span class="package">12+</span></div>
                 <div class="stack-chip"><span class="concern">SQL Server</span><span class="package">2017+</span></div>
                 <div class="stack-chip"><span class="concern">SQLite</span><span class="package">3</span></div>
+                <div class="stack-chip"><span class="concern">Oracle</span><span class="package">21c / 23ai</span></div>
+                <div class="stack-chip"><span class="concern">MongoDB</span><span class="package">8</span></div>
+                <div class="stack-chip"><span class="concern">Redis / Valkey</span><span class="package">8</span></div>
             </div>
             <p style="text-align:center;margin-top:1.5rem;font-size:0.9rem;color:var(--text-secondary);">See the full <a href="docs.html#engines" style="color:var(--brand-primary)">per-engine support table</a> and <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a>.</p>
         </section>
@@ -631,6 +634,9 @@
                 <div class="stack-chip"><span class="concern">PostgreSQL</span><span class="package">tokio-postgres + rustls</span></div>
                 <div class="stack-chip"><span class="concern">SQL Server</span><span class="package">tiberius + rustls</span></div>
                 <div class="stack-chip"><span class="concern">SQLite</span><span class="package">rusqlite (bundled)</span></div>
+                <div class="stack-chip"><span class="concern">Oracle</span><span class="package">ODPI-C</span></div>
+                <div class="stack-chip"><span class="concern">MongoDB</span><span class="package">mongodb</span></div>
+                <div class="stack-chip"><span class="concern">Redis</span><span class="package">redis-rs</span></div>
                 <div class="stack-chip"><span class="concern">SSH tunnels</span><span class="package">russh</span></div>
                 <div class="stack-chip"><span class="concern">CLI</span><span class="package">clap</span></div>
             </div>
@@ -694,8 +700,8 @@
                 <p>SQLvanta is a free, open-source alternative to SQLyog, Navicat and TablePlus, with no telemetry and no account.</p>
             </div>
             <p style="font-size:0.9rem;color:var(--text-secondary);text-align:center;max-width:760px;margin:0 auto;line-height:1.8;">
-                It covers MySQL, MariaDB, PostgreSQL, SQL Server and SQLite on Windows, macOS and Linux. It does not yet have everything the commercial tools offer —
-                Oracle, MongoDB and Redis drivers, Kerberos/LDAP or cloud IAM authentication, SSH agent forwarding and jump hosts, result charts, AI assistance and team sharing of connections are not implemented.
+                It covers MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis on Windows, macOS and Linux.
+                It also has charts, sharing of connections in a team, company sign-in methods and an optional AI assistant that is off by default.
                 See the <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a> for details.
             </p>
         </section>
@@ -721,7 +727,7 @@
                         Which databases does SQLvanta support? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3. Some features, such as SQL dump/restore and schema synchronization, are MySQL/MariaDB-only for now — see the <a href="docs.html#engines" style="color:var(--brand-primary)">engine support table</a>.
+                        MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey. Oracle needs the free Oracle Instant Client — see the <a href="docs.html#engines" style="color:var(--brand-primary)">engine support table</a>.
                     </p>
                 </details>
 

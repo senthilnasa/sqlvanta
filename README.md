@@ -4,7 +4,7 @@
 
   # SQLvanta
 
-  **A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, written in Rust.**
+  **A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, written in Rust.**
 
   <p>
     <a href="https://github.com/senthilnasa/sqlvanta/stargazers"><img src="https://img.shields.io/github/stars/senthilnasa/sqlvanta?style=social" alt="Stars"/></a>
@@ -36,9 +36,11 @@ starts in well under a second.
 ## Features
 
 **Connections**
-- MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+ and SQLite 3, several open at once.
+- MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Oracle needs the free [Oracle Instant Client](#oracle).
 - TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file.
-- SSH tunnels (password or private key), with trust-on-first-use host-key checking.
+- SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from `~/.ssh/config`.
+- Sign-in beyond passwords: see [Sign-in methods](#sign-in-methods).
+- Team connections in a shared file (a network or synchronized folder). Passwords stay personal, or are encrypted with a team passphrase.
 - A connection dialog with Server, SSH, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
 - Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.
 - Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.
@@ -56,9 +58,10 @@ starts in well under a second.
 - Query history with search, favourites, `.sql` file open/save, and multiple tabs.
 
 **Data**
-- Paged, sortable grid, form and text views, with filters (=, ≠, <, >, LIKE, IN, IS NULL…) or a raw `WHERE`.
+- Paged, sortable grid, form, text and chart views (Ctrl+L), with filters (=, ≠, <, >, LIKE, IN, IS NULL…) or a raw `WHERE`.
 - Lists for `ENUM`/`SET`, a calendar for dates, a picker for foreign keys, and a viewer for text, JSON, images and hex.
 - Inline editing, adding and deleting rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.
+- **Charts** of any result or table page (Ctrl+Shift+G): column, bar, line, area, scatter, pie, donut and single values, chosen automatically and adjustable. Hover, zoom and filter by the legend; export to PNG or SVG.
 - Copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL `INSERT`, Markdown, HTML or XLSX.
 - Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert/ignore/replace/upsert modes.
 - Data search across databases, tables and columns.
@@ -77,18 +80,36 @@ starts in well under a second.
   - Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits.
   - Generates SQL in each engine's dialect.
 
+**MongoDB**
+- Databases, collections, views and indexes in the browser. Documents as a table, tree, JSON or chart, with filter, projection, sort and paging.
+- Insert, edit, duplicate and delete documents as Extended JSON, so types are kept, with a warning when someone else changed the document.
+- Query tabs with a subset of mongosh syntax (`find`, `aggregate`, commands), history, cancel and explain.
+- Index management, validation rules, a schema overview from a sample, users and roles, server status, and running operations with kill.
+- Import and export of JSON, JSON Lines and CSV; backup and restore as a zip of Extended JSON Lines with indexes and options.
+
+**Redis / Valkey**
+- Key browser that uses `SCAN`, never `KEYS`, with pattern and type filters and a tree by separator.
+- Editors for strings (text, JSON, hex), hashes, lists, sets and sorted sets; streams can be read, added to and trimmed by entry. Set or remove expiry times.
+- Console with history and completion. Dangerous commands ask first, and are refused on read-only connections.
+- Server information, slow log, clients with kill, pub/sub, ACL users, and export/import of keys as JSON.
+
+**AI assistant** (optional, off by default)
+- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones.
+- It sends your question, the SQL concerned and the names of the tables and columns involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+
 **Administration** (MySQL/MariaDB unless noted)
-- Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke. Basic role management on PostgreSQL and SQL Server.
-- Process list with auto-refresh and kill query/connection (also PostgreSQL and SQL Server).
+- Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke.
+- Users, roles and permissions on PostgreSQL (role attributes, memberships, default privileges, safe drop of roles that own objects), SQL Server (logins, database users and roles, GRANT/DENY, orphaned users) and Oracle (users, quotas, roles, system, object and column privileges), with the SQL shown before it runs.
+- Process list with auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).
 - Server dashboard: live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.
-- Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots. Restore with progress and a report of failed statements.
+- Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
 - Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports. They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
 - Copy tables or a database to another server.
 - Table diagnostics, flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
-- Schema synchronization for MySQL/MariaDB, including across servers: pick objects, see both definitions side by side, then run or save the script.
+- Schema synchronization on every SQL engine, between databases or servers of the same type: pick objects, see both definitions side by side, then run or save the script.
 - Data synchronization and visual data compare between two servers of the same type (one-way or two-way), with row-by-row choices.
-- Snippet library: about 90 built-in snippets for the four engines, plus your own with `${variables}`.
+- Snippet library: built-in snippets for every SQL engine, plus your own with `${variables}`.
 
 **Interface**
 - The classic three-pane layout of SQLyog: menus, toolbar, object browser on the left, editor above the results, with the same function keys.
@@ -134,6 +155,27 @@ cargo test --workspace                   # unit tests (integration tests skip wi
 
 Release binaries are written to `target/release/sqlvanta` and `target/release/sqlvanta-cli`.
 
+## Sign-in methods
+
+| Method | MySQL / MariaDB | PostgreSQL | SQL Server | Oracle | MongoDB |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Password | ✓ | ✓ | ✓ | ✓ | ✓ (SCRAM) |
+| LDAP / PAM | ✓ | ✓ (also RADIUS) | – | – | – |
+| Kerberos | – | ✓ | – | – | – |
+| Windows account, NTLM | – | – | ✓ (Windows only) | – | – |
+| AWS IAM, Google Cloud IAM | ✓ | ✓ | – | – | – |
+| Microsoft Entra ID | ✓ | ✓ | ✓ | – | – |
+| Client certificate | ✓ | ✓ | – | – | ✓ (X.509) |
+
+Passwords and tokens for LDAP, PAM and cloud sign-in are only sent over an encrypted connection.
+
+## Oracle
+
+Oracle connections need the free 64-bit [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client/downloads.html)
+(Basic or Basic Light). Unpack it and set its folder in Tools > Preferences > Others > Oracle client folder, or in
+`SQLVANTA_ORACLE_CLIENT`. On Linux the libraries must also be on `LD_LIBRARY_PATH` or registered with `ldconfig`.
+Every other database works without it. To sign in as an administrator, write the user name as `sys as sysdba`.
+
 ## Command line
 
 ```bash
@@ -144,9 +186,16 @@ sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
 sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql
 sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli query  "oracle://app@db:1521/FREEPDB1" -e "select * from orders"
+sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"
+sqlvanta-cli query  "redis://db:6379/0" -e "hgetall user:1"
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
 ```
+
+URLs start with `mysql://`, `postgres://`, `sqlserver://`, `sqlite://`, `oracle://` (`?sid=NAME` for a SID), `mongodb://`,
+`mongodb+srv://`, `redis://`, `rediss://` or `valkey://`. `dump` takes schema names on PostgreSQL and Oracle, and no name on
+SQLite. `schema-diff` needs the same engine on both sides, and compares schemas on PostgreSQL and Oracle.
 
 Passwords come from the URL, `SQLVANTA_PASSWORD`, an environment profile, the vault
 (`SQLVANTA_MASTER_PASSWORD` or a prompt), or an interactive prompt. They are never printed.
@@ -185,6 +234,7 @@ docker build --target app -t sqlvanta .
 | `SQLVANTA_PASSWORD_<n>` | Password for the n-th entry of `SQLVANTA_CONNECTIONS`. |
 | `SQLVANTA_PASSWORD` | Password for CLI targets. |
 | `SQLVANTA_MASTER_PASSWORD` | Vault master password for the CLI (otherwise prompted). |
+| `SQLVANTA_ORACLE_CLIENT` | Folder of the Oracle Instant Client. |
 | `RUST_LOG` | Log level (`info`, `debug`, …). The app also writes `sqlvanta.log` in the data folder. |
 | `SQLVANTA_SCREENSHOT` | Save one rendered frame as PNG and exit (startup checks and documentation). |
 
@@ -193,13 +243,18 @@ docker build --target app -t sqlvanta .
 ```
 crates/
   sqlvanta-core   engine-independent library: no UI
-    engine/       Session/Connection dispatch over the four drivers, capabilities, SQL dialects
+    engine/       Session/Connection dispatch over the SQL drivers, capabilities, SQL dialects
       postgres.rs   tokio-postgres + rustls
       mssql.rs      tiberius + rustls
       sqlite.rs     rusqlite (bundled SQLite)
+      oracle/       ODPI-C, with Instant Client loaded at run time
+    mongo/, kv/   MongoDB and Redis: sessions, data, files, administration
     db/           MySQL/MariaDB driver (mysql_async): metadata, DDL, data editing, users, admin
     sql/          statement splitter, classifier (destructive / read-only), formatter, quoting
-    backup.rs     dump & restore          compare/   schema and data diff
+    backup/       dump & restore          compare/   schema (generic/ per engine) and data diff
+    users/        users and permissions   auth.rs, cloud/, krb/   sign-in methods
+    chart/        chart model             assist/    AI assistant (optional)
+    shared.rs     team connections        ssh_config.rs  import of ~/.ssh/config
     io/           import & export         complete.rs  autocomplete
     datagen.rs    test data               snippets.rs, schedule.rs, dashboard.rs
     vault.rs      encrypted credentials   tunnel.rs  SSH (russh)   store.rs  profiles & history
@@ -213,28 +268,35 @@ collations are checked against whitelists, and errors and logs never contain pas
 
 ## Engine support
 
-| Feature | MySQL / MariaDB | PostgreSQL | SQL Server | SQLite |
-| --- | :---: | :---: | :---: | :---: |
-| Browse, edit, query, export | ✓ | ✓ | ✓ | ✓ |
-| Table designer | ✓ | ✓ | ✓ | ✓ (rebuilds when needed) |
-| ER diagram, query builder, autocomplete, test data | ✓ | ✓ | ✓ | ✓ |
-| EXPLAIN | JSON tree | JSON tree | estimated plan (text) | query plan |
-| Procedures / functions / triggers | ✓ | ✓ | ✓ | triggers |
-| Events | ✓ | – | – | – |
-| Process list / kill | ✓ | ✓ | ✓ (kill ends the session) | – |
-| Dashboard | ✓ | ✓ | ✓ | basic |
-| Users & privileges | ✓ | basic | basic | – |
-| SQL dump / restore, scheduled backups | ✓ | – | – | file backup/restore |
-| Schema synchronization | ✓ | – | – | – |
-| Data synchronization, visual data compare | ✓ | ✓ | ✓ | ✓ |
-| Import (files, other connections, ODBC) | ✓ | ✓ | ✓ | ✓ |
+| Feature | MySQL / MariaDB | PostgreSQL | SQL Server | SQLite | Oracle |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Browse, edit, query, charts, export | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Table designer | ✓ | ✓ | ✓ | ✓ (rebuilds when needed) | ✓ |
+| ER diagram, query builder, autocomplete, test data | ✓ | ✓ | ✓ | ✓ | ✓ |
+| EXPLAIN | JSON tree | JSON tree | estimated plan (text) | query plan | estimated plan (text) |
+| Procedures / functions / triggers | ✓ | ✓ | ✓ | triggers | ✓, and packages |
+| Events | ✓ | – | – | – | – |
+| Process list / kill | ✓ | ✓ | ✓ (kill ends the session) | – | ✓ (kill ends the session) |
+| Dashboard | ✓ | ✓ | ✓ | basic | ✓ |
+| Users & privileges | ✓ | ✓ | ✓ | – | ✓ |
+| SQL dump / restore, scheduled backups | ✓ | ✓ | ✓ | ✓, and file backup | ✓ |
+| Schema synchronization | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Data synchronization, visual data compare | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Import (files, other connections, ODBC) | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+MongoDB and Redis have their own tools, described under [Features](#features), and none of the SQL ones.
 
 Features an engine doesn't support are hidden or show a short note, rather than failing.
 
 ## Known limitations
 
-- PostgreSQL, SQL Server and SQLite have no logical dump or schema synchronization yet. Use `pg_dump`,
-  `sqlpackage` or the SQLite file backup in the meantime.
+- SQL backups leave out owners and privileges on PostgreSQL, permissions on SQL Server and grants on Oracle. Foreign tables
+  (PostgreSQL), CLR and encrypted objects, XML and spatial indexes (SQL Server), and database links and scheduler jobs
+  (Oracle) are not included. For full server backups use the tools of the database.
+- Schema synchronization leaves out grants, partitioning and storage settings, and ignores column order on PostgreSQL and
+  SQL Server. Changes it cannot make safely, such as replacing a type that is in use, are refused with a reason.
+  PostgreSQL functions and aggregates that are created again lose their grants. MySQL, MariaDB and Oracle commit each
+  structure change at once, so a failed run is not rolled back there.
 - Data synchronization needs the same engine and table names on both sides, and a key in each table.
 - Moments with a UTC offset are written as UTC into columns that cannot keep an offset.
 - SQL Server: cancelling a query kills its session, because the driver has no attention signal, and the tab then
@@ -245,9 +307,13 @@ Features an engine doesn't support are hidden or show a short note, rather than 
   finishes or is cancelled.
 - Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call `sqlvanta-cli job run` from cron.
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
-- Not implemented compared with commercial tools: Oracle, MongoDB and Redis drivers; Kerberos/LDAP or cloud IAM
-  authentication; SSH agent forwarding and jump hosts; result charts; AI assistance; team sharing of connections;
-  a web or mobile version (the old Flutter client had experimental ones).
+- Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.
+- MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no
+  types; use JSON to keep them.
+- Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.
+- Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.
+- HTTP proxies and SSH agent forwarding are not supported.
+- There is no web or mobile version (the old Flutter client had experimental ones).
 
 ## Contributing
 
@@ -261,7 +327,9 @@ cargo test --workspace
 
 Integration tests run against real servers when these variables are set (CI sets all of them with
 `docker compose`): `SQLVANTA_TEST_MYSQL_URL`, `SQLVANTA_TEST_MARIADB_URL`, `SQLVANTA_TEST_POSTGRES_URL` and
-`SQLVANTA_TEST_MSSQL_URL`. They only create and drop their own `sqlvanta_it_*` / `sv_t_*` objects.
+`SQLVANTA_TEST_MSSQL_URL`. `SQLVANTA_TEST_ORACLE_URL`, `SQLVANTA_TEST_MONGODB_URL` and `SQLVANTA_TEST_REDIS_URL` add
+those engines; the SSH, LDAP and Kerberos variables are described at the top of the files in `crates/sqlvanta-core/tests`.
+The tests only create and drop their own objects, whose names start with `sqlvanta_` or `sv_`.
 
 ## License
 
