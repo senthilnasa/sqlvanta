@@ -66,7 +66,8 @@ fn pg_node(plan: &Value) -> PlanNode {
             }
         }
     }
-    let warning = (ty == "Seq Scan").then(|| "Sequential scan: consider an index on the filtered columns".to_string());
+    let warning =
+        (ty == "Seq Scan" || ty == "TABLE ACCESS FULL").then(|| "Sequential scan: consider an index on the filtered columns".to_string());
     PlanNode {
         label,
         detail,

@@ -169,6 +169,22 @@ impl Dialect {
         }
     }
 
+    /// The statements of a script, split the way the engine reads it.
+    pub fn split_statements(self, script: &str) -> Vec<crate::sql::splitter::Statement> {
+        match self {
+            Dialect::Oracle => oracle::split(script),
+            _ => crate::sql::split_statements(script),
+        }
+    }
+
+    /// The statement at byte `cursor` of a script.
+    pub fn statement_at(self, script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
+        match self {
+            Dialect::Oracle => oracle::statement_at(script, cursor),
+            _ => crate::sql::splitter::statement_at(script, cursor),
+        }
+    }
+
     /// The name an object gets when it is created from typed or imported
     /// text: Oracle stores unquoted names in upper case, so a plain lower-case
     /// name is created that way. Names of existing objects stay as they are.

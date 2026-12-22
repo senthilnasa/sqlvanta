@@ -395,6 +395,7 @@ impl SqlVantaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, files: Vec<PathBuf>) -> Self {
         let mut settings = Settings::load(&data_dir).unwrap_or_default();
         settings.sanitize();
+        sqlvanta_core::engine::oracle::set_client_dir(&settings.oracle_client_dir);
         crate::widgets::prefs::init(&data_dir);
         theme::install_fonts(&cc.egui_ctx, &settings.fonts);
         theme::customize(&settings);
@@ -1811,6 +1812,7 @@ impl SqlVantaApp {
         if self.settings.fonts != fonts {
             theme::install_fonts(ctx, &self.settings.fonts);
         }
+        sqlvanta_core::engine::oracle::set_client_dir(&self.settings.oracle_client_dir);
         theme::customize(&self.settings);
         self.applied_theme = None;
         if let Err(e) = self.settings.save(&self.data_dir) {

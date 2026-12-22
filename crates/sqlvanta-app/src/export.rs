@@ -441,6 +441,7 @@ fn create_table(rs: &ResultSet, table: &str, dialect: Dialect) -> String {
         Dialect::Postgres => ["numeric", "bytea", "text"],
         Dialect::SqlServer => ["decimal(38,10)", "varbinary(max)", "nvarchar(max)"],
         Dialect::Sqlite => ["NUMERIC", "BLOB", "TEXT"],
+        Dialect::Oracle => ["NUMBER", "BLOB", "CLOB"],
     };
     let cols: Vec<String> = rs
         .columns

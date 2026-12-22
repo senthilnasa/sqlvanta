@@ -501,7 +501,10 @@ impl ImportTab {
                 true => Vec::new(),
                 false => c.list_objects(&db).await.map_err(|e| e.to_string())?.tables.into_iter().map(|t| t.name).collect(),
             };
-            Ok((dbs.into_iter().map(|d| d.name).filter(|n| !is_system_schema(n)).collect(), tables))
+            Ok((
+                dbs.into_iter().map(|d| d.name).filter(|n| !is_system_schema(n) && !sqlvanta_core::db::meta::is_oracle_system(n)).collect(),
+                tables,
+            ))
         })
     }
 

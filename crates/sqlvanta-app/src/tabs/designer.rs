@@ -271,6 +271,27 @@ fn data_types(kind: EngineKind, server: &ServerInfo) -> Vec<&'static str> {
             "xml",
         ],
         EngineKind::Sqlite => &["integer", "text", "real", "blob", "numeric", "boolean", "varchar", "date", "datetime"],
+        EngineKind::Oracle => &[
+            "number",
+            "binary_float",
+            "binary_double",
+            "varchar2",
+            "nvarchar2",
+            "char",
+            "nchar",
+            "clob",
+            "nclob",
+            "blob",
+            "raw",
+            "date",
+            "timestamp",
+            "timestamp with time zone",
+            "timestamp with local time zone",
+            "interval year to month",
+            "interval day to second",
+            "rowid",
+            "xmltype",
+        ],
     };
     let mut types = list.to_vec();
     if kind == EngineKind::MySql {
@@ -365,6 +386,7 @@ pub fn column_users(d: &TableDesign, columns: &[String]) -> Vec<String> {
 fn default_text_type(kind: EngineKind) -> &'static str {
     match kind {
         EngineKind::Sqlite => "text",
+        EngineKind::Oracle => "varchar2(255)",
         _ => "varchar(255)",
     }
 }
@@ -373,6 +395,7 @@ fn default_int_type(kind: EngineKind) -> &'static str {
     match kind {
         EngineKind::Sqlite => "integer",
         EngineKind::Postgres => "integer",
+        EngineKind::Oracle => "number(10)",
         _ => "int",
     }
 }

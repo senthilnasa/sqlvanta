@@ -46,7 +46,7 @@ fn missing(detail: &str, dir: &str) -> Error {
     Error::Config(format!(
         "Oracle Instant Client is needed for Oracle connections and could not be loaded ({place}). \
          Download the 64-bit \"Basic\" or \"Basic Light\" package from {DOWNLOAD_PAGE}, unpack it and set its folder in \
-         Preferences > Oracle client folder (or the {ENV_CLIENT_DIR} environment variable).{linux}\nDetails: {detail}"
+         Tools > Preferences > Others > Oracle client folder (or the {ENV_CLIENT_DIR} environment variable).{linux}\nDetails: {detail}"
     ))
 }
 

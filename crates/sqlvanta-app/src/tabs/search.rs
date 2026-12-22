@@ -135,6 +135,7 @@ fn literal(d: Dialect, c: &Cell) -> Option<String> {
         Cell::Double(f) => f.to_string(),
         Cell::Text(s) => d.quote_literal(s),
         Cell::Bytes(b) if d == Dialect::SqlServer => format!("0x{}", hex(b)),
+        Cell::Bytes(b) if d == Dialect::Oracle => format!("HEXTORAW('{}')", hex(b)),
         Cell::Bytes(b) => format!("X'{}'", hex(b)),
     })
 }

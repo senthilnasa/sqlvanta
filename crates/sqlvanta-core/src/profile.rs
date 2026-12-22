@@ -515,6 +515,8 @@ impl ConnectionProfile {
                         ("ssl" | "ssl-mode" | "sslmode", v) => {
                             p.ssl_mode = match v.to_ascii_lowercase().as_str() {
                                 "disabled" | "false" | "0" => SslMode::Disabled,
+                                // Oracle cannot encrypt without checking the chain: asking for TLS means TCPS.
+                                "required" | "true" | "1" if engine == EngineKind::Oracle => SslMode::VerifyCa,
                                 "preferred" | "required" | "true" | "1" => SslMode::Preferred,
                                 "verify_ca" => SslMode::VerifyCa,
                                 "verify_identity" => SslMode::VerifyIdentity,
