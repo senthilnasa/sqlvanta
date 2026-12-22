@@ -390,6 +390,7 @@ impl SqlVantaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, files: Vec<PathBuf>) -> Self {
         let mut settings = Settings::load(&data_dir).unwrap_or_default();
         settings.sanitize();
+        crate::widgets::prefs::init(&data_dir);
         theme::install_fonts(&cc.egui_ctx, &settings.fonts);
         theme::customize(&settings);
         theme::apply(&cc.egui_ctx, settings.theme, settings.font_size);

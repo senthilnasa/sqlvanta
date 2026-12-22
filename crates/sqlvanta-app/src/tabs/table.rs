@@ -2,6 +2,7 @@
 //! editing, plus structure and DDL pages. Used as its own tab and as the
 //! "Table Data" pane under the editor.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use egui::RichText;
@@ -17,7 +18,7 @@ use crate::icons::Icon;
 use crate::runtime::{self, Task};
 use crate::theme;
 use crate::widgets::data::{self, DataAct, DataOpts, DataView, Paging, ViewMode};
-use crate::widgets::grid;
+use crate::widgets::{grid, prefs};
 
 #[derive(PartialEq, Clone, Copy)]
 enum View {
@@ -54,6 +55,8 @@ pub struct TableTab {
     page_task: Task<Result<sqlvanta_core::db::data::Page, String>>,
     elapsed: Option<std::time::Duration>,
     started: std::time::Instant,
+    /// Server id of the connection loading the rows, for Stop.
+    loading: Arc<AtomicU64>,
     error: Option<String>,
     pub data: DataView,
     save_task: Task<Result<String, String>>,
@@ -69,10 +72,17 @@ pub struct TableTab {
 
 impl TableTab {
     pub fn new(server: ServerHandle, database: String, table: String, is_view: bool, page_size: usize) -> Self {
+        let mut data = DataView::default();
+        data.stoppable = true;
+        data.session = Some(server.session.clone());
+        data.target = Some((database.clone(), table.clone()));
+        let key = limit_key(&server, &database, &table);
+        let (limit, rows) = prefs::get(|p| p.limits.get(&key).copied()).unwrap_or((true, page_size as u64));
         Self {
             id: Uuid::new_v4(),
-            req: BrowseRequest { db: database.clone(), table: table.clone(), limit: page_size as u64, ..Default::default() },
-            limit: true,
+            req: BrowseRequest { db: database.clone(), table: table.clone(), limit: rows, ..Default::default() },
+            limit,
+            loading: Default::default(),
             server,
             database,
             table,
@@ -84,7 +94,7 @@ impl TableTab {
             elapsed: None,
             started: std::time::Instant::now(),
             error: None,
-            data: DataView::default(),
+            data,
             save_task: Task::idle(),
             structure: None,
             structure_task: Task::idle(),
@@ -134,10 +144,26 @@ impl TableTab {
             req.offset = 0;
         }
         self.started = std::time::Instant::now();
+        let loading = self.loading.clone();
+        loading.store(0, Ordering::SeqCst);
         self.page_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
+            loading.store(c.id(), Ordering::SeqCst);
             c.browse(&req).await.map_err(|e| e.to_string())
         });
+    }
+
+    /// Stop loading: cancel the query on the server and keep what is shown.
+    fn stop(&mut self) {
+        let id = self.loading.load(Ordering::SeqCst);
+        if id != 0 {
+            let session = self.server.session.clone();
+            runtime::handle().spawn(async move { session.cancel(id).await });
+        }
+        self.page_task = Task::idle();
+        if self.page.is_none() {
+            self.error = Some("Loading was stopped.".into());
+        }
     }
 
     fn load_structure(&mut self, ctx: &egui::Context) {
@@ -259,11 +285,16 @@ impl TableTab {
             DataAct::PreviewSql => self.preview_sql(),
             DataAct::ExportAll => self.export(ctx),
             DataAct::PickSource(_) => {}
+            DataAct::Stop => self.stop(),
             DataAct::Refresh => self.load(egui),
             DataAct::Page(p) => {
                 self.limit = p.limit;
                 self.req.offset = p.first;
                 self.req.limit = p.rows;
+                let key = limit_key(&self.server, &self.database, &self.table);
+                prefs::update(|x| {
+                    x.limits.insert(key, (p.limit, p.rows));
+                });
                 self.load(egui);
             }
             DataAct::Filters(f) => {
@@ -286,7 +317,15 @@ impl TableTab {
         }
         let Some(p) = &self.page else {
             if self.page_task.is_running() {
-                ui.spinner();
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Loading…");
+                    if ui.button("Stop").clicked() {
+                        self.stop();
+                    }
+                });
+            } else if ui.button("Load again").clicked() {
+                self.error = None;
             }
             return;
         };
@@ -428,6 +467,11 @@ impl TableTab {
     }
 }
 
+/// Where the row limit of a table is remembered.
+fn limit_key(server: &ServerHandle, database: &str, table: &str) -> String {
+    format!("{}|{database}|{table}", server.session.profile().id)
+}
+
 /// Coloured line under a result, as in "Database: x  Table: y".
 pub fn footer_strip(ui: &egui::Ui, rect: egui::Rect, text: &str) {
     ui.painter().rect_filled(rect, 0.0, theme::strip(ui.visuals().dark_mode));
@@ -513,6 +557,8 @@ impl TabView for TableTab {
             Cmd::Save => self.save(egui),
             Cmd::RefreshData => self.act(DataAct::Refresh, ctx, egui),
             Cmd::ExportResult => self.export(ctx),
+            Cmd::Find => self.data.find(false),
+            Cmd::FindNext => self.data.find(true),
             Cmd::NextView => self.data.mode = next_view(self.data.mode),
             Cmd::ShowTable { database, table, .. } if *database == self.database && *table == self.table => {}
             _ => return false,

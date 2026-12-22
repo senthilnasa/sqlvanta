@@ -128,7 +128,8 @@ pub struct SearchTab {
 fn literal(d: Dialect, c: &Cell) -> Option<String> {
     let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02X}")).collect::<String>();
     Some(match c {
-        Cell::Null => return None,
+        // Expressions only occur in pending changes, never in search results.
+        Cell::Null | Cell::Expr(_) => return None,
         Cell::Int(i) => i.to_string(),
         Cell::UInt(u) => u.to_string(),
         Cell::Double(f) => f.to_string(),

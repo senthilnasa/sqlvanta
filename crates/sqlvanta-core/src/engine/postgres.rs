@@ -27,6 +27,7 @@ use tokio_postgres::types::{ToSql, Type};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 use zeroize::Zeroizing;
 
+use super::Dialect;
 use crate::db::data::{ApplyReport, BrowseRequest, Filter, FilterOp, Page, RowChange};
 use crate::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign};
 use crate::db::meta::{
@@ -955,6 +956,27 @@ impl PgConn {
         Ok(rows.iter().map(|r| column_from_row(r)).collect())
     }
 
+    /// Labels of the columns whose type is an enum.
+    pub(crate) async fn enum_columns(&mut self, db: &str, table: &str) -> Result<Vec<(String, Vec<String>)>> {
+        let rows = self
+            .rows(
+                "SELECT a.attname::text, e.enumlabel::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_enum e ON e.enumtypid = a.atttypid \
+                 WHERE n.nspname = $1 AND c.relname = $2 AND NOT a.attisdropped ORDER BY a.attnum, e.enumsortorder",
+                &[&db, &table],
+            )
+            .await?;
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for r in rows {
+            let [Some(column), Some(label)] = [r[0].clone(), r[1].clone()] else { continue };
+            match out.last_mut().filter(|c| c.0 == column) {
+                Some(c) => c.1.push(label),
+                None => out.push((column, vec![label])),
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn all_columns(&mut self, db: &str) -> Result<BTreeMap<String, Vec<ColumnInfo>>> {
         let rows = self.rows(&format!("{COLUMNS_SQL} AND n.nspname = $1 ORDER BY c.relname, a.attnum"), &[&db]).await?;
         let mut map: BTreeMap<String, Vec<ColumnInfo>> = BTreeMap::new();
@@ -1279,7 +1301,7 @@ impl PgConn {
                 schema: req.db.clone(),
                 type_name: c.column_type.clone(),
                 numeric: numeric_type_name(&c.data_type),
-                binary: false,
+                binary: c.data_type == "bytea",
                 primary_key: key_columns.contains(&c.name),
                 not_null: !c.nullable,
                 auto_increment: c.is_auto_increment(),
@@ -1289,8 +1311,12 @@ impl PgConn {
         let mut result = ResultSet { columns, ..Default::default() };
         for r in &rows {
             let mut row = Vec::with_capacity(cols.len());
-            for i in 0..cols.len() {
+            for (i, col) in cols.iter().enumerate() {
                 row.push(match r.try_get::<_, Option<String>>(i).map_err(map_err)? {
+                    // `bytea` arrives as `\x0a1b`; hand on the bytes.
+                    Some(t) if col.data_type == "bytea" => {
+                        t.strip_prefix("\\x").and_then(crate::db::value::parse_hex).map(Cell::Bytes).unwrap_or(Cell::Text(t))
+                    }
                     Some(t) => Cell::Text(t),
                     None => Cell::Null,
                 });
@@ -1711,7 +1737,9 @@ fn like_escape(s: &str) -> String {
 fn where_clause(req: &BrowseRequest, types: &BTreeMap<String, ColumnInfo>) -> Result<(String, Vec<String>)> {
     let mut conds = Vec::new();
     let mut params: Vec<String> = Vec::new();
-    for Filter { column, op, value } in &req.filters {
+    let mut any = Vec::new();
+    let all = req.filters.iter().map(|f| (f, false)).chain(req.any.iter().map(|f| (f, true)));
+    for (Filter { column, op, value }, or) in all {
         if column.is_empty() {
             continue;
         }
@@ -1746,7 +1774,14 @@ fn where_clause(req: &BrowseRequest, types: &BTreeMap<String, ColumnInfo>) -> Re
                 }
             }
         };
-        conds.push(cond);
+        if or {
+            any.push(cond);
+        } else {
+            conds.push(cond);
+        }
+    }
+    if !any.is_empty() {
+        conds.push(format!("({})", any.join(" OR ")));
     }
     if !req.raw_where.trim().is_empty() {
         conds.push(format!("({})", req.raw_where.trim()));
@@ -1761,6 +1796,7 @@ fn cell_text(c: &Cell) -> Option<String> {
         Cell::UInt(u) => Some(u.to_string()),
         Cell::Double(d) => Some(d.to_string()),
         Cell::Text(t) => Some(t.clone()),
+        Cell::Expr(e) => Some(e.text()),
         Cell::Bytes(b) => {
             let mut s = String::from("\\x");
             for x in b {
@@ -1772,6 +1808,14 @@ fn cell_text(c: &Cell) -> Option<String> {
 }
 
 type Placeholder<'a> = dyn FnMut(&str, &Cell) -> Result<String> + 'a;
+
+/// An expression as it is, anything else through `ph`.
+fn value_sql(col: &str, v: &Cell, ph: &mut Placeholder<'_>) -> Result<String> {
+    match v {
+        Cell::Expr(e) => e.sql(Dialect::Postgres),
+        v => ph(col, v),
+    }
+}
 
 /// Build one statement. `ph` returns the SQL text for a value (a numbered
 /// parameter when executing, a literal when previewing).
@@ -1795,7 +1839,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
                 let cols: Vec<String> = values.iter().map(|(c, _)| quote_ident(c)).collect();
                 let mut vals = Vec::new();
                 for (c, v) in values {
-                    vals.push(ph(c, v)?);
+                    vals.push(value_sql(c, v, ph)?);
                 }
                 format!("INSERT INTO {t} ({}) VALUES ({})", cols.join(", "), vals.join(", "))
             }
@@ -1806,7 +1850,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
             }
             let mut assigns = Vec::new();
             for (c, v) in set {
-                assigns.push(format!("{} = {}", quote_ident(c), ph(c, v)?));
+                assigns.push(format!("{} = {}", quote_ident(c), value_sql(c, v, ph)?));
             }
             let w = where_of(key, ph)?;
             if whole_row {
@@ -1841,6 +1885,7 @@ fn literal_of(cell: &Cell, numeric: bool) -> String {
             }
         }
         Cell::Bytes(_) => format!("{}::bytea", quote_literal(&cell_text(cell).unwrap_or_default())),
+        Cell::Expr(e) => e.text(),
     }
 }
 
