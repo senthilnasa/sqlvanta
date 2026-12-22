@@ -6,6 +6,7 @@
 //! and the command line tool (`sqlvanta-cli`) are thin layers over it.
 
 pub mod backup;
+pub mod chart;
 pub mod compare;
 pub mod complete;
 pub mod config;
