@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+use super::Dialect;
 use crate::db::data::{ApplyReport, BrowseRequest, FilterOp, Page, RowChange};
 use crate::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS};
 use crate::db::meta::{
@@ -777,6 +778,7 @@ fn cell_to_sql(c: &Cell) -> SqlValue {
         // Text is bound as text; SQLite applies the column's affinity.
         Cell::Text(s) => SqlValue::Text(s.clone()),
         Cell::Bytes(b) => SqlValue::Blob(b.clone()),
+        Cell::Expr(e) => SqlValue::Text(e.text()),
     }
 }
 
@@ -1036,7 +1038,9 @@ fn like_escape(s: &str) -> String {
 fn where_clause(req: &BrowseRequest) -> (String, Vec<SqlValue>) {
     let mut conds = Vec::new();
     let mut params = Vec::new();
-    for f in &req.filters {
+    let mut any = Vec::new();
+    let all = req.filters.iter().map(|f| (f, false)).chain(req.any.iter().map(|f| (f, true)));
+    for (f, or) in all {
         if f.column.is_empty() {
             continue;
         }
@@ -1066,7 +1070,14 @@ fn where_clause(req: &BrowseRequest) -> (String, Vec<SqlValue>) {
                 format!("{col} {sym} ?")
             }
         };
-        conds.push(cond);
+        if or {
+            any.push(cond);
+        } else {
+            conds.push(cond);
+        }
+    }
+    if !any.is_empty() {
+        conds.push(format!("({})", any.join(" OR ")));
     }
     if !req.raw_where.trim().is_empty() {
         conds.push(format!("({})", req.raw_where.trim()));
@@ -1096,6 +1107,35 @@ fn browse_impl(c: &Connection, req: &BrowseRequest) -> Result<Page> {
 
 type Placeholder<'a> = &'a mut dyn FnMut(&str, &Cell) -> String;
 
+/// An expression as SQL (`DEFAULT` is resolved by the caller), anything else
+/// through `ph`.
+fn value_sql(col: &str, v: &Cell, ph: Placeholder<'_>) -> Result<String> {
+    match v {
+        Cell::Expr(e) => e.sql(Dialect::Sqlite),
+        v => Ok(ph(col, v)),
+    }
+}
+
+/// SQLite has no `DEFAULT` value keyword: leave such columns out of an insert
+/// and write the column's default expression in an update.
+fn resolve_defaults(columns: &[ColumnInfo], ch: &RowChange) -> (RowChange, Vec<(String, String)>) {
+    let is_default = |v: &Cell| matches!(v, Cell::Expr(e) if e.is_default());
+    let mut ch = ch.clone();
+    let mut inline = Vec::new();
+    match &mut ch {
+        RowChange::Insert { values } => values.retain(|v| !is_default(&v.1)),
+        RowChange::Update { set, .. } => set.retain(|(c, v)| {
+            if is_default(v) {
+                let d = columns.iter().find(|k| k.name == *c).and_then(|k| k.default.clone());
+                inline.push((c.clone(), d.map(|d| format!("({d})")).unwrap_or_else(|| "NULL".into())));
+            }
+            !is_default(v)
+        }),
+        RowChange::Delete { .. } => {}
+    }
+    (ch, inline)
+}
+
 fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Placeholder<'_>) -> Result<String> {
     let t = qt(db, table);
     fn where_of(t: &str, key: &[(String, Cell)], whole_row: bool, ph: Placeholder<'_>) -> Result<String> {
@@ -1116,7 +1156,10 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
                 format!("INSERT INTO {t} DEFAULT VALUES")
             } else {
                 let cols: Vec<String> = values.iter().map(|(c, _)| q(c)).collect();
-                let marks: Vec<String> = values.iter().map(|(c, v)| ph(c, v)).collect();
+                let mut marks = Vec::new();
+                for (c, v) in values {
+                    marks.push(value_sql(c, v, ph)?);
+                }
                 format!("INSERT INTO {t} ({}) VALUES ({})", cols.join(", "), marks.join(", "))
             }
         }
@@ -1124,7 +1167,10 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
             if set.is_empty() {
                 return Err(Error::invalid("Nothing to update"));
             }
-            let assigns: Vec<String> = set.iter().map(|(c, v)| format!("{} = {}", q(c), ph(c, v))).collect();
+            let mut assigns = Vec::new();
+            for (c, v) in set {
+                assigns.push(format!("{} = {}", q(c), value_sql(c, v, ph)?));
+            }
             let w = where_of(&t, key, whole_row, ph)?;
             format!("UPDATE {t} SET {} WHERE {w}", assigns.join(", "))
         }
@@ -1137,14 +1183,29 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
 
 fn apply_changes_impl(c: &mut Connection, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
     let db = check_schema(c, db)?;
+    let columns = columns_impl(c, &db, table)?;
     let mut sp = c.savepoint()?;
     let mut report = ApplyReport::default();
     for ch in changes {
         let mut params: Vec<SqlValue> = Vec::new();
-        let sql = build_change(&db, table, ch, whole_row, &mut |_, cell| {
+        let (resolved, defaults) = resolve_defaults(&columns, ch);
+        let mut ph = |_: &str, cell: &Cell| {
             params.push(cell_to_sql(cell));
             "?".to_string()
-        })?;
+        };
+        let sql = match &resolved {
+            // Columns set to their default go first and take no parameter.
+            RowChange::Update { key, set } if !defaults.is_empty() => {
+                let mut parts: Vec<String> = defaults.iter().map(|(c, d)| format!("{} = {d}", q(c))).collect();
+                for (c, v) in set {
+                    parts.push(format!("{} = {}", q(c), value_sql(c, v, &mut ph)?));
+                }
+                let delete = build_change(&db, table, &RowChange::Delete { key: key.clone() }, whole_row, &mut ph)?;
+                let w = delete.split_once(" WHERE ").map(|(_, w)| w).unwrap_or_default();
+                format!("UPDATE {} SET {} WHERE {w}", qt(&db, table), parts.join(", "))
+            }
+            other => build_change(&db, table, other, whole_row, &mut ph)?,
+        };
         let n = sp.execute(&sql, rusqlite::params_from_iter(params.iter()))?;
         match ch {
             RowChange::Insert { .. } => {

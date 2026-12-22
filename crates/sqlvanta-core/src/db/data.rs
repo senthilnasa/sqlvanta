@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::query::{CancelToken, ResultSet};
 use super::value::{Cell, ColumnMeta};
+use crate::engine::Dialect;
 use crate::sql::{qualified, quote_ident};
 use crate::{Error, Result};
 
@@ -73,6 +74,36 @@ pub struct Filter {
     pub value: String,
 }
 
+impl Filter {
+    /// `column <op> 'value'` in a dialect.
+    pub fn condition(&self, d: Dialect) -> String {
+        let c = d.quote_ident(&self.column);
+        let like = |pattern: String| {
+            let escape = match d {
+                Dialect::MySql => "",
+                _ => " ESCAPE '\\'",
+            };
+            let op = if d == Dialect::Postgres { "::text ILIKE" } else { " LIKE" };
+            format!("{c}{op} {}{escape}", d.quote_literal(&pattern))
+        };
+        let v = like_escape(&self.value);
+        let cmp = |op: &str| format!("{c} {op} {}", d.quote_literal(&self.value));
+        match self.op {
+            FilterOp::Contains => like(format!("%{v}%")),
+            FilterOp::StartsWith => like(format!("{v}%")),
+            FilterOp::EndsWith => like(format!("%{v}")),
+            FilterOp::IsNull => format!("{c} IS NULL"),
+            FilterOp::IsNotNull => format!("{c} IS NOT NULL"),
+            FilterOp::Equals => cmp("="),
+            FilterOp::NotEquals => cmp("<>"),
+            FilterOp::Greater => cmp(">"),
+            FilterOp::GreaterEq => cmp(">="),
+            FilterOp::Less => cmp("<"),
+            FilterOp::LessEq => cmp("<="),
+        }
+    }
+}
+
 /// Escape `%`, `_` and `\` for LIKE patterns.
 fn like_escape(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
@@ -90,6 +121,9 @@ pub struct BrowseRequest {
     pub db: String,
     pub table: String,
     pub filters: Vec<Filter>,
+    /// Conditions of which one has to hold (searching several columns).
+    #[serde(default)]
+    pub any: Vec<Filter>,
     /// Free-form WHERE condition typed by the user (their own SQL, like a
     /// query in the editor). Combined with `filters` using AND.
     pub raw_where: String,
@@ -104,7 +138,9 @@ impl BrowseRequest {
     pub fn where_clause(&self) -> (String, Vec<Value>) {
         let mut conds = Vec::new();
         let mut params = Vec::new();
-        for f in &self.filters {
+        let mut any = Vec::new();
+        let all = self.filters.iter().map(|f| (f, false)).chain(self.any.iter().map(|f| (f, true)));
+        for (f, or) in all {
             if f.column.is_empty() {
                 continue;
             }
@@ -137,7 +173,14 @@ impl BrowseRequest {
                     format!("{c} {sym} ?")
                 }
             };
-            conds.push(cond);
+            if or {
+                any.push(cond);
+            } else {
+                conds.push(cond);
+            }
+        }
+        if !any.is_empty() {
+            conds.push(format!("({})", any.join(" OR ")));
         }
         if !self.raw_where.trim().is_empty() {
             conds.push(format!("({})", self.raw_where.trim()));
@@ -156,6 +199,29 @@ impl BrowseRequest {
         }
         let keys: Vec<String> = self.order_by.iter().map(|(c, desc)| format!("{}{}", quote(c), if *desc { " DESC" } else { "" })).collect();
         format!(" ORDER BY {}", keys.join(", "))
+    }
+
+    /// The query of this view with literal values, for showing and copying.
+    pub fn display_sql(&self, d: Dialect) -> String {
+        let mut sql = format!("SELECT * FROM {}", d.qualified(&self.db, &self.table));
+        let conds: Vec<String> = self.filters.iter().filter(|f| !f.column.is_empty()).map(|f| f.condition(d)).collect();
+        if !conds.is_empty() {
+            sql.push_str(&format!(" WHERE {}", conds.join(" AND ")));
+        }
+        sql.push_str(&self.order_clause(|c| d.quote_ident(c)));
+        if self.limit > 0 && d == Dialect::SqlServer {
+            if self.order_by.is_empty() {
+                sql.push_str(" ORDER BY (SELECT NULL)");
+            }
+            sql.push_str(&format!(" OFFSET {} ROWS FETCH NEXT {} ROWS ONLY", self.offset, self.limit));
+        } else if self.limit > 0 {
+            sql.push_str(&format!(" LIMIT {}, {}", self.offset, self.limit));
+            if d != Dialect::MySql {
+                sql.truncate(sql.rfind(" LIMIT ").unwrap_or(sql.len()));
+                sql.push_str(&format!(" LIMIT {} OFFSET {}", self.limit, self.offset));
+            }
+        }
+        sql
     }
 
     pub fn select_sql(&self) -> (String, Vec<Value>) {
@@ -253,14 +319,23 @@ pub fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) ->
         Ok(parts.join(" AND "))
     };
     let mut p = Vec::new();
+    // A placeholder for a value, or the SQL of an expression.
+    let mark = |v: &Cell, p: &mut Vec<Value>| -> Result<String> {
+        match v {
+            Cell::Expr(e) => e.sql(Dialect::MySql),
+            v => {
+                p.push(v.to_value());
+                Ok("?".into())
+            }
+        }
+    };
     let sql = match change {
         RowChange::Insert { values } => {
             if values.is_empty() {
                 format!("INSERT INTO {t} () VALUES ()")
             } else {
                 let cols: Vec<String> = values.iter().map(|(c, _)| quote_ident(c)).collect();
-                let marks = vec!["?"; values.len()].join(", ");
-                p.extend(values.iter().map(|(_, v)| v.to_value()));
+                let marks = values.iter().map(|(_, v)| mark(v, &mut p)).collect::<Result<Vec<_>>>()?.join(", ");
                 format!("INSERT INTO {t} ({}) VALUES ({marks})", cols.join(", "))
             }
         }
@@ -268,8 +343,7 @@ pub fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) ->
             if set.is_empty() {
                 return Err(Error::invalid("Nothing to update"));
             }
-            let assigns: Vec<String> = set.iter().map(|(c, _)| format!("{} = ?", quote_ident(c))).collect();
-            p.extend(set.iter().map(|(_, v)| v.to_value()));
+            let assigns = set.iter().map(|(c, v)| Ok(format!("{} = {}", quote_ident(c), mark(v, &mut p)?))).collect::<Result<Vec<_>>>()?;
             let w = where_of(key, &mut p)?;
             format!("UPDATE {t} SET {} WHERE {w}{}", assigns.join(", "), if whole_row { " LIMIT 1" } else { "" })
         }
@@ -332,9 +406,11 @@ pub fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool
     let mut out = String::new();
     for ch in changes {
         if let Ok((sql, params)) = change_sql(db, table, ch, whole_row) {
+            // Expressions are already in the text; they have no parameter.
+            let value = |v: &(String, Cell)| !matches!(v.1, Cell::Expr(_));
             let names: Vec<&String> = match ch {
-                RowChange::Insert { values } => values.iter().map(|(c, _)| c).collect(),
-                RowChange::Update { key, set } => set.iter().chain(key.iter()).map(|(c, _)| c).collect(),
+                RowChange::Insert { values } => values.iter().filter(|v| value(v)).map(|(c, _)| c).collect(),
+                RowChange::Update { key, set } => set.iter().filter(|v| value(v)).chain(key.iter()).map(|(c, _)| c).collect(),
                 RowChange::Delete { key } => key.iter().map(|(c, _)| c).collect(),
             };
             let mut it = params.into_iter().zip(names);

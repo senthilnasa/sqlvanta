@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod data;
 pub mod ddl;
+pub mod edit;
 pub mod meta;
 pub mod query;
 pub mod session;

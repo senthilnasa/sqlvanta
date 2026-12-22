@@ -136,6 +136,10 @@ fn hash_row(cells: &[Cell]) -> u64 {
                 1u8.hash(&mut h);
                 b.hash(&mut h);
             }
+            Cell::Expr(e) => {
+                1u8.hash(&mut h);
+                e.text().as_bytes().hash(&mut h);
+            }
             Cell::Int(i) => {
                 1u8.hash(&mut h);
                 i.to_string().as_bytes().hash(&mut h);

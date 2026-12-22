@@ -123,8 +123,9 @@ impl Capabilities {
 
 /// SQL dialect helpers for code that builds statements (UI templates, data
 /// generator, query builder).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Dialect {
+    #[default]
     MySql,
     Postgres,
     SqlServer,
@@ -167,6 +168,18 @@ impl Dialect {
             Dialect::MySql => crate::sql::quote_literal(value),
             // Standard SQL: only quotes are doubled.
             _ => format!("'{}'", value.replace('\'', "''")),
+        }
+    }
+
+    /// A value as a literal in this dialect.
+    pub fn literal(self, cell: &crate::db::Cell, numeric: bool) -> String {
+        use crate::db::Cell;
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        match cell {
+            Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.quote_literal(s),
+            Cell::Bytes(b) if self == Dialect::Postgres => format!("'\\x{}'", hex(b)),
+            Cell::Bytes(b) if self == Dialect::SqlServer => format!("0x{}", hex(b)),
+            other => other.to_sql_literal(numeric),
         }
     }
 

@@ -4,6 +4,8 @@ use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Value};
 use serde::{Deserialize, Serialize};
 
+use crate::engine::Dialect;
+
 /// Binary character set number in MySQL / MariaDB.
 pub const BINARY_CHARSET: u16 = 63;
 
@@ -18,6 +20,221 @@ pub enum Cell {
     Text(String),
     /// Binary data (BLOB, BINARY, VARBINARY, BIT, GEOMETRY, or invalid UTF-8).
     Bytes(Vec<u8>),
+    /// A function or keyword typed in a cell, sent to the server as SQL.
+    /// Only occurs in pending changes, never in results.
+    Expr(Expr),
+}
+
+/// A function or keyword from a fixed allow-list (`NOW()`, `DEFAULT`, ...).
+/// It can only be made by [`Expr::parse`], so it never carries free SQL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Expr {
+    /// Index into `EXPRS`.
+    id: usize,
+    parens: bool,
+    precision: Option<u8>,
+}
+
+/// Name, needs parentheses (`None` = optional), accepts a precision.
+const EXPRS: &[(&str, Option<bool>, bool)] = &[
+    ("DEFAULT", Some(false), false),
+    ("CURRENT_TIMESTAMP", None, true),
+    ("CURRENT_DATE", None, false),
+    ("CURRENT_TIME", None, true),
+    ("CURRENT_USER", None, false),
+    ("LOCALTIME", None, true),
+    ("LOCALTIMESTAMP", None, true),
+    ("SESSION_USER", None, false),
+    ("SYSTEM_USER", None, false),
+    ("UTC_DATE", None, false),
+    ("UTC_TIME", None, true),
+    ("UTC_TIMESTAMP", None, true),
+    ("NOW", Some(true), true),
+    ("SYSDATE", Some(true), true),
+    ("CURDATE", Some(true), false),
+    ("CURTIME", Some(true), true),
+    ("UNIX_TIMESTAMP", Some(true), false),
+    ("UUID", Some(true), false),
+    ("UUID_SHORT", Some(true), false),
+    ("USER", Some(true), false),
+    ("DATABASE", Some(true), false),
+    ("SCHEMA", Some(true), false),
+    ("VERSION", Some(true), false),
+    ("CONNECTION_ID", Some(true), false),
+    ("GETDATE", Some(true), false),
+    ("GETUTCDATE", Some(true), false),
+    ("SYSDATETIME", Some(true), false),
+    ("NEWID", Some(true), false),
+    ("GEN_RANDOM_UUID", Some(true), false),
+];
+
+impl Expr {
+    /// `text` as an allow-listed expression (any case, no arguments except a
+    /// 0-6 precision where the function takes one).
+    pub fn parse(text: &str) -> Option<Expr> {
+        let t = text.trim_end();
+        let (word, args) = match t.find('(') {
+            Some(i) => (&t[..i], Some(t[i + 1..].strip_suffix(')')?.trim())),
+            None => (t, None),
+        };
+        let id = EXPRS.iter().position(|e| e.0.eq_ignore_ascii_case(word.trim_end()))?;
+        let (_, parens, takes) = EXPRS[id];
+        if parens.is_some_and(|p| p != args.is_some()) {
+            return None;
+        }
+        let precision = match args {
+            None | Some("") => None,
+            Some(a) if takes && a.len() == 1 && a.as_bytes()[0].is_ascii_digit() && a <= "6" => a.parse().ok(),
+            Some(_) => return None,
+        };
+        Some(Expr { id, parens: args.is_some(), precision })
+    }
+
+    /// `DEFAULT`: the column's default value.
+    pub fn default_value() -> Expr {
+        Expr { id: 0, parens: false, precision: None }
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.id == 0
+    }
+
+    fn name(&self) -> &'static str {
+        EXPRS[self.id].0
+    }
+
+    /// As shown in the grid.
+    pub fn text(&self) -> String {
+        match (self.parens, self.precision) {
+            (false, _) => self.name().to_string(),
+            (true, None) => format!("{}()", self.name()),
+            (true, Some(p)) => format!("{}({p})", self.name()),
+        }
+    }
+
+    /// SQL for a dialect, translated where the server names it differently.
+    pub fn sql(&self, d: Dialect) -> crate::Result<String> {
+        use Dialect::*;
+        let same = || self.text();
+        let s = |v: &str| v.to_string();
+        let out = match (self.name(), d) {
+            (_, MySql) if !matches!(self.name(), "GETDATE" | "GETUTCDATE" | "SYSDATETIME" | "NEWID" | "GEN_RANDOM_UUID") => same(),
+            ("DEFAULT", _) => same(),
+            ("CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME", Postgres) => same(),
+            ("CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME", Sqlite) => s(self.name()),
+            ("CURRENT_TIMESTAMP" | "NOW", SqlServer) => s("CURRENT_TIMESTAMP"),
+            ("NOW", Postgres) => same(),
+            ("NOW", Sqlite) => s("CURRENT_TIMESTAMP"),
+            ("CURDATE" | "CURRENT_DATE", SqlServer) => s("CAST(GETDATE() AS date)"),
+            ("CURTIME" | "CURRENT_TIME", SqlServer) => s("CAST(GETDATE() AS time)"),
+            ("CURDATE", Postgres | Sqlite) => s("CURRENT_DATE"),
+            ("CURTIME", Postgres | Sqlite) => s("CURRENT_TIME"),
+            ("LOCALTIME" | "LOCALTIMESTAMP", Postgres) => same(),
+            ("LOCALTIME" | "LOCALTIMESTAMP", Sqlite) => s("datetime('now','localtime')"),
+            ("CURRENT_USER" | "SESSION_USER", Postgres) | ("CURRENT_USER" | "SESSION_USER" | "SYSTEM_USER", SqlServer) => s(self.name()),
+            ("UTC_TIMESTAMP", Postgres) => s("(now() AT TIME ZONE 'utc')"),
+            ("UTC_TIMESTAMP", Sqlite) => s("CURRENT_TIMESTAMP"),
+            ("UTC_TIMESTAMP" | "GETUTCDATE", SqlServer) => s("GETUTCDATE()"),
+            ("UUID" | "GEN_RANDOM_UUID", Postgres) => s("gen_random_uuid()"),
+            ("UUID" | "NEWID", SqlServer) => s("NEWID()"),
+            ("GETDATE" | "SYSDATETIME", SqlServer) => same(),
+            ("VERSION", Postgres) => s("version()"),
+            ("DATABASE" | "SCHEMA", Postgres) => s("current_schema()"),
+            ("USER", Postgres) => s("current_user"),
+            _ => {
+                let t = self.text();
+                return Err(crate::Error::invalid(format!(
+                    "{t} is not available on this server. To store it as text, write `{t}` in backquotes."
+                )));
+            }
+        };
+        Ok(out)
+    }
+}
+
+impl TryFrom<String> for Expr {
+    type Error = String;
+    fn try_from(s: String) -> Result<Expr, String> {
+        Expr::parse(&s).ok_or_else(|| format!("{s} is not an allowed expression"))
+    }
+}
+
+impl From<Expr> for String {
+    fn from(e: Expr) -> String {
+        e.text()
+    }
+}
+
+/// What kind of value a column takes, as far as typing into a cell matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Input {
+    #[default]
+    Text,
+    /// Binary strings and BLOBs: `x'0A'` and `b'0101'` are decoded.
+    Binary,
+    /// A MySQL `BIT(n)`: numbers and `b'..'` become bytes.
+    Bit,
+}
+
+/// Bytes of a hex string (`0A1B`).
+pub fn parse_hex(s: &str) -> Option<Vec<u8>> {
+    let s: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
+/// Big-endian bytes of a string of 0 and 1 (up to 64 bits).
+fn parse_bits(s: &str) -> Option<Vec<u8>> {
+    if s.len() > 64 || !s.bytes().all(|b| b == b'0' || b == b'1') {
+        return None;
+    }
+    let n = if s.is_empty() { 0 } else { u64::from_str_radix(s, 2).ok()? };
+    Some(n.to_be_bytes()[8 - s.len().div_ceil(8).max(1)..].to_vec())
+}
+
+/// The `..` of `x'..'` or `b'..'`.
+fn quoted<'a>(s: &'a str, prefix: char) -> Option<&'a str> {
+    let mut c = s.chars();
+    if !c.next()?.eq_ignore_ascii_case(&prefix) {
+        return None;
+    }
+    c.as_str().strip_prefix('\'')?.strip_suffix('\'')
+}
+
+impl Cell {
+    /// Interpret text typed into a cell: `NULL`, an allow-listed function or
+    /// keyword, `x'..'` / `b'..'` for binary columns, else the text itself.
+    /// Backquotes around something that would be interpreted keep it literal.
+    pub fn from_input(text: &str, input: Input) -> Cell {
+        if let Some(inner) = text.strip_prefix('`').and_then(|t| t.strip_suffix('`')) {
+            if Cell::from_input(inner, input) != Cell::Text(inner.to_string()) {
+                return Cell::Text(inner.to_string());
+            }
+        }
+        if text.eq_ignore_ascii_case("NULL") {
+            return Cell::Null;
+        }
+        if let Some(e) = Expr::parse(text) {
+            return Cell::Expr(e);
+        }
+        Cell::from_literal(text, input)
+    }
+
+    /// Like [`Cell::from_input`] without keywords and functions (pasted data).
+    pub fn from_literal(text: &str, input: Input) -> Cell {
+        let bytes = match input {
+            Input::Text => None,
+            Input::Binary => quoted(text, 'x').and_then(parse_hex).or_else(|| quoted(text, 'b').and_then(parse_bits)),
+            Input::Bit => quoted(text, 'b')
+                .and_then(parse_bits)
+                .or_else(|| quoted(text, 'x').and_then(parse_hex))
+                .or_else(|| text.parse::<u64>().ok().and_then(|n| parse_bits(&format!("{n:b}")))),
+        };
+        bytes.map(Cell::Bytes).unwrap_or_else(|| Cell::Text(text.to_string()))
+    }
 }
 
 impl Cell {
@@ -74,6 +291,8 @@ impl Cell {
             Cell::Double(d) => Value::Double(*d),
             Cell::Text(s) => Value::Bytes(s.as_bytes().to_vec()),
             Cell::Bytes(b) => Value::Bytes(b.clone()),
+            // Statements inline expressions; this is never reached by them.
+            Cell::Expr(e) => Value::Bytes(e.text().into_bytes()),
         }
     }
 
@@ -96,6 +315,7 @@ impl Cell {
                     format!("(binary, {} bytes)", b.len())
                 }
             }
+            Cell::Expr(e) => e.text(),
         }
     }
 
@@ -129,6 +349,7 @@ impl Cell {
                 }
             }
             Cell::Bytes(b) => crate::sql::ident::hex_literal(b),
+            Cell::Expr(e) => e.sql(Dialect::MySql).unwrap_or_else(|_| "NULL".into()),
         }
     }
 
@@ -163,6 +384,7 @@ impl Cell {
                 use base64::Engine;
                 J::String(base64::engine::general_purpose::STANDARD.encode(b))
             }
+            Cell::Expr(e) => J::String(e.text()),
         }
     }
 }
@@ -355,6 +577,37 @@ mod tests {
         assert_eq!(Cell::Text("1; DROP".into()).to_sql_literal(true), "'1; DROP'");
         assert_eq!(Cell::Bytes(vec![1, 2]).to_sql_literal(false), "X'0102'");
         assert_eq!(Cell::Null.to_sql_literal(true), "NULL");
+    }
+
+    #[test]
+    fn typed_input() {
+        let t = |s: &str| Cell::from_input(s, Input::Text);
+        assert_eq!(t("null"), Cell::Null);
+        assert!(matches!(t("now()"), Cell::Expr(e) if e.text() == "NOW()"));
+        assert!(matches!(t("CURRENT_TIMESTAMP(3)"), Cell::Expr(_)));
+        assert!(matches!(t("default"), Cell::Expr(e) if e.is_default()));
+        assert_eq!(t("`now()`"), Cell::Text("now()".into()));
+        assert_eq!(t("`NULL`"), Cell::Text("NULL".into()));
+        assert_eq!(t("`x`"), Cell::Text("`x`".into()));
+        for literal in ["now", "uuid", "now() ; drop table t", "NOW(1) + 1", "sleep(9)", "now(99)", "uuid(1)", "x'41'"] {
+            assert_eq!(t(literal), Cell::Text(literal.into()), "{literal}");
+        }
+        assert_eq!(Cell::from_input("x'0aFF'", Input::Binary), Cell::Bytes(vec![10, 255]));
+        assert_eq!(Cell::from_input("b'101'", Input::Bit), Cell::Bytes(vec![5]));
+        assert_eq!(Cell::from_input("258", Input::Bit), Cell::Bytes(vec![1, 2]));
+        assert_eq!(Cell::from_input("x'zz'", Input::Binary), Cell::Text("x'zz'".into()));
+        assert!(serde_json::from_str::<Expr>("\"sleep(1)\"").is_err());
+    }
+
+    #[test]
+    fn expressions_by_dialect() {
+        let uuid = Expr::parse("uuid()").unwrap();
+        assert_eq!(uuid.sql(Dialect::MySql).unwrap(), "UUID()");
+        assert_eq!(uuid.sql(Dialect::Postgres).unwrap(), "gen_random_uuid()");
+        assert_eq!(uuid.sql(Dialect::SqlServer).unwrap(), "NEWID()");
+        assert!(uuid.sql(Dialect::Sqlite).is_err());
+        assert_eq!(Expr::parse("now()").unwrap().sql(Dialect::Sqlite).unwrap(), "CURRENT_TIMESTAMP");
+        assert!(Expr::parse("getdate()").unwrap().sql(Dialect::MySql).is_err());
     }
 
     #[test]

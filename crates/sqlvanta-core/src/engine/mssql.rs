@@ -342,6 +342,7 @@ impl Param {
             Cell::Double(d) => Param::Float(*d),
             Cell::Text(t) => Param::Text(t.clone()),
             Cell::Bytes(b) => Param::Bytes(b.clone()),
+            Cell::Expr(e) => Param::Text(e.text()),
         }
     }
 }
@@ -1668,7 +1669,9 @@ fn like_escape(v: &str) -> String {
 fn browse_where(req: &BrowseRequest) -> (String, Vec<Param>) {
     let mut conds = Vec::new();
     let mut params: Vec<Param> = Vec::new();
-    for Filter { column, op, value } in &req.filters {
+    let mut any = Vec::new();
+    let all = req.filters.iter().map(|f| (f, false)).chain(req.any.iter().map(|f| (f, true)));
+    for (Filter { column, op, value }, or) in all {
         if column.is_empty() {
             continue;
         }
@@ -1702,7 +1705,14 @@ fn browse_where(req: &BrowseRequest) -> (String, Vec<Param>) {
                 format!("{c} {sym} @P{n}")
             }
         };
-        conds.push(cond);
+        if or {
+            any.push(cond);
+        } else {
+            conds.push(cond);
+        }
+    }
+    if !any.is_empty() {
+        conds.push(format!("({})", any.join(" OR ")));
     }
     if !req.raw_where.trim().is_empty() {
         conds.push(format!("({})", req.raw_where.trim()));
@@ -1737,6 +1747,16 @@ fn browse_select_sql(req: &BrowseRequest, key_columns: &[String]) -> (String, Ve
         sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
     }
     (sql, p)
+}
+
+/// The SQL of a new value. `NULL` is written out: a NULL parameter is typed
+/// `nvarchar`, which binary columns refuse.
+fn value_sql(v: &Cell, param: impl FnOnce() -> usize) -> Result<String> {
+    Ok(match v {
+        Cell::Expr(e) => e.sql(Dialect::SqlServer)?,
+        Cell::Null => "NULL".into(),
+        _ => format!("@P{}", param()),
+    })
 }
 
 /// SQL, parameters and the column name of each parameter (for previews).
@@ -1775,7 +1795,10 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
                 format!("INSERT INTO {t} DEFAULT VALUES")
             } else {
                 let cols: Vec<String> = values.iter().map(|(c, _)| qi(c)).collect();
-                let marks: Vec<String> = values.iter().map(|(c, v)| format!("@P{}", add(&mut params, c, v))).collect();
+                let mut marks = Vec::new();
+                for (c, v) in values {
+                    marks.push(value_sql(v, || add(&mut params, c, v))?);
+                }
                 format!("INSERT INTO {t} ({}) VALUES ({})", cols.join(", "), marks.join(", "))
             }
         }
@@ -1783,7 +1806,10 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
             if set.is_empty() {
                 return Err(Error::invalid("Nothing to update"));
             }
-            let assigns: Vec<String> = set.iter().map(|(c, v)| format!("{} = @P{}", qi(c), add(&mut params, c, v))).collect();
+            let mut assigns = Vec::new();
+            for (c, v) in set {
+                assigns.push(format!("{} = {}", qi(c), value_sql(v, || add(&mut params, c, v))?));
+            }
             let w = where_of(key, &mut params, &mut add)?;
             format!("UPDATE {}{t} SET {} WHERE {w}", if whole_row { "TOP (1) " } else { "" }, assigns.join(", "))
         }
@@ -2518,6 +2544,7 @@ mod tests {
                 Filter { column: "age".into(), op: FilterOp::GreaterEq, value: "18".into() },
                 Filter { column: "deleted".into(), op: FilterOp::IsNull, value: String::new() },
             ],
+            any: Vec::new(),
             raw_where: "x > 1".into(),
             order_by: vec![("id".into(), true)],
             limit: 100,
@@ -2571,8 +2598,8 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(sql, "INSERT INTO [d].[dbo].[t] ([a], [b]]]) VALUES (@P1, @P2)");
-        assert_eq!(p[1], Param::Null);
+        assert_eq!(sql, "INSERT INTO [d].[dbo].[t] ([a], [b]]]) VALUES (@P1, NULL)");
+        assert_eq!(p.len(), 1);
         let (sql, ..) = change_sql("d", "t", &RowChange::Insert { values: vec![] }, false).unwrap();
         assert_eq!(sql, "INSERT INTO [d].[dbo].[t] DEFAULT VALUES");
         assert!(change_sql("d", "t", &RowChange::Delete { key: vec![] }, false).is_err());
