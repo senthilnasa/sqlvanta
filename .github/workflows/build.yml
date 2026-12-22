@@ -149,11 +149,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          trap { Write-Output "::error title=Windows installer::$_"; exit 1 }
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress }
           $setup = "$PWD\sqlvanta-${{ matrix.name }}-setup.exe"
-          & $makensis "-DVERSION=${{ steps.version.outputs.version }}" "-DBIN=$PWD\target\${{ matrix.target }}\release" "-DOUT=$setup" packaging\windows\installer.nsi
-          if ($LASTEXITCODE) { exit 1 }
+          & $makensis "-DVERSION=${{ steps.version.outputs.version }}" "-DBIN=$PWD\target\${{ matrix.target }}\release" "-DOUT=$setup" packaging\windows\installer.nsi 2>&1 | Tee-Object -Variable log
+          if ($LASTEXITCODE) {
+            # An annotation, so that the reason shows on the summary page.
+            Write-Output ("::error title=makensis::" + (($log | Select-Object -Last 12) -join "%0A"))
+            exit 1
+          }
           # Install, run and remove it again.
           $dir = "$env:RUNNER_TEMP\SQLvanta"
           $p = Start-Process $setup -ArgumentList "/S","/D=$dir" -Wait -PassThru

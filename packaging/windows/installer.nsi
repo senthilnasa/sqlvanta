@@ -80,8 +80,8 @@ Section "${APP} (required)" Main
   SectionIn RO
   Call CloseFirst
   SetOutPath "$INSTDIR"
-  File "${BIN}/sqlvanta.exe"
-  File "${BIN}/sqlvanta-cli.exe"
+  File "${BIN}\sqlvanta.exe"
+  File "${BIN}\sqlvanta-cli.exe"
   File "/oname=LICENSE.txt" "..\..\LICENSE"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\sqlvanta.exe"
