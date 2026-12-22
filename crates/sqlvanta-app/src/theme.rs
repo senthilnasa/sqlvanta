@@ -1,7 +1,11 @@
 //! Colours, spacing and fonts.
 
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
+
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
-use sqlvanta_core::config::Theme;
+use sqlvanta_core::config::{Fonts, Settings, Theme};
 
 pub const ACCENT: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x22, 0xa0, 0x6b);
@@ -39,7 +43,144 @@ pub struct SyntaxColors {
     pub operator: Color32,
 }
 
+/// Part of the window with its own font.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    Editor,
+    Grid,
+    Tree,
+    Messages,
+}
+
+impl Area {
+    pub const ALL: [Area; 4] = [Area::Editor, Area::Grid, Area::Tree, Area::Messages];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Area::Editor => "SQL editor",
+            Area::Grid => "Result and table grid",
+            Area::Tree => "Object browser",
+            Area::Messages => "Messages",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        ["sv-editor", "sv-grid", "sv-tree", "sv-messages"][self as usize]
+    }
+
+    fn generic(self) -> FontFamily {
+        if self == Area::Tree {
+            FontFamily::Proportional
+        } else {
+            FontFamily::Monospace
+        }
+    }
+}
+
+/// Preferences read by widgets that do not get the settings passed in.
+struct Custom {
+    sizes: [f32; 4],
+    light: BTreeMap<String, [u8; 3]>,
+    dark: BTreeMap<String, [u8; 3]>,
+    tree: Option<[u8; 3]>,
+}
+
+static CUSTOM: RwLock<Custom> = RwLock::new(Custom { sizes: [0.0; 4], light: BTreeMap::new(), dark: BTreeMap::new(), tree: None });
+/// Set once [`install_fonts`] has registered the area families.
+static FAMILIES: AtomicBool = AtomicBool::new(false);
+static EXECUTE_F5: AtomicBool = AtomicBool::new(false);
+
+/// Make the preferences known to the widgets. Call when they change.
+pub fn customize(s: &Settings) {
+    let f = &s.fonts;
+    *CUSTOM.write().unwrap() = Custom {
+        sizes: [f.editor.size, f.grid.size, f.tree.size, f.messages.size],
+        light: s.light_colors.clone(),
+        dark: s.dark_colors.clone(),
+        tree: s.tree_color,
+    };
+    EXECUTE_F5.store(s.execute_f5, Ordering::Relaxed);
+}
+
+/// Whether F5 executes (and F9 refreshes).
+pub fn execute_f5() -> bool {
+    EXECUTE_F5.load(Ordering::Relaxed)
+}
+
+/// Font of an area; `general` is the size when the area has none of its own.
+pub fn font(area: Area, general: f32) -> FontId {
+    let own = CUSTOM.read().unwrap().sizes[area as usize];
+    let family = if FAMILIES.load(Ordering::Relaxed) { FontFamily::Name(area.name().into()) } else { area.generic() };
+    FontId::new(if own > 0.0 { own } else { general }, family)
+}
+
+/// Names of the colours that can be changed, with their labels.
+pub const COLOR_NAMES: [(&str, &str); 9] = [
+    ("background", "Editor background"),
+    ("text", "Text"),
+    ("keyword", "Keywords"),
+    ("function", "Functions"),
+    ("ident", "Quoted names"),
+    ("string", "Strings"),
+    ("number", "Numbers"),
+    ("comment", "Comments"),
+    ("operator", "Operators"),
+];
+
+fn chosen(dark: bool, name: &str) -> Option<Color32> {
+    let c = CUSTOM.read().unwrap();
+    if dark { &c.dark } else { &c.light }.get(name).copied().map(rgb)
+}
+
+/// Editor background chosen in the preferences.
+pub fn editor_bg(dark: bool) -> Option<Color32> {
+    chosen(dark, "background")
+}
+
+/// The theme's colour for `name`, without any preference.
+pub fn default_color(dark: bool, name: &str) -> Color32 {
+    let c = theme_syntax(dark);
+    match name {
+        "background" if dark => Color32::from_rgb(0x14, 0x16, 0x1b),
+        "background" => Color32::WHITE,
+        "keyword" => c.keyword,
+        "function" => c.function,
+        "ident" => c.ident,
+        "string" => c.string,
+        "number" => c.number,
+        "comment" => c.comment,
+        "operator" => c.operator,
+        _ => c.text,
+    }
+}
+
+/// Background of the object browser: the connection's colour (softened so
+/// that text stays readable), else the preference, else the theme.
+pub fn browser_bg(dark: bool, connection: Option<[u8; 3]>) -> Color32 {
+    let base = tree_bg(dark);
+    match (connection, CUSTOM.read().unwrap().tree) {
+        (Some(c), _) => base.lerp_to_gamma(rgb(c), 0.22),
+        (None, Some(c)) => rgb(c),
+        (None, None) => base,
+    }
+}
+
 pub fn syntax(dark: bool) -> SyntaxColors {
+    let c = theme_syntax(dark);
+    let pick = |name: &str, default: Color32| chosen(dark, name).unwrap_or(default);
+    SyntaxColors {
+        keyword: pick("keyword", c.keyword),
+        string: pick("string", c.string),
+        number: pick("number", c.number),
+        comment: pick("comment", c.comment),
+        ident: pick("ident", c.ident),
+        function: pick("function", c.function),
+        text: pick("text", c.text),
+        operator: pick("operator", c.operator),
+    }
+}
+
+fn theme_syntax(dark: bool) -> SyntaxColors {
     if dark {
         SyntaxColors {
             keyword: Color32::from_rgb(0x7a, 0xa2, 0xf7),
@@ -123,10 +264,32 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
     });
 }
 
+/// Fonts of this computer offered in the preferences: name and file.
+pub fn system_fonts() -> Vec<(&'static str, &'static str)> {
+    const KNOWN: &[(&str, &str)] = &[
+        ("Cascadia Mono", "C:/Windows/Fonts/CascadiaMono.ttf"),
+        ("Consolas", "C:/Windows/Fonts/consola.ttf"),
+        ("Courier New", "C:/Windows/Fonts/cour.ttf"),
+        ("Lucida Console", "C:/Windows/Fonts/lucon.ttf"),
+        ("Segoe UI", "C:/Windows/Fonts/segoeui.ttf"),
+        ("Arial", "C:/Windows/Fonts/arial.ttf"),
+        ("Tahoma", "C:/Windows/Fonts/tahoma.ttf"),
+        ("Verdana", "C:/Windows/Fonts/verdana.ttf"),
+        ("DejaVu Sans Mono", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+        ("DejaVu Sans Mono", "/usr/share/fonts/TTF/DejaVuSansMono.ttf"),
+        ("Liberation Mono", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"),
+        ("Noto Sans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+        ("DejaVu Sans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ("Menlo", "/System/Library/Fonts/Menlo.ttc"),
+        ("Monaco", "/System/Library/Fonts/Monaco.ttf"),
+    ];
+    KNOWN.iter().copied().filter(|f| std::path::Path::new(f.1).is_file()).collect()
+}
+
 /// Use the platform's UI and code fonts when present (Segoe UI and Cascadia
 /// Mono on Windows, DejaVu/Noto on Linux, SF/Menlo on macOS), keeping egui's
 /// bundled fonts and emoji/symbol fonts as fallbacks.
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, areas: &Fonts) {
     use egui::{FontData, FontDefinitions};
     use std::sync::Arc;
     const UI: &[&str] = &[
@@ -162,7 +325,37 @@ pub fn install_fonts(ctx: &egui::Context) {
             fonts.families.entry(fam).or_default().push("system-symbols".into());
         }
     }
+    for area in Area::ALL {
+        let own = match area {
+            Area::Editor => &areas.editor,
+            Area::Grid => &areas.grid,
+            Area::Tree => &areas.tree,
+            Area::Messages => &areas.messages,
+        };
+        let mut list = fonts.families[&area.generic()].clone();
+        if !own.file.is_empty() {
+            // Only a file that parses: a broken one would stop the program.
+            match std::fs::read(&own.file).ok().filter(|b| is_font(b)) {
+                Some(bytes) => {
+                    fonts.font_data.insert(area.name().into(), Arc::new(FontData::from_owned(bytes)));
+                    list.insert(0, area.name().into());
+                }
+                None => tracing::warn!("cannot use the font file {}", own.file),
+            }
+        }
+        fonts.families.insert(FontFamily::Name(area.name().into()), list);
+    }
     ctx.set_fonts(fonts);
+    FAMILIES.store(true, Ordering::Relaxed);
+}
+
+/// Whether `bytes` start like a TrueType or OpenType font or collection and
+/// hold the tables text needs.
+fn is_font(bytes: &[u8]) -> bool {
+    let tag = bytes.get(..4);
+    let known = [&[0, 1, 0, 0][..], b"OTTO", b"true", b"ttcf"];
+    let listed = |t: &[u8]| bytes.windows(4).take(2048).any(|w| w == t);
+    tag.is_some_and(|t| known.contains(&t)) && (tag == Some(b"ttcf") || (listed(b"cmap") && listed(b"head")))
 }
 
 /// Frame for the menu bar, explorer and status bar: one step darker than the
@@ -192,6 +385,29 @@ pub const TAG_COLORS: [[u8; 3]; 8] = [
     [0x6b, 0x72, 0x80],
 ];
 
+/// "none" and the tag colours; the new choice when one is clicked.
+pub fn color_swatches(ui: &mut egui::Ui, current: Option<[u8; 3]>) -> Option<Option<[u8; 3]>> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        if ui.selectable_label(current.is_none(), "none").clicked() {
+            picked = Some(None);
+        }
+        for c in TAG_COLORS {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            ui.painter().rect_filled(rect, 4.0, rgb(c));
+            if current == Some(c) {
+                let st = Stroke::new(2.0, ui.visuals().strong_text_color());
+                ui.painter().rect_stroke(rect, 4.0, st, egui::StrokeKind::Outside);
+            }
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, current == Some(c), format!("Colour {c:?}")));
+            if r.clicked() {
+                picked = Some(Some(c));
+            }
+        }
+    });
+    picked
+}
+
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -201,6 +417,14 @@ mod tests {
     /// Every non-ASCII character in the app's sources must be drawable with
     /// the bundled fonts alone (no system fonts), or it shows up as a box —
     /// on Linux and in Docker in particular.
+    #[test]
+    fn only_real_font_files_are_loaded() {
+        assert!(!super::is_font(b"not a font"));
+        assert!(!super::is_font(b"OTTO but nothing else"));
+        let bundled = egui::FontDefinitions::default();
+        assert!(bundled.font_data.values().all(|f| super::is_font((*f.font).as_ref())));
+    }
+
     #[test]
     fn every_ui_glyph_is_in_the_bundled_fonts() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

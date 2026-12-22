@@ -91,6 +91,12 @@ impl TableTab {
         }
     }
 
+    /// Whether rows are loaded page by page (the preference).
+    pub fn paged(mut self, on: bool) -> Self {
+        self.limit = on;
+        self
+    }
+
     pub fn embedded(mut self) -> Self {
         self.embedded = true;
         self

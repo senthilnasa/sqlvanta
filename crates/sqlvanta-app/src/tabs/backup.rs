@@ -753,6 +753,11 @@ impl TabView for BackupTab {
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::DbExport
     }
+    fn busy(&mut self) -> bool {
+        self.run.as_mut().is_some_and(|r| r.task.working())
+            || self.restore_run.as_mut().is_some_and(|r| r.task.working())
+            || self.lite_task.working()
+    }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }

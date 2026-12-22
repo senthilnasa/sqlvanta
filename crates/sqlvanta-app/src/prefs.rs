@@ -1,0 +1,244 @@
+//! The Preferences dialog, with the tabs General, Power tools, Fonts &
+//! colours, Editor and Others.
+
+use std::path::Path;
+
+use egui::{RichText, Ui};
+use sqlvanta_core::config::{AreaFont, Settings, StartTab, Theme};
+
+use crate::theme::{self, Area};
+use crate::widgets::strip::{strip, StripEvent, StripTab};
+
+const TABS: [&str; 5] = ["General", "Power tools", "Fonts & colours", "Editor", "Others"];
+
+#[derive(Default)]
+pub struct Preferences {
+    pub open: bool,
+    pub tab: usize,
+}
+
+impl Preferences {
+    /// Draw the dialog; true when a setting changed.
+    pub fn ui(&mut self, ctx: &egui::Context, s: &mut Settings, data_dir: &Path) -> bool {
+        if !self.open {
+            return false;
+        }
+        let before = s.clone();
+        let mut open = true;
+        let window = egui::Window::new("Preferences").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
+        window.open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.set_width(520.0);
+            let list: Vec<StripTab> = TABS
+                .iter()
+                .map(|n| StripTab { icon: None, label: n.to_string(), tip: String::new(), closable: false, color: None })
+                .collect();
+            let fill = ui.visuals().widgets.noninteractive.bg_fill;
+            if let Some(StripEvent::Select(i)) = strip(ui, egui::Id::unique("prefs-tabs"), &list, self.tab, false, fill, &mut |_, _| {}) {
+                self.tab = i;
+            }
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(460.0).min_scrolled_height(420.0).auto_shrink([false, false]).show(ui, |ui| match self
+                .tab
+            {
+                0 => general(ui, s),
+                1 => power_tools(ui, s),
+                2 => fonts(ui, s),
+                3 => editor(ui, s),
+                _ => others(ui, s),
+            });
+            ui.separator();
+            ui.label(RichText::new(format!("Data folder: {}", data_dir.display())).small().color(theme::muted(ui)));
+        });
+        self.open = open;
+        s.sanitize();
+        *s != before
+    }
+}
+
+fn grid(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    egui::Grid::new(id).num_columns(2).spacing([16.0, 7.0]).show(ui, add);
+}
+
+fn general(ui: &mut Ui, s: &mut Settings) {
+    ui.checkbox(&mut s.backquotes, "Generate queries using backquotes")
+        .on_hover_text("For the query builder and Paste SQL statement. Off: quote only names that need it.");
+    ui.checkbox(&mut s.keep_editor_focus, "Keep focus on the SQL editor after query execution");
+    ui.checkbox(&mut s.prompt_unsaved, "Prompt if a tab with unsaved changes is closed")
+        .on_hover_text("Unsaved rows in a grid are always asked about.");
+    ui.checkbox(&mut s.confirm_destructive, "Confirm DROP / TRUNCATE / DELETE or UPDATE without WHERE");
+    ui.checkbox(&mut s.dblclick_pastes_name, "Paste the object name into the editor on double-click");
+    ui.checkbox(&mut s.stop_on_error, "Halt execution of queries on error");
+    ui.checkbox(&mut s.results_on_top, "Show the result, Table Data, Info and History tabs above the editor");
+    ui.add_space(8.0);
+    grid(ui, "prefs-general", |ui| {
+        ui.label("Result row limit");
+        ui.add(egui::DragValue::new(&mut s.result_row_limit).range(0..=10_000_000)).on_hover_text("0 = unlimited");
+        ui.end_row();
+        ui.label("Statement timeout (s)");
+        ui.add(egui::DragValue::new(&mut s.query_timeout_secs).range(0..=86_400)).on_hover_text("0 = none. Applies to new query tabs.");
+        ui.end_row();
+    });
+}
+
+fn power_tools(ui: &mut Ui, s: &mut Settings) {
+    ui.checkbox(&mut s.autocomplete, "Enable autocomplete");
+    ui.checkbox(&mut s.auto_profile, "Query profiler: explain every SELECT")
+        .on_hover_text("Fills the Profiler tab with the plan of the last SELECT after running.");
+    ui.checkbox(&mut s.notify_finished, "Signal when a long task has finished")
+        .on_hover_text("Asks for attention in the task bar and marks the tab, for tasks of 5 seconds or more.");
+    ui.add_space(8.0);
+    grid(ui, "prefs-power", |ui| {
+        ui.label("History entries kept");
+        ui.add(egui::DragValue::new(&mut s.history_limit).range(10..=100_000));
+        ui.end_row();
+    });
+}
+
+fn fonts(ui: &mut Ui, s: &mut Settings) {
+    grid(ui, "prefs-theme", |ui| {
+        ui.label("Theme");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut s.theme, Theme::Light, "Light");
+            ui.selectable_value(&mut s.theme, Theme::Dark, "Dark");
+            ui.selectable_value(&mut s.theme, Theme::System, "Same as the system");
+        });
+        ui.end_row();
+        ui.label("General font size");
+        ui.add(egui::DragValue::new(&mut s.font_size).range(9.0..=24.0).speed(0.1).suffix(" pt"));
+        ui.end_row();
+    });
+    ui.add_space(6.0);
+    ui.label(RichText::new("Fonts per area").strong());
+    let files = theme::system_fonts();
+    let general = s.font_size;
+    egui::Grid::new("prefs-fonts").num_columns(3).spacing([12.0, 7.0]).show(ui, |ui| {
+        for area in Area::ALL {
+            let f = &mut s.fonts;
+            let font = match area {
+                Area::Editor => &mut f.editor,
+                Area::Grid => &mut f.grid,
+                Area::Tree => &mut f.tree,
+                Area::Messages => &mut f.messages,
+            };
+            ui.label(area.label());
+            font_file(ui, area, font, &files);
+            let mut size = font.size_or(general);
+            ui.horizontal(|ui| {
+                if ui.add(egui::DragValue::new(&mut size).range(8.0..=32.0).suffix(" pt")).changed() {
+                    font.size = size;
+                }
+                if ui.add_enabled(font.size > 0.0, egui::Button::new("general")).clicked() {
+                    font.size = 0.0;
+                }
+            });
+            ui.end_row();
+        }
+    });
+    ui.add_space(8.0);
+    let dark = ui.visuals().dark_mode;
+    ui.label(RichText::new(format!("Editor colours of the {} theme", if dark { "dark" } else { "light" })).strong());
+    let colors = if dark { &mut s.dark_colors } else { &mut s.light_colors };
+    egui::Grid::new("prefs-colors").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+        for (i, (name, label)) in theme::COLOR_NAMES.into_iter().enumerate() {
+            ui.label(label);
+            let d = theme::default_color(dark, name);
+            let mut rgb = colors.get(name).copied().unwrap_or([d.r(), d.g(), d.b()]);
+            if color_button(ui, &mut rgb) {
+                colors.insert(name.to_string(), rgb);
+            }
+            if i % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
+    if ui.add_enabled(!colors.is_empty(), egui::Button::new("Restore the theme's colours")).clicked() {
+        colors.clear();
+    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label("Object browser colour");
+        let t = theme::tree_bg(dark);
+        let mut rgb = s.tree_color.unwrap_or([t.r(), t.g(), t.b()]);
+        if color_button(ui, &mut rgb) {
+            s.tree_color = Some(rgb);
+        }
+        if ui.add_enabled(s.tree_color.is_some(), egui::Button::new("theme's")).clicked() {
+            s.tree_color = None;
+        }
+    });
+    ui.label(RichText::new("A connection's own colour replaces it.").small().color(theme::muted(ui)));
+}
+
+/// A colour button with an outline, so that white shows on white.
+fn color_button(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
+    let r = ui.color_edit_button_srgb(rgb);
+    let line = egui::Stroke::new(1.0, theme::muted(ui));
+    ui.painter().rect_stroke(r.rect, 2.0, line, egui::StrokeKind::Outside);
+    r.changed()
+}
+
+fn font_file(ui: &mut Ui, area: Area, font: &mut AreaFont, files: &[(&str, &str)]) {
+    let name = |file: &str| {
+        let known = files.iter().find(|f| f.1 == file).map(|f| f.0.to_string());
+        known.unwrap_or_else(|| Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+    };
+    let shown = if font.file.is_empty() { "Default".to_string() } else { name(&font.file) };
+    egui::ComboBox::from_id_salt(("font", area.label())).selected_text(shown).width(170.0).height(300.0).show_ui(ui, |ui| {
+        ui.selectable_value(&mut font.file, String::new(), "Default");
+        for (label, file) in files {
+            ui.selectable_value(&mut font.file, file.to_string(), *label);
+        }
+        if ui.button("Choose a font file…").clicked() {
+            if let Some(p) = rfd::FileDialog::new().add_filter("Fonts", &["ttf", "otf", "ttc"]).pick_file() {
+                font.file = p.display().to_string();
+            }
+            ui.close();
+        }
+    });
+}
+
+fn editor(ui: &mut Ui, s: &mut Settings) {
+    grid(ui, "prefs-editor", |ui| {
+        ui.label("Execute queries with");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut s.execute_f5, false, "F9").on_hover_text("F5 refreshes the object browser");
+            ui.selectable_value(&mut s.execute_f5, true, "F5").on_hover_text("F9 refreshes the object browser");
+        });
+        ui.end_row();
+    });
+    ui.checkbox(&mut s.show_line_numbers, "Show line numbers");
+    // More editor options: call `widgets::editor::editor_settings_ui(ui, s)` here.
+}
+
+fn others(ui: &mut Ui, s: &mut Settings) {
+    ui.checkbox(&mut s.restore_session, "Restore session on startup")
+        .on_hover_text("Connections with a saved password and their query tabs. Passwords are never written to the session file.");
+    ui.checkbox(&mut s.refresh_table_on_focus, "Automatically refresh the Table Data tab when it is opened");
+    ui.checkbox(&mut s.auto_paging, "Show table data page by page");
+    ui.checkbox(&mut s.check_updates, "Check for a newer version at start")
+        .on_hover_text("Asks GitHub for the latest release. Nothing about you or your connections is sent.");
+    ui.add_space(8.0);
+    grid(ui, "prefs-others", |ui| {
+        ui.label("Rows per page");
+        ui.add(egui::DragValue::new(&mut s.page_size).range(10..=100_000));
+        ui.end_row();
+        ui.label("Tab shown in a new query tab");
+        let tabs = [
+            (StartTab::Messages, "Messages"),
+            (StartTab::TableData, "Table Data"),
+            (StartTab::Info, "Info"),
+            (StartTab::History, "History"),
+        ];
+        let shown = tabs.iter().find(|t| t.0 == s.start_tab).map(|t| t.1).unwrap_or_default();
+        egui::ComboBox::from_id_salt("start-tab").selected_text(shown).show_ui(ui, |ui| {
+            for (t, l) in tabs {
+                ui.selectable_value(&mut s.start_tab, t, l);
+            }
+        });
+        ui.end_row();
+        ui.label("Auto-lock (min)");
+        ui.add(egui::DragValue::new(&mut s.auto_lock_minutes).range(0..=1440))
+            .on_hover_text("Lock the vault and disconnect after this much inactivity. 0 = never.");
+        ui.end_row();
+    });
+}

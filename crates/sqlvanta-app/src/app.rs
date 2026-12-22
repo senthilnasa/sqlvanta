@@ -1,33 +1,45 @@
 //! Application shell: one workspace per connection (object browser and
 //! tabs), menu bar, toolbar, shortcuts, status bar and dialogs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{Key, KeyboardShortcut, Modifiers, RichText};
 use sqlvanta_core::config::{Settings, Theme};
 use sqlvanta_core::db::admin::TableMaintenance;
 use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::engine::Session;
-use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile};
-use sqlvanta_core::store::{History, ProfileStore};
+use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile, EngineKind};
+use sqlvanta_core::store::{History, ProfileStore, Recent, SavedConnection, SavedTab, SessionFile};
 use sqlvanta_core::vault::Vault;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::connections::{ConnectionManager, ManagerAction, PasswordPrompt};
 use crate::explorer::{self, Explorer, ObjCmd, Paste};
+use crate::help::{self, ErrorDialog, UpdateCheck};
 use crate::icons::{self, menu_item, Icon};
 use crate::login::{Login, LoginResult};
+use crate::prefs::Preferences;
 use crate::runtime::{self, Task};
+use crate::session::{self, Keeper};
 use crate::tabs::{query::QueryTab, table::TableTab, Action, AppCtx, Cmd, Panes, Selection, ServerHandle, TabStatus, TabView};
 use crate::theme;
 use crate::toast::Toasts;
-use crate::widgets::strip::{strip, StripEvent, StripTab};
+use crate::transfer::Transfer;
+use crate::widgets::strip::{strip, strip_with, StripEvent, StripTab};
 
 type ConnectTask = Task<Result<(ConnectionProfile, Session), String>>;
+/// A task running at least this long is worth a signal when it ends.
+const LONG_TASK: Duration = Duration::from_secs(5);
+
+/// Identity of a tab while it is open.
+fn tab_id(t: &dyn TabView) -> usize {
+    t as *const dyn TabView as *const u8 as usize
+}
+
 /// Result message, outcome, and the explorer node to refresh.
 type SqlTask = Task<(String, Result<String, String>, Option<(Uuid, Option<String>)>)>;
 
@@ -83,12 +95,47 @@ impl Workspace {
         self.counter += 1;
         let db = database
             .or_else(|| self.explorer.selected.database().map(str::to_string))
-            .or_else(|| (!s.session.profile().database.is_empty()).then(|| s.session.profile().database.clone()));
+            .or_else(|| Some(s.session.profile().first_database().to_string()).filter(|d| !d.is_empty()));
         self.add(Box::new(QueryTab::new(s, db, sql, self.counter)));
     }
 
-    fn dirty(&self) -> bool {
-        self.tabs.iter().any(|t| t.dirty())
+    /// Whether closing the workspace would lose something worth asking about.
+    fn dirty(&self, prompt: bool) -> bool {
+        self.tabs.iter().any(|t| unsaved(t.as_ref(), prompt))
+    }
+
+    /// Put the tabs of a saved session back.
+    fn restore(&mut self, saved: SavedConnection) {
+        let Some(server) = self.server.clone() else { return };
+        for t in saved.tabs {
+            self.counter += 1;
+            self.tabs.push(Box::new(QueryTab::restore(server.clone(), t, self.counter)));
+        }
+        self.active = saved.active.min(self.tabs.len().saturating_sub(1));
+    }
+
+    /// The query tabs as they are written to the session file.
+    fn saved_tabs(&self) -> (Vec<SavedTab>, usize) {
+        let mut active = 0;
+        let mut tabs = Vec::new();
+        for (i, t) in self.tabs.iter().enumerate() {
+            if let Some(saved) = t.snapshot() {
+                if i <= self.active {
+                    active = tabs.len();
+                }
+                tabs.push(saved);
+            }
+        }
+        (tabs, active)
+    }
+}
+
+/// With the prompt switched off only unsaved data is asked about.
+fn unsaved(t: &dyn TabView, prompt: bool) -> bool {
+    if prompt {
+        t.dirty()
+    } else {
+        t.unsaved_data()
     }
 }
 
@@ -100,6 +147,7 @@ enum Closing {
     AllTabs,
     Connection(usize),
     AllConnections,
+    Lock,
     Quit,
 }
 
@@ -126,6 +174,14 @@ enum Do {
     Schedules,
     Snippets,
     Shortcuts,
+    Help,
+    CheckUpdates,
+    OpenLog,
+    ExportConnections,
+    ImportConnections,
+    OpenRecent(PathBuf),
+    OpenSession,
+    SaveSession,
     About,
     Browser,
     Filter,
@@ -149,7 +205,7 @@ const NONE: Modifiers = Modifiers::NONE;
 
 /// Every global shortcut: keys, action and its line in the shortcut list.
 /// The first entry for an action is the one shown in the menus.
-fn shortcuts() -> Vec<(Modifiers, Key, Do, &'static str)> {
+fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
     let cs = CTRL | SHIFT;
     let ca = CTRL | ALT;
     let sa = SHIFT | ALT;
@@ -226,12 +282,23 @@ fn shortcuts() -> Vec<(Modifiers, Key, Do, &'static str)> {
         (CTRL, Key::Plus, Do::Font(1.0), "Larger text"),
         (CTRL, Key::Equals, Do::Font(1.0), "Larger text"),
         (CTRL, Key::Minus, Do::Font(-1.0), "Smaller text"),
-        (NONE, Key::F1, Do::Shortcuts, "This list"),
+        (NONE, Key::F1, Do::Help, "Help for this screen"),
+        (SHIFT, Key::F1, Do::Shortcuts, "This list"),
     ];
     const NUM: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
     for (i, k) in NUM.into_iter().enumerate() {
         v.push((CTRL, k, Do::Connection(i + 1), if i == 0 { "Connection 1 to 8, 9 = last" } else { "" }));
         v.push((ALT, k, t(Cmd::LowerTab(i + 1)), if i == 0 { "Result tab 1 to 8, 9 = last" } else { "" }));
+    }
+    // The preference swaps the execute and refresh keys.
+    if execute_f5 {
+        for s in v.iter_mut().filter(|s| !s.0.alt) {
+            s.1 = match s.1 {
+                Key::F5 => Key::F9,
+                Key::F9 => Key::F5,
+                k => k,
+            };
+        }
     }
     // More specific modifiers must be consumed first.
     v.sort_by_key(|s| std::cmp::Reverse(s.0.command as u8 + s.0.shift as u8 + s.0.alt as u8));
@@ -258,7 +325,19 @@ fn key_text(m: Modifiers, k: Key) -> String {
 pub struct SqlVantaApp {
     data_dir: PathBuf,
     settings: Settings,
-    settings_open: bool,
+    prefs: Preferences,
+    transfer: Transfer,
+    update: UpdateCheck,
+    error: Option<ErrorDialog>,
+    session: Keeper,
+    /// Files given before a connection existed to show them.
+    queued_files: Vec<PathBuf>,
+    /// Since when each tab has had a task running.
+    busy_since: HashMap<usize, Instant>,
+    /// Tabs whose long task ended while they were not looked at.
+    finished: HashSet<usize>,
+    /// Since when a connect or a statement of the shell has been running.
+    waiting_since: Option<Instant>,
     vault: Option<Vault>,
     login: Login,
     profiles: ProfileStore,
@@ -292,10 +371,11 @@ pub struct SqlVantaApp {
 }
 
 impl SqlVantaApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, files: Vec<PathBuf>) -> Self {
         let mut settings = Settings::load(&data_dir).unwrap_or_default();
         settings.sanitize();
-        theme::install_fonts(&cc.egui_ctx);
+        theme::install_fonts(&cc.egui_ctx, &settings.fonts);
+        theme::customize(&settings);
         theme::apply(&cc.egui_ctx, settings.theme, settings.font_size);
         let mut profiles = ProfileStore::load(&data_dir).unwrap_or_else(|e| {
             tracing::error!("cannot load connections: {e}");
@@ -321,7 +401,15 @@ impl SqlVantaApp {
         Self {
             data_dir,
             settings,
-            settings_open: false,
+            prefs: Preferences::default(),
+            transfer: Transfer::default(),
+            update: UpdateCheck::default(),
+            error: None,
+            session: Keeper::default(),
+            queued_files: files,
+            busy_since: HashMap::new(),
+            finished: HashSet::new(),
+            waiting_since: None,
             vault,
             login: Login::default(),
             profiles,
@@ -387,6 +475,23 @@ impl SqlVantaApp {
                 Ok((profile, s))
             }),
         ));
+    }
+
+    /// Give the current connection another object browser colour and keep it
+    /// with its profile.
+    fn set_color(&mut self, color: Option<[u8; 3]>) {
+        let Some(w) = self.spaces.get_mut(self.cur) else { return };
+        let Some(s) = w.server.as_mut() else { return };
+        s.color = color;
+        self.servers.insert(s.id, s.clone());
+        let origin = self.session.origin(s.id);
+        let Some(mut p) = self.profiles.profiles.iter().find(|p| p.id == origin).cloned() else { return };
+        p.color = color;
+        let keep = !p.ephemeral;
+        self.profiles.upsert(p);
+        if let Some(Err(e)) = keep.then(|| self.profiles.save()) {
+            self.toasts.error(format!("Cannot save the connection: {e}"));
+        }
     }
 
     fn workspace(&mut self, server: Uuid) -> Option<&mut Workspace> {
@@ -467,13 +572,13 @@ impl SqlVantaApp {
                 }
                 Action::OpenTable { server, database, table, is_view, new_tab } => {
                     self.goto_server(server);
-                    let size = self.settings.page_size;
+                    let (size, paged) = (self.settings.page_size, self.settings.auto_paging);
                     if let Some(w) = self.workspace(server) {
                         let kind = if is_view { ObjectKind::View } else { ObjectKind::Table };
                         w.explorer.reveal(explorer::Node::Object(database.clone(), kind, table.clone()));
                         if new_tab {
                             let s = w.server.clone().expect("workspace of a server");
-                            w.add(Box::new(TableTab::new(s, database, table, is_view, size)));
+                            w.add(Box::new(TableTab::new(s, database, table, is_view, size).paged(paged)));
                         } else {
                             self.panes.results = true;
                             self.query_command(&Cmd::ShowTable { database, table, is_view }, ctx, &mut more);
@@ -553,13 +658,14 @@ impl SqlVantaApp {
     /// Close something, asking first when edits would be lost.
     fn request_close(&mut self, c: Closing, ctx: &egui::Context) {
         let w = self.spaces.get(self.cur);
-        let tab = |i: usize| w.and_then(|w| w.tabs.get(i)).is_some_and(|t| t.dirty());
+        let prompt = self.settings.prompt_unsaved;
+        let tab = |i: usize| w.and_then(|w| w.tabs.get(i)).is_some_and(|t| unsaved(t.as_ref(), prompt));
         let dirty = match c {
             Closing::Tab(i) => tab(i),
             Closing::OtherTabs(k) => w.is_some_and(|w| (0..w.tabs.len()).any(|i| i != k && tab(i))),
-            Closing::AllTabs => w.is_some_and(|w| w.dirty()),
-            Closing::Connection(i) => self.spaces.get(i).is_some_and(|w| w.dirty()),
-            Closing::AllConnections | Closing::Quit => self.spaces.iter().any(|w| w.dirty()),
+            Closing::AllTabs => w.is_some_and(|w| w.dirty(prompt)),
+            Closing::Connection(i) => self.spaces.get(i).is_some_and(|w| w.dirty(prompt)),
+            Closing::AllConnections | Closing::Lock | Closing::Quit => self.spaces.iter().any(|w| w.dirty(prompt)),
         };
         if dirty {
             self.closing = Some(c);
@@ -595,6 +701,7 @@ impl SqlVantaApp {
                     self.disconnect(0);
                 }
             }
+            Closing::Lock => self.lock(),
             Closing::Quit => {
                 self.allow_quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -611,19 +718,24 @@ impl SqlVantaApp {
                     Ok((profile, session)) => {
                         let info = session.info().label();
                         let id = profile.id;
-                        let db = profile.database.clone();
+                        let db = profile.first_database().to_string();
                         let h = ServerHandle { id, name: profile.name.clone(), session: Arc::new(session), color: profile.color };
                         self.servers.insert(id, h.clone());
                         let mut w = Workspace::new(Some(h));
                         if !db.is_empty() {
                             w.explorer.reveal(explorer::Node::Folder(db, ObjectKind::Table));
                         }
-                        w.new_query(None, String::new());
+                        if let Some(saved) = self.session.take_pending(id, &name) {
+                            w.restore(saved);
+                        }
+                        if w.tabs.is_empty() {
+                            w.new_query(None, String::new());
+                        }
                         self.spaces.push(w);
                         self.cur = self.spaces.len() - 1;
                         self.toasts.success(format!("Connected to {name} ({info})"));
                     }
-                    Err(e) => self.toasts.error(format!("{name}: {e}")),
+                    Err(error) => self.error = Some(ErrorDialog { title: format!("Cannot connect to {name}"), error }),
                 }
             } else {
                 i += 1;
@@ -649,10 +761,13 @@ impl SqlVantaApp {
     }
 
     fn lock(&mut self) {
+        self.save_session();
         while !self.spaces.is_empty() {
             self.disconnect(0);
         }
         self.vault = None;
+        // Restore again after the next unlock.
+        self.session.started = false;
     }
 
     /// Open a second connection with the settings of the current one.
@@ -671,10 +786,165 @@ impl SqlVantaApp {
         if let Some(pw) = &pw {
             self.env_passwords.insert(p.id, pw.clone());
         }
+        self.session.clone_of.insert(p.id, self.session.origin(old.id));
         self.connect(ctx, p, pw, ssh);
     }
 
+    /// What is open now, as written to a session file.
+    fn session_file(&self) -> SessionFile {
+        let open: Vec<SavedConnection> = self
+            .spaces
+            .iter()
+            .filter_map(|w| {
+                let s = w.server.as_ref()?;
+                let (tabs, active) = w.saved_tabs();
+                Some(SavedConnection { profile: self.session.origin(s.id), name: s.name.clone(), tabs, active })
+            })
+            .collect();
+        self.session.file(open, self.cur)
+    }
+
+    fn save_session(&mut self) {
+        if self.settings.restore_session && self.session.started && self.vault.is_some() {
+            let file = self.session_file();
+            self.session.write(&SessionFile::path(&self.data_dir), file);
+        }
+    }
+
+    fn has_secret(&self, p: &ConnectionProfile) -> bool {
+        !p.engine.is_networked()
+            || self.env_passwords.contains_key(&p.id)
+            || p.save_password
+            || self.vault.as_ref().is_some_and(|v| v.get(&p.id.to_string()).ok().flatten().is_some())
+    }
+
+    /// Reopen the connections of a session. Those without a saved password
+    /// wait, with their tabs, until connected by hand.
+    fn restore_session(&mut self, path: &std::path::Path, ctx: &egui::Context) -> bool {
+        let file = match SessionFile::load(path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.toasts.error(format!("Cannot read the session {}: {e}", path.display()));
+                return false;
+            }
+        };
+        let mut started = false;
+        let mut used = HashSet::new();
+        for saved in file.connections {
+            let Some(p) = session::profile_for(&saved, &self.profiles.profiles).cloned() else {
+                self.session.pending.push(saved);
+                continue;
+            };
+            let can = self.has_secret(&p);
+            let p = if used.insert(p.id) && !self.servers.contains_key(&p.id) {
+                p
+            } else {
+                // A second connection of the same profile.
+                let copy = ConnectionProfile { id: Uuid::new_v4(), name: saved.name.clone(), ephemeral: true, ..p.clone() };
+                self.session.clone_of.insert(copy.id, p.id);
+                if let Some(pw) = self.env_passwords.get(&p.id) {
+                    self.env_passwords.insert(copy.id, pw.clone());
+                }
+                copy
+            };
+            self.session.pending.push(saved);
+            if can {
+                let origin = self.session.origin(p.id);
+                let secret = |k: String| self.vault.as_ref().and_then(|v| v.get(&k).ok().flatten()).map(|s| Zeroizing::new(s.to_string()));
+                let password = secret(origin.to_string()).or_else(|| self.env_passwords.get(&p.id).cloned());
+                let ssh = secret(format!("{origin}:ssh"));
+                started = true;
+                self.connect(ctx, p, password, ssh);
+            }
+        }
+        started
+    }
+
+    /// Once after unlocking: restore the last session and, if asked for, look
+    /// for a newer release.
+    fn start_up(&mut self, ctx: &egui::Context) {
+        if self.session.started {
+            return;
+        }
+        // The screenshot tool connects by itself.
+        let tool = self.devshot.is_some() && crate::devshot::dev_var("SQLVANTA_DEV_RESTORE").is_none();
+        self.session.pending.clear();
+        if self.settings.restore_session && !tool && self.restore_session(&SessionFile::path(&self.data_dir), ctx) {
+            self.manager.open = false;
+        }
+        self.session.started = true;
+        if self.settings.check_updates && !tool {
+            self.update.start(ctx, false);
+        }
+    }
+
+    /// Watch the tasks: signal long ones that ended, and keep idle
+    /// connections alive.
+    fn watch_tasks(&mut self, ctx: &egui::Context) {
+        let looking = ctx.input(|i| i.viewport().focused != Some(false));
+        let notify = self.settings.notify_finished;
+        let mut ended = false;
+        let mut open = HashSet::new();
+        for (wi, w) in self.spaces.iter_mut().enumerate() {
+            let pinging = w.server.as_ref().is_some_and(|s| s.session.profile().keepalive_secs > 0);
+            if pinging {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+            for (i, t) in w.tabs.iter_mut().enumerate() {
+                if pinging {
+                    t.keep_alive(ctx);
+                }
+                let id = tab_id(t.as_ref());
+                open.insert(id);
+                if t.busy() {
+                    self.busy_since.entry(id).or_insert_with(Instant::now);
+                    self.finished.remove(&id);
+                } else if self.busy_since.remove(&id).is_some_and(|since| since.elapsed() >= LONG_TASK) && notify {
+                    self.finished.insert(id);
+                    ended = true;
+                }
+                if looking && wi == self.cur && i == w.active {
+                    self.finished.remove(&id);
+                }
+            }
+        }
+        self.busy_since.retain(|id, _| open.contains(id));
+        self.finished.retain(|id| open.contains(id));
+        if !self.connecting.is_empty() || !self.sql_tasks.is_empty() {
+            self.waiting_since.get_or_insert_with(Instant::now);
+        } else if self.waiting_since.take().is_some_and(|since| since.elapsed() >= LONG_TASK) && notify {
+            ended = true;
+        }
+        if ended && !looking {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+        }
+    }
+
+    /// Open a saved session file, schema design or SQL file.
+    fn open_path(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if name.ends_with(".sqlvanta-session.json") {
+            self.restore_session(&path, ctx);
+        } else if name.ends_with(".json") {
+            let Some(w) = self.spaces.get_mut(self.cur) else {
+                self.queued_files.push(path);
+                return;
+            };
+            let Some(s) = w.server.clone() else { return };
+            let db = w.explorer.selected.database().map(str::to_string);
+            let db = db.unwrap_or_else(|| s.session.profile().first_database().to_string());
+            w.add(Box::new(crate::tabs::er::ErTab::new(s, db).with_layout(path)));
+        } else {
+            self.open_files(vec![path]);
+        }
+    }
+
     fn open_files(&mut self, paths: Vec<PathBuf>) {
+        if self.current_server().is_none() {
+            self.toasts.info("The file opens once you are connected to a server.");
+            self.queued_files.extend(paths);
+            return;
+        }
         for p in paths {
             let text = match std::fs::read(&p) {
                 Ok(b) => String::from_utf8(b).unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect()),
@@ -683,10 +953,8 @@ impl SqlVantaApp {
                     continue;
                 }
             };
-            let Some(s) = self.current_server() else {
-                self.toasts.warn("Connect to a server first, then open the file.");
-                return;
-            };
+            let Some(s) = self.current_server() else { return };
+            Recent::add(&self.data_dir, false, &p);
             let w = &mut self.spaces[self.cur];
             w.counter += 1;
             let db = w.explorer.selected.database().map(str::to_string);
@@ -759,8 +1027,35 @@ impl SqlVantaApp {
                     }
                 }
             }
-            Do::Settings => self.settings_open = true,
-            Do::Lock => self.request_close(Closing::AllConnections, ctx),
+            Do::Settings => self.prefs.open = true,
+            Do::Lock => self.request_close(Closing::Lock, ctx),
+            Do::Help => {
+                let tab = self.spaces.get(self.cur).and_then(|w| w.tabs.get(w.active)).map(|t| t.icon());
+                ctx.open_url(egui::OpenUrl::new_tab(help::docs_url(self.manager.open, tab)));
+            }
+            Do::CheckUpdates => self.update.start(ctx, true),
+            Do::OpenLog => {
+                if let Err(e) = help::open_folder(&self.data_dir) {
+                    self.toasts.error(e);
+                }
+            }
+            Do::ExportConnections => self.transfer = Transfer::export(&self.profiles),
+            Do::ImportConnections => self.transfer = Transfer::import(&mut self.toasts),
+            Do::OpenRecent(p) => self.open_path(p, ctx),
+            Do::OpenSession => {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Session", &["json"]).pick_file() {
+                    self.restore_session(&p, ctx);
+                }
+            }
+            Do::SaveSession => {
+                let dialog = rfd::FileDialog::new().add_filter("Session", &["json"]).set_file_name("work.sqlvanta-session.json");
+                if let Some(p) = dialog.save_file() {
+                    match self.session_file().save(&p) {
+                        Ok(()) => self.toasts.success(format!("Session saved to {}", p.display())),
+                        Err(e) => self.toasts.error(format!("Cannot save the session: {e}")),
+                    }
+                }
+            }
             Do::Quit => self.request_close(Closing::Quit, ctx),
             Do::Schedules => self.add_tab(Box::new(crate::tabs::schedules::SchedulesTab::new())),
             Do::Snippets => {
@@ -805,7 +1100,7 @@ impl SqlVantaApp {
                 self.settings.theme = t;
                 let _ = self.settings.save(&self.data_dir);
             }
-            Do::Undo | Do::Redo | Do::SelectAll => {
+            d @ (Do::Undo | Do::Redo | Do::SelectAll) => {
                 self.tab_command(&Cmd::FocusEditor, ctx, actions);
                 let key = match d {
                     Do::Undo => Key::Z,
@@ -828,7 +1123,7 @@ impl SqlVantaApp {
     }
 
     fn menu_bar(&self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
-        let keys = shortcuts();
+        let keys = shortcuts(self.settings.execute_f5);
         let server = self.current_server();
         let on = server.is_some();
         let ex = self.spaces.get(self.cur).map(|w| &w.explorer);
@@ -862,6 +1157,18 @@ impl SqlVantaApp {
                 add(ui, is_query, None, "Open in current tab…", Do::Tab(Cmd::OpenHere));
                 add(ui, on, Some(Icon::Save), "Save", Do::Tab(Cmd::Save));
                 add(ui, is_query, None, "Save as…", Do::Tab(Cmd::SaveAs));
+                ui.menu_button("      Recent SQL files", |ui| {
+                    for p in recent_menu(ui, Recent::load(&self.data_dir).sql) {
+                        add(ui, true, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
+                    }
+                });
+                ui.menu_button("      Recent schema design files", |ui| {
+                    for p in recent_menu(ui, Recent::load(&self.data_dir).designs) {
+                        add(ui, on, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
+                    }
+                });
+                add(ui, true, None, "Open session…", Do::OpenSession);
+                add(ui, on, None, "Save session as…", Do::SaveSession);
                 ui.separator();
                 add(ui, is_query, None, "Rename tab…", Do::RenameTab);
                 add(ui, on, None, "Close tab", Do::CloseTab);
@@ -1007,6 +1314,9 @@ impl SqlVantaApp {
                 });
                 add(ui, true, None, "Larger text", Do::Font(1.0));
                 add(ui, true, None, "Smaller text", Do::Font(-1.0));
+                ui.separator();
+                add(ui, true, None, "Export connection details…", Do::ExportConnections);
+                add(ui, true, None, "Import connection details…", Do::ImportConnections);
                 add(ui, true, None, "Preferences…", Do::Settings);
             });
             ui.menu_button("Powertools", |ui| {
@@ -1032,9 +1342,12 @@ impl SqlVantaApp {
                 }
             });
             ui.menu_button("Help", |ui| {
+                add(ui, true, None, "Help for this screen", Do::Help);
                 add(ui, true, None, "Keyboard shortcuts", Do::Shortcuts);
                 add(ui, true, None, "Documentation", Do::Website("https://sqlvanta.senthilnasa.me"));
                 ui.separator();
+                add(ui, true, None, "Check for updates…", Do::CheckUpdates);
+                add(ui, true, None, "Open log folder", Do::OpenLog);
                 add(ui, true, Some(Icon::Info), "About SQLvanta", Do::About);
             });
         });
@@ -1063,16 +1376,17 @@ impl SqlVantaApp {
             }
         };
         ui.spacing_mut().item_spacing.x = 1.0;
+        let (run, refresh) = if self.settings.execute_f5 { ("F5", "F9") } else { ("F9", "F5") };
         let t = Do::Tab;
         b(ui, Icon::Plug, true, "New connection (Ctrl+M)", Do::Connect);
         b(ui, Icon::NewQuery, on, "New query editor (Ctrl+T)", Do::NewQuery);
         ui.separator();
-        b(ui, Icon::Run, q && !running, "Execute query (F9)", t(Cmd::RunCurrent));
-        b(ui, Icon::RunAll, q && !running, "Execute all queries (Shift+F9)", t(Cmd::RunAll));
+        b(ui, Icon::Run, q && !running, &format!("Execute query ({run})"), t(Cmd::RunCurrent));
+        b(ui, Icon::RunAll, q && !running, &format!("Execute all queries (Shift+{run})"), t(Cmd::RunAll));
         b(ui, Icon::RunEdit, q && !running, "Execute query and edit the result (F8)", t(Cmd::RunEdit));
         b(ui, Icon::Stop, running, "Stop the running query (Esc)", t(Cmd::Stop));
         ui.separator();
-        b(ui, Icon::Refresh, on, "Refresh object browser (F5)", Do::Obj(ObjCmd::Refresh));
+        b(ui, Icon::Refresh, on, &format!("Refresh object browser ({refresh})"), Do::Obj(ObjCmd::Refresh));
         let cur = query.and_then(|t| t.database()).or_else(|| w.and_then(|w| w.explorer.selected.database().map(str::to_string)));
         let mut pick = None;
         ui.add_enabled_ui(on, |ui| {
@@ -1124,8 +1438,8 @@ impl SqlVantaApp {
             .map(|w| match &w.server {
                 Some(s) => StripTab {
                     icon: Some(Icon::Server),
-                    label: s.name.clone(),
-                    tip: format!("{}\n{}", s.session.profile().display_target(), s.session.info().label()),
+                    label: marked(&self.finished, &w.tabs, s.name.clone()),
+                    tip: connection_tip(s),
                     closable: true,
                     color: s.color.map(theme::rgb),
                 },
@@ -1165,13 +1479,38 @@ impl SqlVantaApp {
 
     fn query_tabs(&mut self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
         let Some(w) = self.spaces.get_mut(self.cur) else { return };
-        let list: Vec<StripTab> =
-            w.tabs.iter().map(|t| StripTab { icon: Some(t.icon()), label: t.title(), tip: t.tip(), closable: true, color: None }).collect();
+        let list: Vec<StripTab> = w
+            .tabs
+            .iter()
+            .map(|t| {
+                let label = marked(&self.finished, std::slice::from_ref(t), t.title());
+                StripTab { icon: Some(t.icon()), label, tip: t.tip(), closable: true, color: None }
+            })
+            .collect();
         let id = egui::Id::unique(("tab-strip", w.id()));
         let fill = theme::strip(ui.visuals().dark_mode);
         let mut close = None;
         let mut rename = None;
-        let ev = strip(ui, id, &list, w.active, w.server.is_some(), fill, &mut |ui, i| {
+        let plus: Vec<(ObjCmd, &str, Icon)> = match &w.server {
+            Some(s) => [(ObjCmd::QueryBuilder, "Query builder", Icon::Builder), (ObjCmd::ErDiagram, "Schema designer", Icon::Diagram)]
+                .into_iter()
+                .filter(|c| w.explorer.enabled(c.0, s))
+                .map(|c| (c.0, c.1, c.2))
+                .collect(),
+            None => Vec::new(),
+        };
+        let mut add = None;
+        let mut plus_menu = |ui: &mut egui::Ui| {
+            if menu_item(ui, true, Some(Icon::NewQuery), "New query editor", "Ctrl+T") {
+                add = Some(Do::NewQuery);
+            }
+            for (c, label, icon) in &plus {
+                if menu_item(ui, true, Some(*icon), label, "") {
+                    add = Some(Do::Obj(*c));
+                }
+            }
+        };
+        let mut context = |ui: &mut egui::Ui, i: usize| {
             if menu_item(ui, list[i].icon == Some(Icon::NewQuery), None, "Rename tab…", "Alt+F2") {
                 rename = Some(i);
             }
@@ -1189,7 +1528,9 @@ impl SqlVantaApp {
             if menu_item(ui, true, Some(Icon::Copy), "Copy name / file path", "") {
                 ui.ctx().copy_text(list[i].tip.clone());
             }
-        });
+        };
+        let ev = strip_with(ui, id, &list, w.active, w.server.is_some(), fill, &mut context, Some(&mut plus_menu));
+        out.extend(add);
         match ev {
             Some(StripEvent::Select(i)) => w.active = i,
             Some(StripEvent::Double(i)) if list[i].icon == Some(Icon::NewQuery) => rename = Some(i),
@@ -1280,67 +1621,19 @@ impl SqlVantaApp {
         });
     }
 
-    fn settings_ui(&mut self, ctx: &egui::Context) {
-        if !self.settings_open {
+    fn preferences_ui(&mut self, ctx: &egui::Context) {
+        let fonts = self.settings.fonts.clone();
+        if !self.prefs.ui(ctx, &mut self.settings, &self.data_dir) {
             return;
         }
-        let mut open = true;
-        let mut changed = false;
-        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            let s = &mut self.settings;
-            egui::Grid::new("settings").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                ui.label("Theme");
-                ui.horizontal(|ui| {
-                    changed |= ui.selectable_value(&mut s.theme, Theme::Dark, "Dark").changed();
-                    changed |= ui.selectable_value(&mut s.theme, Theme::Light, "Light").changed();
-                    changed |= ui.selectable_value(&mut s.theme, Theme::System, "System").changed();
-                });
-                ui.end_row();
-                ui.label("Font size");
-                changed |= ui.add(egui::Slider::new(&mut s.font_size, 9.0..=24.0)).changed();
-                ui.end_row();
-                ui.label("Result row limit");
-                changed |=
-                    ui.add(egui::DragValue::new(&mut s.result_row_limit).range(0..=10_000_000)).on_hover_text("0 = unlimited").changed();
-                ui.end_row();
-                ui.label("Rows per page");
-                changed |= ui.add(egui::DragValue::new(&mut s.page_size).range(10..=100_000)).changed();
-                ui.end_row();
-                ui.label("Statement timeout (s)");
-                changed |= ui
-                    .add(egui::DragValue::new(&mut s.query_timeout_secs).range(0..=86_400))
-                    .on_hover_text("0 = none. Applies to new query tabs.")
-                    .changed();
-                ui.end_row();
-                ui.label("Safety");
-                changed |= ui.checkbox(&mut s.confirm_destructive, "Confirm DROP / TRUNCATE / DELETE or UPDATE without WHERE").changed();
-                ui.end_row();
-                ui.label("Scripts");
-                changed |= ui.checkbox(&mut s.stop_on_error, "Stop at the first error").changed();
-                ui.end_row();
-                ui.label("Editor");
-                changed |= ui.checkbox(&mut s.show_line_numbers, "Line numbers").changed();
-                ui.end_row();
-                ui.label("Auto-lock (min)");
-                changed |= ui
-                    .add(egui::DragValue::new(&mut s.auto_lock_minutes).range(0..=1440))
-                    .on_hover_text("Lock the vault and disconnect after this much inactivity. 0 = never.")
-                    .changed();
-                ui.end_row();
-                ui.label("History entries");
-                changed |= ui.add(egui::DragValue::new(&mut s.history_limit).range(10..=100_000)).changed();
-                ui.end_row();
-            });
-            ui.separator();
-            ui.label(RichText::new(format!("Data folder: {}", self.data_dir.display())).small().color(theme::muted(ui)));
-        });
-        if changed {
-            self.settings.sanitize();
-            if let Err(e) = self.settings.save(&self.data_dir) {
-                self.toasts.error(format!("Cannot save settings: {e}"));
-            }
+        if self.settings.fonts != fonts {
+            theme::install_fonts(ctx, &self.settings.fonts);
         }
-        self.settings_open = open;
+        theme::customize(&self.settings);
+        self.applied_theme = None;
+        if let Err(e) = self.settings.save(&self.data_dir) {
+            self.toasts.error(format!("Cannot save settings: {e}"));
+        }
     }
 
     fn dialogs(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
@@ -1363,7 +1656,7 @@ impl SqlVantaApp {
                     let t = self.spaces.get(self.cur).and_then(|w| w.tabs.get(i)).map(|t| t.title()).unwrap_or_default();
                     format!("“{}” has unsaved changes.", t.trim_end_matches(" •"))
                 }
-                Closing::Quit | Closing::AllConnections => "Some tabs have unsaved changes or queries.".into(),
+                Closing::Quit | Closing::Lock | Closing::AllConnections => "Some tabs have unsaved changes or queries.".into(),
                 _ => "Some of these tabs have unsaved changes or queries.".into(),
             };
             let discard = RichText::new("Discard and close").color(theme::DANGER);
@@ -1409,6 +1702,19 @@ impl SqlVantaApp {
                 self.export = Some(e);
             }
         }
+        self.transfer.ui(ctx, &mut self.profiles, self.vault.as_mut(), &mut self.toasts);
+        self.update.show(ctx, &mut self.toasts);
+        if let Some(e) = self.error.take() {
+            let mut open_log = false;
+            if e.show(ctx, &self.data_dir, &mut open_log) {
+                self.error = Some(e);
+            }
+            if open_log {
+                if let Err(e) = help::open_folder(&self.data_dir) {
+                    self.toasts.error(e);
+                }
+            }
+        }
         if self.show_shortcuts {
             egui::Window::new("Keyboard shortcuts").open(&mut self.show_shortcuts).collapsible(false).default_size([520.0, 520.0]).show(
                 ctx,
@@ -1416,7 +1722,7 @@ impl SqlVantaApp {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         egui::Grid::new("keys").striped(true).num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                             let mut rows: Vec<(String, String)> = Vec::new();
-                            for (m, k, _, text) in shortcuts() {
+                            for (m, k, _, text) in shortcuts(theme::execute_f5()) {
                                 if !text.is_empty() {
                                     match rows.iter_mut().find(|r| r.1 == text) {
                                         Some(r) => r.0 = format!("{}, {}", r.0, key_text(m, k)),
@@ -1463,6 +1769,8 @@ impl SqlVantaApp {
             || self.closing.is_some()
             || self.rename.is_some()
             || self.export.is_some()
+            || self.error.is_some()
+            || self.transfer.is_open()
             || self.manager.open
             || self.pw_prompt.profile.is_some()
     }
@@ -1474,7 +1782,7 @@ impl SqlVantaApp {
         let (true, Some(id)) = (self.connecting.is_empty(), first) else { return };
         self.dev_open = None;
         self.goto_server(id);
-        let db = self.servers[&id].session.profile().database.clone();
+        let db = self.servers[&id].session.profile().first_database().to_string();
         if let Some(w) = self.workspace(id) {
             w.explorer.reveal(explorer::Node::Folder(db, ObjectKind::Table));
         }
@@ -1489,7 +1797,19 @@ impl SqlVantaApp {
             ("lower", n) => {
                 self.tab_command(&Cmd::LowerTab(n.parse().unwrap_or(1)), ctx, actions);
             }
-            ("connections", _) => self.manager.open = true,
+            ("connections", "") => self.manager.open = true,
+            ("connections", tab) => self.manager.show_tab(tab),
+            ("prefs", tab) => {
+                self.prefs.open = true;
+                self.prefs.tab = tab.parse().unwrap_or(0);
+            }
+            ("export", _) => self.transfer = Transfer::export(&self.profiles),
+            ("error", text) => self.error = Some(ErrorDialog { title: "Cannot connect".into(), error: text.into() }),
+            ("tabs", n) => {
+                for _ in 0..n.parse().unwrap_or(14) {
+                    self.perform(Do::NewQuery, ctx, actions);
+                }
+            }
             ("shortcuts", _) => self.show_shortcuts = true,
             ("dashboard", _) => self.perform(obj(ObjCmd::Dashboard), ctx, actions),
             ("builder", _) => self.perform(obj(ObjCmd::QueryBuilder), ctx, actions),
@@ -1513,6 +1833,44 @@ impl SqlVantaApp {
             }
         }
     }
+}
+
+/// The files of a "recent" submenu, with a note when there are none.
+fn recent_menu(ui: &mut egui::Ui, files: Vec<PathBuf>) -> Vec<PathBuf> {
+    if files.is_empty() {
+        ui.label(RichText::new("No recent files").color(theme::muted(ui)));
+    }
+    files
+}
+
+/// `label` with a tick when a long task of one of the tabs has ended.
+fn marked(finished: &HashSet<usize>, tabs: &[Box<dyn TabView>], label: String) -> String {
+    if tabs.iter().any(|t| finished.contains(&tab_id(t.as_ref()))) {
+        format!("✔ {label}")
+    } else {
+        label
+    }
+}
+
+fn connection_tip(s: &ServerHandle) -> String {
+    let p = s.session.profile();
+    let mut tip = format!("{}\n{}", p.display_target(), s.session.info().label());
+    if p.engine.is_networked() {
+        tip.push_str(&format!("\nUser: {}", p.username));
+        let via = match (p.ssh.enabled, s.session.info().tls) {
+            (true, _) => "SSH tunnel",
+            (_, true) => "TLS encryption",
+            _ => "Not encrypted",
+        };
+        tip.push_str(&format!("\n{via}"));
+    }
+    if !p.database.is_empty() {
+        tip.push_str(&format!("\nDatabase: {}", p.database));
+    }
+    if p.read_only {
+        tip.push_str("\nRead-only");
+    }
+    tip
 }
 
 fn picked_theme(ui: &egui::Ui, t: Theme) {
@@ -1582,7 +1940,7 @@ impl eframe::App for SqlVantaApp {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_quit
             && self.devshot.is_none()
-            && self.spaces.iter().any(|w| w.dirty())
+            && self.spaces.iter().any(|w| w.dirty(self.settings.prompt_unsaved))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Some(Closing::Quit);
@@ -1598,7 +1956,20 @@ impl eframe::App for SqlVantaApp {
             return;
         }
 
+        self.start_up(&ctx);
         self.poll();
+        self.watch_tasks(&ctx);
+        if self.session.due() {
+            self.save_session();
+        }
+        if self.session.started {
+            ctx.request_repaint_after(Duration::from_secs(5));
+        }
+        if !self.queued_files.is_empty() && self.current_server().is_some() {
+            for p in std::mem::take(&mut self.queued_files) {
+                self.open_path(p, &ctx);
+            }
+        }
         if std::mem::take(&mut self.dev_connect) {
             for p in self.profiles.profiles.clone() {
                 if p.ephemeral {
@@ -1630,7 +2001,7 @@ impl eframe::App for SqlVantaApp {
         let mut todo: Vec<Do> = Vec::new();
         if !self.modal_open() {
             ctx.input_mut(|i| {
-                for (m, k, d, _) in shortcuts() {
+                for (m, k, d, _) in shortcuts(self.settings.execute_f5) {
                     if i.consume_shortcut(&KeyboardShortcut::new(m, k)) {
                         todo.push(d);
                     }
@@ -1648,15 +2019,22 @@ impl eframe::App for SqlVantaApp {
             egui::Panel::top("connections").frame(egui::Frame::new()).show(ui, |ui| self.connection_tabs(ui, &mut todo));
         }
         let dark = theme::is_dark(self.settings.theme, &ctx);
+        let mut color = None;
         if let Some(w) = self.spaces.get_mut(self.cur).filter(|_| self.panes.browser) {
             if let Some(s) = w.server.clone() {
+                w.explorer.paste_names = self.settings.dblclick_pastes_name;
+                w.explorer.plain_names = !self.settings.backquotes && s.session.profile().engine == EngineKind::MySql;
                 egui::Panel::left("explorer")
-                    .frame(egui::Frame::new().fill(theme::tree_bg(dark)).inner_margin(egui::Margin::symmetric(6, 4)))
+                    .frame(egui::Frame::new().fill(theme::browser_bg(dark, s.color)).inner_margin(egui::Margin::symmetric(6, 4)))
                     .resizable(true)
                     .default_size(270.0)
                     .min_size(150.0)
                     .show(ui, |ui| w.explorer.ui(ui, &s, &mut actions, &mut self.toasts));
+                color = w.explorer.picked_color.take();
             }
+        }
+        if let Some(c) = color {
+            self.set_color(c);
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(ctx.global_style().visuals.panel_fill)).show(ui, |ui| {
             if self.spaces.is_empty() {
@@ -1705,21 +2083,20 @@ impl eframe::App for SqlVantaApp {
         if let Some(ManagerAction::Connect(p, pw, ssh)) = self.pw_prompt.ui(&ctx) {
             self.connect(&ctx, p, pw, ssh);
         }
-        self.settings_ui(&ctx);
+        self.preferences_ui(&ctx);
         self.dialogs(&ctx, &mut actions);
-        let lock = todo.contains(&Do::Lock);
         for d in todo {
             self.perform(d, &ctx, &mut actions);
         }
-        if lock && self.spaces.is_empty() {
-            self.vault = None;
-        }
         self.handle_actions(&ctx, actions);
-        self.toasts.show(&ctx);
+        if let Some(error) = self.toasts.show(&ctx) {
+            self.error = Some(ErrorDialog { title: "Error".into(), error });
+        }
     }
 
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
         let _ = self.settings.save(&self.data_dir);
+        self.save_session();
     }
 }
 
@@ -1729,12 +2106,18 @@ mod tests {
 
     #[test]
     fn shortcuts_are_unique_and_named() {
-        let all = shortcuts();
-        for (i, a) in all.iter().enumerate() {
-            for b in &all[i + 1..] {
-                assert!(a.0 != b.0 || a.1 != b.1, "{} used twice", key_text(a.0, a.1));
+        for f5 in [false, true] {
+            let all = shortcuts(f5);
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    assert!(a.0 != b.0 || a.1 != b.1, "{} used twice", key_text(a.0, a.1));
+                }
             }
         }
+        let key = |f5: bool, d: Do| shortcuts(f5).into_iter().find(|s| s.2 == d && s.0 == NONE).map(|s| s.1);
+        assert_eq!(key(true, Do::Tab(Cmd::RunCurrent)), Some(Key::F5));
+        assert_eq!(key(true, Do::Obj(ObjCmd::Refresh)), Some(Key::F9));
+        assert_eq!(key(false, Do::Tab(Cmd::RunCurrent)), Some(Key::F9));
         assert_eq!(key_text(CTRL | SHIFT, Key::B), "Ctrl+Shift+B");
     }
 }

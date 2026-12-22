@@ -1106,7 +1106,10 @@ impl TabView for QueryBuilderTab {
         }
 
         let spec = self.spec();
-        let sql = generate(&spec);
+        let mut sql = generate(&spec);
+        if !ctx.settings.backquotes {
+            sql = sqlvanta_core::sql::ident::unquote_plain(&sql);
+        }
         self.top_bar(ui, ctx, &sql);
         ui.separator();
 

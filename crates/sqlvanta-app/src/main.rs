@@ -8,18 +8,64 @@ mod connections;
 mod devshot;
 mod explorer;
 mod export;
+mod help;
 mod icons;
 mod login;
 mod plan_view;
+mod prefs;
 mod runtime;
+mod session;
 mod tabs;
 mod theme;
 mod toast;
+mod transfer;
 mod widgets;
+
+use std::path::{Path, PathBuf};
 
 use tracing_subscriber::EnvFilter;
 
+/// The command line: `-dir <folder>` (also `--dir`, `--data-dir`) names the
+/// data folder; other arguments are files to open.
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    dir: Option<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+fn parse_args(args: impl Iterator<Item = String>) -> Args {
+    let mut out = Args::default();
+    let mut args = args;
+    while let Some(a) = args.next() {
+        if matches!(a.as_str(), "-dir" | "--dir" | "--data-dir") {
+            out.dir = args.next().map(PathBuf::from);
+        } else if let Some(d) = a.strip_prefix("--data-dir=") {
+            out.dir = Some(d.into());
+        } else if !a.starts_with('-') {
+            out.files.push(a.into());
+        }
+    }
+    out
+}
+
+/// A relative data folder is found next to the program, so that it works from
+/// a removable drive.
+fn set_data_dir(dir: PathBuf) {
+    let base = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let dir = match base {
+        Some(base) if dir.is_relative() => base.join(dir),
+        _ => dir,
+    };
+    // Before any thread exists; everything that needs the folder reads this.
+    std::env::set_var(sqlvanta_core::config::ENV_DATA_DIR, dir);
+}
+
 fn main() -> eframe::Result {
+    let args = parse_args(std::env::args().skip(1));
+    if let Some(dir) = args.dir {
+        set_data_dir(dir);
+    }
+    let files: Vec<PathBuf> = args.files.into_iter().map(|f| std::path::absolute(&f).unwrap_or(f)).collect();
     let data_dir = match sqlvanta_core::config::data_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -50,5 +96,17 @@ fn main() -> eframe::Result {
             .with_icon(assets::window_icon().unwrap_or_default()),
         ..Default::default()
     };
-    eframe::run_native("SQLvanta", options, Box::new(move |cc| Ok(Box::new(app::SqlVantaApp::new(cc, data_dir)))))
+    eframe::run_native("SQLvanta", options, Box::new(move |cc| Ok(Box::new(app::SqlVantaApp::new(cc, data_dir, files)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_line() {
+        let a = parse_args(["-dir", "Files", "a.sql", "--unknown", "b.sql"].into_iter().map(String::from));
+        assert_eq!(a, Args { dir: Some("Files".into()), files: vec!["a.sql".into(), "b.sql".into()] });
+        assert_eq!(parse_args(["--data-dir=x".to_string()].into_iter()).dir, Some("x".into()));
+    }
 }

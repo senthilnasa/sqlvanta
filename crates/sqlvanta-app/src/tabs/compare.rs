@@ -768,6 +768,12 @@ impl TabView for CompareTab {
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::DbSync
     }
+    fn busy(&mut self) -> bool {
+        self.data_run.as_mut().is_some_and(|r| r.task.working())
+            || self.schema_task.working()
+            || self.apply_task.working()
+            || self.data_apply_task.working()
+    }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }

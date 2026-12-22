@@ -2,7 +2,7 @@
 //! detection and an autocomplete popup.
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{FontId, Key, Modifiers, RichText, TextEdit};
+use egui::{Key, Modifiers, RichText, TextEdit};
 
 use crate::theme;
 
@@ -288,7 +288,10 @@ pub fn code_editor(
     complete: &mut dyn FnMut(&str, usize) -> Completions,
 ) -> EditorOutput {
     let colors = theme::syntax(dark);
-    let font = FontId::monospace(font_size);
+    if let Some(bg) = theme::editor_bg(dark) {
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, bg);
+    }
+    let font = theme::font(theme::Area::Editor, font_size);
 
     // Keys for the popup must be consumed before the TextEdit sees them.
     let mut accept = false;
@@ -340,13 +343,14 @@ pub fn code_editor(
                         nums.push_str(&format!("{n}\n"));
                     }
                     ui.add(
-                        egui::Label::new(RichText::new(nums).font(FontId::monospace(font_size)).color(theme::muted(ui))).selectable(false),
+                        egui::Label::new(RichText::new(nums).font(theme::font(theme::Area::Editor, font_size)).color(theme::muted(ui)))
+                            .selectable(false),
                     );
                 }
                 let te = TextEdit::multiline(text)
                     .id(id)
                     .code_editor()
-                    .font(FontId::monospace(font_size))
+                    .font(theme::font(theme::Area::Editor, font_size))
                     .desired_width(f32::INFINITY)
                     .desired_rows(20)
                     .lock_focus(true)
