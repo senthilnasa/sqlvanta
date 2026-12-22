@@ -30,6 +30,7 @@ use sqlvanta_core::profile::{profiles_from_env, EngineKind};
 use sqlvanta_core::shared::{self, Attachments};
 use sqlvanta_core::store::ProfileStore;
 
+mod nosql;
 mod target;
 use target::resolve;
 
@@ -66,7 +67,8 @@ enum Command {
     },
     /// List tables and views of a database.
     Tables { target: String, database: String },
-    /// Run SQL from -e, a file, or standard input.
+    /// Run SQL from -e, a file, or standard input (MongoDB: mongosh-like
+    /// statements; Redis: one command per line).
     Query {
         target: String,
         /// SQL text.
@@ -311,6 +313,10 @@ async fn run(cmd: Command) -> Result<ExitCode> {
         }
         Command::Databases { target, all } => {
             let s = connect(&target).await?;
+            if !s.kind().is_sql() {
+                nosql::databases(&s, all).await?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut c = s.conn().await?;
             for d in c.list_databases().await? {
                 if all || !is_system_schema(&d.name) {
@@ -321,6 +327,10 @@ async fn run(cmd: Command) -> Result<ExitCode> {
         }
         Command::Tables { target, database } => {
             let s = connect(&target).await?;
+            if !s.kind().is_sql() {
+                nosql::tables(&s, &database).await?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut c = s.conn().await?;
             let o = c.list_objects(&database).await?;
             for t in &o.tables {
@@ -342,7 +352,13 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     io::read_to_string(io::stdin())?
                 }
             };
-            let s = connect(&target).await?;
+            let mut t = resolve(&target)?;
+            t.profile.read_only |= read_only;
+            let s = t.connect().await?;
+            if !s.kind().is_sql() {
+                let ok = nosql::query(&s, &sql, database.as_deref(), limit, continue_on_error).await?;
+                return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+            }
             let mut c = s.conn().await?;
             if let Some(db) = &database {
                 c.use_database(db).await?;
@@ -409,6 +425,10 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             no_use,
         } => {
             let s = connect(&target).await?;
+            if !s.kind().is_sql() {
+                nosql::dump(&s, &databases, tables, output).await?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut databases = databases;
             if databases.is_empty() {
                 if s.kind() != EngineKind::Sqlite {
@@ -478,6 +498,10 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             }
             let what = database.as_deref().map(|d| format!("database {d} on ")).unwrap_or_default();
             confirm(yes, &format!("Restore {} into {what}{}?", input.display(), s.profile().display_target()))?;
+            if !s.kind().is_sql() {
+                nosql::restore(&s, &input, database.as_deref()).await?;
+                return Ok(ExitCode::SUCCESS);
+            }
             // A SQLite database file replaces the database; anything else is a script.
             if let Some(lite) = s.as_sqlite() {
                 if is_sqlite_file(&input) {

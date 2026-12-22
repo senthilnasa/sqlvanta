@@ -466,6 +466,7 @@ pub async fn compare_databases(
         EngineKind::SqlServer => mssql::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::Sqlite => sqlite::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::Oracle => Err(crate::engine::unsupported(a, "schema synchronisation")),
+        EngineKind::MongoDb | EngineKind::Redis => Err(crate::engine::unsupported(a, "schema comparison")),
     }
 }
 

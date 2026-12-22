@@ -292,6 +292,8 @@ fn data_types(kind: EngineKind, server: &ServerInfo) -> Vec<&'static str> {
             "rowid",
             "xmltype",
         ],
+        // Not SQL databases; the designer is not offered for them.
+        EngineKind::MongoDb | EngineKind::Redis => &[],
     };
     let mut types = list.to_vec();
     if kind == EngineKind::MySql {

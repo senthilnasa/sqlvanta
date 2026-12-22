@@ -40,6 +40,8 @@ const METHODS: &[(EngineKind, &[AuthKind])] = {
         (EngineKind::Postgres, &[Password, Ldap, Kerberos, AwsIam, EntraCli, EntraDevice, GoogleIam]),
         (EngineKind::SqlServer, &[Password, Windows, Ntlm, EntraCli, EntraDevice]),
         (EngineKind::Sqlite, &[Password]),
+        (EngineKind::MongoDb, &[Password]),
+        (EngineKind::Redis, &[Password]),
     ]
 };
 

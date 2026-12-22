@@ -686,7 +686,7 @@ impl ImportTab {
     fn target_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Import into").strong());
-            let mut servers: Vec<&ServerHandle> = ctx.servers.values().collect();
+            let mut servers: Vec<&ServerHandle> = ctx.servers.values().filter(|s| s.session.kind().is_sql()).collect();
             servers.sort_by(|a, b| a.name.cmp(&b.name));
             let mut picked = None;
             egui::ComboBox::from_id_salt("imp_target").selected_text(&self.server.name).width(150.0).show_ui(ui, |ui| {
@@ -860,7 +860,7 @@ impl ImportTab {
 
     fn connection_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         ui.horizontal(|ui| {
-            let mut servers: Vec<&ServerHandle> = ctx.servers.values().collect();
+            let mut servers: Vec<&ServerHandle> = ctx.servers.values().filter(|s| s.session.kind().is_sql()).collect();
             servers.sort_by(|a, b| a.name.cmp(&b.name));
             let current = self.source_server.and_then(|id| ctx.server(id));
             let text = current.map_or("Choose connection…", |s| s.name.as_str());

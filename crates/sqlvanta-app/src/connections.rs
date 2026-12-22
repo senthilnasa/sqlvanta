@@ -2,7 +2,7 @@
 
 use egui::RichText;
 use sqlvanta_core::engine::Session;
-use sqlvanta_core::profile::{ConnectionProfile, EngineKind, Secret, SslMode};
+use sqlvanta_core::profile::{ConnectionProfile, EngineKind, MongoMechanism, Secret, SslMode};
 use sqlvanta_core::store::ProfileStore;
 use sqlvanta_core::vault::Vault;
 use uuid::Uuid;
@@ -373,6 +373,7 @@ impl ConnectionManager {
         text(64.0, "MySQL · MariaDB", 12.0);
         text(82.0, "PostgreSQL · SQLite", 12.0);
         text(100.0, "SQL Server · Oracle", 12.0);
+        text(118.0, "MongoDB · Redis", 12.0);
     }
 
     fn buttons(&mut self, ui: &mut egui::Ui, store: &mut ProfileStore, mut vault: Option<&mut Vault>, toasts: &mut crate::toast::Toasts) {
@@ -664,10 +665,11 @@ impl ConnectionManager {
             if before != d.engine {
                 d.set_auth(Default::default());
                 d.port = d.engine.default_port();
-                // Oracle's choice is plain TCP or verified TCPS.
-                if d.engine == EngineKind::Oracle {
+                // Oracle offers plain TCP or verified TCPS, and local MongoDB and
+                // Redis servers speak plain TCP unless set up for TLS.
+                if d.engine == EngineKind::Oracle || !d.engine.is_sql() {
                     d.ssl_mode = SslMode::Disabled;
-                } else if before == EngineKind::Oracle {
+                } else if before == EngineKind::Oracle || !before.is_sql() {
                     d.ssl_mode = SslMode::Preferred;
                 }
                 if d.username.is_empty() || d.username == before.default_user() {
@@ -687,7 +689,12 @@ impl ConnectionManager {
                 return;
             }
             ui.label("Host address");
-            let r = ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.host).hint_text("name, address or a mysql:// style URL"));
+            let hint = match d.engine {
+                EngineKind::MongoDb => "name, address or a mongodb:// or mongodb+srv:// connection string",
+                EngineKind::Redis => "name, address or a redis:// or rediss:// URL",
+                _ => "name, address or a mysql:// style URL",
+            };
+            let r = ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.host).hint_text(hint));
             if r.lost_focus() && d.host.contains("://") {
                 if let Ok((p, pw)) = ConnectionProfile::from_url(&d.name, d.host.trim()) {
                     let (id, name, group) = (d.id, d.name.clone(), d.group.clone());
@@ -704,7 +711,9 @@ impl ConnectionManager {
                 ui.text_edit_singleline(&mut d.username);
                 ui.end_row();
             }
-            if d.needs_password() {
+            // MongoDB shows it before a user name is typed.
+            let mongo_password = d.engine == EngineKind::MongoDb && d.mongo.mechanism != MongoMechanism::X509;
+            if d.needs_password() || mongo_password {
                 ui.label("Password");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut *self.password).password(true).desired_width(180.0));
@@ -713,9 +722,14 @@ impl ConnectionManager {
                 ui.end_row();
             }
             conn_auth::option_rows(ui, d, locked);
+            let has_port = d.has_port();
             ui.label("Port");
-            ui.add_enabled(!locked, egui::DragValue::new(&mut d.port).range(1..=65535));
+            ui.add_enabled(!locked && has_port, egui::DragValue::new(&mut d.port).range(1..=65535));
             ui.end_row();
+            if !d.engine.is_sql() {
+                nosql_rows(ui, d, locked);
+                return;
+            }
             let several = matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer);
             let label = match d.engine {
                 EngineKind::Oracle if d.oracle_sid => "SID",
@@ -760,7 +774,7 @@ impl ConnectionManager {
             }
             ui.checkbox(&mut d.read_only, "Read-only connection").on_hover_text("Block statements that change data or structure");
         });
-        if !d.engine.is_networked() {
+        if !d.engine.is_networked() || !d.engine.is_sql() {
             return;
         }
         ui.add_space(4.0);
@@ -804,14 +818,17 @@ impl ConnectionManager {
 
     fn ssl_tab(&mut self, ui: &mut egui::Ui, locked: bool) {
         let d = &mut self.draft;
-        let client_cert = matches!(d.engine, EngineKind::MySql | EngineKind::Postgres);
+        let client_cert = matches!(d.engine, EngineKind::MySql | EngineKind::Postgres) || !d.engine.is_sql();
+        // Their TLS libraries cannot check the certificate but not the name.
+        let modes: &[SslMode] =
+            if d.engine.is_sql() { &SslMode::ALL } else { &[SslMode::Disabled, SslMode::Preferred, SslMode::VerifyIdentity] };
         egui::Grid::new("ssl_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
             ui.label("Encryption");
             ui.add_enabled_ui(!locked, |ui| {
                 let oracle = d.engine == EngineKind::Oracle;
                 let shown = if oracle && d.ssl_mode == SslMode::Preferred { SslMode::Disabled } else { d.ssl_mode };
                 egui::ComboBox::from_id_salt("ssl").selected_text(shown.label()).width(220.0).show_ui(ui, |ui| {
-                    for m in SslMode::ALL.into_iter().filter(|m| !oracle || *m != SslMode::Preferred) {
+                    for m in modes.iter().copied().filter(|m| !oracle || *m != SslMode::Preferred) {
                         ui.selectable_value(&mut d.ssl_mode, m, m.label());
                     }
                 });
@@ -832,7 +849,8 @@ impl ConnectionManager {
                 file_row(ui, &mut d.ssl_cert_path, "PEM file, only for mutual TLS", &[]);
                 ui.end_row();
                 ui.label("Client key");
-                file_row(ui, &mut d.ssl_key_path, "PEM file", &[]);
+                let hint = if d.engine == EngineKind::MongoDb { "PEM file (empty = in the certificate file)" } else { "PEM file" };
+                file_row(ui, &mut d.ssl_key_path, hint, &[]);
                 ui.end_row();
             }
         });
@@ -861,9 +879,11 @@ impl ConnectionManager {
                 ui.label("Connect timeout");
                 ui.add(egui::DragValue::new(&mut d.connect_timeout_secs).range(1..=300).suffix(" s"));
                 ui.end_row();
-                ui.label("Pool size");
-                ui.add(egui::DragValue::new(&mut d.pool_max).range(1..=32));
-                ui.end_row();
+                if d.engine.is_sql() {
+                    ui.label("Pool size");
+                    ui.add(egui::DragValue::new(&mut d.pool_max).range(1..=32));
+                    ui.end_row();
+                }
             }
             if !mysql {
                 return;
@@ -947,7 +967,44 @@ pub fn engine_icon(e: EngineKind) -> &'static str {
         EngineKind::SqlServer => "🖥",
         EngineKind::Sqlite => "🗄",
         EngineKind::Oracle => "🔶",
+        EngineKind::MongoDb => "🍃",
+        EngineKind::Redis => "🔑",
     }
+}
+
+/// The rows only MongoDB and Redis have.
+fn nosql_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
+    let mongo = d.engine == EngineKind::MongoDb;
+    ui.label(if mongo { "Database" } else { "Database number" });
+    let hint = if mongo { "optional: opened first" } else { "0" };
+    ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
+    ui.end_row();
+    if !mongo {
+        return;
+    }
+    ui.label("DNS");
+    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.srv, "SRV record (mongodb+srv)"));
+    ui.end_row();
+    ui.label("Mechanism");
+    ui.add_enabled_ui(!locked, |ui| {
+        egui::ComboBox::from_id_salt("mechanism").selected_text(d.mongo.mechanism.label()).width(220.0).show_ui(ui, |ui| {
+            for m in MongoMechanism::ALL {
+                ui.selectable_value(&mut d.mongo.mechanism, m, m.label());
+            }
+        });
+    });
+    ui.end_row();
+    if d.mongo.mechanism != MongoMechanism::X509 {
+        ui.label("Authentication database");
+        ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.auth_source).hint_text("admin"));
+        ui.end_row();
+    }
+    ui.label("Replica set");
+    ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.replica_set).hint_text("optional"));
+    ui.end_row();
+    ui.label("Topology");
+    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.direct, "Talk to this server only (direct connection)"));
+    ui.end_row();
 }
 
 /// Ask for a password that is not stored in the vault.

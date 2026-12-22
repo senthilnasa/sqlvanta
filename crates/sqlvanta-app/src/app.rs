@@ -34,6 +34,9 @@ use crate::transfer::Transfer;
 use crate::widgets::strip::{strip, strip_with, StripEvent, StripTab};
 use sqlvanta_core::db::ops::Diagnostic;
 
+#[path = "app_nosql.rs"]
+mod app_nosql;
+
 type ConnectTask = Task<Result<(ConnectionProfile, Session), String>>;
 /// A task running at least this long is worth a signal when it ends.
 const LONG_TASK: Duration = Duration::from_secs(5);
@@ -59,6 +62,8 @@ struct Workspace {
     /// `None` only for the workspace holding tools that need no server.
     server: Option<ServerHandle>,
     explorer: Explorer,
+    /// The browser of a MongoDB or Redis connection, used instead of `explorer`.
+    nosql: Option<crate::nosql::Browser>,
     tabs: Vec<Box<dyn TabView>>,
     active: usize,
     counter: usize,
@@ -66,7 +71,8 @@ struct Workspace {
 
 impl Workspace {
     fn new(server: Option<ServerHandle>) -> Self {
-        Self { server, explorer: Explorer::default(), tabs: Vec::new(), active: 0, counter: 0 }
+        let nosql = server.as_ref().and_then(crate::nosql::Browser::new);
+        Self { server, explorer: Explorer::default(), nosql, tabs: Vec::new(), active: 0, counter: 0 }
     }
 
     fn id(&self) -> Option<Uuid> {
@@ -97,6 +103,11 @@ impl Workspace {
     fn new_query(&mut self, database: Option<String>, sql: String) {
         let Some(s) = self.server.clone() else { return };
         self.counter += 1;
+        if let Some(b) = &self.nosql {
+            let tab = b.new_tab(&s, database, sql, self.counter);
+            self.add(tab);
+            return;
+        }
         let db = database
             .or_else(|| self.explorer.selected.database().map(str::to_string))
             .or_else(|| Some(s.session.profile().start_database()).filter(|d| !d.is_empty()));
@@ -113,7 +124,11 @@ impl Workspace {
         let Some(server) = self.server.clone() else { return };
         for t in saved.tabs {
             self.counter += 1;
-            self.tabs.push(Box::new(QueryTab::restore(server.clone(), t, self.counter)));
+            let tab = match &self.nosql {
+                Some(b) => b.restore_tab(&server, t, self.counter),
+                None => Box::new(QueryTab::restore(server.clone(), t, self.counter)) as Box<dyn TabView>,
+            };
+            self.tabs.push(tab);
         }
         self.active = saved.active.min(self.tabs.len().saturating_sub(1));
     }
@@ -201,6 +216,8 @@ enum Do {
     PasteText,
     SelectAll,
     Website(&'static str),
+    /// A command of the MongoDB or Redis menus.
+    Nosql(crate::nosql::Menu),
 }
 
 const CTRL: Modifiers = Modifiers::COMMAND;
@@ -647,6 +664,9 @@ impl SqlVantaApp {
                 }
                 Action::Refresh { server, database } => {
                     if let Some(w) = self.workspace(server) {
+                        if let Some(b) = &mut w.nosql {
+                            b.refresh();
+                        }
                         w.explorer.refresh(database.as_deref());
                         w.tabs.iter_mut().for_each(|t| t.schema_changed());
                     }
@@ -708,8 +728,8 @@ impl SqlVantaApp {
         if self.cur > i || self.cur >= self.spaces.len() {
             self.cur = self.cur.saturating_sub(1);
         }
-        let Workspace { server, tabs, .. } = w;
-        drop(tabs);
+        let Workspace { server, tabs, nosql, .. } = w;
+        drop((tabs, nosql));
         if let Some(s) = server {
             self.servers.remove(&s.id);
             if let Ok(session) = Arc::try_unwrap(s.session) {
@@ -1007,7 +1027,7 @@ impl SqlVantaApp {
         let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if name.ends_with(".sqlvanta-session.json") {
             self.restore_session(&path, ctx);
-        } else if name.ends_with(".json") {
+        } else if name.ends_with(".json") && self.nosql_kind().is_none() {
             let Some(w) = self.spaces.get_mut(self.cur) else {
                 self.queued_files.push(path);
                 return;
@@ -1027,6 +1047,9 @@ impl SqlVantaApp {
             self.queued_files.extend(paths);
             return;
         }
+        if self.nosql_kind().is_some() {
+            return self.open_scripts(paths);
+        }
         for p in paths {
             let Some(bytes) = crate::tabs::query::read_sql_file(&p, &mut self.toasts) else { continue };
             let Some(s) = self.current_server() else { return };
@@ -1040,7 +1063,11 @@ impl SqlVantaApp {
     }
 
     fn perform(&mut self, d: Do, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        if self.perform_nosql(&d, ctx, actions) {
+            return;
+        }
         match d {
+            Do::Nosql(_) => {}
             Do::Tab(c) => match c {
                 Cmd::OpenHere | Cmd::Insert(_) | Cmd::ShowInfo | Cmd::ShowHistory | Cmd::FocusEditor | Cmd::Template => {
                     self.query_command(&c, ctx, actions)
@@ -1204,6 +1231,9 @@ impl SqlVantaApp {
     }
 
     fn menu_bar(&self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
+        if self.nosql_kind().is_some() {
+            return self.nosql_menu_bar(ui, out);
+        }
         let keys = shortcuts(self.settings.execute_f5);
         let server = self.current_server();
         let on = server.is_some();
@@ -1514,6 +1544,9 @@ impl SqlVantaApp {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, out: &mut Vec<Do>) {
+        if self.nosql_kind().is_some() {
+            return self.nosql_toolbar(ui, out);
+        }
         let s = self.current_server();
         let on = s.is_some();
         let w = self.spaces.get(self.cur);
@@ -1655,7 +1688,7 @@ impl SqlVantaApp {
         let mut close = None;
         let mut rename = None;
         let plus: Vec<(ObjCmd, &str, Icon)> = match &w.server {
-            Some(s) => [
+            Some(s) if s.session.kind().is_sql() => [
                 (ObjCmd::QueryBuilder, "Query builder", Icon::Builder),
                 (ObjCmd::ErDiagram, "Schema designer", Icon::Diagram),
                 (ObjCmd::DataSearch, "Data search", Icon::Search),
@@ -1664,7 +1697,7 @@ impl SqlVantaApp {
             .filter(|c| w.explorer.enabled(c.0, s))
             .map(|c| (c.0, c.1, c.2))
             .collect(),
-            None => Vec::new(),
+            _ => Vec::new(),
         };
         let mut add = None;
         let mut plus_menu = |ui: &mut egui::Ui| {
@@ -1911,10 +1944,15 @@ impl SqlVantaApp {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         egui::Grid::new("keys").striped(true).num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                             let mut rows: Vec<(String, String)> = Vec::new();
-                            for (m, k, _, text) in shortcuts(theme::execute_f5()) {
-                                if !text.is_empty() {
+                            for (m, k, d, text) in shortcuts(theme::execute_f5()) {
+                                if !text.is_empty() && self.allows(&d) {
                                     match rows.iter_mut().find(|r| r.1 == text) {
                                         Some(r) => r.0 = format!("{}, {}", r.0, key_text(m, k)),
+                                        // MongoDB's editor takes mongosh-like statements.
+                                        None if self.nosql_kind().is_some() => {
+                                            let text = text.replace("SQL editor", "editor").replace("queries", "statements");
+                                            rows.push((key_text(m, k), text.replace("query", "statement")));
+                                        }
                                         None => rows.push((key_text(m, k), text.to_string())),
                                     }
                                 }
@@ -1931,7 +1969,10 @@ impl SqlVantaApp {
                                 ("Shift+Up, Shift+Down", "Select several rows (in a grid)"),
                                 ("Ctrl+Home, Ctrl+End", "First or last row (in a grid)"),
                             ] {
-                                rows.push((k.into(), d.into()));
+                                // The keys of grids and of the SQL object browser.
+                                if self.nosql_kind().is_none() || matches!(k, "Esc" | "Ctrl+C" | "Ctrl+A") {
+                                    rows.push((k.into(), d.into()));
+                                }
                             }
                             rows.sort_by(|a, b| a.1.cmp(&b.1));
                             for (k, d) in rows {
@@ -1948,7 +1989,7 @@ impl SqlVantaApp {
             egui::Window::new("About").open(&mut self.show_about).collapsible(false).resizable(false).show(ctx, |ui| {
                 ui.heading("SQLvanta");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server and SQLite, written in Rust.");
+                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis / Valkey, written in Rust.");
                 ui.label("Developed by Senthil Nasa. MIT licensed.");
                 ui.hyperlink("https://sqlvanta.senthilnasa.me");
             });
@@ -1958,7 +1999,7 @@ impl SqlVantaApp {
     /// True while a dialog should receive the keyboard instead.
     fn modal_open(&self) -> bool {
         self.confirm.is_some()
-            || self.spaces.get(self.cur).is_some_and(|w| w.explorer.has_dialog())
+            || self.spaces.get(self.cur).is_some_and(|w| w.explorer.has_dialog() || w.nosql.as_ref().is_some_and(|b| b.has_dialog()))
             || self.closing.is_some()
             || self.rename.is_some()
             || self.export.is_some()
@@ -2109,7 +2150,9 @@ fn connection_tip(s: &ServerHandle) -> String {
     let p = s.session.profile();
     let mut tip = format!("{}\n{}", p.display_target(), s.session.info().label());
     if p.engine.is_networked() {
-        tip.push_str(&format!("\nUser: {}", p.username));
+        if !p.username.is_empty() {
+            tip.push_str(&format!("\nUser: {}", p.username));
+        }
         let via = match (p.ssh.enabled, s.session.info().tls) {
             (true, _) => "SSH tunnel",
             (_, true) => "TLS encryption",
@@ -2278,7 +2321,7 @@ impl eframe::App for SqlVantaApp {
         if !self.modal_open() {
             ctx.input_mut(|i| {
                 for (m, k, d, _) in shortcuts(self.settings.execute_f5) {
-                    if i.consume_shortcut(&KeyboardShortcut::new(m, k)) {
+                    if self.allows(&d) && i.consume_shortcut(&KeyboardShortcut::new(m, k)) {
                         todo.push(d);
                     }
                 }
@@ -2304,12 +2347,18 @@ impl eframe::App for SqlVantaApp {
                     .resizable(true)
                     .default_size(270.0)
                     .min_size(150.0)
-                    .show(ui, |ui| w.explorer.ui(ui, &s, &mut actions));
+                    .show(ui, |ui| match &mut w.nosql {
+                        Some(b) => b.ui(ui, &mut actions, &mut self.toasts),
+                        None => w.explorer.ui(ui, &s, &mut actions),
+                    });
             }
         }
         if let Some(w) = self.spaces.get_mut(self.cur) {
             if let Some(s) = w.server.clone() {
-                w.explorer.dialogs_ui(&ctx, &s, &mut actions, &mut self.toasts);
+                match &mut w.nosql {
+                    Some(b) => b.dialogs_ui(&ctx, &mut actions, &mut self.toasts),
+                    None => w.explorer.dialogs_ui(&ctx, &s, &mut actions, &mut self.toasts),
+                }
             }
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(ctx.global_style().visuals.panel_fill)).show(ui, |ui| {

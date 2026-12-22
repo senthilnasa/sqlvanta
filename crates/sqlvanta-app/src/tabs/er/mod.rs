@@ -798,7 +798,8 @@ impl ErTab {
     }
 
     fn servers(&self, ctx: &AppCtx) -> HashMap<Uuid, ServerHandle> {
-        let mut m: HashMap<Uuid, ServerHandle> = ctx.servers.iter().map(|(k, v)| (*k, v.clone())).collect();
+        let mut m: HashMap<Uuid, ServerHandle> =
+            ctx.servers.iter().filter(|s| s.1.session.kind().is_sql()).map(|(k, v)| (*k, v.clone())).collect();
         m.entry(self.server.id).or_insert_with(|| self.server.clone());
         m
     }
@@ -1409,7 +1410,8 @@ impl ErTab {
 
     fn add_panel(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.heading("Add tables");
-        let mut servers: Vec<(Uuid, String)> = ctx.servers.values().map(|s| (s.id, s.name.clone())).collect();
+        let mut servers: Vec<(Uuid, String)> =
+            ctx.servers.values().filter(|s| s.session.kind().is_sql()).map(|s| (s.id, s.name.clone())).collect();
         if !servers.iter().any(|(id, _)| *id == self.server.id) {
             servers.push((self.server.id, self.server.name.clone()));
         }

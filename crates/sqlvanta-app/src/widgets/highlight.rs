@@ -302,6 +302,72 @@ pub fn tokenize(src: &str) -> Vec<(std::ops::Range<usize>, Tok)> {
     out
 }
 
+/// Spans of JSON with mongosh's additions: comments, unquoted names, regular
+/// expressions and constructors such as `ObjectId("…")`.
+pub fn tokenize_script(src: &str) -> Vec<(std::ops::Range<usize>, Tok)> {
+    let b = src.as_bytes();
+    let mut out: Vec<(std::ops::Range<usize>, Tok)> = Vec::new();
+    let mut i = 0;
+    let next_is = |i: usize, c: char| src[i..].trim_start().starts_with(c);
+    // What came before decides whether "/" starts a regular expression.
+    let mut value_next = true;
+    while i < b.len() {
+        let start = i;
+        let c = b[i];
+        let tok = if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            Tok::Comment
+        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            i = src[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2);
+            Tok::Comment
+        } else if c == b'"' || c == b'\'' || c == b'/' && value_next {
+            i += 1;
+            while i < b.len() && b[i] != c && b[i] != b'\n' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(b.len());
+            while !src.is_char_boundary(i) {
+                i += 1;
+            }
+            // A quoted name before ":" is a key.
+            if c != b'/' && next_is(i, ':') {
+                Tok::Ident
+            } else {
+                Tok::Str
+            }
+        } else if c.is_ascii_digit() || c == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || b[i] == b'+') {
+                i += 1;
+            }
+            Tok::Number
+        } else if c.is_ascii_alphabetic() || c == b'_' || c == b'$' || c >= 0x80 {
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$' || b[i] >= 0x80) {
+                i += 1;
+            }
+            match &src[start..i] {
+                "true" | "false" | "null" | "new" | "use" | "show" => Tok::Keyword,
+                _ if next_is(i, '(') => Tok::Function,
+                _ if next_is(i, ':') => Tok::Ident,
+                _ => Tok::Text,
+            }
+        } else if b"{}[](),:.;".contains(&c) {
+            i += 1;
+            Tok::Operator
+        } else {
+            i += src[i..].chars().next().map_or(1, char::len_utf8);
+            Tok::Text
+        };
+        if !matches!(tok, Tok::Comment) && !b[start].is_ascii_whitespace() {
+            value_next = b"{[(,:".contains(&b[i - 1]);
+        }
+        out.push((start..i, tok));
+    }
+    out
+}
+
 /// Extra drawing of the editor on top of the syntax colors.
 #[derive(Default)]
 pub struct Marks {
@@ -311,6 +377,8 @@ pub struct Marks {
     pub hidden: Vec<Range<usize>>,
     /// Width to add to the four spaces egui draws for a tab.
     pub tab_extra: f32,
+    /// JSON and mongosh-like text instead of SQL.
+    pub script: bool,
 }
 
 pub fn layout(src: &str, font: FontId, colors: &SyntaxColors) -> LayoutJob {
@@ -335,7 +403,8 @@ pub fn layout_marked(src: &str, font: FontId, colors: &SyntaxColors, marks: &Mar
 
     let mut job = LayoutJob::default();
     let mut next = 0;
-    for (range, tok) in tokenize(src) {
+    let tokens = if marks.script { tokenize_script(src) } else { tokenize(src) };
+    for (range, tok) in tokens {
         let color = match tok {
             Tok::Keyword => colors.keyword,
             Tok::Function => colors.function,

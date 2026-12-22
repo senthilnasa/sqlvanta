@@ -66,6 +66,8 @@ struct Editing {
 
 #[derive(Default)]
 pub struct GridState {
+    /// Rows are documents: the menu offers nothing that writes or speaks SQL.
+    pub document_mode: bool,
     pub selected: Option<(usize, usize)>,
     /// Highlighted rows (click, Shift+click, Ctrl+click, Shift+arrows).
     pub selected_rows: BTreeSet<usize>,
@@ -203,6 +205,11 @@ impl<'a> GridOptions<'a> {
 }
 
 impl GridState {
+    /// For a grid of documents or key elements: nothing in it is SQL.
+    pub fn for_documents() -> Self {
+        Self { document_mode: true, ..Default::default() }
+    }
+
     /// Rows in display order.
     pub fn order(&self) -> &[usize] {
         &self.order
@@ -640,6 +647,10 @@ pub fn cell_menu(
     (r, c): (usize, usize),
 ) -> (Option<GridAction>, Option<Local>) {
     let (mut action, mut local) = (None, None);
+    if state.document_mode {
+        document_menu(ui, rs, state, edits, o, (r, c), &mut action, &mut local);
+        return (action, local);
+    }
     let editable = o.editable_any();
     let dirty = !edits.is_empty();
     let is_new = r >= rs.rows.len();
@@ -758,6 +769,62 @@ pub fn cell_menu(
         prefs::update(|p| p.auto_save = auto);
     }
     (action, local)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn document_menu(
+    ui: &mut egui::Ui,
+    rs: &ResultSet,
+    state: &mut GridState,
+    edits: &GridEdits,
+    o: &GridOptions,
+    (r, c): (usize, usize),
+    action: &mut Option<GridAction>,
+    local: &mut Option<Local>,
+) {
+    let value = value_at(rs, edits, r, c);
+    if menu_item(ui, true, None, "View value…", "") {
+        *local = Some(Local::View);
+    }
+    ui.separator();
+    if menu_item(ui, !state.client_sort.is_empty(), None, "Unsort", "") {
+        *action = Some(GridAction::Unsort);
+    }
+    let col = &rs.columns[c].name;
+    ui.menu_button("      Filter these rows", |ui| {
+        for f in quick_filters(col, value.as_ref().unwrap_or(&Cell::Null)) {
+            match f {
+                None => {
+                    ui.separator();
+                }
+                Some((label, f)) => {
+                    if menu_item(ui, true, None, &label, "") {
+                        *action = Some(GridAction::Filter(f));
+                    }
+                }
+            }
+        }
+        ui.separator();
+        if menu_item(ui, o.filtered, None, "Reset filter", "") {
+            *action = Some(GridAction::ResetFilter);
+        }
+    });
+    ui.separator();
+    ui.menu_button("      Copy", |ui| {
+        if menu_item(ui, true, Some(Icon::Copy), "Copy cell data", "Ctrl+C") {
+            *local = Some(Local::CopyCell);
+        }
+        if menu_item(ui, true, None, "Copy selected row(s) (tabs)", "") {
+            *local = Some(Local::CopyRows(false));
+        }
+        if menu_item(ui, true, None, "Copy selected row(s) with header (tabs)", "") {
+            *local = Some(Local::CopyRows(true));
+        }
+    });
+    if menu_item(ui, true, None, "Select all rows", "Ctrl+A") {
+        state.selected_rows = state.order.iter().copied().collect();
+    }
+    ui.menu_button("      Columns", |ui| columns_menu(ui, rs, state));
 }
 
 /// Show and hide columns, and size them to the data.
@@ -950,7 +1017,8 @@ pub fn result_grid(
                             resp.action = Some(GridAction::Unsort);
                         }
                         ui.separator();
-                        if menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
+                        // Documents are filtered in MongoDB's own syntax.
+                        if !state.document_mode && menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
                             let f = Filter { column: c.name.clone(), ..Default::default() };
                             resp.action = Some(GridAction::CustomFilter(f));
                         }
@@ -1233,6 +1301,10 @@ fn open_editor(
     how: Local,
 ) {
     state.selected = Some((r, c));
+    // A double click there edits the document or element, not one cell.
+    if state.document_mode && how == Local::Open {
+        return;
+    }
     let typed = match &how {
         Local::Type(t) => Some(t.clone()),
         _ => None,

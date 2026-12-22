@@ -166,6 +166,8 @@ pub struct EditorState {
     pub routines: Arc<BTreeMap<String, String>>,
     /// Keywords and functions listed by Ctrl+J, with their kind.
     pub words: Arc<Vec<(&'static str, &'static str)>>,
+    /// JSON and mongosh-like text: other colours, no SQL parameter hints.
+    pub script: bool,
     hint_open: bool,
     /// First lines of the folded blocks.
     folded: BTreeSet<usize>,
@@ -218,7 +220,7 @@ fn newline_text(text: &str, at: usize, o: &EditorOptions) -> String {
     let line = &text[line_start(text, at)..at];
     let indent: String = line.chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
     let last = line.split_whitespace().last().unwrap_or("");
-    let deeper = line.trim_end().ends_with('(') || last.eq_ignore_ascii_case("BEGIN");
+    let deeper = line.trim_end().ends_with(['(', '{', '[']) || last.eq_ignore_ascii_case("BEGIN");
     format!("\n{indent}{}", if deeper { o.unit() } else { String::new() })
 }
 
@@ -295,6 +297,11 @@ fn byte_to_char(s: &str, bi: usize) -> usize {
 }
 
 impl EditorState {
+    /// For JSON and mongosh-like text.
+    pub fn for_script() -> Self {
+        Self { script: true, ..Default::default() }
+    }
+
     pub fn open_completions(&mut self, c: Completions) {
         self.popup_open = !c.items.is_empty();
         self.popup_selected = 0;
@@ -601,7 +608,9 @@ pub fn code_editor(
     let space = ui.fonts_mut(|f| f.glyph_width(&font, ' '));
     let match_back = ui.visuals().selection.bg_fill.gamma_multiply(0.8);
     let brackets = focused.then(|| highlight::matching_bracket(text, state.cursor)).flatten().map(|p| (p, match_back));
-    let mut marks = Marks { brackets, hidden, tab_extra: (state.opts.tab_width as f32 - 4.0) * space };
+    let script = state.script;
+    let brackets = brackets.filter(|_| !script);
+    let mut marks = Marks { brackets, hidden, tab_extra: (state.opts.tab_width as f32 - 4.0) * space, script };
     let wrap = state.opts.wrap;
     let typed_from = text.len();
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
@@ -736,6 +745,7 @@ pub fn code_editor(
         state.hint_open = true;
     }
     state.hint_open |= sig_key;
+    state.hint_open &= !state.script;
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         state.hint_open = false;
     }

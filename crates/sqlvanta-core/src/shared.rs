@@ -200,7 +200,7 @@ pub fn compose(attachment: Uuid, entry: &Entry, own: &Personal) -> ConnectionPro
 pub fn fingerprint(c: &ConnectionProfile) -> String {
     let jumps: Vec<(&str, u16)> = c.ssh.jumps.iter().map(|j| (j.host.as_str(), j.port)).collect();
     let o = &c.auth_options;
-    let parts = serde_json::json!([
+    let mut parts = serde_json::json!([
         c.engine,
         c.host,
         c.port,
@@ -215,6 +215,10 @@ pub fn fingerprint(c: &ConnectionProfile) -> String {
         jumps,
         [&o.aws_region, &o.entra_tenant, &o.entra_client, &o.krb_service],
     ]);
+    // Only for MongoDB, so that fingerprints of other connections stay as they were.
+    if let (crate::profile::EngineKind::MongoDb, Some(a)) = (c.engine, parts.as_array_mut()) {
+        a.push(serde_json::json!(c.mongo));
+    }
     let digest = ring::digest::digest(&ring::digest::SHA256, parts.to_string().as_bytes());
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }

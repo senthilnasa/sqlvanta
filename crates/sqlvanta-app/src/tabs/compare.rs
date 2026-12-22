@@ -108,7 +108,7 @@ impl Ends {
     /// Draw the pickers. `allow` limits the source connections; the target
     /// must be the same kind of server. Returns true when a choice changed.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, allow: impl Fn(&ServerHandle) -> bool) -> bool {
-        let mut servers: Vec<&ServerHandle> = ctx.servers.values().filter(|s| allow(s)).collect();
+        let mut servers: Vec<&ServerHandle> = ctx.servers.values().filter(|s| s.session.kind().is_sql() && allow(s)).collect();
         servers.sort_by(|a, b| a.name.cmp(&b.name));
         let before = (self.source.clone(), self.target.clone());
         let dbs = &self.dbs;

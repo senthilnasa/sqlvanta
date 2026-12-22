@@ -26,6 +26,9 @@ pub enum Flavor {
     SqlServer,
     Sqlite,
     Oracle,
+    MongoDb,
+    Redis,
+    Valkey,
 }
 
 impl Flavor {
@@ -37,6 +40,9 @@ impl Flavor {
             Flavor::SqlServer => "SQL Server",
             Flavor::Sqlite => "SQLite",
             Flavor::Oracle => "Oracle",
+            Flavor::MongoDb => "MongoDB",
+            Flavor::Redis => "Redis",
+            Flavor::Valkey => "Valkey",
         }
     }
 }
