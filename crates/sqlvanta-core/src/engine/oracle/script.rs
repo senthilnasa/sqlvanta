@@ -1,5 +1,6 @@
 //! Values too large for a SQL literal. A statement that carries one becomes a
-//! PL/SQL block that builds the LOB piece by piece.
+//! PL/SQL block that builds the LOB piece by piece. Each piece goes through a
+//! variable: the server takes seconds to fold `HEXTORAW` of a long literal.
 
 use std::fmt::Write as _;
 
@@ -31,6 +32,9 @@ impl Lobs {
         let name = format!("sv_lob{}", self.count);
         let _ = writeln!(self.declare, "  {name} {kind};");
         let _ = writeln!(self.fill, "  DBMS_LOB.CREATETEMPORARY({name}, TRUE);");
+        if self.count == 1 {
+            self.declare.push_str("  sv_piece VARCHAR2(32767);\n");
+        }
         name
     }
 
@@ -43,7 +47,8 @@ impl Lobs {
                 while !rest.is_empty() {
                     let end = rest.char_indices().nth(TEXT_PIECE).map_or(rest.len(), |(i, _)| i);
                     let (piece, tail) = rest.split_at(end);
-                    let _ = writeln!(self.fill, "  DBMS_LOB.APPEND({name}, TO_CLOB({}));", Dialect::Oracle.quote_literal(piece));
+                    let piece = Dialect::Oracle.quote_literal(piece);
+                    let _ = writeln!(self.fill, "  sv_piece := {piece};\n  DBMS_LOB.APPEND({name}, TO_CLOB(sv_piece));");
                     rest = tail;
                 }
                 name
@@ -52,7 +57,8 @@ impl Lobs {
                 let name = self.variable("BLOB");
                 for piece in b.chunks(RAW_PIECE) {
                     let hex: String = piece.iter().map(|x| format!("{x:02x}")).collect();
-                    let _ = writeln!(self.fill, "  DBMS_LOB.WRITEAPPEND({name}, {}, HEXTORAW('{hex}'));", piece.len());
+                    let _ =
+                        writeln!(self.fill, "  sv_piece := '{hex}';\n  DBMS_LOB.WRITEAPPEND({name}, {}, HEXTORAW(sv_piece));", piece.len());
                 }
                 name
             }
@@ -107,7 +113,7 @@ mod tests {
         let raw = lobs.literal(&Cell::Bytes(vec![7; 40_000]), false);
         assert_eq!((text.as_str(), raw.as_str()), ("sv_lob1", "sv_lob2"));
         let sql = lobs.wrap(format!("INSERT INTO t VALUES ({text}, {raw})"));
-        assert!(sql.starts_with("DECLARE\n  sv_lob1 CLOB;\n  sv_lob2 BLOB;\nBEGIN\n"), "{sql}");
+        assert!(sql.starts_with("DECLARE\n  sv_lob1 CLOB;\n  sv_piece VARCHAR2(32767);\n  sv_lob2 BLOB;\nBEGIN\n"), "{sql}");
         assert_eq!(sql.matches("DBMS_LOB.APPEND(sv_lob1").count(), 3);
         assert_eq!(sql.matches("DBMS_LOB.WRITEAPPEND(sv_lob2").count(), 3);
         assert!(terminated(&sql).ends_with("END;\n/"));

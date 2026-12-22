@@ -803,6 +803,16 @@ impl NoOffset {
     }
 }
 
+/// The bytes of text such as `0x00FF` or `00ff`.
+fn hex_bytes(cell: &Cell) -> Option<Vec<u8>> {
+    let Cell::Text(text) = cell else { return None };
+    let t = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
+    if t.is_empty() || t.len() % 2 != 0 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..t.len()).step_by(2).map(|i| u8::from_str_radix(&t[i..i + 2], 16).ok()).collect()
+}
+
 struct Writer<'a> {
     conn: &'a mut Connection,
     /// Oracle blocks in the last batch that carried large values.
@@ -814,6 +824,8 @@ struct Writer<'a> {
     source: Vec<usize>,
     /// Per imported column: number-like values go unquoted.
     numeric: Vec<bool>,
+    /// Oracle: `BLOB` and `RAW` columns, where text is hex.
+    binary: Vec<bool>,
     /// Per imported column: empty text means NULL (new typed columns).
     empty_null: Vec<bool>,
     /// Per imported column: a date and time type that keeps no UTC offset.
@@ -922,7 +934,17 @@ impl Writer<'_> {
         let list = cols.join(", ");
         let keys: Vec<usize> = self.key.iter().filter_map(|k| self.columns.iter().position(|c| c == k)).collect();
         // Values too large for a literal turn their statement into a block.
-        let values = |r: &Record, lobs: &mut Lobs| self.values_with(r, &mut |c, numeric| lobs.literal(c, numeric));
+        let values = |r: &Record, lobs: &mut Lobs| {
+            let mut r = r.clone();
+            for (i, _) in self.source.iter().zip(&self.binary).filter(|(_, binary)| **binary) {
+                if let Some(cell) = r.values.get_mut(*i) {
+                    if let Some(bytes) = hex_bytes(cell) {
+                        *cell = Cell::Bytes(bytes);
+                    }
+                }
+            }
+            self.values_with(&r, &mut |c, numeric| lobs.literal(c, numeric))
+        };
         match self.opts.mode {
             ImportMode::InsertIgnore if !keys.is_empty() => rows
                 .iter()
@@ -1155,6 +1177,7 @@ pub async fn import_table(
         columns: Vec::new(),
         source: Vec::new(),
         numeric: Vec::new(),
+        binary: Vec::new(),
         empty_null: Vec::new(),
         no_offset: Vec::new(),
         key: conn.primary_key(db, &name).await?,
@@ -1181,6 +1204,8 @@ pub async fn import_table(
         w.columns.push(c.name.clone());
         w.source.push(*source);
         w.numeric.push(numeric);
+        let kind = c.column_type.to_ascii_uppercase();
+        w.binary.push(dialect == Dialect::Oracle && (kind.starts_with("BLOB") || kind.contains("RAW")));
         let typed = !matches!(ColType::parse(&c.column_type, None, None), ColType::Text(_) | ColType::LongText | ColType::Binary);
         w.empty_null.push(w.report.created && typed);
         w.no_offset.push(NoOffset::of(dialect, &c.column_type));

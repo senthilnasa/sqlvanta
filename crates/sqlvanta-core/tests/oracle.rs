@@ -789,3 +789,74 @@ async fn users_roles_and_privileges() {
     drop(mine);
     own.drop_user().await;
 }
+
+/// The large columns, row by row, byte for byte.
+async fn digests(c: &mut Connection, t: &str) -> Vec<Vec<Cell>> {
+    let sql = format!("SELECT id, words, bytes FROM {t} ORDER BY id");
+    ok(c, &sql).await.remove(0).result_sets.remove(0).rows
+}
+
+#[tokio::test]
+async fn large_values_in_import_export_and_sync() {
+    let Some(mut s) = Schema::new("lob").await else { return };
+    let Some(mut other) = Schema::new("lob2").await else { return };
+    let cancel = CancelToken::new();
+    let owner = s.name.clone();
+    let ddl = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, words CLOB, bytes BLOB)";
+    ok(&mut s.c, ddl).await;
+    ok(&mut other.c, ddl).await;
+
+    // Import values past the literal limits, in every mode.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("in.csv");
+    let words = "a'é ;".repeat(20_000);
+    let bytes = "0x".to_string() + &"00ff10".repeat(30_000);
+    std::fs::write(&path, format!("id,words,bytes\n1,{words},{bytes}\n2,short,0x01\n3,{words},{bytes}\n")).unwrap();
+    let file = FileOptions { format: ImportFormat::Csv, ..Default::default() };
+    let columns = reader::open(&path, &file).unwrap().columns;
+    let job = TargetTable { name: "T".into(), ..Default::default() };
+    let load = || reader::open(&path, &file).unwrap().into();
+    for (mode, transaction) in [(ImportMode::Insert, false), (ImportMode::InsertIgnore, false), (ImportMode::Upsert, true)] {
+        let opts = ImportOptions { mode, transaction, ..Default::default() };
+        let rep = import_table(&mut s.c, &owner, &job, &columns, load(), &opts, &cancel, &mut |_| {}).await.unwrap();
+        assert!(rep.ok(), "{mode:?}: {rep:?}");
+        assert_eq!(
+            table(&mut s.c, "SELECT COUNT(*), MAX(LENGTH(words)), MAX(DBMS_LOB.GETLENGTH(bytes)) FROM t").await,
+            [["3", "100000", "90000"]]
+        );
+    }
+    let want = digests(&mut s.c, "t").await;
+
+    // Data sync: applied, and as a script.
+    ok(&mut other.c, "INSERT INTO t VALUES (2, 'old', HEXTORAW('02'))").await;
+    let job = SyncJob {
+        source: JobEnd { connection: "x".into(), database: owner.clone() },
+        target: JobEnd { connection: "x".into(), database: other.name.clone() },
+        tables: vec![TableSpec { table: "T".into(), ..Default::default() }],
+        execute: false,
+        ..Default::default()
+    };
+    let out = dir.path().join("sync.sql");
+    let scripted = SyncJob { script: Some(out.clone()), ..job.clone() };
+    sync::run(&s.admin, &s.admin, &scripted, &cancel, |_| {}).await.unwrap();
+    let script = std::fs::read_to_string(&out).unwrap();
+    let done = sync::run(&s.admin, &s.admin, &SyncJob { execute: true, ..job.clone() }, &cancel, |_| {}).await.unwrap();
+    assert!(done.tables[0].errors.is_empty(), "{:?}", done.tables[0].errors);
+    assert_eq!(digests(&mut other.c, "t").await, want);
+    ok(&mut other.c, "DELETE FROM t; INSERT INTO t VALUES (2, 'old', HEXTORAW('02'));").await;
+    ok(&mut other.c, &script).await;
+    assert_eq!(digests(&mut other.c, "t").await, want, "{}", &script[..script.len().min(600)]);
+
+    // The SQL export runs again.
+    ok(&mut s.c, "CREATE TABLE u AS SELECT * FROM t WHERE 1 = 0").await;
+    let rs = ok(&mut s.c, "SELECT * FROM t ORDER BY id").await.remove(0).result_sets.remove(0);
+    let mut export = ExportOptions::new(ExportFormat::Sql);
+    export.dialect = s.c.dialect();
+    export.sql_table = "U".into();
+    let mut sql = Vec::new();
+    export_result(&rs, &export, &mut sql).unwrap();
+    ok(&mut s.c, &String::from_utf8(sql).unwrap()).await;
+    assert_eq!(digests(&mut s.c, "u").await, want);
+    other.drop_user().await;
+    s.drop_user().await;
+}
