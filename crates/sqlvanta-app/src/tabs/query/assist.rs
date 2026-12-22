@@ -53,8 +53,8 @@ pub(super) struct Panel {
     schema_task: Task<(String, Result<Arc<Schema>, String>)>,
     /// Sample rows by table, of the database named in the schema.
     samples: BTreeMap<String, String>,
-    samples_task: Task<Vec<(String, String)>>,
-    /// The execution plan, by statement.
+    samples_task: Task<(String, Vec<(String, String)>)>,
+    /// The execution plan, by database and statement.
     plan: Loaded<String>,
     plan_task: Task<(String, Result<String, String>)>,
     plan_wanted: Option<(String, Instant)>,
@@ -123,8 +123,11 @@ impl Panel {
             self.schema = Some((db, r));
             self.prepared = None;
         }
-        if let Some(rows) = self.samples_task.take() {
-            self.samples.extend(rows);
+        if let Some((db, rows)) = self.samples_task.take() {
+            // Rows of a database that is no longer the current one are dropped.
+            if self.schema.as_ref().is_some_and(|s| s.0 == db) {
+                self.samples.extend(rows);
+            }
             self.prepared = None;
         }
         if let Some(p) = self.plan_task.take() {
@@ -280,6 +283,7 @@ impl QueryTab {
         });
         ui.separator();
         if !config.enabled {
+            self.assist.stop();
             ui.label(
                 "The assistant is off. It works with your own API key or a model server of your own, and sends nothing until you ask.",
             );
@@ -368,10 +372,15 @@ impl QueryTab {
         self.outcomes.iter().find_map(|o| o.error.as_ref().map(|e| (o.sql.clone(), e.clone()))).unwrap_or_default()
     }
 
+    fn plan_key(&self, sql: &str) -> String {
+        format!("{}\n{sql}", self.database.as_deref().unwrap_or_default())
+    }
+
     /// The plan of `sql` for "Optimise": asks the server once the statement
     /// has stopped changing.
     fn assistant_plan(&mut self, egui: &egui::Context, sql: &str) {
-        if self.assist.plan.as_ref().is_some_and(|p| p.0 == sql) || self.assist.plan_task.is_running() || self.running() {
+        let key = self.plan_key(sql);
+        if self.assist.plan.as_ref().is_some_and(|p| p.0 == key) || self.assist.plan_task.is_running() || self.running() {
             return;
         }
         match &self.assist.plan_wanted {
@@ -394,7 +403,7 @@ impl QueryTab {
             if own {
                 if let Some(c) = conn.lock().await.as_mut() {
                     let r = read_plan(c, &sql).await;
-                    return (sql, r);
+                    return (key, r);
                 }
             }
             let r = match session.conn().await {
@@ -406,7 +415,7 @@ impl QueryTab {
                 }
                 Err(e) => Err(e.to_string()),
             };
-            (sql, r)
+            (key, r)
         });
     }
 
@@ -431,9 +440,10 @@ impl QueryTab {
                 return wait("Put the cursor in a single SELECT, INSERT, UPDATE or DELETE statement.");
             };
             self.assistant_plan(egui, &one);
+            let wanted = self.plan_key(&one);
             match &self.assist.plan {
-                Some((s, Ok(p))) if *s == one => plan = p.clone(),
-                Some((s, Err(e))) if *s == one => return Err(format!("The server could not explain the statement: {e}")),
+                Some((s, Ok(p))) if *s == wanted => plan = p.clone(),
+                Some((s, Err(e))) if *s == wanted => return Err(format!("The server could not explain the statement: {e}")),
                 _ => return wait("Asking the server for the execution plan…"),
             }
             sql = one;
@@ -470,7 +480,11 @@ impl QueryTab {
         if !made.missing_samples.is_empty() {
             if let (Some(db), false) = (self.database.clone(), self.assist.samples_task.is_running()) {
                 let session = self.server.session.clone();
-                self.assist.samples_task = runtime::spawn(egui, read_samples(session, db, made.missing_samples.clone()));
+                let tables = made.missing_samples.clone();
+                self.assist.samples_task = runtime::spawn(egui, async move {
+                    let rows = read_samples(session, db.clone(), tables).await;
+                    (db, rows)
+                });
             }
             return wait("Reading sample rows…");
         }
@@ -484,7 +498,7 @@ impl QueryTab {
             for a in Action::ALL {
                 let on = a != Action::Table || config.share_schema;
                 let r = ui.add_enabled(on, egui::Button::selectable(self.assist.action == a, a.label()));
-                let r = r.on_disabled_hover_text("Needs table and column names to be shared (Preferences → Assistant).");
+                let r = r.on_disabled_hover_text("Needs table and column names to be shared (Preferences, Assistant).");
                 if r.clicked() {
                     self.assist.action = a;
                     self.assist.focus_input = true;

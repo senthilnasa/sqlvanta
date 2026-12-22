@@ -116,9 +116,9 @@ impl AssistConfig {
 /// Why a request failed, in words for the user. Never holds the key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AssistError {
-    #[error("No API key is saved for this provider. Add one in Preferences → Assistant.")]
+    #[error("No API key is saved for this provider. Add one in Preferences, Assistant.")]
     NoKey,
-    #[error("The server did not accept the API key. Check it in Preferences → Assistant. ({0})")]
+    #[error("The server did not accept the API key. Check it in Preferences, Assistant. ({0})")]
     BadKey(String),
     #[error("The provider's rate limit or quota was reached. Wait{} and try again. ({message})", after(.retry_after))]
     RateLimited { retry_after: Option<u64>, message: String },

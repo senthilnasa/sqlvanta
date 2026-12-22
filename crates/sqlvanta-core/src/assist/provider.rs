@@ -230,7 +230,7 @@ fn scrub(error: AssistError, key: Option<&str>) -> AssistError {
 
 async fn run(endpoint: &Endpoint, key: Option<&str>, chat: &Chat, on_text: &mut (impl FnMut(&str) + Send)) -> Result<Finish, AssistError> {
     if endpoint.model.is_empty() {
-        return Err(AssistError::Invalid("No model is set. Choose one in Preferences → Assistant.".into()));
+        return Err(AssistError::Invalid("No model is set. Choose one in Preferences, Assistant.".into()));
     }
     let url = http::Url::parse(&endpoint.url)?;
     if key.is_none() && (endpoint.kind == ProviderKind::Anthropic && !url.is_local()) {
