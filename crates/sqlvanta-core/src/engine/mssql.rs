@@ -93,6 +93,7 @@ struct Link {
 }
 
 enum OpenErr {
+    Auth(Error),
     Tcp(String),
     Timeout,
     Tds(TdsError),
@@ -117,7 +118,19 @@ fn encryption_for(mode: SslMode) -> Enc {
     }
 }
 
-fn build_config(link: &Link, enc: Enc) -> Config {
+/// How to log in. `secret` is the password, or the token of this connection.
+fn auth_method(p: &ConnectionProfile, secret: &str) -> AuthMethod {
+    match p.auth {
+        a if a.is_token() => AuthMethod::aad_token(secret),
+        #[cfg(windows)]
+        crate::auth::AuthKind::Windows => AuthMethod::Integrated,
+        #[cfg(windows)]
+        crate::auth::AuthKind::Ntlm => AuthMethod::windows(&p.username, secret),
+        _ => AuthMethod::sql_server(p.username.clone(), secret),
+    }
+}
+
+fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     let p = &link.profile;
     let mut cfg = Config::new();
     cfg.host(p.host.trim());
@@ -126,7 +139,7 @@ fn build_config(link: &Link, enc: Enc) -> Config {
     if !db.is_empty() {
         cfg.database(db);
     }
-    cfg.authentication(AuthMethod::sql_server(p.username.clone(), link.password.as_str()));
+    cfg.authentication(auth_method(p, secret));
     cfg.application_name("SQLvanta");
     match enc {
         Enc::Off => cfg.encryption(EncryptionLevel::NotSupported),
@@ -146,7 +159,8 @@ fn build_config(link: &Link, enc: Enc) -> Config {
 }
 
 async fn connect_once(link: &Link, enc: Enc) -> std::result::Result<MsClient, OpenErr> {
-    let cfg = build_config(link, enc);
+    let secret = crate::auth::secret(&link.profile, &link.password).await.map_err(OpenErr::Auth)?;
+    let cfg = build_config(link, &secret, enc);
     let addr = cfg.get_addr();
     let work = async {
         let tcp = TcpStream::connect(&addr).await.map_err(|e| OpenErr::Tcp(e.to_string()))?;
@@ -162,6 +176,7 @@ async fn connect_once(link: &Link, enc: Enc) -> std::result::Result<MsClient, Op
 fn open_err(link: &Link, e: OpenErr) -> Error {
     let target = format!("{}:{}", link.profile.host, link.profile.port);
     match e {
+        OpenErr::Auth(e) => e,
         OpenErr::Timeout => Error::Timeout(target),
         OpenErr::Tcp(reason) => Error::Connect { target, reason },
         OpenErr::Tds(TdsError::Server(t)) => map_err(TdsError::Server(t)),
@@ -177,7 +192,9 @@ async fn open(link: &Link) -> Result<(MsClient, bool)> {
     let first = connect_once(link, enc).await;
     let (mut client, tls) = match first {
         Ok(c) => (c, enc != Enc::Off),
-        Err(OpenErr::Tds(TdsError::Tls(_) | TdsError::Protocol(_))) if link.profile.ssl_mode == SslMode::Preferred => {
+        Err(OpenErr::Tds(TdsError::Tls(_) | TdsError::Protocol(_)))
+            if link.profile.ssl_mode == SslMode::Preferred && !crate::auth::tls_required(&link.profile) =>
+        {
             tracing::info!("server {} did not accept TLS, falling back to an unencrypted login", link.profile.display_target());
             match connect_once(link, Enc::Off).await {
                 Ok(c) => (c, false),

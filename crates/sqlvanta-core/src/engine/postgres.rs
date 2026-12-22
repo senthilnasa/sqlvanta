@@ -234,13 +234,21 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
         .dbname(database_of(profile))
         .application_name("SQLvanta")
         .connect_timeout(timeout);
-    if !password.is_empty() {
-        cfg.password(password);
+    // Tokens and Kerberos: what is sent is made for this connection.
+    let secret = crate::auth::secret(profile, password).await?;
+    if !secret.is_empty() {
+        cfg.password(secret.as_str());
     }
     let fail = |e: tokio_postgres::Error| match e.as_db_error() {
         Some(db) => Error::Connect { target: target.clone(), reason: format!("{} (SQLSTATE {})", db.message(), db.code().code()) },
         None => Error::Connect { target: target.clone(), reason: err_chain(&e) },
     };
+    let must_encrypt = crate::auth::tls_required(profile);
+    if profile.auth == crate::auth::AuthKind::Kerberos {
+        let tls = if profile.ssl_mode == SslMode::Disabled { None } else { Some(tls_config(profile)?) };
+        let connect = crate::engine::pg_gss::connect(profile, &cfg, tls);
+        return tokio::time::timeout(timeout + Duration::from_secs(10), connect).await.map_err(|_| Error::Timeout(target))?;
+    }
     let fut = async {
         if profile.ssl_mode == SslMode::Disabled {
             cfg.ssl_mode(tokio_postgres::config::SslMode::Disable);
@@ -252,7 +260,7 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
             });
             Ok(client)
         } else {
-            cfg.ssl_mode(if profile.ssl_mode == SslMode::Preferred {
+            cfg.ssl_mode(if profile.ssl_mode == SslMode::Preferred && !must_encrypt {
                 tokio_postgres::config::SslMode::Prefer
             } else {
                 tokio_postgres::config::SslMode::Require
@@ -323,8 +331,11 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
 /// A PostgreSQL server session: a connection factory (no pool; connections
 /// are opened on demand and closed when dropped).
 pub struct PgSession {
+    /// For display: the user's host and port.
     pub profile: ConnectionProfile,
     pub info: ServerInfo,
+    /// Where new connections go (the tunnel's end, when there is one).
+    link: Box<ConnectionProfile>,
     password: Zeroizing<String>,
 }
 
@@ -348,7 +359,7 @@ impl PgSession {
         let info = read_info(&client).await?;
         drop(client);
         tracing::info!("connected to {} (PostgreSQL {})", profile.display_target(), info.version);
-        Ok(PgSession { profile, info, password })
+        Ok(PgSession { link: Box::new(profile.clone()), profile, info, password })
     }
 
     /// A connection for metadata and background work.
@@ -359,7 +370,7 @@ impl PgSession {
     /// A connection for a query tab. `timeout_secs` > 0 sets
     /// `statement_timeout`.
     pub async fn dedicated(&self, timeout_secs: u64) -> Result<PgConn> {
-        let client = open(&self.profile, &self.password).await?;
+        let client = open(&self.link, &self.password).await?;
         if timeout_secs > 0 {
             client.batch_execute(&format!("SET statement_timeout = {}", timeout_secs * 1000)).await.map_err(map_err)?;
         }
@@ -369,7 +380,7 @@ impl PgSession {
 
     /// Cancel the statement running on backend `id`.
     pub async fn cancel(&self, id: u64) -> Result<()> {
-        let client = open(&self.profile, &self.password).await?;
+        let client = open(&self.link, &self.password).await?;
         client.query("SELECT pg_cancel_backend($1::int)", &[&(id as i32)]).await.map_err(map_err)?;
         Ok(())
     }

@@ -196,7 +196,7 @@ impl Transfer {
 fn secrets_of(list: &[ConnectionProfile], vault: Option<&Vault>) -> Secrets {
     let mut out = Secrets::new();
     for p in list {
-        for key in [p.id.to_string(), format!("{}:ssh", p.id)] {
+        for key in p.secret_suffixes().into_iter().map(|s| format!("{}{s}", p.id)) {
             if let Some(s) = vault.and_then(|v| v.get(&key).ok().flatten()) {
                 out.insert(key, s);
             }

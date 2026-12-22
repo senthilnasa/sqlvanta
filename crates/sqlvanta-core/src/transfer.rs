@@ -17,7 +17,8 @@ use crate::{Error, Result};
 
 const FORMAT: &str = "sqlvanta-connections";
 
-/// Secrets by the key the vault uses: `<profile id>` or `<profile id>:ssh`.
+/// Secrets by the key the vault uses: `<profile id>` plus one of
+/// [`ConnectionProfile::secret_suffixes`].
 pub type Secrets = BTreeMap<String, Zeroizing<String>>;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -164,7 +165,7 @@ pub fn prepare(existing: &[ConnectionProfile], incoming: Vec<ConnectionProfile>,
             p.ephemeral = false;
             p.name = free_name(&p.name, &taken.iter().map(String::as_str).collect::<Vec<_>>());
             taken.push(p.name.clone());
-            for suffix in ["", ":ssh"] {
+            for suffix in p.secret_suffixes() {
                 if let Some(s) = secrets.get(&format!("{old}{suffix}")) {
                     moved.insert(format!("{}{suffix}", p.id), s.clone());
                     p.save_password = true;

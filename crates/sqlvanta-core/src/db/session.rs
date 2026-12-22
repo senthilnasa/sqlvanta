@@ -5,12 +5,14 @@
 //! that each tab has its own transaction and session variables.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use mysql_async::prelude::*;
 use mysql_async::{ClientIdentity, Compression, Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, SslOpts};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::{self, AuthKind};
 use crate::profile::{ConnectionProfile, SslMode};
 use crate::sql::{quote_literal, split_statements};
 use crate::{Error, Result};
@@ -115,7 +117,8 @@ pub struct Session {
     pub profile: ConnectionProfile,
     pub info: ServerInfo,
     opts: Opts,
-    pool: Pool,
+    /// The pool and the token it signs in with (empty for passwords).
+    pool: Mutex<(zeroize::Zeroizing<String>, Pool)>,
 }
 
 impl std::fmt::Debug for Session {
@@ -178,7 +181,12 @@ fn build_opts(profile: &ConnectionProfile, password: Option<&str>, with_tls: boo
     let socket = Some(profile.socket.trim()).filter(|s| !s.is_empty() && cfg!(unix));
     let ssl = if with_tls && socket.is_none() { ssl_opts(profile) } else { None };
     // A clear-text password only ever travels inside TLS or an SSH tunnel.
-    let cleartext = profile.cleartext_plugin && (ssl.is_some() || profile.ssh.enabled);
+    // LDAP, PAM and every token sign-in use it.
+    let cleartext = if profile.auth.is_token() {
+        ssl.is_some()
+    } else {
+        (profile.cleartext_plugin || profile.auth == AuthKind::Ldap) && (ssl.is_some() || profile.ssh.enabled)
+    };
     let db = profile.first_database();
     let builder = OptsBuilder::default()
         .ip_or_hostname(profile.host.trim())
@@ -230,6 +238,7 @@ async fn connect_with_fallback(profile: &ConnectionProfile, password: Option<&st
         Ok(c) => Ok((c, opts, tls)),
         Err(Error::Connect { reason, .. })
             if profile.ssl_mode == SslMode::Preferred
+                && !auth::tls_required(profile)
                 && (reason.contains("does not have this capability")
                     || reason.to_ascii_lowercase().contains("ssl")
                     || reason.to_ascii_lowercase().contains("tls")) =>
@@ -255,6 +264,8 @@ impl Session {
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
         profile.validate()?;
         let started = Instant::now();
+        let secret = auth::secret(profile, password.unwrap_or_default()).await?;
+        let password = profile.auth.is_token().then_some(secret.as_str()).or(password);
         let (mut conn, _, tls) = connect_with_fallback(profile, password).await?;
         let connect_time = started.elapsed();
         let p = Instant::now();
@@ -269,10 +280,14 @@ impl Session {
     /// (wrong password, unreachable host) surface immediately.
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
         profile.validate()?;
+        let secret = auth::secret(&profile, password.unwrap_or_default()).await?;
+        let token = profile.auth.is_token();
+        let password = token.then_some(secret.as_str()).or(password);
         let (mut conn, opts, tls) = connect_with_fallback(&profile, password).await?;
         let info = read_server_info(&mut conn, tls).await?;
         let _ = conn.disconnect().await;
-        let pool = Pool::new(opts.clone());
+        let kept = if token { secret.clone() } else { Default::default() };
+        let pool = Mutex::new((kept, Pool::new(opts.clone())));
         tracing::info!("connected to {} ({})", profile.display_target(), info.version);
         Ok(Session { profile, info, opts, pool })
     }
@@ -280,7 +295,8 @@ impl Session {
     /// A pooled connection for short metadata / background operations.
     pub async fn conn(&self) -> Result<Conn> {
         let target = format!("{}:{}", self.profile.host, self.profile.port);
-        match tokio::time::timeout(connect_timeout(&self.profile), self.pool.get_conn()).await {
+        let pool = self.current_pool().await?;
+        match tokio::time::timeout(connect_timeout(&self.profile), pool.get_conn()).await {
             Err(_) => Err(Error::Timeout(target)),
             Ok(r) => r.map_err(Error::from),
         }
@@ -289,7 +305,30 @@ impl Session {
     /// A new dedicated connection (not pooled) for a query tab or a long
     /// running job such as a backup.
     pub async fn dedicated(&self) -> Result<Conn> {
-        open_conn(&self.profile, self.opts.clone()).await
+        open_conn(&self.profile, self.current_opts().await?.0).await
+    }
+
+    /// The options of a new physical connection: with a fresh token when the
+    /// sign-in uses one.
+    async fn current_opts(&self) -> Result<(Opts, zeroize::Zeroizing<String>)> {
+        if !self.profile.auth.is_token() {
+            return Ok((self.opts.clone(), Default::default()));
+        }
+        // `self.profile` names the real server, which is what the token is for.
+        let token = auth::secret(&self.profile, "").await?;
+        let opts = OptsBuilder::from_opts(self.opts.clone()).pass(Some(token.to_string()));
+        Ok((opts.into(), token))
+    }
+
+    /// The pool, replaced when its token is no longer the current one.
+    async fn current_pool(&self) -> Result<Pool> {
+        let (opts, token) = self.current_opts().await?;
+        let mut pool = self.pool.lock().unwrap();
+        if pool.0 != token {
+            let old = std::mem::replace(&mut *pool, (token, Pool::new(opts))).1;
+            tokio::spawn(old.disconnect());
+        }
+        Ok(pool.1.clone())
     }
 
     /// Kill the running statement of connection `id` (from `Conn::id`).
@@ -308,7 +347,8 @@ impl Session {
     }
 
     pub async fn disconnect(self) {
-        let _ = self.pool.disconnect().await;
+        let pool = self.pool.lock().unwrap().1.clone();
+        let _ = pool.disconnect().await;
     }
 }
 

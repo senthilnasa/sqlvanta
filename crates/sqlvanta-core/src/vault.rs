@@ -116,6 +116,77 @@ impl Parcel {
     }
 }
 
+const TEAM_VERIFIER: &[u8] = b"sqlvanta-team-v1";
+
+/// The part of a shared file that tells whether a team passphrase is right,
+/// and how its key is derived.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamSeal {
+    kdf: KdfParams,
+    verifier: Sealed,
+}
+
+/// One secret of a shared file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeamSecret {
+    nonce: String,
+    data: String,
+}
+
+/// The key of a team passphrase.
+#[derive(Clone)]
+pub struct TeamKey(Zeroizing<[u8; 32]>);
+
+impl std::fmt::Debug for TeamKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TeamKey(***)")
+    }
+}
+
+impl TeamKey {
+    /// A new passphrase for a shared file.
+    pub fn create(passphrase: &str, cost: Cost) -> Result<(Self, TeamSeal)> {
+        if passphrase.chars().count() < 12 {
+            return Err(Error::invalid("The team passphrase must be at least 12 characters long"));
+        }
+        let mut salt = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        let kdf = KdfParams { salt: B64.encode(salt), m_cost: cost.m_cost_kib, t_cost: cost.t_cost, p_cost: cost.p_cost };
+        let key = derive_key(passphrase, &kdf)?;
+        let verifier = seal(&key, VERIFIER_AAD, TEAM_VERIFIER)?;
+        Ok((Self(key), TeamSeal { kdf, verifier }))
+    }
+
+    pub fn unlock(passphrase: &str, team: &TeamSeal) -> Result<Self> {
+        // The cost comes from the file: refuse one that would exhaust memory.
+        if team.kdf.m_cost > 1024 * 1024 || team.kdf.t_cost > 16 || team.kdf.p_cost > 16 {
+            return Err(Error::Vault("the file asks for unreasonable key derivation settings".into()));
+        }
+        let key = derive_key(passphrase, &team.kdf)?;
+        match open(&key, VERIFIER_AAD, &team.verifier) {
+            Ok(v) if v.as_slice() == TEAM_VERIFIER => Ok(Self(key)),
+            _ => Err(Error::Vault("wrong team passphrase".into())),
+        }
+    }
+
+    /// Whether this key belongs to `team` (the passphrase may have changed).
+    pub fn fits(&self, team: &TeamSeal) -> bool {
+        open(&self.0, VERIFIER_AAD, &team.verifier).is_ok_and(|v| v.as_slice() == TEAM_VERIFIER)
+    }
+
+    /// `name` is bound to the secret, so entries cannot be swapped.
+    pub fn seal(&self, name: &str, secret: &str) -> Result<TeamSecret> {
+        let s = seal(&self.0, name.as_bytes(), secret.as_bytes())?;
+        Ok(TeamSecret { nonce: s.nonce, data: s.data })
+    }
+
+    pub fn open(&self, name: &str, secret: &TeamSecret) -> Result<Zeroizing<String>> {
+        let sealed = Sealed { nonce: secret.nonce.clone(), data: secret.data.clone() };
+        let bytes = open(&self.0, name.as_bytes(), &sealed).map_err(|_| Error::Vault("a shared password is damaged".into()))?;
+        String::from_utf8(bytes.to_vec()).map(Zeroizing::new).map_err(|_| Error::Vault("a shared password is damaged".into()))
+    }
+}
+
 pub fn vault_path(dir: &Path) -> PathBuf {
     dir.join("vault.json")
 }

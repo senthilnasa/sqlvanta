@@ -19,6 +19,11 @@
 //! forwards every accepted local connection through a `direct-tcpip` channel to
 //! the remote host and port, as seen from the SSH server.
 //!
+//! With jump hosts ([`SshConfig::jumps`]) the SSH connection to each next
+//! server runs through the one before, like OpenSSH's `ProxyJump`: every
+//! server is signed in to from this computer and has its host key checked
+//! here. Nothing is run on any of them, so the SSH agent is never forwarded.
+//!
 //! # Host keys
 //!
 //! Trust-on-first-use: the first time a `host:port` is seen, its SHA-256
@@ -200,8 +205,49 @@ impl std::fmt::Debug for Tunnel {
     }
 }
 
-fn connect_err(cfg: &SshConfig, reason: impl Into<String>) -> Error {
-    Error::Connect { target: format!("SSH server {}:{}", cfg.host, cfg.port), reason: reason.into() }
+/// One server of the chain.
+struct Hop<'a> {
+    host: &'a str,
+    port: u16,
+    username: &'a str,
+    key_path: &'a str,
+    use_agent: bool,
+    secret: Option<&'a str>,
+    /// `SSH server` or `SSH jump host 2`, for messages.
+    what: String,
+}
+
+impl Hop<'_> {
+    fn target(&self) -> String {
+        format!("{} {}:{}", self.what, self.host, self.port)
+    }
+
+    fn err(&self, reason: impl Into<String>) -> Error {
+        Error::Connect { target: self.target(), reason: reason.into() }
+    }
+}
+
+/// The jump hosts, then the server.
+fn hops<'a>(cfg: &'a SshConfig, secret: Option<&'a str>) -> Vec<Hop<'a>> {
+    let jumps = cfg.jumps.iter().enumerate().map(|(i, j)| Hop {
+        host: j.host.trim(),
+        port: j.port,
+        username: &j.username,
+        key_path: &j.key_path,
+        use_agent: j.use_agent,
+        secret: Some(j.secret.expose()),
+        what: format!("SSH jump host {}", i + 1),
+    });
+    let server = Hop {
+        host: cfg.host.trim(),
+        port: cfg.port,
+        username: &cfg.username,
+        key_path: &cfg.key_path,
+        use_agent: cfg.use_agent,
+        secret,
+        what: "SSH server".into(),
+    };
+    jumps.chain([server]).collect()
 }
 
 impl Tunnel {
@@ -228,14 +274,24 @@ impl Tunnel {
         if cfg.username.trim().is_empty() {
             return Err(Error::invalid("SSH username is required"));
         }
-        let target = format!("SSH server {}:{}", cfg.host, cfg.port);
-        let handle = match tokio::time::timeout(timeout, ssh_login(cfg, secret, store)).await {
-            Ok(r) => r?,
-            Err(_) => return Err(Error::Timeout(target)),
-        };
-        let handle = Arc::new(handle);
+        if cfg.jumps.iter().any(|j| j.host.trim().is_empty() || j.username.trim().is_empty()) {
+            return Err(Error::invalid("Every SSH jump host needs a host and a user name"));
+        }
+        let mut chain: Vec<client::Handle<ClientHandler>> = Vec::new();
+        for hop in hops(cfg, secret) {
+            // The first hop is a TCP connection, each next one a channel of
+            // the hop before.
+            let login = ssh_login(&hop, chain.last(), store.clone());
+            let handle = match tokio::time::timeout(timeout, login).await {
+                Ok(r) => r?,
+                Err(_) => return Err(Error::Timeout(hop.target())),
+            };
+            chain.push(handle);
+        }
+        let handle = Arc::new(chain.pop().expect("the server is always a hop"));
 
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| connect_err(cfg, format!("cannot open a local port: {e}")))?;
+        let server = hops(cfg, None).pop().expect("the server is always a hop");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| server.err(format!("cannot open a local port: {e}")))?;
         let local_addr = listener.local_addr()?;
         let (shutdown, mut stop) = watch::channel(false);
         let remote_host = remote_host.to_string();
@@ -275,6 +331,10 @@ impl Tunnel {
                 }
             }
             let _ = handle.disconnect(russh::Disconnect::ByApplication, "tunnel closed", "en").await;
+            // The outer hops carry the inner ones: closed last.
+            while let Some(jump) = chain.pop() {
+                let _ = jump.disconnect(russh::Disconnect::ByApplication, "tunnel closed", "en").await;
+            }
         });
 
         Ok(Tunnel { local_addr, shutdown, _task: task })
@@ -300,43 +360,51 @@ impl Drop for Tunnel {
     }
 }
 
-async fn ssh_login(cfg: &SshConfig, secret: Option<&str>, store: KnownHosts) -> Result<client::Handle<ClientHandler>> {
+async fn ssh_login(hop: &Hop<'_>, via: Option<&client::Handle<ClientHandler>>, store: KnownHosts) -> Result<client::Handle<ClientHandler>> {
     let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), keepalive_max: 3, ..Default::default() });
     let problem = Arc::new(Mutex::new(None));
-    let handler = ClientHandler { host: cfg.host.clone(), port: cfg.port, store, problem: problem.clone() };
-    let mut handle = match client::connect(config, (cfg.host.as_str(), cfg.port), handler).await {
+    let handler = ClientHandler { host: hop.host.to_string(), port: hop.port, store, problem: problem.clone() };
+    let connected = match via {
+        None => client::connect(config, (hop.host, hop.port), handler).await,
+        Some(previous) => {
+            let channel = previous
+                .channel_open_direct_tcpip(hop.host.to_string(), hop.port as u32, "127.0.0.1".to_string(), 0)
+                .await
+                .map_err(|e| hop.err(format!("the previous hop cannot reach it ({e})")))?;
+            client::connect_stream(config, channel.into_stream(), handler).await
+        }
+    };
+    let mut handle = match connected {
         Ok(h) => h,
         Err(e) => {
             if let Some(p) = problem.lock().unwrap().take() {
                 return Err(p);
             }
-            return Err(connect_err(cfg, describe_connect_error(&e)));
+            return Err(hop.err(describe_connect_error(&e)));
         }
     };
 
-    if cfg.use_agent {
-        agent_login(&mut handle, cfg).await?;
+    if hop.use_agent {
+        agent_login(&mut handle, hop).await?;
         return Ok(handle);
     }
-    let auth = if cfg.key_path.trim().is_empty() {
-        handle.authenticate_password(cfg.username.clone(), secret.unwrap_or_default()).await
+    let key_path = hop.key_path.trim();
+    let auth = if key_path.is_empty() {
+        handle.authenticate_password(hop.username.to_string(), hop.secret.unwrap_or_default()).await
     } else {
-        let key = russh::keys::load_secret_key(Path::new(cfg.key_path.trim()), secret.filter(|s| !s.is_empty()))
-            .map_err(|e| connect_err(cfg, format!("cannot load private key {}: {e}", cfg.key_path)))?;
+        let key = russh::keys::load_secret_key(Path::new(key_path), hop.secret.filter(|s| !s.is_empty()))
+            .map_err(|e| hop.err(format!("cannot load private key {key_path}: {e}")))?;
         let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
-        handle.authenticate_publickey(cfg.username.clone(), PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await
+        handle.authenticate_publickey(hop.username.to_string(), PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await
     };
     match auth {
         Ok(AuthResult::Success) => Ok(handle),
-        Ok(AuthResult::Failure { .. }) => Err(connect_err(
-            cfg,
-            format!(
-                "authentication failed for user '{}' ({})",
-                cfg.username,
-                if cfg.key_path.trim().is_empty() { "password" } else { "private key" }
-            ),
-        )),
-        Err(e) => Err(connect_err(cfg, format!("authentication error: {e}"))),
+        Ok(AuthResult::Failure { .. }) => Err(hop.err(format!(
+            "authentication failed for user '{}' ({})",
+            hop.username,
+            if key_path.is_empty() { "password" } else { "private key" }
+        ))),
+        Err(e) => Err(hop.err(format!("authentication error: {e}"))),
     }
 }
 
@@ -359,23 +427,23 @@ async fn ssh_agent() -> std::result::Result<Agent, russh::keys::Error> {
 }
 
 /// Try every key the agent holds.
-async fn agent_login(handle: &mut client::Handle<ClientHandler>, cfg: &SshConfig) -> Result<()> {
-    let mut agent = ssh_agent().await.map_err(|e| connect_err(cfg, format!("no SSH agent is running ({e})")))?;
-    let keys = agent.request_identities().await.map_err(|e| connect_err(cfg, format!("the SSH agent did not list its keys: {e}")))?;
+async fn agent_login(handle: &mut client::Handle<ClientHandler>, hop: &Hop<'_>) -> Result<()> {
+    let mut agent = ssh_agent().await.map_err(|e| hop.err(format!("no SSH agent is running ({e})")))?;
+    let keys = agent.request_identities().await.map_err(|e| hop.err(format!("the SSH agent did not list its keys: {e}")))?;
     if keys.is_empty() {
-        return Err(connect_err(cfg, "the SSH agent holds no keys (add one with ssh-add or in Pageant)"));
+        return Err(hop.err("the SSH agent holds no keys (add one with ssh-add or in Pageant)"));
     }
     let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
     for identity in keys {
         let key = identity.public_key().into_owned();
         let hash = if key.algorithm().is_rsa() { hash } else { None };
-        match handle.authenticate_publickey_with(cfg.username.clone(), key, hash, &mut agent).await {
+        match handle.authenticate_publickey_with(hop.username.to_string(), key, hash, &mut agent).await {
             Ok(AuthResult::Success) => return Ok(()),
             Ok(AuthResult::Failure { .. }) => {}
             Err(e) => tracing::warn!("the SSH agent could not sign with one of its keys: {e}"),
         }
     }
-    Err(connect_err(cfg, format!("none of the SSH agent's keys was accepted for user '{}'", cfg.username)))
+    Err(hop.err(format!("none of the SSH agent's keys was accepted for user '{}'", hop.username)))
 }
 
 fn describe_connect_error(e: &russh::Error) -> String {
@@ -396,6 +464,7 @@ pub async fn apply_tunnel(profile: &ConnectionProfile, ssh_secret: Option<&str>)
     let timeout = Duration::from_secs(profile.connect_timeout_secs.max(1));
     let tunnel = Tunnel::open(&profile.ssh, ssh_secret, &profile.host, profile.port, timeout).await?;
     let mut p = profile.clone();
+    p.via_tunnel = Some((profile.host.trim().to_string(), profile.port));
     p.host = "127.0.0.1".to_string();
     p.port = tunnel.local_port();
     Ok((p, Some(tunnel)))
@@ -459,8 +528,7 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_host_is_a_connect_error() {
-        let cfg =
-            SshConfig { enabled: true, host: "127.0.0.1".into(), port: 1, username: "u".into(), key_path: String::new(), use_agent: false };
+        let cfg = SshConfig { enabled: true, host: "127.0.0.1".into(), port: 1, username: "u".into(), ..Default::default() };
         let dir = tempfile::tempdir().unwrap();
         let r = Tunnel::open_with(&cfg, None, "db", 3306, Duration::from_secs(5), KnownHosts::at(dir.path().join("k.json"))).await;
         assert!(matches!(r, Err(Error::Connect { .. }) | Err(Error::Timeout(_))), "{r:?}");

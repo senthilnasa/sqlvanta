@@ -13,7 +13,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use sqlvanta_core::backup::{self, DumpOptions, RestoreOptions};
 use sqlvanta_core::compare::compare_databases;
@@ -25,9 +25,12 @@ use sqlvanta_core::db::{CancelToken, ExecOptions};
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::io::export::{export_result, ExportFormat, ExportOptions};
 use sqlvanta_core::jobs::{self, run::RunOptions};
-use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile};
+use sqlvanta_core::profile::profiles_from_env;
+use sqlvanta_core::shared::{self, Attachments};
 use sqlvanta_core::store::ProfileStore;
-use sqlvanta_core::vault::{self, Vault};
+
+mod target;
+use target::resolve;
 
 #[derive(Parser)]
 #[command(name = "sqlvanta-cli", version, about = "SQLvanta command line tools")]
@@ -231,6 +234,17 @@ enum JobCommand {
 }
 
 fn main() -> ExitCode {
+    // Debug builds need more than Windows' 1 MB main stack to connect.
+    match std::thread::Builder::new().stack_size(8 << 20).spawn(start) {
+        Ok(t) => t.join().unwrap_or(ExitCode::FAILURE),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| "warn".into()))
         .with_writer(io::stderr)
@@ -264,12 +278,25 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             for (p, _) in profiles_from_env() {
                 println!("{:<24} {:<10} {} (environment)", p.name, p.engine.label(), p.display_target());
             }
+            for a in &Attachments::load(&dir)?.files {
+                match shared::read(&a.path) {
+                    Ok(file) => {
+                        for e in &file.connections {
+                            let p = shared::compose(a.id, e, &a.personal(e));
+                            let new = if a.accepted(e) { "" } else { ", review it in the app first" };
+                            println!("{:<24} {:<10} {} (team {}{new})", p.name, p.engine.label(), p.display_target(), a.name);
+                        }
+                    }
+                    Err(e) => eprintln!("warning: team file {}: {e}", a.path.display()),
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
         Command::Test { target } => {
-            let (p, pw) = resolve(&target)?;
-            let r = Session::test(&p, pw.as_deref()).await?;
-            println!("Connected to {}", p.display_target());
+            let t = resolve(&target)?;
+            t.sign_in().await?;
+            let r = Session::test_with_ssh(&t.profile, t.password.as_deref(), t.ssh.as_deref()).await?;
+            println!("Connected to {}", t.profile.display_target());
             println!("  server   {}", r.info.label());
             println!("  user     {}", r.info.current_user);
             println!("  tls      {}", if r.info.tls { "yes" } else { "no" });
@@ -634,54 +661,7 @@ fn confirm(yes: bool, question: &str) -> Result<()> {
 }
 
 async fn connect(target: &str) -> Result<Session> {
-    let (p, pw) = resolve(target)?;
-    Session::connect(p, pw.as_deref()).await.map_err(Into::into)
-}
-
-/// Turn a URL or saved-connection name into a profile and password.
-fn resolve(target: &str) -> Result<(ConnectionProfile, Option<String>)> {
-    let env_pw = std::env::var("SQLVANTA_PASSWORD").ok();
-    if target.contains("://") {
-        let (p, pw) = ConnectionProfile::from_url("cli", target)?;
-        let pw = pw.or(env_pw);
-        return Ok(finish(p, pw));
-    }
-    for (p, pw) in profiles_from_env() {
-        if p.name.eq_ignore_ascii_case(target) {
-            return Ok(finish(p, pw.or(env_pw)));
-        }
-    }
-    let dir = config::data_dir()?;
-    let store = ProfileStore::load(&dir)?;
-    let p = store
-        .profiles
-        .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(target))
-        .cloned()
-        .ok_or_else(|| anyhow!("no saved connection named {target:?} (and it is not a URL); see `sqlvanta-cli list`"))?;
-    if env_pw.is_some() {
-        return Ok(finish(p, env_pw));
-    }
-    if p.save_password && vault::exists(&dir) {
-        let master = match std::env::var("SQLVANTA_MASTER_PASSWORD") {
-            Ok(m) => m,
-            Err(_) => rpassword::prompt_password("Master password: ")?,
-        };
-        let v = Vault::unlock(&dir, &master)?;
-        if let Some(pw) = v.get(&p.id.to_string())? {
-            return Ok((p, Some(pw.to_string())));
-        }
-    }
-    Ok(finish(p, None))
-}
-
-fn finish(p: ConnectionProfile, pw: Option<String>) -> (ConnectionProfile, Option<String>) {
-    if pw.is_none() && p.engine.is_networked() && io::stdin().is_terminal() {
-        if let Ok(pw) = rpassword::prompt_password(format!("Password for {}: ", p.display_target())) {
-            return (p, Some(pw));
-        }
-    }
-    (p, pw)
+    resolve(target)?.connect().await
 }
 
 /// Plain-text table with column widths capped at 60 characters.

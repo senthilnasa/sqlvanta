@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::auth::AuthKind;
 
 use crate::{Error, Result};
 
@@ -55,6 +58,81 @@ impl EngineKind {
     }
 }
 
+/// A secret that is only held in memory: never serialized, never printed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(Zeroizing<String>);
+
+impl Secret {
+    pub fn new(s: impl Into<String>) -> Self {
+        Self(Zeroizing::new(s.into()))
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() { "Secret(empty)" } else { "Secret(***)" })
+    }
+}
+
+/// An SSH server on the way to the tunnel's server, like OpenSSH's
+/// `ProxyJump`. Its password or key passphrase is stored in the vault under
+/// `<profile-id>:ssh:<hop-id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JumpHost {
+    pub id: Uuid,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// As [`SshConfig::key_path`].
+    pub key_path: String,
+    pub use_agent: bool,
+    /// Filled in before connecting.
+    #[serde(skip)]
+    pub secret: Secret,
+}
+
+impl Default for JumpHost {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            host: String::new(),
+            port: 22,
+            username: String::new(),
+            key_path: String::new(),
+            use_agent: false,
+            secret: Secret::default(),
+        }
+    }
+}
+
+/// Settings of the sign-in methods that are not a plain password. None of
+/// them is a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuthOptions {
+    /// AWS profile; empty = the environment's credentials or `default`.
+    pub aws_profile: String,
+    /// AWS region; empty = taken from the host name or the AWS settings.
+    pub aws_region: String,
+    /// Microsoft Entra tenant (id or domain); empty = the account's own.
+    pub entra_tenant: String,
+    /// Application (client) id for the device-code sign-in.
+    pub entra_client: String,
+    /// Google service-account key file; empty = use `gcloud`.
+    pub google_key_file: String,
+    /// Kerberos service name of PostgreSQL; empty = `postgres`.
+    pub krb_service: String,
+}
+
 /// SSH tunnel settings. The SSH password / key passphrase is stored in the
 /// vault under `<profile-id>:ssh`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,11 +147,21 @@ pub struct SshConfig {
     pub key_path: String,
     /// Sign in with a key held by the SSH agent (OpenSSH agent or Pageant).
     pub use_agent: bool,
+    /// Hosts to go through first, in order.
+    pub jumps: Vec<JumpHost>,
 }
 
 impl Default for SshConfig {
     fn default() -> Self {
-        Self { enabled: false, host: String::new(), port: 22, username: String::new(), key_path: String::new(), use_agent: false }
+        Self {
+            enabled: false,
+            host: String::new(),
+            port: 22,
+            username: String::new(),
+            key_path: String::new(),
+            use_agent: false,
+            jumps: Vec::new(),
+        }
     }
 }
 
@@ -152,7 +240,13 @@ pub struct ConnectionProfile {
     pub socket: String,
     /// Allow `mysql_clear_password` (LDAP / PAM). Only sent over TLS or SSH.
     pub cleartext_plugin: bool,
+    /// How to sign in. See [`ConnectionProfile::auth_kind`].
+    pub auth: AuthKind,
+    pub auth_options: AuthOptions,
     pub ssh: SshConfig,
+    /// The server's own address while `host` and `port` point at a tunnel.
+    #[serde(skip)]
+    pub via_tunnel: Option<(String, u16)>,
     /// Not persisted: profiles created from environment variables.
     #[serde(skip)]
     pub ephemeral: bool,
@@ -187,7 +281,10 @@ impl Default for ConnectionProfile {
             ssl_key_path: String::new(),
             socket: String::new(),
             cleartext_plugin: false,
+            auth: AuthKind::Password,
+            auth_options: AuthOptions::default(),
             ssh: SshConfig::default(),
+            via_tunnel: None,
             ephemeral: false,
         }
     }
@@ -200,6 +297,52 @@ impl ConnectionProfile {
             return self.host.clone();
         }
         format!("{}@{}:{}", self.username, self.host, self.port)
+    }
+
+    /// The sign-in method in use; older files only had the clear-text switch.
+    pub fn auth_kind(&self) -> AuthKind {
+        match self.auth {
+            AuthKind::Password if self.cleartext_plugin && self.engine == EngineKind::MySql => AuthKind::Ldap,
+            a => a,
+        }
+    }
+
+    /// Change the sign-in method, keeping the MySQL plugin switch in step.
+    pub fn set_auth(&mut self, auth: AuthKind) {
+        self.auth = auth;
+        self.cleartext_plugin = self.engine == EngineKind::MySql && auth == AuthKind::Ldap;
+    }
+
+    /// Whether connecting needs a password from the user.
+    pub fn needs_password(&self) -> bool {
+        self.engine.is_networked() && self.auth_kind().uses_password()
+    }
+
+    /// The server's real address, also while connected through a tunnel.
+    pub fn endpoint(&self) -> (&str, u16) {
+        match &self.via_tunnel {
+            Some((h, p)) => (h, *p),
+            None => (self.host.trim(), self.port),
+        }
+    }
+
+    /// The vault keys a connection may have, as suffixes of its id.
+    pub fn secret_suffixes(&self) -> Vec<String> {
+        let mut v = vec![String::new(), ":ssh".to_string()];
+        v.extend(self.ssh.jumps.iter().map(|j| format!(":ssh:{}", j.id)));
+        v
+    }
+
+    /// Put the jump hosts' saved secrets in place; `get` looks up a vault key
+    /// of the connection `id`.
+    pub fn load_jump_secrets(&mut self, id: Uuid, mut get: impl FnMut(&str) -> Option<Zeroizing<String>>) {
+        for j in &mut self.ssh.jumps {
+            if j.secret.is_empty() {
+                if let Some(s) = get(&format!("{id}:ssh:{}", j.id)) {
+                    j.secret = Secret(s);
+                }
+            }
+        }
     }
 
     /// The databases named in [`Self::database`], split at `;`.
@@ -234,11 +377,15 @@ impl ConnectionProfile {
         if self.port == 0 {
             return Err(Error::invalid("Port must be between 1 and 65535"));
         }
-        if self.username.trim().is_empty() {
+        crate::auth::validate(self)?;
+        if self.username.trim().is_empty() && self.auth_kind().needs_username() {
             return Err(Error::invalid("User name is required"));
         }
         if self.ssh.enabled && (self.ssh.host.trim().is_empty() || self.ssh.username.trim().is_empty()) {
             return Err(Error::invalid("SSH tunnel needs a host and a user name"));
+        }
+        if self.ssh.enabled && self.ssh.jumps.iter().any(|j| j.host.trim().is_empty() || j.username.trim().is_empty() || j.port == 0) {
+            return Err(Error::invalid("Every SSH jump host needs a host, a port and a user name"));
         }
         if self.engine == EngineKind::MySql {
             let plain = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || more.contains(c));
@@ -355,6 +502,15 @@ impl ConnectionProfile {
                         }
                         ("ssl-ca" | "ssl_ca", v) => p.ssl_ca_path = percent_decode(v),
                         ("read-only" | "read_only", v) => p.read_only = v == "1" || v == "true",
+                        ("auth", v) => {
+                            let kind = AuthKind::from_key(v).ok_or_else(|| Error::invalid(format!("Unknown sign-in method '{v}'")))?;
+                            p.set_auth(kind);
+                        }
+                        ("aws-profile", v) => p.auth_options.aws_profile = percent_decode(v),
+                        ("aws-region", v) => p.auth_options.aws_region = percent_decode(v),
+                        ("tenant", v) => p.auth_options.entra_tenant = percent_decode(v),
+                        ("client-id", v) => p.auth_options.entra_client = percent_decode(v),
+                        ("google-key", v) => p.auth_options.google_key_file = percent_decode(v),
                         _ => {}
                     }
                 }
@@ -505,5 +661,35 @@ mod tests {
         assert!(p.validate().is_ok());
         p.host.clear();
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn old_files_load_and_secrets_are_never_written_or_printed() {
+        let old = r#"{"id":"6f9619ff-8b86-d011-b42d-00cf4fc964ff","name":"Old","engine":"postgres","host":"h","port":5432,
+                      "username":"u","ssh":{"enabled":true,"host":"b","port":22,"username":"s","key_path":""}}"#;
+        let mut p: ConnectionProfile = serde_json::from_str(old).unwrap();
+        assert!(p.validate().is_ok());
+        assert_eq!((p.auth_kind(), p.ssh.jumps.len(), &p.auth_options), (AuthKind::Password, 0, &AuthOptions::default()));
+        p.ssh.jumps.push(JumpHost { secret: Secret::new("hop-password-42"), ..Default::default() });
+        let written = serde_json::to_string(&p).unwrap();
+        assert!(!written.contains("hop-password-42") && !written.contains("secret"));
+        assert!(!format!("{p:?}").contains("hop-password-42"));
+        let id = p.id;
+        assert_eq!(p.secret_suffixes(), ["".to_string(), ":ssh".into(), format!(":ssh:{}", p.ssh.jumps[0].id)]);
+        let mut q: ConnectionProfile = serde_json::from_str(&written).unwrap();
+        assert!(q.ssh.jumps[0].secret.is_empty());
+        q.load_jump_secrets(id, |k| k.ends_with(&q_suffix(&p)).then(|| Zeroizing::new("back".into())));
+        assert_eq!(q.ssh.jumps[0].secret.expose(), "back");
+    }
+
+    fn q_suffix(p: &ConnectionProfile) -> String {
+        format!(":ssh:{}", p.ssh.jumps[0].id)
+    }
+
+    #[test]
+    fn sign_in_from_a_url() {
+        let (p, _) = ConnectionProfile::from_url("x", "postgres://u@db/x?auth=aws_iam&aws-region=eu-west-1&aws-profile=dev").unwrap();
+        assert_eq!((p.auth_kind(), p.auth_options.aws_region.as_str()), (AuthKind::AwsIam, "eu-west-1"));
+        assert!(ConnectionProfile::from_url("x", "postgres://u@db?auth=magic").is_err());
     }
 }

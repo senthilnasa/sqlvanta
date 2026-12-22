@@ -4,6 +4,8 @@
 
 mod app;
 mod assets;
+mod conn_auth;
+mod conn_ssh;
 mod connections;
 mod devscript;
 mod devshot;
@@ -18,6 +20,7 @@ mod prefs;
 mod runtime;
 mod session;
 mod tabs;
+mod team;
 mod theme;
 mod toast;
 mod transfer;
