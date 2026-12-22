@@ -114,7 +114,8 @@ pub fn reconcile(spec: &ChartSpec, columns: &[ColumnProfile], rows: usize) -> Re
     let lost = (spec.x.is_some() && s.x.is_none()) || (!spec.ys.is_empty() && s.ys.is_empty());
     if lost {
         let fresh = suggest(columns, rows)?;
-        return Ok(ChartSpec { title: s.title, legend: s.legend, labels: s.labels, ..fresh });
+        // A title written for other columns would mislead.
+        return Ok(ChartSpec { legend: s.legend, labels: s.labels, ..fresh });
     }
     Ok(s)
 }

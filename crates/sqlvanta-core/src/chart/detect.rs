@@ -280,8 +280,8 @@ fn one(rs: &ResultSet, rows: &[usize], i: usize, name: String) -> ColumnProfile 
     let w = words(&name);
     let has = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
     let number = kind == ColumnKind::Number;
-    let identifier = number
-        && (meta.primary_key || w.last().is_some_and(|x| matches!(x.as_str(), "id" | "uuid" | "zip" | "postcode" | "phone")));
+    let identifier =
+        number && (meta.primary_key || w.last().is_some_and(|x| matches!(x.as_str(), "id" | "uuid" | "zip" | "postcode" | "phone")));
     let period = number
         && (has(&["year", "yr"]) && years
             || w.last().is_some_and(|x| matches!(x.as_str(), "year" | "month" | "week" | "day" | "hour" | "quarter")));

@@ -102,7 +102,16 @@ pub fn full(v: f64) -> String {
     if a != 0.0 && a < 1e-4 {
         return format!("{v:e}");
     }
-    grouped(v, if a < 1.0 { 6 } else if a < 1000.0 { 3 } else { 2 })
+    grouped(
+        v,
+        if a < 1.0 {
+            6
+        } else if a < 1000.0 {
+            3
+        } else {
+            2
+        },
+    )
 }
 
 /// A short form for tick and data labels: 1.2K, 3.4M.
@@ -112,7 +121,13 @@ pub fn compact(v: f64) -> String {
         if a >= at {
             let at = if unit == "K" { 1e3 } else { at };
             let n = v / at;
-            let decimals = if n.abs() >= 100.0 { 0 } else if n.abs() >= 10.0 { 1 } else { 2 };
+            let decimals = if n.abs() >= 100.0 {
+                0
+            } else if n.abs() >= 10.0 {
+                1
+            } else {
+                2
+            };
             return format!("{}{unit}", grouped(n, decimals));
         }
     }
@@ -218,21 +233,15 @@ pub fn time_ticks(lo: f64, hi: f64, count: usize, kind: TimeKind) -> Vec<(f64, S
                     t.format("%H:%M:%S").to_string()
                 };
                 // The year, where a new one begins.
-                let text = if step >= DAY && t.month() == 1 && (t.day() as f64) <= step / DAY {
-                    format!("{text} {}", t.year())
-                } else {
-                    text
-                };
+                let text =
+                    if step >= DAY && t.month() == 1 && (t.day() as f64) <= step / DAY { format!("{text} {}", t.year()) } else { text };
                 Some((v, text))
             })
             .collect();
     }
     // Months and years.
     let months_wanted = want / (30.44 * DAY);
-    let every = [1, 2, 3, 6, 12, 24, 60, 120, 240, 600, 1200, 6000]
-        .into_iter()
-        .find(|m| *m as f64 >= months_wanted)
-        .unwrap_or(12_000);
+    let every = [1, 2, 3, 6, 12, 24, 60, 120, 240, 600, 1200, 6000].into_iter().find(|m| *m as f64 >= months_wanted).unwrap_or(12_000);
     let month_of = |v: f64| DateTime::from_timestamp(v as i64, 0).map(|t| t.year() as i64 * 12 + t.month0() as i64);
     let (Some(a), Some(b)) = (month_of(lo), month_of(hi)) else { return Vec::new() };
     let mut out = Vec::new();

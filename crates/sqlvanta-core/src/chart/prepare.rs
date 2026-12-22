@@ -243,8 +243,7 @@ pub fn prepare(rs: &ResultSet, rows: Option<&[usize]>, columns: &[ColumnProfile]
         notes.push(format!("Only {} of the {} rows of the result are loaded.", count(rs.rows.len()), count(rs.total_rows as usize)));
     }
 
-    let continuous = matches!(spec.kind, ChartKind::Line | ChartKind::Area | ChartKind::Scatter)
-        && x.is_none_or(|c| c.kind.is_ordered());
+    let continuous = matches!(spec.kind, ChartKind::Line | ChartKind::Area | ChartKind::Scatter) && x.is_none_or(|c| c.kind.is_ordered());
     let data = if spec.kind == ChartKind::Card {
         cards(&input, &mut skipped, &mut notes)
     } else if continuous {
@@ -524,8 +523,7 @@ fn points(
 
     let size = |p: &[f64; 2]| if p[1].is_nan() { 0.0 } else { p[1].abs() };
     if let Some(kept) = fold(&raw.iter().map(|s| s.iter().map(size).sum()).collect::<Vec<_>>()) {
-        let other: Vec<[f64; 2]> =
-            raw.iter().enumerate().filter(|(i, _)| !kept.contains(i)).flat_map(|(_, s)| s.iter().copied()).collect();
+        let other: Vec<[f64; 2]> = raw.iter().enumerate().filter(|(i, _)| !kept.contains(i)).flat_map(|(_, s)| s.iter().copied()).collect();
         let rest = names.len() - kept.len();
         notes.push(format!("The {rest} smallest series are combined into “Other”."));
         raw = kept.iter().map(|&i| std::mem::take(&mut raw[i])).chain([other]).collect();

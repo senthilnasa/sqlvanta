@@ -82,8 +82,7 @@ pub enum Aggregate {
 }
 
 impl Aggregate {
-    pub const ALL: [Aggregate; 6] =
-        [Aggregate::None, Aggregate::Sum, Aggregate::Average, Aggregate::Count, Aggregate::Min, Aggregate::Max];
+    pub const ALL: [Aggregate; 6] = [Aggregate::None, Aggregate::Sum, Aggregate::Average, Aggregate::Count, Aggregate::Min, Aggregate::Max];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -110,8 +109,7 @@ pub enum SortOrder {
 }
 
 impl SortOrder {
-    pub const ALL: [SortOrder; 5] =
-        [SortOrder::Auto, SortOrder::LabelUp, SortOrder::LabelDown, SortOrder::ValueUp, SortOrder::ValueDown];
+    pub const ALL: [SortOrder; 5] = [SortOrder::Auto, SortOrder::LabelUp, SortOrder::LabelDown, SortOrder::ValueUp, SortOrder::ValueDown];
 
     pub fn label(self) -> &'static str {
         match self {

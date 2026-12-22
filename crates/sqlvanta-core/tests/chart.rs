@@ -86,12 +86,7 @@ async fn check(s: &Session, cast: [&str; 5]) {
     assert_eq!((spec.kind, spec.x.as_deref()), (ChartKind::Column, Some("day")), "{spec:?}");
     chart::prepare(&rs, None, &columns, &spec).expect("auto chart");
 
-    let sum = ChartSpec {
-        x: Some("city".into()),
-        ys: vec!["amount".into()],
-        aggregate: chart::Aggregate::Sum,
-        ..Default::default()
-    };
+    let sum = ChartSpec { x: Some("city".into()), ys: vec!["amount".into()], aggregate: chart::Aggregate::Sum, ..Default::default() };
     let Data::Categories { labels, series, .. } = chart::prepare(&rs, None, &columns, &sum).unwrap().data else { panic!() };
     assert_eq!(labels, ["Oslo", "Rome"]);
     assert_eq!(series[0].values, [Some(10.25), Some(-3.5)]);
@@ -157,11 +152,7 @@ async fn sqlite() {
     };
     let s = Session::connect(p, None).await.expect("open");
     // SQLite has no date types: text is what a column holds.
-    let rs = query(
-        &s,
-        "SELECT 'Oslo' AS city, 1.5 AS amount, '2024-01-01' AS day UNION ALL SELECT 'Rome', NULL, '2024-01-02'",
-    )
-    .await;
+    let rs = query(&s, "SELECT 'Oslo' AS city, 1.5 AS amount, '2024-01-01' AS day UNION ALL SELECT 'Rome', NULL, '2024-01-02'").await;
     let columns = chart::profile(&rs, None);
     let kinds: Vec<ColumnKind> = columns.iter().map(|c| c.kind).collect();
     assert_eq!(kinds, [ColumnKind::Text, ColumnKind::Number, ColumnKind::Date]);

@@ -142,13 +142,8 @@ fn aggregations_and_nulls() {
 fn top_n_and_other_keep_the_average_right() {
     let rows: &[&[&str]] = &[&["a", "100"], &["b", "50"], &["c", "1"], &["c", "3"], &["d", "8"]];
     let r = rs(&["k", "v"], rows);
-    let mut s = ChartSpec {
-        x: Some("k".into()),
-        ys: vec!["v".into()],
-        aggregate: Aggregate::Average,
-        top: TopN::Keep(2),
-        ..Default::default()
-    };
+    let mut s =
+        ChartSpec { x: Some("k".into()), ys: vec!["v".into()], aggregate: Aggregate::Average, top: TopN::Keep(2), ..Default::default() };
     let p = chart(&r, &s).unwrap();
     let (labels, series) = cats(&p);
     assert_eq!(labels, ["a", "b", "Other (2)"]);
@@ -244,20 +239,15 @@ fn cards_and_text_columns() {
 #[test]
 fn choices_survive_a_new_result() {
     let a = rs(&["k", "v", "w"], &[&["a", "1", "2"]]);
-    let spec = ChartSpec {
-        kind: ChartKind::Line,
-        x: Some("k".into()),
-        ys: vec!["v".into(), "w".into()],
-        title: "T".into(),
-        ..Default::default()
-    };
+    let spec =
+        ChartSpec { kind: ChartKind::Line, x: Some("k".into()), ys: vec!["v".into(), "w".into()], title: "T".into(), ..Default::default() };
     let keep = reconcile(&spec, &profile(&a, None), 1).unwrap();
     assert_eq!(keep, spec);
     let fewer = rs(&["k", "v"], &[&["a", "1"], &["b", "2"]]);
     assert_eq!(reconcile(&spec, &profile(&fewer, None), 2).unwrap().ys, ["v"]);
     let other = rs(&["name", "n"], &[&["a", "1"], &["b", "2"]]);
     let fresh = reconcile(&spec, &profile(&other, None), 2).unwrap();
-    assert_eq!((fresh.x.as_deref(), fresh.title.as_str()), (Some("name"), "T"));
+    assert_eq!((fresh.x.as_deref(), fresh.title.as_str()), (Some("name"), ""));
 }
 
 #[test]
