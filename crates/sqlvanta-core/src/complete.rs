@@ -486,6 +486,60 @@ fn scope_tables(sql: &str, toks: &[&Token]) -> Vec<TableRef> {
     out
 }
 
+/// Whether the cursor is in GROUP BY, ORDER BY or HAVING, where the aliases of
+/// the select list are names too.
+fn after_select_list(sql: &str, before: &[&Token]) -> bool {
+    let words: Vec<String> = before.iter().filter(|t| t.kind == Tk::Word).map(|t| word_upper(sql, t)).collect();
+    for (i, w) in words.iter().enumerate().rev() {
+        match w.as_str() {
+            "HAVING" => return true,
+            "BY" => return i > 0 && matches!(words[i - 1].as_str(), "GROUP" | "ORDER"),
+            "WHERE" | "FROM" | "SELECT" | "ON" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Names given to columns in the statement's select list.
+fn select_aliases(sql: &str, stmt: &[&Token]) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(start) = stmt.iter().position(|t| t.kind == Tk::Word && word_upper(sql, t) == "SELECT") else { return out };
+    let mut depth = 0i32;
+    let list = &stmt[start + 1..];
+    for (i, t) in list.iter().enumerate() {
+        match t.kind {
+            Tk::Punct(b'(') => depth += 1,
+            Tk::Punct(b')') => depth -= 1,
+            _ => {}
+        }
+        if depth != 0 {
+            continue;
+        }
+        if t.kind == Tk::Word && word_upper(sql, t) == "FROM" {
+            break;
+        }
+        // An alias ends its item: it is followed by `,`, FROM or nothing.
+        let ends = list
+            .get(i + 1)
+            .is_none_or(|n| n.kind == Tk::Punct(b',') || n.kind == Tk::Word && word_upper(sql, n) == "FROM");
+        if !ends || i == 0 || !is_ident_tok(t) || t.kind == Tk::Word && is_stop_word(sql, t) && word_upper(sql, t) != "AS" {
+            continue;
+        }
+        let prev = list[i - 1];
+        let named = match prev.kind {
+            Tk::Word => !matches!(word_upper(sql, prev).as_str(), "DISTINCT" | "ALL"),
+            Tk::Quoted | Tk::Str => true,
+            Tk::Punct(c) => c == b')',
+            _ => true,
+        };
+        if named {
+            out.push(ident_text(sql, t));
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 enum Ctx {
     /// Table names (and databases) are expected.
@@ -1316,6 +1370,19 @@ pub fn complete(catalog: &SchemaCatalog, sql: &str, cursor_byte: usize, current_
                     });
                 }
             }
+            if after_select_list(sql, &before) {
+                for alias in select_aliases(sql, &stmt) {
+                    cands.push(Candidate {
+                        item: Suggestion {
+                            insert_text: q(&alias),
+                            label: alias,
+                            kind: SuggestionKind::Column,
+                            detail: "column alias".into(),
+                        },
+                        group: 0,
+                    });
+                }
+            }
             add_functions(catalog, dialect, &mut cands, 2);
             add_keywords(dialect, &mut cands, 3);
         }
@@ -1476,6 +1543,243 @@ fn finish(cands: Vec<Candidate>, prefix_lc: &str, replace_start: usize) -> Compl
     ranked.sort_by(|a, b| (a.0, a.1, a.2.len(), &a.2).cmp(&(b.0, b.1, b.2.len(), &b.2)));
     ranked.truncate(MAX_SUGGESTIONS);
     Completions { replace_start, items: ranked.into_iter().map(|r| r.3).collect() }
+}
+
+// ---------------------------------------------------------------------------
+// Parameter hints
+// ---------------------------------------------------------------------------
+
+/// The function or routine call around the cursor: its name and the index of
+/// the argument being typed.
+pub fn call_at(sql: &str, cursor: usize) -> Option<(String, usize)> {
+    use crate::sql::text::{pieces, Kind};
+    let before = sql.get(..cursor.min(sql.len()))?;
+    let mut stack: Vec<(Option<&str>, usize)> = Vec::new();
+    let mut last: Option<&str> = None;
+    for p in pieces(before) {
+        let t = p.text(before);
+        match (p.kind, t) {
+            (Kind::Punct, "(") => stack.push((last, 0)),
+            (Kind::Punct, ")") => {
+                stack.pop();
+            }
+            (Kind::Punct, ",") => {
+                if let Some(s) = stack.last_mut() {
+                    s.1 += 1;
+                }
+            }
+            (Kind::Punct, ";") => stack.clear(),
+            _ => {}
+        }
+        last = matches!(p.kind, Kind::Word | Kind::Quoted).then(|| t.trim_matches(['`', '"', '[', ']']));
+    }
+    stack.iter().rev().find_map(|(name, arg)| name.map(|n| (n.to_string(), *arg)))
+}
+
+/// Parameters of common built-in functions, comma separated.
+const SIGNATURES: &[(&str, &str)] = &[
+    ("ABS", "x"),
+    ("ADDDATE", "date, INTERVAL expr unit"),
+    ("ADDTIME", "time1, time2"),
+    ("AES_DECRYPT", "crypt, key"),
+    ("AES_ENCRYPT", "str, key"),
+    ("ASCII", "str"),
+    ("AVG", "expr"),
+    ("BIN", "n"),
+    ("CAST", "expr AS type"),
+    ("CEIL", "x"),
+    ("CEILING", "x"),
+    ("CHAR_LENGTH", "str"),
+    ("COALESCE", "value, value, ..."),
+    ("CONCAT", "str1, str2, ..."),
+    ("CONCAT_WS", "separator, str1, str2, ..."),
+    ("CONV", "n, from_base, to_base"),
+    ("CONVERT", "expr, type"),
+    ("CONVERT_TZ", "dt, from_tz, to_tz"),
+    ("COUNT", "expr"),
+    ("CRC32", "expr"),
+    ("CUME_DIST", ""),
+    ("DATE", "expr"),
+    ("DATEDIFF", "date1, date2"),
+    ("DATE_ADD", "date, INTERVAL expr unit"),
+    ("DATE_FORMAT", "date, format"),
+    ("DATE_SUB", "date, INTERVAL expr unit"),
+    ("DAY", "date"),
+    ("DAYNAME", "date"),
+    ("DAYOFMONTH", "date"),
+    ("DAYOFWEEK", "date"),
+    ("DAYOFYEAR", "date"),
+    ("DENSE_RANK", ""),
+    ("ELT", "n, str1, str2, ..."),
+    ("EXP", "x"),
+    ("EXTRACT", "unit FROM date"),
+    ("FIELD", "str, str1, str2, ..."),
+    ("FIND_IN_SET", "str, strlist"),
+    ("FIRST_VALUE", "expr"),
+    ("FLOOR", "x"),
+    ("FORMAT", "x, decimals, locale"),
+    ("FROM_BASE64", "str"),
+    ("FROM_UNIXTIME", "unix_timestamp, format"),
+    ("GREATEST", "value1, value2, ..."),
+    ("GROUP_CONCAT", "DISTINCT expr ORDER BY ... SEPARATOR str"),
+    ("HEX", "value"),
+    ("HOUR", "time"),
+    ("IF", "condition, then, else"),
+    ("IFNULL", "expr, alt"),
+    ("INSERT", "str, pos, len, newstr"),
+    ("INSTR", "str, substr"),
+    ("ISNULL", "expr"),
+    ("JSON_ARRAY", "val, ..."),
+    ("JSON_ARRAYAGG", "col"),
+    ("JSON_CONTAINS", "target, candidate, path"),
+    ("JSON_EXTRACT", "json_doc, path, ..."),
+    ("JSON_OBJECT", "key, val, ..."),
+    ("JSON_OBJECTAGG", "key, value"),
+    ("JSON_SET", "json_doc, path, val, ..."),
+    ("JSON_UNQUOTE", "json_val"),
+    ("LAG", "expr, n, default"),
+    ("LAST_DAY", "date"),
+    ("LAST_VALUE", "expr"),
+    ("LCASE", "str"),
+    ("LEAD", "expr, n, default"),
+    ("LEAST", "value1, value2, ..."),
+    ("LEFT", "str, len"),
+    ("LENGTH", "str"),
+    ("LOCATE", "substr, str, pos"),
+    ("LOG", "base, x"),
+    ("LOG10", "x"),
+    ("LOG2", "x"),
+    ("LOWER", "str"),
+    ("LPAD", "str, len, padstr"),
+    ("LTRIM", "str"),
+    ("MAKEDATE", "year, dayofyear"),
+    ("MAKETIME", "hour, minute, second"),
+    ("MAX", "expr"),
+    ("MD5", "str"),
+    ("MID", "str, pos, len"),
+    ("MIN", "expr"),
+    ("MINUTE", "time"),
+    ("MOD", "n, m"),
+    ("MONTH", "date"),
+    ("MONTHNAME", "date"),
+    ("NOW", "fsp"),
+    ("NTH_VALUE", "expr, n"),
+    ("NTILE", "n"),
+    ("NULLIF", "expr1, expr2"),
+    ("PERIOD_ADD", "period, months"),
+    ("PERIOD_DIFF", "period1, period2"),
+    ("POW", "x, y"),
+    ("POWER", "x, y"),
+    ("QUARTER", "date"),
+    ("QUOTE", "str"),
+    ("RAND", "seed"),
+    ("RANK", ""),
+    ("REGEXP_REPLACE", "expr, pattern, replacement"),
+    ("REPEAT", "str, count"),
+    ("REPLACE", "str, from_str, to_str"),
+    ("REVERSE", "str"),
+    ("RIGHT", "str, len"),
+    ("ROUND", "x, decimals"),
+    ("ROW_NUMBER", ""),
+    ("RPAD", "str, len, padstr"),
+    ("RTRIM", "str"),
+    ("SECOND", "time"),
+    ("SEC_TO_TIME", "seconds"),
+    ("SHA1", "str"),
+    ("SHA2", "str, hash_length"),
+    ("SIGN", "x"),
+    ("SLEEP", "duration"),
+    ("SPACE", "n"),
+    ("SQRT", "x"),
+    ("STRCMP", "expr1, expr2"),
+    ("STRING_AGG", "expr, delimiter"),
+    ("STR_TO_DATE", "str, format"),
+    ("SUBDATE", "date, INTERVAL expr unit"),
+    ("SUBSTR", "str, pos, len"),
+    ("SUBSTRING", "str, pos, len"),
+    ("SUBSTRING_INDEX", "str, delim, count"),
+    ("SUBTIME", "time1, time2"),
+    ("SUM", "expr"),
+    ("TIME", "expr"),
+    ("TIMEDIFF", "time1, time2"),
+    ("TIMESTAMPADD", "unit, interval, datetime"),
+    ("TIMESTAMPDIFF", "unit, datetime1, datetime2"),
+    ("TIME_FORMAT", "time, format"),
+    ("TIME_TO_SEC", "time"),
+    ("TO_BASE64", "str"),
+    ("TO_DAYS", "date"),
+    ("TRIM", "BOTH remstr FROM str"),
+    ("TRUNCATE", "x, decimals"),
+    ("UCASE", "str"),
+    ("UNHEX", "str"),
+    ("UNIX_TIMESTAMP", "date"),
+    ("UPPER", "str"),
+    ("WEEK", "date, mode"),
+    ("WEEKDAY", "date"),
+    ("YEAR", "date"),
+    ("YEARWEEK", "date, mode"),
+];
+
+/// Parameters of a built-in function.
+pub fn builtin_signature(name: &str) -> Option<&'static str> {
+    let upper = name.to_ascii_uppercase();
+    SIGNATURES.binary_search_by(|(n, _)| n.cmp(&upper.as_str())).ok().map(|i| SIGNATURES[i].1)
+}
+
+/// Query returning `(routine, parameter)` rows of a database, in order.
+pub fn routine_params_sql(dialect: Dialect, db: &str) -> Option<String> {
+    let lit = dialect.quote_literal(db);
+    Some(match dialect {
+        Dialect::MySql => format!(
+            "SELECT SPECIFIC_NAME, CONCAT_WS(' ', PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER) \
+             FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA = {lit} AND ORDINAL_POSITION > 0 \
+             ORDER BY SPECIFIC_NAME, ORDINAL_POSITION"
+        ),
+        Dialect::Postgres => format!(
+            "SELECT p.proname, pg_get_function_arguments(p.oid) FROM pg_proc p \
+             JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = {lit} ORDER BY p.proname"
+        ),
+        Dialect::SqlServer => format!(
+            "SELECT SPECIFIC_NAME, CONCAT(PARAMETER_NAME, ' ', DATA_TYPE) FROM {}.INFORMATION_SCHEMA.PARAMETERS \
+             WHERE ORDINAL_POSITION > 0 ORDER BY SPECIFIC_NAME, ORDINAL_POSITION",
+            dialect.quote_ident(db)
+        ),
+        Dialect::Sqlite => return None,
+    })
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+
+    #[test]
+    fn signatures_are_sorted() {
+        assert!(SIGNATURES.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(builtin_signature("round"), Some("x, decimals"));
+    }
+
+    #[test]
+    fn finds_the_call_and_argument() {
+        assert_eq!(call_at("select concat('a,b', ", 21), Some(("concat".into(), 1)));
+        assert_eq!(call_at("select round(abs(x), ", 21), Some(("round".into(), 1)));
+        assert_eq!(call_at("call `p`(1, (2), ", 17), Some(("p".into(), 2)));
+        assert_eq!(call_at("select abs(1) ", 14), None);
+    }
+
+    #[test]
+    fn column_aliases_after_group_and_order() {
+        let cat = SchemaCatalog::new();
+        let sql = "SELECT a AS ours, count(*) total, b FROM t GROUP BY ";
+        let labels: Vec<String> = complete(&cat, sql, sql.len(), None, Dialect::MySql)
+            .items
+            .into_iter()
+            .filter(|s| s.detail == "column alias")
+            .map(|s| s.label)
+            .collect();
+        assert_eq!(labels, ["ours", "total"]);
+        let sql = "SELECT a AS ours FROM t WHERE ";
+        assert!(complete(&cat, sql, sql.len(), None, Dialect::MySql).items.iter().all(|s| s.detail != "column alias"));
+    }
 }
 
 #[cfg(test)]
