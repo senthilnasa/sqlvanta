@@ -217,7 +217,9 @@ pub fn fingerprint(c: &ConnectionProfile) -> String {
     ]);
     // Only for MongoDB, so that fingerprints of other connections stay as they were.
     if let (crate::profile::EngineKind::MongoDb, Some(a)) = (c.engine, parts.as_array_mut()) {
-        a.push(serde_json::json!(c.mongo));
+        // A list, not the struct: the order of object keys depends on serde_json's features.
+        let m = &c.mongo;
+        a.push(serde_json::json!([m.srv, m.auth_source, m.mechanism, m.replica_set, m.direct]));
     }
     let digest = ring::digest::digest(&ring::digest::SHA256, parts.to_string().as_bytes());
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
