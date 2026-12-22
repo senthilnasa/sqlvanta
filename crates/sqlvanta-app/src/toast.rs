@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, RichText};
+use egui::{Align2, RichText};
 
 use crate::theme;
 
@@ -50,7 +50,9 @@ impl Toasts {
         self.push(Level::Error, t)
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    /// Draw the notifications; returns the text of an error whose details were
+    /// asked for.
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<String> {
         let ttl = |l: Level| match l {
             Level::Error => Duration::from_secs(10),
             Level::Warning => Duration::from_secs(7),
@@ -58,9 +60,10 @@ impl Toasts {
         };
         self.items.retain(|t| t.at.elapsed() < ttl(t.level));
         if self.items.is_empty() {
-            return;
+            return None;
         }
         let mut dismiss = None;
+        let mut details = None;
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -34.0))
             .order(egui::Order::Foreground)
@@ -79,10 +82,14 @@ impl Toasts {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(icon).color(c).strong());
                                 ui.label(&t.text);
+                                if t.level == Level::Error && ui.link("Details").clicked() {
+                                    details = Some(t.text.clone());
+                                    dismiss = Some(i);
+                                }
                             });
                         })
                         .response;
-                    if r.interact(egui::Sense::click()).clicked() {
+                    if r.interact(egui::Sense::click()).clicked() && details.is_none() {
                         dismiss = Some(i);
                     }
                     ui.add_space(4.0);
@@ -92,6 +99,6 @@ impl Toasts {
             self.items.remove(i);
         }
         ctx.request_repaint_after(Duration::from_millis(500));
-        let _ = Color32::WHITE;
+        details
     }
 }

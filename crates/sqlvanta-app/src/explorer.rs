@@ -156,6 +156,12 @@ pub struct Explorer {
     pub focus_tree: bool,
     pub focus_filter: bool,
     scroll_to_selected: bool,
+    /// Preference: double-click types the name into the editor.
+    pub paste_names: bool,
+    /// Preference: generated statements quote names only where needed.
+    pub plain_names: bool,
+    /// Colour picked in the server node's menu, for the shell to store.
+    pub picked_color: Option<Option<[u8; 3]>>,
 }
 
 impl Default for Explorer {
@@ -171,6 +177,9 @@ impl Default for Explorer {
             focus_tree: false,
             focus_filter: false,
             scroll_to_selected: false,
+            paste_names: false,
+            plain_names: false,
+            picked_color: None,
         }
     }
 }
@@ -278,7 +287,10 @@ impl Explorer {
 
     fn poll(&mut self, ctx: &egui::Context, s: &ServerHandle) {
         let t = &mut self.tree;
-        if let Some(r) = t.dbs_task.take() {
+        if let Some(mut r) = t.dbs_task.take() {
+            if let Ok(list) = &mut r {
+                list.retain(|d| s.session.profile().shows_database(&d.name));
+            }
             t.dbs = Some(r);
         }
         if t.dbs.is_none() && !t.dbs_task.is_running() {
@@ -537,7 +549,8 @@ impl Explorer {
         self.keyboard(ui, tree_id, &rows, s, actions);
 
         let dark = ui.visuals().dark_mode;
-        let row_h = ui.text_style_height(&egui::TextStyle::Body) + 5.0;
+        let font = theme::font(theme::Area::Tree, egui::TextStyle::Body.resolve(ui.style()).size);
+        let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 5.0;
         let current_db = self.selected.database().map(str::to_string);
         let mut area = egui::ScrollArea::both().auto_shrink([false, false]).id_salt("tree-scroll");
         if std::mem::take(&mut self.scroll_to_selected) {
@@ -626,7 +639,7 @@ impl Explorer {
     ) {
         let indent = r.depth as f32 * 16.0;
         let bold = matches!(&r.node, Node::Database(d) if Some(d.as_str()) == current_db);
-        let font = egui::TextStyle::Body.resolve(ui.style());
+        let font = theme::font(theme::Area::Tree, egui::TextStyle::Body.resolve(ui.style()).size);
         let color = if matches!(r.node, Node::Note(..)) { theme::muted(ui) } else { ui.visuals().text_color() };
         let mut label = r.label.clone();
         if matches!(r.node, Node::Folder(..)) && !r.detail.is_empty() {
@@ -679,7 +692,10 @@ impl Explorer {
         {
             self.expanded.insert(r.node.clone());
         }
-        if resp.double_clicked() && !on_toggle {
+        let typed = self.paste_names.then(|| self.typed_name(s)).flatten();
+        if let Some(sql) = typed.filter(|_| resp.double_clicked() && !on_toggle) {
+            actions.push(Action::InsertSql { server: s.id, sql });
+        } else if resp.double_clicked() && !on_toggle {
             match &r.node {
                 Node::Object(_, ObjectKind::Table | ObjectKind::View, _) => self.exec(ObjCmd::OpenTable, ui.ctx(), s, actions),
                 Node::Object(..) => self.exec(ObjCmd::Alter, ui.ctx(), s, actions),
@@ -698,8 +714,18 @@ impl Explorer {
         });
     }
 
+    /// The selected object's name as written into the editor on double-click.
+    fn typed_name(&self, s: &ServerHandle) -> Option<String> {
+        let name = match &self.selected {
+            Node::Object(_, _, n) | Node::Column(_, _, n) | Node::Index(_, _, n) => n,
+            _ => return None,
+        };
+        let quoted = s.session.dialect().quote_ident(name);
+        Some(if self.plain_names { sqlvanta_core::sql::ident::unquote_plain(&quoted) } else { quoted })
+    }
+
     /// Context menu of the selected node.
-    fn node_menu(&self, ui: &mut egui::Ui, s: &ServerHandle) -> Option<ObjCmd> {
+    fn node_menu(&mut self, ui: &mut egui::Ui, s: &ServerHandle) -> Option<ObjCmd> {
         let mut cmd = None;
         match &self.selected {
             Node::Server => {
@@ -715,6 +741,13 @@ impl Explorer {
                 ui.separator();
                 item(ui, self, s, &mut cmd, ObjCmd::Refresh);
                 item(ui, self, s, &mut cmd, ObjCmd::Disconnect);
+                ui.separator();
+                ui.menu_button("      Change object browser colour", |ui| {
+                    if let Some(c) = theme::color_swatches(ui, s.color) {
+                        self.picked_color = Some(c);
+                        ui.close();
+                    }
+                });
             }
             Node::Database(_) | Node::Folder(_, ObjectKind::Table) => {
                 item(ui, self, s, &mut cmd, ObjCmd::Create(ObjectKind::Table));
@@ -872,10 +905,12 @@ impl Explorer {
             ObjCmd::Paste(kind) => {
                 if let Some((d, t, _)) = self.selected.table() {
                     let (session, d, t) = (s.session.clone(), d.to_string(), t.to_string());
+                    let plain = self.plain_names;
                     self.edit_tasks.push(runtime::spawn(ctx, async move {
                         let mut c = session.conn().await.map_err(|e| e.to_string())?;
                         let cols = c.columns(&d, &t).await.map_err(|e| e.to_string())?;
-                        Ok(Pending::Insert(paste_sql(kind, dialect, &d, &t, &cols)))
+                        let sql = paste_sql(kind, dialect, &d, &t, &cols);
+                        Ok(Pending::Insert(if plain { sqlvanta_core::sql::ident::unquote_plain(&sql) } else { sql }))
                     }));
                 }
             }
@@ -1235,6 +1270,7 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
 /// A menu entry for `cmd`; sets `out` when chosen.
 pub fn item(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option<ObjCmd>, cmd: ObjCmd) {
     let (label, icon, key) = describe(cmd);
+    let key = if cmd == ObjCmd::Refresh && theme::execute_f5() { "F9" } else { key };
     if menu_item(ui, ex.enabled(cmd, s), icon, &label, key) {
         *out = Some(cmd);
     }

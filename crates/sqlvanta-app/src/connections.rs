@@ -60,6 +60,12 @@ impl Default for ConnectionManager {
 }
 
 impl ConnectionManager {
+    /// Show the dialog on one of its tabs (for the screenshot tool).
+    pub fn show_tab(&mut self, tab: &str) {
+        self.open = true;
+        self.tab = ["server", "ssh", "ssl", "advanced"].iter().position(|t| *t == tab).unwrap_or(0);
+    }
+
     pub fn show_new(&mut self) {
         self.open = true;
         self.new_profile();
@@ -136,22 +142,25 @@ impl ConnectionManager {
         let mut cancel = false;
         let screen = ctx.content_rect();
         let mut window = egui::Window::new("Connect to a server");
-        let size = egui::vec2(700.0f32.min(screen.width() - 40.0), 470.0f32.min(screen.height() - 40.0));
+        let size = egui::vec2(700.0f32.min(screen.width() - 40.0), 550.0f32.min(screen.height() - 60.0));
         if self.center_pending && screen.width() > 300.0 {
             window = window.current_pos(screen.center() - size / 2.0);
             self.center_pending = false;
         }
-        window.id(egui::Id::unique("conn_manager")).open(&mut open).fixed_size(size).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.set_min_size(size);
+        window.id(egui::Id::unique("conn_manager")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.set_width(size.x);
+            let body = size.y - 46.0;
             ui.horizontal_top(|ui| {
-                self.artwork(ui, egui::vec2(150.0, size.y - 46.0));
+                self.artwork(ui, egui::vec2(150.0, body));
+                let width = size.x - 150.0 - ui.spacing().item_spacing.x;
                 ui.vertical(|ui| {
-                    ui.set_min_height(size.y - 46.0);
+                    ui.set_width(width);
+                    ui.set_min_height(body);
                     self.buttons(ui, store, vault.as_deref_mut(), toasts);
                     ui.add_space(6.0);
                     self.picker(ui, store, vault.as_deref());
                     ui.add_space(8.0);
-                    self.tabs(ui);
+                    self.tabs(ui, body - 112.0);
                     match (&self.error, &self.test_result) {
                         (Some(e), _) | (None, Some(Err(e))) => {
                             ui.colored_label(theme::DANGER, e);
@@ -304,44 +313,49 @@ impl ConnectionManager {
             } else {
                 ui.label("Saved connections");
             }
+            swatch(ui, self.selected.and(self.draft.color));
             let shown = match self.selected {
                 Some(_) => self.draft.name.clone(),
                 None => format!("{} saved", store.profiles.len()),
             };
-            egui::ComboBox::from_id_salt("saved").selected_text(shown).width(ui.available_width() - 34.0).height(360.0).show_ui(ui, |ui| {
-                if store.profiles.len() > 8 {
-                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search"));
-                }
-                let q = self.search.to_lowercase();
-                let mut groups: std::collections::BTreeMap<&str, Vec<&ConnectionProfile>> = Default::default();
-                for p in store.profiles.iter().filter(|p| p.name.to_lowercase().contains(&q) || p.host.contains(&self.search)) {
-                    groups.entry(&p.group).or_default().push(p);
-                }
-                for (g, list) in groups {
-                    if !g.is_empty() {
-                        ui.label(RichText::new(g).strong());
+            egui::ComboBox::from_id_salt("saved")
+                .selected_text(shown)
+                .width((ui.available_width() - 8.0).max(120.0))
+                .height(360.0)
+                .show_ui(ui, |ui| {
+                    if store.profiles.len() > 8 {
+                        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search"));
                     }
-                    for p in list {
-                        let mut text = RichText::new(format!("{} {}", engine_icon(p.engine), p.name));
-                        if let Some(c) = p.color {
-                            text = text.color(theme::rgb(c));
+                    let q = self.search.to_lowercase();
+                    let mut groups: std::collections::BTreeMap<&str, Vec<&ConnectionProfile>> = Default::default();
+                    for p in store.profiles.iter().filter(|p| p.name.to_lowercase().contains(&q) || p.host.contains(&self.search)) {
+                        groups.entry(&p.group).or_default().push(p);
+                    }
+                    for (g, list) in groups {
+                        if !g.is_empty() {
+                            ui.label(RichText::new(g).strong());
                         }
-                        if ui.selectable_label(self.selected == Some(p.id), text).on_hover_text(p.display_target()).clicked() {
-                            pick = Some(p.clone());
+                        for p in list {
+                            ui.horizontal(|ui| {
+                                swatch(ui, p.color);
+                                let text = format!("{} {}", engine_icon(p.engine), p.name);
+                                if ui.selectable_label(self.selected == Some(p.id), text).on_hover_text(p.display_target()).clicked() {
+                                    pick = Some(p.clone());
+                                }
+                            });
                         }
                     }
-                }
-                if store.profiles.is_empty() {
-                    ui.label(RichText::new("No saved connections yet.").color(theme::muted(ui)));
-                }
-            });
+                    if store.profiles.is_empty() {
+                        ui.label(RichText::new("No saved connections yet.").color(theme::muted(ui)));
+                    }
+                });
         });
         if let Some(p) = pick {
             self.select(&p, vault);
         }
     }
 
-    fn tabs(&mut self, ui: &mut egui::Ui) {
+    fn tabs(&mut self, ui: &mut egui::Ui, height: f32) {
         use crate::widgets::strip::{strip, StripEvent, StripTab};
         let net = self.draft.engine.is_networked();
         let names: Vec<&str> = if net { vec!["Server", "SSH", "SSL", "Advanced"] } else { vec!["Server", "Advanced"] };
@@ -355,13 +369,16 @@ impl ConnectionManager {
         let line = ui.visuals().widgets.noninteractive.bg_stroke;
         self.multiline_focus = false;
         egui::Frame::new().stroke(line).inner_margin(10.0).show(ui, |ui| {
-            ui.set_min_size(egui::vec2(ui.available_width(), 270.0));
-            match names[self.tab] {
-                "Server" => self.server_tab(ui),
-                "SSH" => self.ssh_tab(ui),
-                "SSL" => self.ssl_tab(ui),
-                _ => self.advanced_tab(ui),
-            }
+            let size = egui::vec2(ui.available_width(), height.max(120.0));
+            ui.set_width(size.x);
+            egui::ScrollArea::vertical().id_salt(("conn-body", self.tab)).max_height(size.y).auto_shrink([false, false]).show(ui, |ui| {
+                match names[self.tab] {
+                    "Server" => self.server_tab(ui),
+                    "SSH" => self.ssh_tab(ui),
+                    "SSL" => self.ssl_tab(ui),
+                    _ => self.advanced_tab(ui),
+                }
+            });
         });
     }
 
@@ -417,13 +434,63 @@ impl ConnectionManager {
             ui.label("Port");
             ui.add(egui::DragValue::new(&mut d.port).range(1..=65535));
             ui.end_row();
-            ui.label("Database");
-            let hint = if d.engine == EngineKind::Postgres { "postgres" } else { "leave blank to show all" };
+            let several = matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer);
+            ui.label(if several { "Database(s)" } else { "Database" });
+            let hint = if d.engine == EngineKind::Postgres { "postgres" } else { "" };
             ui.add(egui::TextEdit::singleline(&mut d.database).hint_text(hint));
             ui.end_row();
         });
-        ui.add_space(8.0);
-        ui.checkbox(&mut d.read_only, "Read-only connection").on_hover_text("Block statements that change data or structure");
+        if matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer) {
+            ui.label("(Use ';' to separate multiple databases. Leave blank to display all)");
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if d.engine == EngineKind::MySql {
+                ui.checkbox(&mut d.compress, "Use compressed protocol");
+                ui.add_space(12.0);
+            }
+            ui.checkbox(&mut d.read_only, "Read-only connection").on_hover_text("Block statements that change data or structure");
+        });
+        if !d.engine.is_networked() {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_top(|ui| {
+            if d.engine == EngineKind::MySql {
+                ui.group(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label("Session idle timeout");
+                        ui.horizontal(|ui| {
+                            let mut default = d.idle_timeout_secs == 0;
+                            if ui.radio(default, "Default").clicked() {
+                                default = true;
+                                d.idle_timeout_secs = 0;
+                            }
+                            if ui.radio(!default, "").on_hover_text("Set wait_timeout for this connection").clicked() && default {
+                                d.idle_timeout_secs = 28_800;
+                            }
+                            // A copy: the range would otherwise turn "default" (0) into 1.
+                            let mut secs = d.idle_timeout_secs.max(1);
+                            let field = egui::DragValue::new(&mut secs).range(1..=31_536_000);
+                            if ui.add_enabled(d.idle_timeout_secs > 0, field).changed() {
+                                d.idle_timeout_secs = secs;
+                            }
+                            ui.label("(seconds)");
+                        });
+                    });
+                });
+            }
+            ui.group(|ui| {
+                ui.vertical(|ui| {
+                    ui.label("Keep-alive interval");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut d.keepalive_secs).range(0..=86_400))
+                            .on_hover_text("Ping idle query tabs this often. 0 = never.");
+                        ui.label("(seconds)");
+                    });
+                });
+            });
+        });
     }
 
     fn ssh_tab(&mut self, ui: &mut egui::Ui) {
@@ -441,6 +508,13 @@ impl ConnectionManager {
                 ui.label("SSH username");
                 ui.text_edit_singleline(&mut d.ssh.username);
                 ui.end_row();
+                ui.label("SSH agent");
+                ui.checkbox(&mut d.ssh.use_agent, "Sign in with the SSH agent's keys")
+                    .on_hover_text("The OpenSSH agent (ssh-add), or Pageant on Windows");
+                ui.end_row();
+                if d.ssh.use_agent {
+                    return;
+                }
                 ui.label("Private key file");
                 file_row(ui, &mut d.ssh.key_path, "empty = use a password", &[]);
                 ui.end_row();
@@ -448,13 +522,15 @@ impl ConnectionManager {
                 ui.add(egui::TextEdit::singleline(&mut *self.ssh_secret).password(true));
                 ui.end_row();
             });
-            let note = "The host on the Server tab is looked up from the SSH server. New host keys are remembered; a changed key blocks the connection.";
+            let note = "Keys may be OpenSSH, PEM or PuTTY (.ppk) files. The host on the Server tab is looked up from the SSH server. \
+                        New host keys are remembered; a changed key blocks the connection.";
             ui.label(RichText::new(note).small().color(theme::muted(ui)));
         });
     }
 
     fn ssl_tab(&mut self, ui: &mut egui::Ui) {
         let d = &mut self.draft;
+        let client_cert = matches!(d.engine, EngineKind::MySql | EngineKind::Postgres);
         egui::Grid::new("ssl_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
             ui.label("Encryption");
             egui::ComboBox::from_id_salt("ssl").selected_text(d.ssl_mode.label()).width(220.0).show_ui(ui, |ui| {
@@ -468,29 +544,27 @@ impl ConnectionManager {
                 file_row(ui, &mut d.ssl_ca_path, "PEM file (empty = system roots)", &[]);
                 ui.end_row();
             }
+            if client_cert && d.ssl_mode != SslMode::Disabled {
+                ui.label("Client certificate");
+                file_row(ui, &mut d.ssl_cert_path, "PEM file, only for mutual TLS", &[]);
+                ui.end_row();
+                ui.label("Client key");
+                file_row(ui, &mut d.ssl_key_path, "PEM file", &[]);
+                ui.end_row();
+            }
         });
+        let note = "The cipher is negotiated by the built-in TLS library (TLS 1.2 and 1.3); it cannot be chosen per connection.";
+        ui.label(RichText::new(note).small().color(theme::muted(ui)));
     }
 
     fn advanced_tab(&mut self, ui: &mut egui::Ui) {
         let d = &mut self.draft;
+        let mysql = d.engine == EngineKind::MySql;
         egui::Grid::new("adv_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
-            ui.label("Colour");
-            ui.horizontal(|ui| {
-                if ui.selectable_label(d.color.is_none(), "none").clicked() {
-                    d.color = None;
-                }
-                for c in theme::TAG_COLORS {
-                    let (rect, r) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-                    ui.painter().rect_filled(rect, 4.0, theme::rgb(c));
-                    if d.color == Some(c) {
-                        let st = egui::Stroke::new(2.0, ui.visuals().strong_text_color());
-                        ui.painter().rect_stroke(rect, 4.0, st, egui::StrokeKind::Outside);
-                    }
-                    if r.clicked() {
-                        d.color = Some(c);
-                    }
-                }
-            });
+            ui.label("Object browser colour");
+            if let Some(c) = theme::color_swatches(ui, d.color) {
+                d.color = c;
+            }
             ui.end_row();
             ui.label("Folder");
             ui.add(egui::TextEdit::singleline(&mut d.group).hint_text("optional, e.g. Production"));
@@ -503,13 +577,62 @@ impl ConnectionManager {
                 ui.add(egui::DragValue::new(&mut d.pool_max).range(1..=32));
                 ui.end_row();
             }
+            if !mysql {
+                return;
+            }
+            ui.label("Character set");
+            let shown = if d.charset.is_empty() { "utf8mb4" } else { &d.charset };
+            egui::ComboBox::from_id_salt("charset").selected_text(shown).width(120.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut d.charset, String::new(), "utf8mb4");
+                for c in ["utf8mb3", "latin1", "ascii", "binary"] {
+                    ui.selectable_value(&mut d.charset, c.to_string(), c);
+                }
+            });
+            ui.end_row();
+            ui.label("SQL mode");
+            ui.horizontal(|ui| {
+                let mut global = d.sql_mode.is_none();
+                if ui.checkbox(&mut global, "Use global value").changed() {
+                    d.sql_mode = (!global).then(String::new);
+                }
+                if let Some(m) = &mut d.sql_mode {
+                    ui.add(egui::TextEdit::singleline(m).hint_text("empty, or e.g. ANSI,TRADITIONAL"));
+                }
+            });
+            ui.end_row();
+            ui.label("Socket file");
+            ui.add_enabled_ui(cfg!(unix), |ui| {
+                let hint = if cfg!(unix) { "instead of host and port" } else { "not available on Windows" };
+                file_row(ui, &mut d.socket, hint, &[]);
+            })
+            .response
+            .on_disabled_hover_text("The database driver supports Unix sockets only, not Windows named pipes");
+            ui.end_row();
+            ui.label("LDAP / PAM sign-in");
+            ui.checkbox(&mut d.cleartext_plugin, "Allow the cleartext password plugin").on_hover_text(
+                "The password itself is sent to the server, only inside TLS or an SSH tunnel. Use Verify CA to be sure who receives it.",
+            );
+            ui.end_row();
         });
+        if !d.charset.is_empty() {
+            let note = "A character set other than utf8mb4 is for data stored that way by older programs: text is still read and \
+                        written as UTF-8 bytes, so accented letters typed here may be stored wrongly.";
+            ui.label(RichText::new(note).small().color(theme::WARNING));
+        }
         ui.label("Commands to run after connecting");
         let a = ui.add(egui::TextEdit::multiline(&mut d.init_sql).code_editor().desired_rows(3).desired_width(f32::INFINITY));
         ui.label("Notes");
         let b = ui.add(egui::TextEdit::multiline(&mut d.notes).desired_rows(2).desired_width(f32::INFINITY));
         self.multiline_focus = a.has_focus() || b.has_focus();
     }
+}
+
+/// The colour box beside a connection's name.
+fn swatch(ui: &mut egui::Ui, color: Option<[u8; 3]>) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 13.0), egui::Sense::hover());
+    let fill = color.map(theme::rgb).unwrap_or(ui.visuals().extreme_bg_color);
+    ui.painter().rect_filled(rect, 1.0, fill);
+    ui.painter().rect_stroke(rect, 1.0, egui::Stroke::new(1.0, theme::muted(ui)), egui::StrokeKind::Inside);
 }
 
 fn file_row(ui: &mut egui::Ui, value: &mut String, hint: &str, ext: &[&str]) {

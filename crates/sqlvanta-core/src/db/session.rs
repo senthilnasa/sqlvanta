@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use mysql_async::prelude::*;
-use mysql_async::{Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, SslOpts};
+use mysql_async::{ClientIdentity, Compression, Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, SslOpts};
 use serde::{Deserialize, Serialize};
 
 use crate::profile::{ConnectionProfile, SslMode};
-use crate::sql::split_statements;
+use crate::sql::{quote_literal, split_statements};
 use crate::{Error, Result};
 
 /// Which server family we are talking to.
@@ -136,32 +136,60 @@ fn ssl_opts(profile: &ConnectionProfile) -> Option<SslOpts> {
             vec![PathBuf::from(ca_path.clone()).into()]
         }
     };
-    match profile.ssl_mode {
+    let (cert, key) = (profile.ssl_cert_path.trim(), profile.ssl_key_path.trim());
+    let identity =
+        (!cert.is_empty() && !key.is_empty()).then(|| ClientIdentity::new(PathBuf::from(cert).into(), PathBuf::from(key).into()));
+    let opts = match profile.ssl_mode {
         SslMode::Disabled => None,
         SslMode::Preferred => Some(SslOpts::default().with_danger_accept_invalid_certs(true).with_danger_skip_domain_validation(true)),
         SslMode::VerifyCa => Some(SslOpts::default().with_root_certs(ca()).with_danger_skip_domain_validation(true)),
         SslMode::VerifyIdentity => Some(SslOpts::default().with_root_certs(ca())),
+    };
+    opts.map(|o| o.with_client_identity(identity))
+}
+
+/// Statements run on every new session and again after the pool resets one,
+/// in this order.
+fn session_statements(profile: &ConnectionProfile) -> Vec<String> {
+    let charset = match profile.charset.trim() {
+        "" => "utf8mb4",
+        c => c,
+    };
+    let mut v = vec![format!("SET NAMES {charset}")];
+    if let Some(mode) = &profile.sql_mode {
+        v.push(format!("SET SESSION sql_mode = {}", quote_literal(mode.trim())));
     }
+    if profile.idle_timeout_secs > 0 {
+        v.push(format!("SET SESSION wait_timeout = {}", profile.idle_timeout_secs));
+    }
+    if profile.read_only {
+        v.push("SET SESSION TRANSACTION READ ONLY".to_string());
+    }
+    v.extend(split_statements(&profile.init_sql).into_iter().map(|s| s.sql));
+    v
 }
 
 /// Build driver options. `with_tls` = false forces plain TCP (used for the
 /// fallback of [`SslMode::Preferred`]).
 fn build_opts(profile: &ConnectionProfile, password: Option<&str>, with_tls: bool) -> Opts {
-    let mut init: Vec<String> = vec!["SET NAMES utf8mb4".to_string()];
-    if profile.read_only {
-        init.push("SET SESSION TRANSACTION READ ONLY".to_string());
-    }
-    for stmt in split_statements(&profile.init_sql) {
-        init.push(stmt.sql);
-    }
-    let db = profile.database.trim();
+    // The driver runs these from the end of the list.
+    let mut setup = session_statements(profile);
+    setup.reverse();
+    let socket = Some(profile.socket.trim()).filter(|s| !s.is_empty() && cfg!(unix));
+    let ssl = if with_tls && socket.is_none() { ssl_opts(profile) } else { None };
+    // A clear-text password only ever travels inside TLS or an SSH tunnel.
+    let cleartext = profile.cleartext_plugin && (ssl.is_some() || profile.ssh.enabled);
+    let db = profile.first_database();
     let builder = OptsBuilder::default()
         .ip_or_hostname(profile.host.trim())
         .tcp_port(profile.port)
         .user(Some(profile.username.clone()))
         .pass(password.map(str::to_string))
         .db_name(if db.is_empty() { None } else { Some(db.to_string()) })
-        .init(init)
+        .setup(setup)
+        .socket(socket.map(str::to_string))
+        .compression(profile.compress.then(Compression::default))
+        .enable_cleartext_plugin(cleartext)
         .tcp_keepalive(Some(Duration::from_secs(60)))
         .client_found_rows(true)
         .prefer_socket(false)
@@ -172,7 +200,7 @@ fn build_opts(profile: &ConnectionProfile, password: Option<&str>, with_tls: boo
                 .with_inactive_connection_ttl(Duration::from_secs(300))
                 .with_ttl_check_interval(Duration::from_secs(60)),
         )
-        .ssl_opts(if with_tls { ssl_opts(profile) } else { None });
+        .ssl_opts(ssl);
     builder.into()
 }
 
@@ -318,10 +346,32 @@ mod tests {
     }
 
     #[test]
-    fn read_only_profiles_set_session_read_only() {
-        let p = ConnectionProfile { read_only: true, init_sql: "SET time_zone = '+00:00'; SET @x = 1".into(), ..Default::default() };
-        let o = build_opts(&p, None, false);
-        assert!(o.init().iter().any(|s| s.contains("READ ONLY")));
-        assert_eq!(o.init().len(), 4);
+    fn session_statements_in_order() {
+        let p = ConnectionProfile {
+            read_only: true,
+            sql_mode: Some("ANSI".into()),
+            idle_timeout_secs: 60,
+            init_sql: "SET time_zone = '+00:00'; SET @x = 1".into(),
+            ..Default::default()
+        };
+        let want = [
+            "SET NAMES utf8mb4",
+            "SET SESSION sql_mode = 'ANSI'",
+            "SET SESSION wait_timeout = 60",
+            "SET SESSION TRANSACTION READ ONLY",
+            "SET time_zone = '+00:00'",
+            "SET @x = 1",
+        ];
+        assert_eq!(session_statements(&p), want);
+        assert_eq!(build_opts(&p, None, false).setup().len(), want.len());
+    }
+
+    #[test]
+    fn cleartext_needs_tls_or_a_tunnel() {
+        let mut p = ConnectionProfile { cleartext_plugin: true, ..Default::default() };
+        assert!(build_opts(&p, None, true).enable_cleartext_plugin());
+        assert!(!build_opts(&p, None, false).enable_cleartext_plugin());
+        p.ssh.enabled = true;
+        assert!(build_opts(&p, None, false).enable_cleartext_plugin());
     }
 }

@@ -230,6 +230,20 @@ pub trait TabView {
     fn dirty(&self) -> bool {
         false
     }
+    /// Query text to keep in the session; `None` = the tab is not restored.
+    fn snapshot(&self) -> Option<sqlvanta_core::store::SavedTab> {
+        None
+    }
+    /// A task of this tab that may take long is still running.
+    fn busy(&mut self) -> bool {
+        false
+    }
+    /// Ping an idle dedicated connection so the server does not close it.
+    fn keep_alive(&mut self, _egui: &egui::Context) {}
+    /// Unsaved data edits, asked about even when the prompt for text is off.
+    fn unsaved_data(&self) -> bool {
+        self.dirty()
+    }
     /// Stable key so the same object is not opened twice.
     fn key(&self) -> Option<String> {
         None

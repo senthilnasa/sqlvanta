@@ -59,6 +59,11 @@ impl<T: Send + 'static> Task<T> {
         self.rx.is_some()
     }
 
+    /// Still working; collects a finished value, to be taken later.
+    pub fn working(&mut self) -> bool {
+        !self.poll() && self.is_running()
+    }
+
     /// Take the finished value, if any.
     pub fn take(&mut self) -> Option<T> {
         self.poll();

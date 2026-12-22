@@ -394,6 +394,9 @@ impl TabView for ImportTab {
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::DbImport
     }
+    fn busy(&mut self) -> bool {
+        self.run.as_mut().is_some_and(|r| r.task.working())
+    }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }

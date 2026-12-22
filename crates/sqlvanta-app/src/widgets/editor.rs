@@ -55,7 +55,6 @@ impl EditorOptions {
 
 /// The editor, formatter, execution and profiler preferences. Returns true
 /// when something changed.
-#[allow(dead_code)] // shown by the Preferences dialog
 pub fn editor_settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     let before = s.clone();
     ui.strong("SQL editor");
@@ -71,7 +70,6 @@ pub fn editor_settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     ui.add_space(8.0);
     ui.strong("Query execution");
     ui.checkbox(&mut s.keep_editor_focus, "Keep focus on SQL editor after query execution");
-    ui.checkbox(&mut s.execute_with_f5, "Execute the query with F5 instead of refreshing the object browser");
     ui.checkbox(&mut s.stop_on_error, "Halt execution of queries on error");
     ui.checkbox(&mut s.query_profiler, "Query profiler: profile every single SELECT");
     ui.add_space(8.0);
@@ -531,7 +529,10 @@ pub fn code_editor(
     complete: &mut dyn FnMut(&str, usize) -> Completions,
 ) -> EditorOutput {
     let colors = theme::syntax(dark);
-    let font = FontId::monospace(font_size);
+    if let Some(bg) = theme::editor_bg(dark) {
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, bg);
+    }
+    let font = theme::font(theme::Area::Editor, font_size);
 
     // Keys for the popup must be consumed before the TextEdit sees them.
     let mut accept = false;
@@ -622,7 +623,7 @@ pub fn code_editor(
                 let te = TextEdit::multiline(text)
                     .id(id)
                     .code_editor()
-                    .font(FontId::monospace(font_size))
+                    .font(theme::font(theme::Area::Editor, font_size))
                     .desired_width(f32::INFINITY)
                     .desired_rows(20)
                     .lock_focus(true)

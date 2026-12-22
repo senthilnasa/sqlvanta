@@ -297,6 +297,8 @@ pub struct ErTab {
     add_checked: BTreeSet<String>,
 
     png: Option<PngJob>,
+    /// Layout file to load on the next frame (a recent file).
+    open_file: Option<std::path::PathBuf>,
 }
 
 impl ErTab {
@@ -331,7 +333,15 @@ impl ErTab {
             add_filter: String::new(),
             add_checked: BTreeSet::new(),
             png: None,
+            open_file: None,
         }
+    }
+
+    /// Open a saved layout once the tab is shown.
+    pub fn with_layout(mut self, path: std::path::PathBuf) -> Self {
+        self.pending.clear();
+        self.open_file = Some(path);
+        self
     }
 
     fn handle(&self, ctx: &AppCtx, id: Uuid) -> Option<ServerHandle> {
@@ -645,6 +655,7 @@ impl ErTab {
         else {
             return;
         };
+        sqlvanta_core::store::Recent::add(ctx.data_dir, true, &p);
         let res = serde_json::to_string_pretty(&self.to_file())
             .map_err(|e| e.to_string())
             .and_then(|s| std::fs::write(&p, s).map_err(|e| e.to_string()));
@@ -658,6 +669,11 @@ impl ErTab {
         let Some(p) = rfd::FileDialog::new().add_filter("ER diagram", &["json"]).pick_file() else {
             return;
         };
+        self.load_layout_file(ctx, p);
+    }
+
+    fn load_layout_file(&mut self, ctx: &mut AppCtx, p: std::path::PathBuf) {
+        sqlvanta_core::store::Recent::add(ctx.data_dir, true, &p);
         let res: Result<ErFile, String> =
             std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()));
         match res {
@@ -1359,6 +1375,9 @@ impl TabView for ErTab {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let egui_ctx = ui.ctx().clone();
+        if let Some(p) = self.open_file.take() {
+            self.load_layout_file(ctx, p);
+        }
         self.poll();
         self.process_pending(ctx, &egui_ctx);
         if !self.loads.is_empty() || !self.pending.is_empty() {

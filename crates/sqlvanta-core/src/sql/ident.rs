@@ -25,6 +25,69 @@ pub fn quote_ident(name: &str) -> String {
     out
 }
 
+/// Words that must stay quoted when used as a name.
+const RESERVED: &str = "add all alter analyze and as asc before between bigint binary blob both by cascade case change char character \
+check collate column condition constraint continue convert create cross cube current_date current_time current_timestamp \
+current_user cursor database databases day_hour dec decimal declare default delayed delete desc describe distinct div double \
+drop dual each else elseif enclosed escaped except exists exit explain false fetch float for force foreign from fulltext \
+function generated get grant group grouping groups having if ignore in index infile inner inout insensitive insert int \
+integer intersect interval into is iterate join key keys kill lag last_value lateral lead leading leave left like limit \
+linear lines load localtime lock long loop match maxvalue mod modifies natural not null numeric of on optimize option \
+optionally or order out outer outfile over partition precision primary procedure purge range rank read reads real recursive \
+references regexp release rename repeat replace require resignal restrict return revoke right rlike row rows row_number \
+schema schemas select sensitive separator set show signal smallint spatial specific sql sqlexception sqlstate sqlwarning \
+ssl starting stored straight_join system table terminated then tinyint to trailing trigger true undo union unique unlock \
+unsigned update usage use using utc_date utc_time utc_timestamp values varbinary varchar varying virtual when where while \
+window with write xor year_month zerofill returning user offset";
+
+/// Drop the backquotes around names that do not need them, leaving strings,
+/// comments and reserved words as they are.
+///
+/// ```
+/// use sqlvanta_core::sql::ident::unquote_plain;
+/// assert_eq!(unquote_plain("SELECT `id`, `order`, 'a`b`' FROM `shop`.`t 1`"), "SELECT id, `order`, 'a`b`' FROM shop.`t 1`");
+/// ```
+pub fn unquote_plain(sql: &str) -> String {
+    let plain = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with(|c: char| c.is_ascii_digit())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !RESERVED.split_whitespace().any(|r| r.eq_ignore_ascii_case(s))
+    };
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while let Some(c) = rest.chars().next() {
+        let mut take = c.len_utf8();
+        if matches!(c, '\'' | '"' | '`') {
+            let mut chars = rest.char_indices().skip(1).peekable();
+            while let Some((i, d)) = chars.next() {
+                if d == '\\' && c != '`' {
+                    chars.next();
+                } else if d == c {
+                    if chars.peek().map(|p| p.1) == Some(c) {
+                        chars.next();
+                    } else {
+                        take = i + 1;
+                        break;
+                    }
+                }
+                take = rest.len();
+            }
+        } else if rest.starts_with("--") || c == '#' {
+            take = rest.find('\n').unwrap_or(rest.len());
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            take = body.find("*/").map_or(rest.len(), |i| i + 4);
+        }
+        let (token, tail) = rest.split_at(take);
+        match token.strip_prefix('`').and_then(|t| t.strip_suffix('`')) {
+            Some(name) if plain(name) => out.push_str(name),
+            _ => out.push_str(token),
+        }
+        rest = tail;
+    }
+    out
+}
+
 /// `` `db`.`table` ``
 pub fn qualified(db: &str, object: &str) -> String {
     format!("{}.{}", quote_ident(db), quote_ident(object))

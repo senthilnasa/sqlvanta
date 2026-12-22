@@ -512,6 +512,15 @@ impl Connection {
         }
     }
 
+    /// Round trip to the server, to keep an idle connection open.
+    pub async fn ping(&mut self) -> Result<()> {
+        match self {
+            Connection::MySql(c) => mysql_async::prelude::Queryable::ping(c).await.map_err(Error::from),
+            Connection::Sqlite(_) => Ok(()),
+            _ => self.current_database().await.map(drop),
+        }
+    }
+
     pub async fn use_database(&mut self, db: &str) -> Result<()> {
         match self {
             Connection::MySql(c) => crate::db::query::use_database(c, db).await,

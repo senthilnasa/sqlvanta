@@ -707,6 +707,9 @@ impl TabView for DataGenTab {
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::RowCopy
     }
+    fn busy(&mut self) -> bool {
+        self.insert.working()
+    }
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }

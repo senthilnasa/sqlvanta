@@ -325,8 +325,8 @@ pub fn result_grid(
         }
     }
 
-    let row_h = opts.font_size + 7.0;
-    let mono = egui::FontId::monospace(opts.font_size);
+    let mono = theme::font(theme::Area::Grid, opts.font_size);
+    let row_h = mono.size + 7.0;
     let muted = theme::muted(ui);
     let changed_bg = theme::WARNING.gamma_multiply(0.25);
     let deleted_bg = theme::DANGER.gamma_multiply(0.25);
@@ -362,7 +362,7 @@ pub fn result_grid(
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(26.0));
     // Size columns from the header and the first rows (monospace ≈ 0.6 em).
-    let char_w = opts.font_size * 0.62;
+    let char_w = mono.size * 0.62;
     for (i, c) in rs.columns.iter().enumerate() {
         let longest = rs
             .rows

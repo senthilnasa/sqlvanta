@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use egui::{Key, Modifiers, RichText};
 use sqlvanta_core::complete::routine_params_sql;
 use sqlvanta_core::complete::{complete, SchemaCatalog, SuggestionKind};
+use sqlvanta_core::config::StartTab;
 use sqlvanta_core::db::data::RowChange;
 use sqlvanta_core::db::query::ProfileSection;
 use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet, StatementOutcome};
@@ -25,7 +26,7 @@ use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
 use sqlvanta_core::sql::text::one_line;
 use sqlvanta_core::sql::txn::{implicit_commit, TxnState};
 use sqlvanta_core::sql::{classify, split_statements, StatementKind};
-use sqlvanta_core::store::HistoryEntry;
+use sqlvanta_core::store::{HistoryEntry, Recent, SavedTab};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -219,6 +220,12 @@ pub struct QueryTab {
     catalog_names_added: bool,
     snippet_entries: Option<Arc<Vec<SnippetEntry>>>,
     last_elapsed: Option<Duration>,
+    /// Set on the first frame, for work started outside drawing.
+    egui: Option<egui::Context>,
+    /// The preferred lower tab has been applied.
+    started_tab: bool,
+    last_ping: Instant,
+    ping: Task<()>,
 }
 
 impl QueryTab {
@@ -272,6 +279,10 @@ impl QueryTab {
             catalog_names_added: false,
             snippet_entries: None,
             last_elapsed: None,
+            egui: None,
+            started_tab: false,
+            last_ping: Instant::now(),
+            ping: Task::idle(),
         }
     }
 
@@ -283,6 +294,18 @@ impl QueryTab {
         self.saved_sql = sql;
         self.file = Some(path);
         self
+    }
+
+    /// A tab of a saved session. A file keeps its saved text from disk, so
+    /// unsaved changes stay marked.
+    pub fn restore(server: ServerHandle, saved: SavedTab, n: usize) -> Self {
+        let mut tab = Self::new(server, saved.database, saved.sql, n);
+        tab.saved_sql = saved.file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        tab.file = saved.file;
+        if !saved.title.is_empty() {
+            tab.title = saved.title;
+        }
+        tab
     }
 
     fn running(&self) -> bool {
@@ -502,6 +525,7 @@ impl QueryTab {
         self.edit_next = false;
         let has_error = self.outcomes.iter().any(|o| !o.ok());
         self.bottom = if !has_error && !self.results.is_empty() { Bottom::Result(0) } else { Bottom::Messages };
+        self.started_tab = true;
         self.focus_results = !ctx.settings.keep_editor_focus && matches!(self.bottom, Bottom::Result(_));
     }
 
@@ -673,6 +697,7 @@ impl QueryTab {
                 Ok(()) => {
                     self.encoding = encoding;
                     self.title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    Recent::add(ctx.data_dir, false, &p);
                     self.file = Some(p);
                     self.saved_sql = self.sql.clone();
                     ctx.toasts.success("Saved");
@@ -867,6 +892,7 @@ impl QueryTab {
             self.saved_sql = t;
             self.encoding = encoding;
             self.title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            Recent::add(ctx.data_dir, false, &p);
             self.file = Some(p);
         }
     }
@@ -989,7 +1015,8 @@ impl QueryTab {
         let ro = self.server.session.profile().read_only;
         let Some(it) = self.results.get_mut(i) else {
             ui.add_space(8.0);
-            let hint = "Press F9 to run the statement at the cursor, Shift+F9 to run the whole script.";
+            let key = run_key();
+            let hint = format!("Press {key} to run the statement at the cursor, Shift+{key} to run the whole script.");
             ui.label(RichText::new(hint).color(theme::muted(ui)));
             return;
         };
@@ -1240,7 +1267,8 @@ impl QueryTab {
                     let old = self.table.as_ref().map(|x| x.table.clone()).unwrap_or_default();
                     ui.colored_label(theme::WARNING, format!("“{old}” has unsaved changes. Save or cancel them to open “{t}”."));
                 } else {
-                    self.table = Some(TableTab::new(self.server.clone(), d, t, v, ctx.settings.page_size).embedded());
+                    let tab = TableTab::new(self.server.clone(), d, t, v, ctx.settings.page_size);
+                    self.table = Some(tab.paged(ctx.settings.auto_paging).embedded());
                 }
             }
         }
@@ -1263,9 +1291,9 @@ impl QueryTab {
             }
         };
         let idle = !self.run.is_running();
-        add(ui, idle, Some(Icon::Run), "Execute query", "F9", Cmd::RunCurrent);
-        add(ui, idle && sel, None, "Execute selected query", "Ctrl+F9", Cmd::RunSelected);
-        add(ui, idle, Some(Icon::RunAll), "Execute all queries", "Shift+F9", Cmd::RunAll);
+        add(ui, idle, Some(Icon::Run), "Execute query", run_key(), Cmd::RunCurrent);
+        add(ui, idle && sel, None, "Execute selected query", &format!("Ctrl+{}", run_key()), Cmd::RunSelected);
+        add(ui, idle, Some(Icon::RunAll), "Execute all queries", &format!("Shift+{}", run_key()), Cmd::RunAll);
         add(ui, idle, Some(Icon::RunEdit), "Execute and edit result", "F8", Cmd::RunEdit);
         add(ui, true, Some(Icon::Chart), "Explain query", "", Cmd::Explain);
         add(ui, true, None, "Insert template…", "Ctrl+Shift+T", Cmd::Template);
@@ -1324,7 +1352,16 @@ impl QueryTab {
         if self.catalog_task.take().is_some() {
             self.editor.routines = Arc::new(self.routines.lock().unwrap().clone());
         }
-        if let Some(dbs) = self.db_task.take() {
+        if !std::mem::replace(&mut self.started_tab, true) {
+            self.bottom = match ctx.settings.start_tab {
+                StartTab::Messages => Bottom::Messages,
+                StartTab::TableData => Bottom::TableData,
+                StartTab::Info => Bottom::Info,
+                StartTab::History => Bottom::History,
+            };
+        }
+        if let Some(mut dbs) = self.db_task.take() {
+            dbs.retain(|d| self.server.session.profile().shows_database(d));
             self.databases = dbs;
         }
         self.editor.opts = EditorOptions::from(ctx.settings);
@@ -1382,6 +1419,35 @@ impl TabView for QueryTab {
     fn database(&self) -> Option<String> {
         self.database.clone()
     }
+    fn snapshot(&self) -> Option<SavedTab> {
+        Some(SavedTab { title: self.title.clone(), sql: self.sql.clone(), file: self.file.clone(), database: self.database.clone() })
+    }
+    fn busy(&mut self) -> bool {
+        self.run.working()
+    }
+    fn unsaved_data(&self) -> bool {
+        self.results.iter().any(|r| r.view.dirty()) || self.table.as_ref().is_some_and(|t| t.dirty())
+    }
+    fn keep_alive(&mut self, egui: &egui::Context) {
+        let every = self.server.session.profile().keepalive_secs;
+        let idle = !self.run.is_running() && !self.ping.working();
+        if every == 0 || !idle || self.last_ping.elapsed() < Duration::from_secs(every) {
+            return;
+        }
+        self.last_ping = Instant::now();
+        let conn = self.conn.clone();
+        self.ping = runtime::spawn(egui, async move {
+            // A connection in use needs no ping.
+            if let Ok(mut g) = conn.try_lock() {
+                if let Some(Err(e)) = match g.as_mut() {
+                    Some(c) => Some(c.ping().await),
+                    None => None,
+                } {
+                    tracing::warn!("keep-alive failed: {e}");
+                }
+            }
+        });
+    }
 
     fn status(&self) -> TabStatus {
         let running = self.running();
@@ -1406,6 +1472,7 @@ impl TabView for QueryTab {
     }
 
     fn command(&mut self, cmd: &Cmd, ctx: &mut AppCtx, egui: &egui::Context) -> bool {
+        self.started_tab |= matches!(cmd, Cmd::ShowTable { .. } | Cmd::ShowInfo | Cmd::ShowHistory | Cmd::LowerTab(_));
         let sql = &mut self.sql;
         match cmd {
             Cmd::RunCurrent => self.request_run(ctx, egui, true),
@@ -1506,6 +1573,7 @@ impl TabView for QueryTab {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let egui_ctx = ui.ctx().clone();
+        self.egui.get_or_insert_with(|| egui_ctx.clone());
         self.poll(ctx, &egui_ctx);
         if self.running() {
             egui_ctx.request_repaint_after(Duration::from_millis(100));
@@ -1523,26 +1591,29 @@ impl TabView for QueryTab {
             (true, false) => full.height(),
             _ => 0.0,
         };
+        let lower_h = full.height() - editor_h - if show_editor && show_lower { 5.0 } else { 0.0 };
+        let on_top = ctx.settings.results_on_top;
+        let editor_top = if on_top { full.bottom() - editor_h } else { full.top() };
         if show_editor {
-            let rect = full.with_max_y(full.top() + editor_h);
+            let rect = full.with_min_y(editor_top).with_max_y(editor_top + editor_h);
             let mut top = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             top.set_clip_rect(rect.intersect(ui.clip_rect()));
             self.editor_ui(&mut top, ctx);
         }
         if show_lower {
-            let mut y = full.top() + editor_h;
             if show_editor {
+                let y = if on_top { editor_top - 5.0 } else { full.top() + editor_h };
                 let bar = egui::Rect::from_min_size(egui::pos2(full.left(), y), egui::vec2(full.width(), 5.0));
                 let r = ui.interact(bar, egui::Id::unique(self.id).with("split"), egui::Sense::drag());
                 if r.dragged() {
-                    self.split = ((editor_h + r.drag_delta().y) / full.height()).clamp(0.1, 0.9);
+                    let dy = if on_top { -r.drag_delta().y } else { r.drag_delta().y };
+                    self.split = ((editor_h + dy) / full.height()).clamp(0.1, 0.9);
                 }
                 if r.hovered() || r.dragged() {
                     egui_ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
                 }
-                y += 5.0;
             }
-            let rect = full.with_min_y(y);
+            let rect = if on_top { full.with_max_y(full.top() + lower_h) } else { full.with_min_y(full.bottom() - lower_h) };
             let mut low = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             low.set_clip_rect(rect.intersect(ui.clip_rect()));
             self.lower_ui(&mut low, ctx);
@@ -1560,7 +1631,8 @@ impl QueryTab {
         let egui_ctx = ui.ctx().clone();
         let mut sql = std::mem::take(&mut self.sql);
         self.editor.bars(ui, &mut sql);
-        let hint = "Ctrl+Space lists tables, columns and functions, Ctrl+J keywords, Ctrl+Shift+Space parameters.  F9 runs the statement at the cursor.";
+        let hint =
+            format!("Ctrl+Space lists tables, columns and functions, Ctrl+J keywords, Ctrl+Shift+Space parameters.  {} runs the statement at the cursor.", run_key());
         egui::Frame::new().fill(theme::tree_bg(ctx.dark)).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(hint).small().color(theme::muted(ui))).truncate());
@@ -1601,7 +1673,12 @@ impl QueryTab {
         let active = tabs.iter().position(|t| t.0 == self.bottom).unwrap_or(0);
         let id = egui::Id::unique(self.id).with("lower-strip");
         if let Some(StripEvent::Select(i)) = strip(ui, id, &list, active, false, theme::strip(ctx.dark), &mut |_, _| {}) {
+            let opened = tabs[i].0 == Bottom::TableData && self.bottom != Bottom::TableData;
             self.bottom = tabs[i].0;
+            if let Some(t) = self.table.as_mut().filter(|t| opened && ctx.settings.refresh_table_on_focus && !t.dirty()) {
+                let egui = ui.ctx().clone();
+                t.command(&Cmd::RefreshData, ctx, &egui);
+            }
         }
         ui.spacing_mut().item_spacing.y = 3.0;
         if std::mem::take(&mut self.focus_results) {
@@ -1620,7 +1697,11 @@ impl QueryTab {
             ui,
             |ui| match self.bottom {
                 Bottom::Result(i) => self.result_ui(ui, ctx, i),
-                Bottom::Messages => self.messages_ui(ui),
+                Bottom::Messages => {
+                    let mono = theme::font(theme::Area::Messages, ctx.settings.font_size);
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, mono);
+                    self.messages_ui(ui)
+                }
                 Bottom::TableData => self.table_ui(ui, ctx),
                 Bottom::Info => {
                     let s = self.server.clone();
@@ -1675,6 +1756,15 @@ impl QueryTab {
             }
             None => {}
         }
+    }
+}
+
+/// The key that executes, as chosen in the preferences.
+fn run_key() -> &'static str {
+    if theme::execute_f5() {
+        "F5"
+    } else {
+        "F9"
     }
 }
 

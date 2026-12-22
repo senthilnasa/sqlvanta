@@ -20,7 +20,9 @@ pub mod schedule;
 pub mod snippets;
 pub mod sql;
 pub mod store;
+pub mod transfer;
 pub mod tunnel;
+pub mod update;
 pub mod vault;
 
 pub use error::{Error, Result};
