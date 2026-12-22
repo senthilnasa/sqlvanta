@@ -1989,7 +1989,7 @@ impl SqlVantaApp {
             egui::Window::new("About").open(&mut self.show_about).collapsible(false).resizable(false).show(ctx, |ui| {
                 ui.heading("SQLvanta");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB and Redis / Valkey, written in Rust.");
+                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis / Valkey, written in Rust.");
                 ui.label("Developed by Senthil Nasa. MIT licensed.");
                 ui.hyperlink("https://sqlvanta.senthilnasa.me");
             });

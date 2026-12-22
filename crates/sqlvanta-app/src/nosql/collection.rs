@@ -320,7 +320,11 @@ impl CollectionTab {
                     self.load(egui);
                     self.load_count(egui);
                 }
-                Page::Indexes => self.index_list = None,
+                Page::Indexes => {
+                    self.index_list = None;
+                    // The browser lists the indexes too.
+                    ctx.push(crate::tabs::Action::Refresh { server: self.server.id, database: None });
+                }
                 _ => {}
             }
         }
@@ -553,12 +557,15 @@ impl CollectionTab {
         let mut drop = None;
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("indexes").striped(true).num_columns(4).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["Name", "Keys", "Properties", ""] {
+                for h in ["", "Name", "Keys", "Properties"] {
                     ui.strong(h);
                 }
                 ui.end_row();
                 for i in self.index_list.iter().flatten() {
                     let name = i.get_str("name").unwrap_or_default().to_string();
+                    if ui.add_enabled(writable && name != "_id_", egui::Button::new("Drop").small()).clicked() {
+                        drop = Some(name.clone());
+                    }
                     ui.label(&name);
                     let keys = i.get_document("key").map(json::compact_document).unwrap_or_default();
                     ui.label(RichText::new(keys).monospace());
@@ -568,9 +575,6 @@ impl CollectionTab {
                         .map(|(k, v)| format!("{k}: {}", json::compact(v)))
                         .collect();
                     ui.label(rest.join(", "));
-                    if ui.add_enabled(writable && name != "_id_", egui::Button::new("Drop").small()).clicked() {
-                        drop = Some(name);
-                    }
                     ui.end_row();
                 }
             });

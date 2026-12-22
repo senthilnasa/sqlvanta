@@ -221,7 +221,7 @@ impl RedisTree {
             Menu::DeletePattern => self.dialog = Some(Dialog::DeletePattern { pattern: self.folder_pattern() }),
             Menu::ExportKeys => self.dialog = Some(Dialog::Export { pattern: self.folder_pattern() }),
             Menu::ImportKeys => {
-                if let Some(path) = rfd::FileDialog::new().add_filter("Key export", &["json"]).pick_file() {
+                if let Some(path) = crate::devshot::open_dialog(rfd::FileDialog::new().add_filter("Key export", &["json"])) {
                     self.dialog = Some(Dialog::Import { path, overwrite: false });
                 }
             }
@@ -542,8 +542,8 @@ impl RedisTree {
                 self.ask = Some(Ask::new("Delete matching keys", message, "Delete them", Op::DeletePattern(db, pattern)));
             }
             Dialog::Export { pattern } => {
-                let dialog = rfd::FileDialog::new().add_filter("Key export", &["json"]).set_file_name(format!("redis-db{db}.json"));
-                let Some(path) = dialog.save_file() else { return };
+                let dialog = rfd::FileDialog::new().add_filter("Key export", &["json"]);
+                let Some(path) = crate::devshot::save_dialog(dialog, &format!("redis-db{db}.json")) else { return };
                 let (count, cancel) = self.job("Exporting keys".into());
                 let task = runtime::spawn(ctx, async move {
                     let Some(r) = s.as_redis() else { return Err("Not a Redis connection".to_string()) };

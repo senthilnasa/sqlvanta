@@ -13,6 +13,7 @@ use sqlvanta_core::mongo::{doc, Document};
 use super::collection::{CollectionTab, Page};
 use super::mongo_admin::{AdminPage, AdminTab};
 use super::{buttons, confirm, entry, mongo_task, tree_row, Ask, Job, Menu};
+use crate::devshot::{open_dialog, save_dialog};
 use crate::icons::Icon;
 use crate::runtime::{self, Task};
 use crate::tabs::{Action, ServerHandle};
@@ -240,7 +241,7 @@ impl MongoTree {
             }
             Menu::Import => {
                 let dialog = rfd::FileDialog::new().add_filter("JSON, JSON Lines, CSV", &["json", "jsonl", "ndjson", "csv"]);
-                if let Some(path) = dialog.pick_file() {
+                if let Some(path) = open_dialog(dialog) {
                     let format = FileFormat::of(&path);
                     let duplicates = OnDuplicate::Stop;
                     self.dialog = Some(Dialog::Import { database, collection, path, format, detect: true, duplicates });
@@ -249,7 +250,7 @@ impl MongoTree {
             Menu::Export => self.export(ctx, database, collection),
             Menu::Backup => self.backup(ctx, database, Vec::new()),
             Menu::Restore => {
-                let Some(path) = rfd::FileDialog::new().add_filter("Backup", &["zip"]).pick_file() else { return };
+                let Some(path) = open_dialog(rfd::FileDialog::new().add_filter("Backup", &["zip"])) else { return };
                 match files::read_manifest(&path) {
                     Ok(m) => {
                         let target = if database.is_empty() { m.database.clone() } else { database };
@@ -270,12 +271,8 @@ impl MongoTree {
     }
 
     fn export(&mut self, ctx: &egui::Context, database: String, collection: String) {
-        let dialog = rfd::FileDialog::new()
-            .add_filter("JSON Lines", &["jsonl"])
-            .add_filter("JSON", &["json"])
-            .add_filter("CSV", &["csv"])
-            .set_file_name(format!("{collection}.jsonl"));
-        let Some(path) = dialog.save_file() else { return };
+        let dialog = rfd::FileDialog::new().add_filter("JSON Lines", &["jsonl"]).add_filter("JSON", &["json"]).add_filter("CSV", &["csv"]);
+        let Some(path) = save_dialog(dialog, &format!("{collection}.jsonl")) else { return };
         let format = FileFormat::of(&path);
         let (count, cancel) = self.job(format!("Exporting {collection}"));
         let session = self.server.session.clone();
@@ -290,8 +287,8 @@ impl MongoTree {
 
     fn backup(&mut self, ctx: &egui::Context, database: String, only: Vec<String>) {
         let name = only.first().map_or_else(|| database.clone(), |c| format!("{database}.{c}"));
-        let dialog = rfd::FileDialog::new().add_filter("Backup", &["zip"]).set_file_name(format!("{name}.mongo.zip"));
-        let Some(path) = dialog.save_file() else { return };
+        let dialog = rfd::FileDialog::new().add_filter("Backup", &["zip"]);
+        let Some(path) = save_dialog(dialog, &format!("{name}.mongo.zip")) else { return };
         let (count, cancel) = self.job(format!("Backing up {name}"));
         let session = self.server.session.clone();
         let task = runtime::spawn(ctx, async move {

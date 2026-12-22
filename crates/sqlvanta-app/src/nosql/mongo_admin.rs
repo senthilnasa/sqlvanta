@@ -145,15 +145,12 @@ impl AdminTab {
         let (mut edit, mut drop) = (None, None);
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("users").striped(true).num_columns(4).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["User", "Database", "Roles", ""] {
+                for h in ["", "User", "Database", "Roles"] {
                     ui.strong(h);
                 }
                 ui.end_row();
                 for u in users {
-                    ui.label(&u.name);
-                    ui.label(&u.db);
-                    let roles: Vec<String> = u.roles.iter().map(|r| format!("{}@{}", r.role, r.db)).collect();
-                    ui.label(roles.join(", "));
+                    // The buttons come first: many roles must not push them off.
                     ui.horizontal(|ui| {
                         if ui.add_enabled(writable, egui::Button::new("Edit…").small()).clicked() {
                             edit = Some(u.clone());
@@ -162,6 +159,10 @@ impl AdminTab {
                             drop = Some((u.db.clone(), u.name.clone()));
                         }
                     });
+                    ui.label(&u.name);
+                    ui.label(&u.db);
+                    let roles: Vec<String> = u.roles.iter().map(|r| format!("{}@{}", r.role, r.db)).collect();
+                    ui.label(roles.join(", "));
                     ui.end_row();
                 }
             });

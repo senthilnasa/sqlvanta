@@ -432,11 +432,7 @@ impl KeyTab {
 
     fn chosen(&self) -> Vec<usize> {
         let n = self.table.as_ref().map_or(0, |t| t.rows.len());
-        if self.grid.selected_rows.is_empty() {
-            self.grid.selected.map(|s| s.0).filter(|r| *r < n).into_iter().collect()
-        } else {
-            self.grid.selected_rows.iter().copied().filter(|r| *r < n).collect()
-        }
+        self.grid.chosen_rows(n)
     }
 
     /// Ask, then remove the selected elements.

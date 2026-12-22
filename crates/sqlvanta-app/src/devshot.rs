@@ -56,6 +56,37 @@ pub fn dev_var(name: &str) -> Option<String> {
     }
 }
 
+/// Take the first line off a list of file names.
+fn next_line(list: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(list).ok()?;
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next()?.to_string();
+    let rest: Vec<&str> = lines.collect();
+    std::fs::write(list, rest.join("\n")).ok()?;
+    Some(first)
+}
+
+/// A "save as" dialog. Scripted tries in debug builds cannot answer it: with
+/// `SQLVANTA_DEV_EXPORT_DIR` set the file is the next name of `save.txt` in
+/// that folder, else the suggested one.
+pub fn save_dialog(dialog: rfd::FileDialog, name: &str) -> Option<std::path::PathBuf> {
+    if let Some(dir) = dev_var("SQLVANTA_DEV_EXPORT_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        let name = next_line(&dir.join("save.txt")).unwrap_or_else(|| name.to_string());
+        return Some(dir.join(name));
+    }
+    dialog.set_file_name(name).save_file()
+}
+
+/// An "open" dialog; scripted tries take the next name of `open.txt`.
+pub fn open_dialog(dialog: rfd::FileDialog) -> Option<std::path::PathBuf> {
+    if let Some(dir) = dev_var("SQLVANTA_DEV_EXPORT_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        return next_line(&dir.join("open.txt")).map(|n| dir.join(n));
+    }
+    dialog.pick_file()
+}
+
 /// Minimal PNG writer (8-bit RGBA, no filtering).
 pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::Result<()> {
     let mut raw = Vec::with_capacity((w as usize * 4 + 1) * h as usize);
