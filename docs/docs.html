@@ -77,6 +77,8 @@
     .docs-sidebar nav a:hover { color: var(--text-primary); background: rgba(255,255,255,0.05); }
     .docs-sidebar nav a.active { color: var(--brand-primary); background: rgba(59,130,246,0.1); }
     .docs-sidebar .toc-section { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); padding: 0.75rem 0.75rem 0.25rem; margin-top: 0.5rem; }
+    .docs-content { min-width: 0; }
+    .table-scroll { overflow-x: auto; }
     .docs-content h1 { font-size: 2rem; margin-bottom: 0.5rem; }
     .docs-content .lead { color: var(--text-secondary); font-size: 1rem; margin-bottom: 2.5rem; }
     .docs-content h2 { font-size: 1.4rem; margin: 2.5rem 0 0.75rem; padding-bottom: 0.4rem; border-bottom: 1px solid rgba(255,255,255,0.07); }
@@ -339,6 +341,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
       <!-- Shortcuts -->
       <section id="shortcuts">
         <h2>Keyboard Shortcuts</h2>
+        <div class="table-scroll">
         <table class="shortcut-table">
           <thead><tr><th>Action</th><th>Shortcut</th></tr></thead>
           <tbody>
@@ -363,6 +366,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
             <tr><td>All shortcuts</td><td><kbd>Shift+F1</kbd></td></tr>
           </tbody>
         </table>
+        </div>
         <p>The full list is under <strong>Help → Keyboard shortcuts</strong> in the app.</p>
       </section>
 
@@ -370,6 +374,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
       <section id="configuration">
         <h2>Configuration</h2>
         <p>Environment variables:</p>
+        <div class="table-scroll">
         <table class="shortcut-table">
           <thead><tr><th>Variable</th><th>Purpose</th></tr></thead>
           <tbody>
@@ -382,11 +387,13 @@ sqlvanta-cli job run "Nightly backup"</pre>
             <tr><td><code>SQLVANTA_SCREENSHOT</code></td><td>Save one rendered frame as PNG and exit (startup checks and documentation).</td></tr>
           </tbody>
         </table>
+        </div>
       </section>
 
       <!-- Engines -->
       <section id="engines">
         <h2>Engine Support</h2>
+        <div class="table-scroll">
         <table class="shortcut-table">
           <thead><tr><th>Feature</th><th>MySQL / MariaDB</th><th>PostgreSQL</th><th>SQL Server</th><th>SQLite</th><th>Oracle</th></tr></thead>
           <tbody>
@@ -405,6 +412,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
             <tr><td>Import (files, other connections, ODBC)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
           </tbody>
         </table>
+        </div>
         <p>MongoDB and Redis have their own tools and none of the SQL ones.</p>
         <p>Features an engine doesn't support are hidden or show a short note, rather than failing.</p>
       </section>
