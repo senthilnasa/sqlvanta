@@ -361,6 +361,16 @@ fn match_paren(tokens: &[Token], open: usize) -> Option<usize> {
     None
 }
 
+/// The column and constraint definitions of a `CREATE TABLE` statement and
+/// the options after the closing parenthesis.
+pub(crate) fn table_parts(sql: &str) -> Option<(Vec<String>, String)> {
+    let p = parse_table(sql)?;
+    let text = |a: usize, b: usize| sql[a..b].trim().to_string();
+    let defs = p.defs.iter().filter(|d| !d.is_empty()).map(|d| text(p.tokens[d.start].start, p.tokens[d.end - 1].end)).collect();
+    let after = p.tokens.get(p.after.saturating_sub(1)).map_or(sql.len(), |t| t.end);
+    Some((defs, text(after, sql.len())))
+}
+
 struct ParsedTable {
     tokens: Vec<Token>,
     /// Token ranges of the comma separated definitions inside the
@@ -1823,6 +1833,11 @@ fn table_design_impl(c: &Connection, db: &str, table: &str) -> Result<TableDesig
 impl LiteConn {
     pub fn id(&self) -> u64 {
         1
+    }
+
+    /// Run `f` with the database locked, on a blocking thread.
+    pub(crate) async fn locked<T: Send + 'static>(&self, f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static) -> Result<T> {
+        blocking(&self.db, f).await
     }
 
     pub async fn execute_script(

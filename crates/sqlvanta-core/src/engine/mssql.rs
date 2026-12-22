@@ -322,7 +322,7 @@ pub struct MsConn {
 
 /// A bound parameter (`@Pn`).
 #[derive(Debug, Clone, PartialEq)]
-enum Param {
+pub(crate) enum Param {
     Null,
     Int(i64),
     Float(f64),
@@ -989,7 +989,7 @@ impl MsConn {
         self.spid
     }
 
-    async fn fetch(&mut self, sql: &str, params: &[Param]) -> Result<Vec<Vec<Cell>>> {
+    pub(crate) async fn fetch(&mut self, sql: &str, params: &[Param]) -> Result<Vec<Vec<Cell>>> {
         if self.broken {
             return Err(Error::ConnectionLost("the session was terminated".into()));
         }
@@ -1000,7 +1000,7 @@ impl MsConn {
         Ok(rows.into_iter().map(row_cells).collect())
     }
 
-    async fn exec(&mut self, sql: &str) -> Result<()> {
+    pub(crate) async fn exec(&mut self, sql: &str) -> Result<()> {
         if self.broken {
             return Err(Error::ConnectionLost("the session was terminated".into()));
         }

@@ -1,17 +1,21 @@
 //! Schema and data comparison between two databases (possibly on two
 //! different servers).
 //!
-//! * [`schema`]: structural diff of tables, views, routines, triggers and
-//!   events plus a synchronisation script.
+//! * [`schema`]: structural diff of two MySQL / MariaDB databases plus a
+//!   synchronisation script, and the result types of every engine.
+//! * [`generic`]: the same for PostgreSQL, SQL Server and SQLite;
+//!   [`compare_databases`] serves every engine.
 //! * [`data`]: row-level diff of one table by primary key plus
 //!   `INSERT` / `UPDATE` / `DELETE` statements.
 
 pub mod data;
+pub mod generic;
 pub mod schema;
 pub mod sync;
 
 pub use data::{compare_table, DataCompareOptions, DataDiff, TableSpec};
-pub use schema::{compare_schemas, ChildDiff, DiffItem, DiffStatus, SchemaCompareOptions, SchemaDiff};
+pub use generic::compare_databases;
+pub use schema::{compare_schemas, ChildDiff, DiffItem, DiffKind, DiffStatus, SchemaCompareOptions, SchemaDiff};
 
 /// MySQL `LIKE` matching, case-insensitive: `%` is any run of characters, `_`
 /// one character, and a backslash makes the next character literal.

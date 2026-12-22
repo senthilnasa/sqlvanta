@@ -16,8 +16,9 @@ use std::process::ExitCode;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use sqlvanta_core::backup::{self, DumpOptions, RestoreOptions};
+use sqlvanta_core::compare::compare_databases;
 use sqlvanta_core::compare::data::{compare_table, DataApplyOptions, DataCompareOptions, DataOp};
-use sqlvanta_core::compare::schema::{compare_schemas, SchemaCompareOptions};
+use sqlvanta_core::compare::schema::SchemaCompareOptions;
 use sqlvanta_core::config;
 use sqlvanta_core::db::meta::is_system_schema;
 use sqlvanta_core::db::{CancelToken, ExecOptions};
@@ -151,6 +152,8 @@ enum Command {
         yes: bool,
     },
     /// Compare two schemas and print (or apply) a synchronisation script.
+    /// Both connections must use the same engine; on PostgreSQL the database
+    /// arguments are schema names.
     SchemaDiff {
         source: String,
         source_db: String,
@@ -459,14 +462,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
         Command::SchemaDiff { source, source_db, target, target_db, drops, apply, yes } => {
             let a = connect(&source).await?;
             let b = connect(&target).await?;
-            let diff = compare_schemas(
-                backup::mysql_session(&a)?,
-                &source_db,
-                backup::mysql_session(&b)?,
-                &target_db,
-                &SchemaCompareOptions::default(),
-            )
-            .await?;
+            let diff = compare_databases(&a, &source_db, &b, &target_db, &SchemaCompareOptions::default()).await?;
             for w in &diff.warnings {
                 eprintln!("warning: {w}");
             }
@@ -480,15 +476,21 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     bail!("{} is a read-only connection", b.profile().name);
                 }
                 confirm(yes, &format!("Apply this script to {target_db} on {}?", b.profile().display_target()))?;
-                let r = diff
-                    .apply(
-                        backup::mysql_session(&b)?,
-                        None,
-                        sqlvanta_core::compare::schema::SyncOptions { include_drops: drops, ..Default::default() },
-                        &CancelToken::default(),
-                    )
-                    .await?;
-                eprintln!("{r:?}");
+                let options = sqlvanta_core::compare::schema::SyncOptions { include_drops: drops, ..Default::default() };
+                let r = diff.apply_to(&b, None, options, &CancelToken::default()).await?;
+                for f in &r.failures {
+                    eprintln!("failed: {}\n  {}", f.sql, f.error);
+                }
+                eprintln!(
+                    "{} objects, {} statements, {} failed{}",
+                    r.items_applied,
+                    r.statements_executed,
+                    r.failures.len(),
+                    if r.rolled_back { "; rolled back, nothing was changed" } else { "" }
+                );
+                if !r.failures.is_empty() {
+                    return Ok(ExitCode::FAILURE);
+                }
             }
             Ok(ExitCode::SUCCESS)
         }

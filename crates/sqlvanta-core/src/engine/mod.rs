@@ -35,8 +35,8 @@ use crate::{Error, Result};
 /// What an engine supports. Used by the UI to enable or hide features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// What the desktop app and CLI may offer for an engine. Flags reflect what
-/// SQLvanta implements, not what the server could do: logical dumps and
-/// schema/data compare are MySQL/MariaDB-only for now;
+/// SQLvanta implements, not what the server could do: logical dumps are
+/// MySQL/MariaDB-only for now;
 /// SQLite backups are file copies through the online backup API.
 pub struct Capabilities {
     pub multiple_databases: bool,
@@ -83,7 +83,7 @@ impl Capabilities {
                 processlist: true,
                 table_designer: true,
                 backup: false,
-                schema_compare: false,
+                schema_compare: true,
                 explain_json: true,
                 kill_query: true,
             },
@@ -98,7 +98,7 @@ impl Capabilities {
                 processlist: true,
                 table_designer: true,
                 backup: false,
-                schema_compare: false,
+                schema_compare: true,
                 explain_json: false,
                 kill_query: true,
             },
@@ -113,7 +113,7 @@ impl Capabilities {
                 processlist: false,
                 table_designer: true,
                 backup: true,
-                schema_compare: false,
+                schema_compare: true,
                 explain_json: false,
                 kill_query: false,
             },
@@ -194,7 +194,7 @@ impl Dialect {
 
 /// An open session to one server, with its SSH tunnel if one is used.
 pub struct Session {
-    backend: Backend,
+    pub(crate) backend: Backend,
     /// Kept alive for the lifetime of the session.
     _tunnel: Option<crate::tunnel::Tunnel>,
 }
