@@ -8,13 +8,14 @@ use std::time::Instant;
 use super::split::{Flavor, Splitter};
 use super::{fail_statement, RestoreOptions, RestoreProgress, RestoreStats};
 use crate::db::CancelToken;
-use crate::engine::{mssql::MsConn, postgres::PgConn, Connection, Session};
+use crate::engine::{mssql::MsConn, oracle, oracle::OraConn, postgres::PgConn, Connection, Dialect, Session};
 use crate::sql::classify::leading_keywords;
 use crate::{Error, Result};
 
 enum Target {
     Postgres(PgConn),
     SqlServer(MsConn),
+    Oracle(OraConn),
     /// Taken while a statement runs on a blocking thread.
     Sqlite(Option<rusqlite::Connection>),
 }
@@ -24,6 +25,13 @@ impl Target {
         match self {
             Target::Postgres(c) => c.batch(sql).await,
             Target::SqlServer(c) => c.batch(sql).await,
+            Target::Oracle(c) => {
+                // Drops the SQL*Plus commands the script may carry.
+                for st in oracle::split(sql) {
+                    c.run(st.sql).await?;
+                }
+                Ok(())
+            }
             Target::Sqlite(slot) => {
                 let conn = slot.take().ok_or_else(|| Error::invalid("The database connection was lost"))?;
                 let sql = sql.to_string();
@@ -69,6 +77,10 @@ fn read_quoted(text: &str) -> Option<String> {
     None
 }
 
+fn set_schema(name: &str) -> String {
+    format!("ALTER SESSION SET CURRENT_SCHEMA = {}", Dialect::Oracle.quote_ident(&Dialect::Oracle.new_name(name)))
+}
+
 impl Redirect {
     /// The statement to run, `None` to skip it.
     fn apply(&mut self, sql: String) -> Result<Option<String>> {
@@ -95,9 +107,42 @@ impl Redirect {
                 let database = word(0) == "USE" || (matches!(word(0), "CREATE" | "DROP" | "ALTER") && word(1) == "DATABASE");
                 Ok((!database && !sql.contains(super::mssql::DATABASE_MARK)).then_some(sql))
             }
+            Flavor::Oracle => {
+                let text = sql.to_ascii_uppercase();
+                if word(0) == "ALTER" && word(1) == "SESSION" && text.contains("CURRENT_SCHEMA") {
+                    let found = sql.split_once('=').and_then(|(_, v)| read_quoted(v.trim_start()));
+                    if let Some(found) = found {
+                        if self.source.as_ref().is_some_and(|s| *s != found) {
+                            return Err(Error::invalid("The script holds several schemas, so it cannot be restored into one other schema"));
+                        }
+                        self.source = Some(found);
+                        return Ok(Some(set_schema(target)));
+                    }
+                }
+                Ok(Some(sql))
+            }
             Flavor::Sqlite => Ok(Some(sql)),
         }
     }
+}
+
+/// Compile what is invalid in the current schema; returns what stays so.
+async fn invalid_objects(c: &OraConn) -> Result<Vec<String>> {
+    let invalid = "SELECT object_type, object_name FROM all_objects WHERE status = 'INVALID' \
+                   AND owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') ORDER BY 1, 2";
+    for r in c.rows(invalid, Vec::new()).await? {
+        let (kind, name) = (r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default());
+        let (word, part) = match kind.as_str() {
+            "PACKAGE BODY" => ("PACKAGE", " BODY"),
+            "TYPE BODY" => ("TYPE", " BODY"),
+            "PACKAGE" | "TYPE" | "VIEW" | "MATERIALIZED VIEW" | "PROCEDURE" | "FUNCTION" | "TRIGGER" | "SYNONYM" => (kind.as_str(), ""),
+            _ => continue,
+        };
+        // Failing to compile is what the second look reports.
+        let _ = c.run(format!("ALTER {word} {} COMPILE{part}", Dialect::Oracle.quote_ident(&name))).await;
+    }
+    let left = c.rows(invalid, Vec::new()).await?;
+    Ok(left.iter().map(|r| format!("{} {}", r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default())).collect())
 }
 
 pub(super) async fn restore(
@@ -136,7 +181,12 @@ pub(super) async fn restore(
             (Target::Sqlite(Some(lite.separate().await?)), Flavor::Sqlite)
         }
         Connection::MySql(_) => return Err(Error::invalid("MySQL scripts use the MySQL restore")),
-        Connection::Oracle(_) => return Err(crate::engine::unsupported(session.kind(), "restoring SQL scripts")),
+        Connection::Oracle(c) => {
+            if let Some(schema) = wanted {
+                c.run(set_schema(schema)).await?;
+            }
+            (Target::Oracle(c), Flavor::Oracle)
+        }
     };
     let mut redirect = Redirect { flavor, target: wanted.map(str::to_string), source: None };
     let mut splitter = Splitter::new(flavor);
@@ -198,6 +248,21 @@ pub(super) async fn restore(
         }
         if cancel.is_cancelled() {
             stats.cancelled = true;
+        }
+    }
+    // Views and code created before what they use become valid on first use;
+    // what still is invalid after compiling is reported.
+    if let Target::Oracle(c) = &target {
+        if !stats.cancelled && !stats.aborted {
+            c.run("COMMIT").await?;
+            for name in invalid_objects(c).await? {
+                stats.error_count += 1;
+                stats.failed.push(super::FailedStatement {
+                    index: stats.statements,
+                    sql: name.clone(),
+                    error: format!("{name} is invalid after the restore: see USER_ERRORS"),
+                });
+            }
         }
     }
     // An SQLite script runs in one transaction: a stopped run leaves nothing.

@@ -41,6 +41,7 @@ use crate::sql::{qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
 mod mssql;
+mod oracle;
 mod postgres;
 mod restore;
 mod shared;
@@ -664,7 +665,7 @@ async fn dump_other(
         EngineKind::Postgres => (postgres::HEADER, ""),
         EngineKind::SqlServer => (mssql::HEADER, ""),
         EngineKind::Sqlite => (sqlite::HEADER, sqlite::FOOTER),
-        EngineKind::Oracle => return Err(crate::engine::unsupported(kind, "SQL dumps")),
+        EngineKind::Oracle => (oracle::HEADER, oracle::FOOTER),
         EngineKind::MySql => return Err(Error::invalid("MySQL connections use the MySQL dump")),
     };
     let mut intro = String::new();
@@ -690,6 +691,7 @@ async fn dump_other(
     match kind {
         EngineKind::Postgres => Box::pin(postgres::dump(session, &mut dump)).await?,
         EngineKind::SqlServer => Box::pin(mssql::dump(session, &mut dump)).await?,
+        EngineKind::Oracle => Box::pin(oracle::dump(session, &mut dump)).await?,
         _ => Box::pin(sqlite::dump(session, &mut dump)).await?,
     }
     dump.progress(DumpPhase::Done, "", 0, 0);
