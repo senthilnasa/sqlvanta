@@ -230,7 +230,9 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
         v.faint_bg_color = Color32::from_rgb(0xf0, 0xf2, 0xf5);
     }
     v.selection.bg_fill = ACCENT.gamma_multiply(if dark { 0.55 } else { 0.35 });
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    // Also the colour of selected text, so it must stand out from the fill.
+    let selected = if dark { Color32::from_rgb(0xe6, 0xef, 0xff) } else { Color32::from_rgb(0x0f, 0x2f, 0x5c) };
+    v.selection.stroke = Stroke::new(1.0, selected);
     v.hyperlink_color = ACCENT;
     v.window_corner_radius = CornerRadius::same(4);
     v.menu_corner_radius = CornerRadius::same(3);

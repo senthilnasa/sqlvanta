@@ -288,6 +288,12 @@ pub trait TabView {
     fn unsaved_data(&self) -> bool {
         self.dirty()
     }
+    /// The page a new tab starts on, and whether it adds a row there. Given to
+    /// `show_start` of the tab that is already open for the same object.
+    fn start(&self) -> (usize, bool) {
+        (0, false)
+    }
+    fn show_start(&mut self, _start: (usize, bool)) {}
     /// Stable key so the same object is not opened twice.
     fn key(&self) -> Option<String> {
         None

@@ -1478,7 +1478,7 @@ impl Explorer {
                 actions.push(tab(Box::new(c)));
             }
             ObjCmd::ExportData => self.export_data(cmd, ctx, s, actions),
-            ObjCmd::ScheduledBackup => actions.push(tab(Box::<tabs::schedules::SchedulesTab>::default())),
+            ObjCmd::ScheduledBackup => actions.push(tab(Box::new(tabs::schedules::SchedulesTab::backup(s.name.clone(), db)))),
             ObjCmd::SchemaDoc => {
                 let Some(o) = self.objects_for(cmd, ctx, s) else { return };
                 let chosen = self.target_tables();

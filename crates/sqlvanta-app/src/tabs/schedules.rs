@@ -814,6 +814,13 @@ impl SchedulesTab {
         Self { editor: Some(Editor::open(job, None)), ..Default::default() }
     }
 
+    /// "Scheduled backups": a new backup job of one database.
+    pub fn backup(connection: String, database: String) -> Self {
+        let databases = if database.is_empty() { DbSelect::default() } else { DbSelect::Named(vec![database]) };
+        let task = BackupTask { source: Endpoint::new(connection, ""), databases, ..Default::default() };
+        Self::editing(Job::new("Backup", JobTask::Backup(Box::new(task))))
+    }
+
     /// "SQL scheduler and reporting": a new query job.
     pub fn report(connection: String, database: String) -> Self {
         let task = QueryTask { source: Endpoint::new(connection, database), ..Default::default() };

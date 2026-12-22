@@ -77,6 +77,7 @@ impl Workspace {
         if let Some(k) = tab.key() {
             if let Some(i) = self.tabs.iter().position(|t| t.key().as_deref() == Some(k.as_str())) {
                 self.active = i;
+                self.tabs[i].show_start(tab.start());
                 return;
             }
         }
@@ -289,7 +290,7 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
         (ca, Key::U, o(ObjCmd::EditUser), "Edit a user"),
         (cs, Key::W, o(ObjCmd::Privileges), "Manage privileges"),
         (cs, Key::D, o(ObjCmd::DataSearch), "Data search"),
-        (ca, Key::S, Do::Schedules, "Scheduled jobs"),
+        (ca, Key::S, o(ObjCmd::ScheduledBackup), "Scheduled backup"),
         (ca, Key::N, Do::Report, "SQL scheduler and reporting"),
         (cs, Key::Num1, Do::Pane(1), "Show or hide the object browser"),
         (cs, Key::Num2, Do::Pane(2), "Show or hide the results"),
@@ -1558,7 +1559,7 @@ impl SqlVantaApp {
         b(ui, Icon::Builder, ok(ObjCmd::QueryBuilder), "Query builder (Ctrl+K)", Do::Obj(ObjCmd::QueryBuilder));
         b(ui, Icon::Diagram, ok(ObjCmd::ErDiagram), "Schema designer (Ctrl+Alt+D)", Do::Obj(ObjCmd::ErDiagram));
         b(ui, Icon::DbSync, ok(ObjCmd::Compare), "Compare and synchronize (Ctrl+Q)", Do::Obj(ObjCmd::Compare));
-        b(ui, Icon::Clock, true, "Scheduled jobs (Ctrl+Alt+S)", Do::Schedules);
+        b(ui, Icon::Clock, true, "Scheduled jobs", Do::Schedules);
         b(ui, Icon::Chart, ok(ObjCmd::Dashboard), "Server dashboard", Do::Obj(ObjCmd::Dashboard));
         if let Some(d) = pick {
             if let Some(w) = self.spaces.get_mut(self.cur) {
@@ -1629,11 +1630,15 @@ impl SqlVantaApp {
         let mut close = None;
         let mut rename = None;
         let plus: Vec<(ObjCmd, &str, Icon)> = match &w.server {
-            Some(s) => [(ObjCmd::QueryBuilder, "Query builder", Icon::Builder), (ObjCmd::ErDiagram, "Schema designer", Icon::Diagram)]
-                .into_iter()
-                .filter(|c| w.explorer.enabled(c.0, s))
-                .map(|c| (c.0, c.1, c.2))
-                .collect(),
+            Some(s) => [
+                (ObjCmd::QueryBuilder, "Query builder", Icon::Builder),
+                (ObjCmd::ErDiagram, "Schema designer", Icon::Diagram),
+                (ObjCmd::DataSearch, "Data search", Icon::Search),
+            ]
+            .into_iter()
+            .filter(|c| w.explorer.enabled(c.0, s))
+            .map(|c| (c.0, c.1, c.2))
+            .collect(),
             None => Vec::new(),
         };
         let mut add = None;

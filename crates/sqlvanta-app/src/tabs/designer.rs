@@ -1773,6 +1773,18 @@ impl TabView for DesignerTab {
     fn dirty(&self) -> bool {
         self.design.as_ref().is_some_and(|d| *d != self.baseline)
     }
+    fn start(&self) -> (usize, bool) {
+        (PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0), self.add_on_load)
+    }
+    fn show_start(&mut self, (page, add): (usize, bool)) {
+        self.page = PAGES[page].0;
+        if !add {
+        } else if self.design.is_some() {
+            self.add_row();
+        } else {
+            self.add_on_load = true;
+        }
+    }
     fn key(&self) -> Option<String> {
         Some(format!("design:{}:{}:{}", self.server.id, self.database, self.table.clone().unwrap_or_else(|| format!("new-{}", self.uid))))
     }
