@@ -11,7 +11,8 @@ use chrono::{Local, Utc};
 
 use super::*;
 use crate::backup::{self, is_system_database};
-use crate::compare::schema::{compare_schemas, DiffStatus, SyncOptions};
+use crate::compare::compare_databases;
+use crate::compare::schema::{DiffStatus, SyncOptions};
 use crate::compare::sync::{self, JobEnd, SyncJob};
 use crate::db::{CancelToken, ExecOptions, ResultSet};
 use crate::engine::Session;
@@ -343,11 +344,10 @@ async fn data_sync(run: &mut Run<'_>, t: &DataSyncTask) -> Result<()> {
 
 async fn schema_sync(run: &mut Run<'_>, t: &SchemaSyncTask) -> Result<()> {
     let (a, b) = (run.connect(&t.source).await?, run.connect(&t.target).await?);
-    let (src, dst) = (backup::mysql_session(&a)?, backup::mysql_session(&b)?);
     if t.apply {
         refuse_read_only(&b)?;
     }
-    let diff = compare_schemas(src, &t.source.database, dst, &t.target.database, &t.options).await?;
+    let diff = compare_databases(&a, &t.source.database, &b, &t.target.database, &t.options).await?;
     for w in &diff.warnings {
         run.log(format!("Warning: {w}"));
     }
@@ -362,7 +362,7 @@ async fn schema_sync(run: &mut Run<'_>, t: &SchemaSyncTask) -> Result<()> {
     write_script(run, &t.script_file, &diff.sync_script(t.include_drops))?;
     if t.apply {
         let options = SyncOptions { include_drops: t.include_drops, stop_on_error: run.abort, ..Default::default() };
-        let r = diff.apply(dst, None, options, &run.opts.cancel).await?;
+        let r = diff.apply_to(&b, None, options, &run.opts.cancel).await?;
         for f in &r.failures {
             run.error(format!("{}: {}", f.sql, f.error));
         }

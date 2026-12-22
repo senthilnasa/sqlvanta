@@ -849,7 +849,12 @@ impl PgConn {
 
     /// Run a query returning text-castable columns as optional strings.
     /// Non-text columns must be cast to `text` in the SQL.
-    async fn rows(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Vec<Vec<Option<String>>>> {
+    /// Run statements with the simple protocol.
+    pub(crate) async fn batch(&self, sql: &str) -> Result<()> {
+        self.client.batch_execute(sql).await.map_err(map_err)
+    }
+
+    pub(crate) async fn rows(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Vec<Vec<Option<String>>>> {
         let rows = self.client.query(sql, params).await.map_err(map_err)?;
         let mut out = Vec::with_capacity(rows.len());
         for r in &rows {

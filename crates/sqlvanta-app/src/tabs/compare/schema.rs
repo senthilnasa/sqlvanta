@@ -5,11 +5,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{Color32, RichText};
-use sqlvanta_core::backup;
 use sqlvanta_core::compare::schema::{ApplyReport, SyncOptions};
-use sqlvanta_core::compare::{compare_schemas, like_match, DiffItem, DiffStatus, SchemaCompareOptions, SchemaDiff};
-use sqlvanta_core::db::meta::ObjectKind;
+use sqlvanta_core::compare::{compare_databases, like_match, DiffItem, DiffKind, DiffStatus, SchemaCompareOptions, SchemaDiff};
 use sqlvanta_core::db::CancelToken;
+use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
 use super::{confirm, save_text, Ends};
@@ -171,11 +170,7 @@ impl SchemaPane {
         self.selected = None;
         self.open.clear();
         self.report = None;
-        self.task = runtime::spawn(egui_ctx, async move {
-            let sm = backup::mysql_session(&s).map_err(|e| e.to_string())?;
-            let tm = backup::mysql_session(&t).map_err(|e| e.to_string())?;
-            compare_schemas(sm, &sdb, tm, &tdb, &opts).await.map_err(|e| e.to_string())
-        });
+        self.task = runtime::spawn(egui_ctx, async move { compare_databases(&s, &sdb, &t, &tdb, &opts).await.map_err(|e| e.to_string()) });
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, ends: &mut Ends, autorun: bool) {
@@ -190,19 +185,15 @@ impl SchemaPane {
             self.report = Some(r);
             self.refresh = Some(self.target.clone());
         }
-        let mysql = |s: &crate::tabs::ServerHandle| s.session.capabilities().schema_compare && s.session.as_mysql().is_some();
-        if ends.ui(ui, ctx, mysql) {
+        if ends.ui(ui, ctx, |s| s.session.capabilities().schema_compare) {
             self.diff = None;
         }
-        if !ctx.server(ends.source.server).is_some_and(mysql) {
+        let Some(dialect) = ctx.server(ends.source.server).map(|s| s.session.dialect()) else {
             ui.add_space(12.0);
-            ui.label(
-                RichText::new("Schema synchronization works between MySQL and MariaDB servers. Choose such a connection as source.")
-                    .color(theme::muted(ui)),
-            );
+            ui.label(RichText::new("Choose a source connection.").color(theme::muted(ui)));
             return;
-        }
-        self.options_ui(ui);
+        };
+        self.options_ui(ui, dialect);
         ui.horizontal(|ui| {
             let ok = ends.ready() && !self.task.is_running() && !self.apply.is_running();
             if ui.add_enabled(ok, egui::Button::new("⬌ Compare")).clicked() || (autorun && ends.ready()) {
@@ -230,8 +221,15 @@ impl SchemaPane {
                 ui.add_space(8.0);
             }
         });
-        for w in &diff.warnings {
-            ui.label(RichText::new(w).color(theme::WARNING));
+        if !diff.warnings.is_empty() {
+            egui::ScrollArea::vertical().id_salt("schema_warnings").max_height(54.0).show(ui, |ui| {
+                for w in &diff.warnings {
+                    ui.label(RichText::new(w).color(theme::WARNING));
+                }
+            });
+        }
+        if diff.is_identical() {
+            ui.label(RichText::new("The schemas are identical.").color(theme::SUCCESS));
         }
 
         // The splitter: the definitions and script below, the trees above.
@@ -242,13 +240,17 @@ impl SchemaPane {
 
         if self.ask {
             let sel = chosen(&diff, &self.unchecked, &self.hidden, &self.filter, self.include_drops);
-            let text = format!(
+            let lossy = sel.iter().filter(|&&i| !diff.data_loss(i, self.include_drops).is_empty()).count();
+            let mut text = format!(
                 "{} object change(s) will be executed on database '{}' of {}.{} This cannot be undone.",
                 sel.len(),
                 ends.target.db,
                 ends.name(ctx, &ends.target),
                 if self.include_drops { " DROP statements are included." } else { "" }
             );
+            if lossy > 0 {
+                text.push_str(&format!(" {lossy} of them can lose data (marked ⚠)."));
+            }
             match confirm(&egui_ctx, "schema_apply", "Apply schema changes?", &text, "Apply") {
                 Some(true) => {
                     self.ask = false;
@@ -258,8 +260,7 @@ impl SchemaPane {
                         let diff = diff.clone();
                         self.report = None;
                         self.apply = runtime::spawn(&egui_ctx, async move {
-                            let tm = backup::mysql_session(&t).map_err(|e| e.to_string())?;
-                            diff.apply(tm, Some(&sel), opts, &CancelToken::new()).await.map_err(|e| e.to_string())
+                            diff.apply_to(&t, Some(&sel), opts, &CancelToken::new()).await.map_err(|e| e.to_string())
                         });
                     }
                 }
@@ -269,15 +270,25 @@ impl SchemaPane {
         }
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, dialect: Dialect) {
         let o = &mut self.opts;
+        let mysql = dialect == Dialect::MySql;
         ui.horizontal_wrapped(|ui| {
             ui.label("Compare:");
-            ui.checkbox(&mut o.tables, "Tables");
+            let tables = match dialect {
+                Dialect::Postgres => "Tables, types, sequences",
+                Dialect::SqlServer => "Tables, sequences",
+                _ => "Tables",
+            };
+            ui.checkbox(&mut o.tables, tables);
             ui.checkbox(&mut o.views, "Views");
-            ui.checkbox(&mut o.routines, "Routines");
+            if dialect != Dialect::Sqlite {
+                ui.checkbox(&mut o.routines, "Routines");
+            }
             ui.checkbox(&mut o.triggers, "Triggers");
-            ui.checkbox(&mut o.events, "Events");
+            if mysql {
+                ui.checkbox(&mut o.events, "Events");
+            }
             if ui.small_button("Only tables").clicked() {
                 (o.tables, o.views, o.routines, o.triggers, o.events) = (true, false, false, false, false);
             }
@@ -298,13 +309,21 @@ impl SchemaPane {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Ignore:");
-            ui.checkbox(&mut o.ignore_definer, "DEFINER");
-            ui.checkbox(&mut o.ignore_charset, "Charset / collation");
+            if mysql {
+                ui.checkbox(&mut o.ignore_definer, "DEFINER");
+                ui.checkbox(&mut o.ignore_charset, "Charset / collation");
+            } else if dialect != Dialect::Sqlite {
+                ui.checkbox(&mut o.ignore_charset, "Collation");
+            }
             ui.checkbox(&mut o.ignore_comments, "Comments");
-            ui.checkbox(&mut o.ignore_auto_increment, "AUTO_INCREMENT");
-            ui.checkbox(&mut o.ignore_row_format, "ROW_FORMAT");
+            if mysql {
+                ui.checkbox(&mut o.ignore_auto_increment, "AUTO_INCREMENT");
+                ui.checkbox(&mut o.ignore_row_format, "ROW_FORMAT");
+            }
             ui.separator();
-            ui.checkbox(&mut self.disable_fk, "Set FOREIGN_KEY_CHECKS=0 for target");
+            if mysql {
+                ui.checkbox(&mut self.disable_fk, "Set FOREIGN_KEY_CHECKS=0 for target");
+            }
             ui.checkbox(&mut self.include_drops, "Include DROPs").on_hover_text(
                 "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. \
                  Off: nothing is ever removed.",
@@ -346,7 +365,7 @@ impl SchemaPane {
         ui.separator();
         egui::ScrollArea::vertical().id_salt("schema_tree").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            let mut kind: Option<ObjectKind> = None;
+            let mut kind: Option<DiffKind> = None;
             let mut ordered = shown.clone();
             ordered.sort_by_key(|&i| (diff.items[i].kind.keyword() != "TABLE", diff.items[i].kind.keyword(), diff.items[i].name.clone()));
             for i in ordered {
@@ -384,11 +403,13 @@ impl SchemaPane {
                         }
                     }
                     let selected = self.selected == Some(i);
+                    let loss = diff.data_loss(i, self.include_drops);
                     let in_source = (it.status != DiffStatus::OnlyInTarget).then_some(it.name.as_str());
                     let in_target = (it.status != DiffStatus::OnlyInSource).then_some(it.name.as_str());
                     ui.add_space((LEAD - 4.0 - ui.min_rect().width()).max(0.0));
                     let a = cell(ui, width, 8.0, in_source, it.status, selected, dark);
-                    let b = cell(ui, width, 8.0, in_target, it.status, selected, dark);
+                    let flagged = (!loss.is_empty()).then(|| format!("{}  ⚠ data loss", it.name));
+                    let b = cell(ui, width, 8.0, flagged.as_deref().or(in_target), it.status, selected, dark);
                     if a || b {
                         self.selected = Some(i);
                         self.bottom = Bottom::Definitions;
@@ -422,7 +443,7 @@ impl SchemaPane {
     fn bottom_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, ends: &Ends, diff: &SchemaDiff) {
         let sel = chosen(diff, &self.unchecked, &self.hidden, &self.filter, self.include_drops);
         let script = diff.sync_script_for(Some(&sel), self.include_drops);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.bottom, Bottom::Definitions, "Definitions");
             ui.selectable_value(&mut self.bottom, Bottom::Script, "Sync script");
             ui.separator();
@@ -451,12 +472,16 @@ impl SchemaPane {
         match &self.report {
             Some(Ok(r)) => {
                 let colour = if r.failures.is_empty() { theme::SUCCESS } else { theme::WARNING };
-                let text = format!(
-                    "Applied {} objects, {} statements, {} failed. Compare again to see the result.",
-                    r.items_applied,
-                    r.statements_executed,
-                    r.failures.len()
-                );
+                let text = if r.rolled_back {
+                    "A statement failed, so the whole transaction was rolled back: the target is unchanged.".to_string()
+                } else {
+                    format!(
+                        "Applied {} objects, {} statements, {} failed. Compare again to see the result.",
+                        r.items_applied,
+                        r.statements_executed,
+                        r.failures.len()
+                    )
+                };
                 ui.colored_label(colour, text);
                 for f in &r.failures {
                     ui.colored_label(theme::DANGER, format!("{} — {}", f.sql, f.error));
@@ -502,7 +527,7 @@ mod tests {
         let sql = if status == DiffStatus::Same { vec![] } else { vec![format!("-- {name}")] };
         let destructive = status == DiffStatus::OnlyInTarget;
         DiffItem {
-            kind: ObjectKind::Table,
+            kind: DiffKind::Table,
             name: name.into(),
             status,
             statements: if destructive { vec![] } else { sql.clone() },

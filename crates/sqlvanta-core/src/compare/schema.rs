@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mysql_async::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::generic::{self, Plan};
 use crate::backup::{collapse_whitespace, show_create_full, strip_auto_increment_option, strip_db_qualifier, strip_definer};
 use crate::db::ddl::{alter_table_sql, TableDesign};
 use crate::db::meta::{self, ObjectKind};
@@ -23,10 +24,71 @@ pub enum DiffStatus {
     Same,
 }
 
+/// What a [`DiffItem`] is. Types, sequences, schemas and materialized views
+/// exist only on PostgreSQL and SQL Server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiffKind {
+    Schema,
+    Type,
+    Sequence,
+    Table,
+    View,
+    MaterializedView,
+    Function,
+    Procedure,
+    Trigger,
+    Event,
+}
+
+impl DiffKind {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            DiffKind::Schema => "SCHEMA",
+            DiffKind::Type => "TYPE",
+            DiffKind::Sequence => "SEQUENCE",
+            DiffKind::Table => "TABLE",
+            DiffKind::View => "VIEW",
+            DiffKind::MaterializedView => "MATERIALIZED VIEW",
+            DiffKind::Function => "FUNCTION",
+            DiffKind::Procedure => "PROCEDURE",
+            DiffKind::Trigger => "TRIGGER",
+            DiffKind::Event => "EVENT",
+        }
+    }
+
+    pub fn plural(self) -> &'static str {
+        match self {
+            DiffKind::Schema => "Schemas",
+            DiffKind::Type => "Types",
+            DiffKind::Sequence => "Sequences",
+            DiffKind::Table => "Tables",
+            DiffKind::View => "Views",
+            DiffKind::MaterializedView => "Materialized Views",
+            DiffKind::Function => "Functions",
+            DiffKind::Procedure => "Stored Procedures",
+            DiffKind::Trigger => "Triggers",
+            DiffKind::Event => "Events",
+        }
+    }
+}
+
+impl From<ObjectKind> for DiffKind {
+    fn from(k: ObjectKind) -> Self {
+        match k {
+            ObjectKind::Table => DiffKind::Table,
+            ObjectKind::View => DiffKind::View,
+            ObjectKind::Procedure => DiffKind::Procedure,
+            ObjectKind::Function => DiffKind::Function,
+            ObjectKind::Trigger => DiffKind::Trigger,
+            ObjectKind::Event => DiffKind::Event,
+        }
+    }
+}
+
 /// One object of the comparison.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffItem {
-    pub kind: ObjectKind,
+    pub kind: DiffKind,
     pub name: String,
     pub status: DiffStatus,
     /// Statements to run on the target when drops are not wanted. They never
@@ -112,6 +174,10 @@ pub struct SchemaDiff {
     pub items: Vec<DiffItem>,
     /// Objects that could not be read (no privilege...) and were skipped.
     pub warnings: Vec<String>,
+    /// Ordered statements (PostgreSQL, SQL Server, SQLite). `None` for MySQL,
+    /// whose items run one after the other.
+    #[serde(skip)]
+    pub plan: Option<Plan>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +201,9 @@ pub struct ApplyReport {
     pub statements_executed: usize,
     pub failures: Vec<ApplyFailure>,
     pub cancelled: bool,
+    /// A failure undid the whole transaction.
+    #[serde(default)]
+    pub rolled_back: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,7 +242,7 @@ impl SchemaDiff {
         self.items.iter().all(|i| i.status == DiffStatus::Same)
     }
 
-    fn chosen(&self, selected: Option<&[usize]>, include_drops: bool) -> Vec<(usize, &DiffItem)> {
+    pub(crate) fn chosen(&self, selected: Option<&[usize]>, include_drops: bool) -> Vec<(usize, &DiffItem)> {
         self.items
             .iter()
             .enumerate()
@@ -186,6 +255,15 @@ impl SchemaDiff {
             .collect()
     }
 
+    /// Why applying item `item` can lose data (empty when it cannot).
+    pub fn data_loss(&self, item: usize, include_drops: bool) -> Vec<String> {
+        if let Some(p) = &self.plan {
+            return p.losses(item, include_drops).into_iter().map(str::to_string).collect();
+        }
+        let Some(it) = self.items.get(item) else { return Vec::new() };
+        it.sql(include_drops).iter().filter(|s| s.starts_with("DROP TABLE") || s.contains("DROP COLUMN")).map(|s| s.to_string()).collect()
+    }
+
     /// SQL script that makes the target match the source.
     pub fn sync_script(&self, include_drops: bool) -> String {
         self.sync_script_for(None, include_drops)
@@ -195,6 +273,10 @@ impl SchemaDiff {
     /// given indices of `items`.
     pub fn sync_script_for(&self, selected: Option<&[usize]>, include_drops: bool) -> String {
         let chosen = self.chosen(selected, include_drops);
+        if let Some(p) = &self.plan {
+            let items: Vec<usize> = chosen.iter().map(|(i, _)| *i).collect();
+            return generic::script(self, p, &items, include_drops);
+        }
         let mut s = format!("-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n", self.source_db, self.target_db);
         if chosen.is_empty() {
             s.push_str("-- Nothing to do: the schemas are identical.\n");
@@ -203,7 +285,7 @@ impl SchemaDiff {
         s.push_str(&format!("USE {};\nSET FOREIGN_KEY_CHECKS = 0;\n\n", quote_ident(&self.target_db)));
         for (_, it) in chosen {
             s.push_str(&format!("-- {} {}: {}\n", it.kind.keyword(), quote_ident(&it.name), it.summary));
-            let program = matches!(it.kind, ObjectKind::Procedure | ObjectKind::Function | ObjectKind::Trigger | ObjectKind::Event);
+            let program = matches!(it.kind, DiffKind::Procedure | DiffKind::Function | DiffKind::Trigger | DiffKind::Event);
             if program {
                 s.push_str("DELIMITER ;;\n");
                 for st in it.sql(include_drops) {
@@ -556,6 +638,7 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
         target_db: dst_db.to_string(),
         items: Vec::new(),
         warnings: a.warnings.iter().chain(b.warnings.iter()).cloned().collect(),
+        plan: None,
     };
 
     let mut drops_first: Vec<DiffItem> = Vec::new();
@@ -720,8 +803,7 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
     diff.items.extend(table_items);
     // Routines before views: a view may call a function.
     let (views, programs): (Vec<_>, Vec<_>) = (view_items, program_items);
-    let (routines, rest): (Vec<_>, Vec<_>) =
-        programs.into_iter().partition(|i| matches!(i.kind, ObjectKind::Function | ObjectKind::Procedure));
+    let (routines, rest): (Vec<_>, Vec<_>) = programs.into_iter().partition(|i| matches!(i.kind, DiffKind::Function | DiffKind::Procedure));
     diff.items.extend(routines);
     diff.items.extend(views);
     diff.items.extend(rest);
@@ -731,7 +813,7 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
 
 fn same(kind: ObjectKind, name: &str) -> DiffItem {
     DiffItem {
-        kind,
+        kind: kind.into(),
         name: name.to_string(),
         status: DiffStatus::Same,
         statements: Vec::new(),
@@ -829,6 +911,7 @@ mod tests {
                 item(ObjectKind::Table, "t3", DiffStatus::Same, &[], false),
             ],
             warnings: vec![],
+            plan: None,
         };
         let s = d.sync_script(false);
         assert!(s.contains("USE `b`;"));
