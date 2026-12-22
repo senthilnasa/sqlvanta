@@ -135,6 +135,7 @@ CREATE TABLE users (
 CREATE INDEX users_happy ON users (team_id);
 CREATE INDEX users_old ON users (old_column);
 CREATE VIEW v_users AS SELECT id, email, mood, score FROM users;
+GRANT SELECT ON v_users TO PUBLIC;
 CREATE VIEW a_happy AS SELECT email FROM v_users;
 CREATE VIEW old_view AS SELECT old_column, score FROM users;
 CREATE TABLE old_table (id integer PRIMARY KEY, user_id integer REFERENCES users (id));
@@ -220,6 +221,11 @@ async fn postgres_schema_sync() {
         run(&mut c, "SET search_path TO app; CALL add_team('Web'); INSERT INTO users (team_id, email) VALUES (1, 'new@example.com')").await;
         assert_eq!(scalar(&mut c, "SELECT note FROM app.users WHERE email = 'new@example.com'").await, "new");
 
+        // The re-created view keeps its grant.
+        let granted = "SELECT count(*) FROM information_schema.role_table_grants \
+             WHERE table_schema = 'app' AND table_name = 'v_users' AND grantee = 'PUBLIC'";
+        assert_eq!(scalar(&mut c, granted).await, "1");
+
         // Into a schema of another name.
         run(&mut c, "CREATE SCHEMA copy").await;
         let d = compare(src, "app", dst, "copy").await;
@@ -282,6 +288,11 @@ GO
 CREATE FUNCTION hr.people () RETURNS TABLE AS RETURN (SELECT id, name FROM hr.staff)
 GO
 CREATE TRIGGER dbo.trg_users ON dbo.users AFTER INSERT AS BEGIN SET NOCOUNT ON END
+GO
+DISABLE TRIGGER dbo.trg_users ON dbo.users
+GO
+ALTER TABLE dbo.users ADD CONSTRAINT CK_users_id CHECK (id > -1)
+ALTER TABLE dbo.users NOCHECK CONSTRAINT CK_users_id
 "#;
 
 const MS_TARGET: &str = r#"
@@ -313,6 +324,8 @@ GO
 CREATE VIEW dbo.old_view WITH SCHEMABINDING AS SELECT old_column, score FROM dbo.users
 GO
 CREATE PROCEDURE dbo.old_procedure AS SELECT 1 AS one
+GO
+GRANT SELECT ON dbo.v_bound TO public
 GO
 INSERT INTO dbo.teams (name, code) VALUES (N'Platform', 1), (N'Data', 2)
 INSERT INTO dbo.users (team_id, email, score, born, old_column) VALUES
@@ -368,15 +381,18 @@ async fn sql_server_schema_sync() {
         assert_eq!(scalar(&mut c, "SELECT STRING_AGG(email, ',') WITHIN GROUP (ORDER BY id) FROM dbo.users").await, "ada@example.com,alan@example.com");
         assert_eq!(scalar(&mut c, "SELECT CAST(doubled AS varchar(9)) FROM dbo.users WHERE id = 1").await, "2");
         run(&mut c, "EXEC dbo.add_user N'new@example.com'").await;
+        // The re-created view keeps its permissions.
+        let grants = "SELECT COUNT(*) FROM sys.database_permissions WHERE major_id = OBJECT_ID(N'dbo.v_bound')";
+        assert_eq!(scalar(&mut c, grants).await, "1");
 
         // An identity property that changes rebuilds the table with its rows.
-        run(&mut c, &format!("USE [{src}]\nGO\nCREATE TABLE dbo.numbered (id int IDENTITY(5,5) PRIMARY KEY, v nvarchar(10) DEFAULT N'x')")).await;
+        run(&mut c, &format!("USE [{src}]\nGO\nCREATE TABLE dbo.numbered (id int IDENTITY(5,5) PRIMARY KEY, v nvarchar(10) DEFAULT N'x', added int NOT NULL DEFAULT 9)")).await;
         run(&mut c, &format!("USE [{dst}]\nGO\nCREATE TABLE dbo.numbered (id int PRIMARY KEY, v nvarchar(10) DEFAULT N'x')\nINSERT INTO dbo.numbered VALUES (7, N'seven')")).await;
         let d = compare(s, src, s, dst).await;
         apply(&d, s, false).await;
         assert_identical(&compare(s, src, s, dst).await);
         run(&mut c, &format!("USE [{dst}]")).await;
-        assert_eq!(scalar(&mut c, "SELECT v FROM dbo.numbered WHERE id = 7").await, "seven");
+        assert_eq!(scalar(&mut c, "SELECT CONCAT(v, N' ', added) FROM dbo.numbered WHERE id = 7").await, "seven 9");
 
         // An empty database gets everything.
         run(&mut c, &format!("USE master; DROP DATABASE [{same}]")).await;

@@ -1178,9 +1178,16 @@ fn rebuild_table(ctx: &Ctx, out: &mut Builder, item: usize, name: &Name, s: &Tab
             .filter(|c| c.computed.is_none() && t.columns.iter().any(|o| o.computed.is_none() && o.name.eq_ignore_ascii_case(&c.name)))
             .map(|c| q(&c.name))
             .collect();
-        let list = copied.join(", ");
+        // New columns have no default in the copy yet: fill it in here.
+        let (mut into, mut from) = (copied.clone(), copied.clone());
+        for c in columns.iter().filter(|c| !copied.contains(&q(&c.name))) {
+            if let Some((_, default, _)) = &c.default {
+                into.push(q(&c.name));
+                from.push(default.clone());
+            }
+        }
         out.step(mode, rank, item, create_table_sql(&temp.sql(), &columns, false));
-        let mut copy = format!("INSERT INTO {} ({list}) SELECT {list} FROM {}", temp.sql(), name.sql());
+        let mut copy = format!("INSERT INTO {} ({}) SELECT {} FROM {}", temp.sql(), into.join(", "), from.join(", "), name.sql());
         if columns.iter().any(|c| c.identity.is_some() && copied.contains(&q(&c.name))) {
             copy = format!("SET IDENTITY_INSERT {0} ON; {copy}; SET IDENTITY_INSERT {0} OFF", temp.sql());
         }
