@@ -4468,6 +4468,7 @@ dependencies = [
  "egui_extras",
  "flate2",
  "png",
+ "regex",
  "rfd",
  "serde",
  "serde_json",

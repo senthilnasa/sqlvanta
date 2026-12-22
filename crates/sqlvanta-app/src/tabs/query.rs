@@ -1328,6 +1328,10 @@ impl QueryTab {
             editor::code_editor(ui, id, &mut sql, &mut self.editor, size, lines, ctx.dark, &mut provider)
         });
         self.sql = sql;
+        // An object name dragged from the tree lands at the cursor.
+        if let Some(name) = out.inner.response.dnd_release_payload::<crate::explorer::DragName>() {
+            self.editor.insert(&mut self.sql, &name.0);
+        }
         let mut cmd = None;
         out.inner.response.context_menu(|ui| cmd = self.editor_menu(ui));
         if let Some(c) = cmd {

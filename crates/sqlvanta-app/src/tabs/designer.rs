@@ -463,6 +463,8 @@ pub struct DesignerTab {
     grid: ColumnGrid,
     sel_index: usize,
     sel_fk: usize,
+    /// Add a row to the starting page after loading.
+    add_on_load: bool,
 
     meta_task: Task<Result<MysqlMeta, String>>,
     mysql_meta: MysqlMeta,
@@ -501,6 +503,7 @@ impl DesignerTab {
             grid: ColumnGrid::default(),
             sel_index: 0,
             sel_fk: 0,
+            add_on_load: false,
             meta_task: Task::idle(),
             mysql_meta: MysqlMeta::default(),
             dbs_task: Task::idle(),
@@ -522,6 +525,12 @@ impl DesignerTab {
     /// Start on the Indexes page.
     pub fn on_indexes(mut self) -> Self {
         self.page = Page::Indexes;
+        self
+    }
+
+    /// Add a row to the page it starts on, once the table is loaded.
+    pub fn adding(mut self) -> Self {
+        self.add_on_load = true;
         self
     }
 
@@ -613,6 +622,9 @@ impl DesignerTab {
                     self.sel_index = 0;
                     self.sel_fk = 0;
                     self.load_error = None;
+                    if std::mem::take(&mut self.add_on_load) {
+                        self.add_row();
+                    }
                 }
                 Err(e) => self.load_error = Some(e),
             }
@@ -1072,7 +1084,7 @@ impl DesignerTab {
                                             Some(charset.clone())
                                         };
                                         for (name, cs) in &self.mysql_meta.collations {
-                                            if of.as_ref().map_or(true, |o| o == cs) {
+                                            if of.as_ref().is_none_or(|o| o == cs) {
                                                 ui.selectable_value(&mut c.collation, name.clone(), name);
                                             }
                                         }
@@ -1698,6 +1710,17 @@ impl DesignerTab {
             }
             Page::Advanced | Page::Preview => {}
         }
+    }
+
+    /// A new column, index or foreign key, by the current page.
+    fn add_row(&mut self) {
+        let Some(mut d) = self.design.take() else { return };
+        match self.page {
+            Page::Indexes => self.add_index(&mut d),
+            Page::ForeignKeys => self.add_foreign_key(&mut d),
+            _ => self.add_column(&mut d, usize::MAX),
+        }
+        self.design = Some(d);
     }
 
     fn add_index(&mut self, d: &mut TableDesign) {

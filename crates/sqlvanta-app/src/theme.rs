@@ -26,6 +26,14 @@ pub fn tree_bg(dark: bool) -> Color32 {
     }
 }
 
+/// A background lightly tinted with a connection's colour.
+pub fn tinted(bg: Color32, color: Option<[u8; 3]>) -> Color32 {
+    match color {
+        Some(c) => bg.lerp_to_gamma(rgb(c), 0.14),
+        None => bg,
+    }
+}
+
 /// Syntax colours for the SQL editor.
 #[derive(Clone, Copy)]
 pub struct SyntaxColors {

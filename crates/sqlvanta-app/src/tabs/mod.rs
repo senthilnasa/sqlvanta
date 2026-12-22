@@ -86,6 +86,20 @@ pub enum Action {
         then: Box<Action>,
     },
     Disconnect(Uuid),
+    /// Select a node in a server's object browser.
+    Reveal {
+        server: Uuid,
+        node: crate::explorer::Node,
+    },
+    /// Show the Info tab for the selected object.
+    ShowInfo {
+        server: Uuid,
+    },
+    /// Set the colour of a connection (tab and object browser).
+    SetColor {
+        server: Uuid,
+        color: Option<[u8; 3]>,
+    },
 }
 
 /// Commands from the menus, toolbar and shortcuts to the current tab.

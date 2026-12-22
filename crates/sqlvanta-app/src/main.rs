@@ -10,6 +10,7 @@ mod explorer;
 mod export;
 mod icons;
 mod login;
+mod objects;
 mod plan_view;
 mod runtime;
 mod tabs;

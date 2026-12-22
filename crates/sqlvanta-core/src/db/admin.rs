@@ -157,20 +157,6 @@ pub fn duplicate_table_sql(db: &str, from: &str, to: &str, with_data: bool) -> R
     Ok(v)
 }
 
-/// Templates for new objects, opened in the editor for the user to complete.
-pub fn create_template(kind: super::meta::ObjectKind, db: &str) -> String {
-    use super::meta::ObjectKind::*;
-    let d = quote_ident(db);
-    match kind {
-        Table => format!("CREATE TABLE {d}.`new_table` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB;"),
-        View => format!("CREATE VIEW {d}.`new_view` AS\nSELECT 1 AS `col`;"),
-        Procedure => format!("DELIMITER $$\nCREATE PROCEDURE {d}.`new_procedure`(IN p_id INT)\nBEGIN\n  SELECT p_id;\nEND$$\nDELIMITER ;"),
-        Function => format!("DELIMITER $$\nCREATE FUNCTION {d}.`new_function`(p_value INT)\nRETURNS INT\nDETERMINISTIC\nBEGIN\n  RETURN p_value * 2;\nEND$$\nDELIMITER ;"),
-        Trigger => format!("DELIMITER $$\nCREATE TRIGGER {d}.`new_trigger`\nBEFORE INSERT ON {d}.`table_name`\nFOR EACH ROW\nBEGIN\n  -- SET NEW.created_at = NOW();\nEND$$\nDELIMITER ;"),
-        Event => format!("-- Requires event_scheduler=ON\nDELIMITER $$\nCREATE EVENT {d}.`new_event`\nON SCHEDULE EVERY 1 DAY\nDO\nBEGIN\n  -- DELETE FROM ... WHERE created_at < NOW() - INTERVAL 30 DAY;\nEND$$\nDELIMITER ;"),
-    }
-}
-
 /// Wrap a `SHOW CREATE` result for editing: `DROP ... IF EXISTS` followed by
 /// the definition inside `DELIMITER $$` for routines, triggers and events.
 pub fn edit_script(kind: super::meta::ObjectKind, db: &str, name: &str, create: &str) -> String {
@@ -207,10 +193,6 @@ mod tests {
         assert_eq!(stmts.len(), 2);
         assert_eq!(stmts[0].sql, "DROP PROCEDURE IF EXISTS `d`.`p`");
         assert!(stmts[1].sql.ends_with("END"));
-        for k in [ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event, ObjectKind::Table, ObjectKind::View]
-        {
-            assert!(!crate::sql::split_statements(&create_template(k, "d")).is_empty());
-        }
     }
 
     #[test]

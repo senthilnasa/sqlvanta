@@ -193,7 +193,7 @@ pub async fn duplicate_table(conn: &mut Conn, db: &str, from: &str, to: &str, o:
         // Constraint names are unique per database: let the server pick.
         d.checks.iter_mut().for_each(|c| c.name.clear());
         let kept: Vec<String> = d.columns.iter().map(|c| c.name.clone()).collect();
-        d.indexes.retain(|i| o.indexes.as_ref().map_or(true, |w| w.contains(&i.name)) && i.parts.iter().all(|p| kept.contains(&p.column)));
+        d.indexes.retain(|i| o.indexes.as_ref().is_none_or(|w| w.contains(&i.name)) && i.parts.iter().all(|p| kept.contains(&p.column)));
         for c in &mut d.columns {
             if c.auto_increment && !d.indexes.iter().any(|i| i.parts.first().is_some_and(|p| p.column == c.name)) {
                 c.auto_increment = false;
@@ -205,7 +205,7 @@ pub async fn duplicate_table(conn: &mut Conn, db: &str, from: &str, to: &str, o:
         let cols: Vec<String> = design
             .columns
             .iter()
-            .filter(|c| c.generated.is_empty() && o.columns.as_ref().map_or(true, |w| w.contains(&c.name)))
+            .filter(|c| c.generated.is_empty() && o.columns.as_ref().is_none_or(|w| w.contains(&c.name)))
             .map(|c| quote_ident(&c.name))
             .collect();
         if !cols.is_empty() {
