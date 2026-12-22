@@ -10,7 +10,7 @@ pub mod shell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use mongodb::bson::{doc, Bson, Document};
+pub use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::{AuthMechanism, ClientOptions, Credential, ServerAddress, Tls, TlsOptions};
 use mongodb::Client;
 

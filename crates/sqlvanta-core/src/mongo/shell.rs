@@ -154,7 +154,7 @@ pub fn danger(command: &Document) -> Option<String> {
     let everything = |list: &str, filter: &str, many: &str| {
         command.get_array(list).is_ok_and(|a| {
             a.iter().filter_map(Bson::as_document).any(|op| {
-                op.get_document(filter).is_ok_and(Document::is_empty) && op.get_bool(many).map_or_else(|_| op.get_i32(many) == Ok(0), |b| b)
+                op.get_document(filter).is_ok_and(Document::is_empty) && op.get_bool(many).unwrap_or_else(|_| op.get_i32(many) == Ok(0))
             })
         })
     };

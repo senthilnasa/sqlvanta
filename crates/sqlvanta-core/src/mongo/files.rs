@@ -219,6 +219,7 @@ fn check(cancel: &CancelToken) -> Result<()> {
 
 impl MongoSession {
     /// Write the matching documents to a file; returns how many.
+    #[allow(clippy::too_many_arguments)]
     pub async fn export(
         &self,
         db: &str,
@@ -365,6 +366,7 @@ impl MongoSession {
         Ok(report)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn import(
         &self,
         db: &str,

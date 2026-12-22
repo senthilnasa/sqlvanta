@@ -33,8 +33,8 @@ fn mongo(s: &Session) -> &MongoSession {
 fn awkward() -> Vec<Document> {
     vec![
         doc! { "_id": 1, "name": "Ann", "tags": ["a", ["b", [{ "c": null }]]], "v": 1_i32, "price": "12.50".parse::<mongodb::bson::Decimal128>().unwrap(),
-               "when": DateTime::from_millis(1_700_000_000_123), "blob": Binary { subtype: BinarySubtype::Generic, bytes: vec![0, 255, 254] },
-               "big": 9_007_199_254_740_993_i64, "nested": { "a": { "b": { "c": 1.0 } } } },
+        "when": DateTime::from_millis(1_700_000_000_123), "blob": Binary { subtype: BinarySubtype::Generic, bytes: vec![0, 255, 254] },
+        "big": 9_007_199_254_740_993_i64, "nested": { "a": { "b": { "c": 1.0 } } } },
         doc! { "_id": 2, "v": "text", "name": "Bob 🦀", "weird key $ .": [], "x": f64::NAN },
         doc! { "_id": 3, "v": { "now": "an object" }, "name": Bson::Null },
     ]
@@ -68,7 +68,8 @@ async fn documents_keep_their_types_and_conflicts_are_seen() {
 
     assert_eq!(m.count(&db, "people", &Document::new()).await.unwrap(), (3, false));
     assert_eq!(m.count(&db, "people", &doc! { "v": "text" }).await.unwrap(), (1, true));
-    let spec = FindSpec { filter: doc! { "_id": { "$gt": 1 } }, projection: doc! { "name": 1 }, sort: doc! { "_id": -1 }, skip: 1, limit: 5 };
+    let spec =
+        FindSpec { filter: doc! { "_id": { "$gt": 1 } }, projection: doc! { "name": 1 }, sort: doc! { "_id": -1 }, skip: 1, limit: 5 };
     let got = m.find(&db, "people", &spec, "t2").await.unwrap().documents;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].get_i32("_id").unwrap(), 2);
@@ -79,7 +80,7 @@ async fn documents_keep_their_types_and_conflicts_are_seen() {
     edited.insert("name", "Anna");
     assert_eq!(m.replace(&db, "people", &original, edited.clone()).await.unwrap(), Saved::Done);
     let again = m.document(&db, "people", &Bson::Int32(1)).await.unwrap();
-    assert_eq!(bytes(&[again.clone()]), bytes(&[edited.clone()]));
+    assert_eq!(bytes(std::slice::from_ref(&again)), bytes(std::slice::from_ref(&edited)));
     match m.replace(&db, "people", &original, edited.clone()).await.unwrap() {
         Saved::Changed(now) => assert_eq!(now.get_str("name").unwrap(), "Anna"),
         other => panic!("{other:?}"),
@@ -124,7 +125,9 @@ async fn statements_indexes_validation_schema_and_plans() {
     };
     let plan = data::plan(&m.explain(&db, explain("db.items.find({n: 2})"), "executionStats").await.unwrap());
     assert!(format!("{plan:?}").contains("IXSCAN"), "{plan:?}");
-    let plan = data::plan(&m.explain(&db, explain("db.items.aggregate([{$match: {x: 1}}, {$group: {_id: '$n'}}])"), "executionStats").await.unwrap());
+    let plan = data::plan(
+        &m.explain(&db, explain("db.items.aggregate([{$match: {x: 1}}, {$group: {_id: '$n'}}])"), "executionStats").await.unwrap(),
+    );
     assert!(format!("{plan:?}").contains("COLLSCAN"), "{plan:?}");
     assert!(m.explain(&db, explain("db.items.deleteOne({})"), "executionStats").await.is_err());
     m.drop_index(&db, "items", "t_text").await.unwrap();
@@ -191,7 +194,8 @@ async fn files_and_backups_round_trip_a_large_collection() {
     assert!(m.restore(&db, &zip, &[], false, &cancel, |_, _| {}).await.is_err());
     let copy = unique("copy");
     assert_eq!(m.restore(&copy, &zip, &[], false, &cancel, |_, _| {}).await.unwrap(), total);
-    let restored = m.find(&copy, "big", &FindSpec { filter: doc! { "_id": "awkward-1" }, ..Default::default() }, "").await.unwrap().documents;
+    let restored =
+        m.find(&copy, "big", &FindSpec { filter: doc! { "_id": "awkward-1" }, ..Default::default() }, "").await.unwrap().documents;
     assert_eq!(mongodb::bson::to_vec(&restored[0]).unwrap(), before["\"awkward-1\""]);
     let indexes: Vec<String> = m.indexes(&copy, "big").await.unwrap().iter().map(|i| i.get_str("name").unwrap().to_string()).collect();
     assert!(indexes.contains(&"name_text".to_string()) && indexes.contains(&"half_-1".to_string()), "{indexes:?}");
@@ -237,11 +241,11 @@ async fn users_operations_cancel_and_read_only() {
     m.create_database(&db, "c").await.unwrap();
     let name = unique("user");
     let read = RoleRef { role: "read".into(), db: db.clone() };
-    m.create_user(&db, &name, "throwaway-1x", &[read.clone()]).await.unwrap();
+    m.create_user(&db, &name, "throwaway-1x", std::slice::from_ref(&read)).await.unwrap();
     let find = |users: Vec<sqlvanta_core::mongo::admin::User>| users.into_iter().find(|u| u.name == name);
     assert_eq!(find(m.users().await.unwrap()).unwrap().roles, vec![read]);
     let write = RoleRef { role: "readWrite".into(), db: db.clone() };
-    m.update_user(&db, &name, Some("throwaway-2x"), Some(&[write.clone()])).await.unwrap();
+    m.update_user(&db, &name, Some("throwaway-2x"), Some(std::slice::from_ref(&write))).await.unwrap();
     assert_eq!(find(m.users().await.unwrap()).unwrap().roles, vec![write]);
     assert!(m.roles(&db).await.unwrap().contains(&"dbOwner".to_string()));
 
@@ -263,18 +267,15 @@ async fn users_operations_cancel_and_read_only() {
     // A slow query, found and stopped by its tag.
     m.insert(&db, "c", (0..200).map(|i| doc! { "i": i }).collect()).await.unwrap();
     let slow = doc! { "find": "c", "filter": { "$where": "sleep(200) || true" } };
-    let (running, stopped) = tokio::join!(
-        m.run(&db, slow, true, 0, "sqlvanta-test-cancel"),
-        async {
-            for _ in 0..50 {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                if m.operations().await.unwrap().iter().any(|o| o.command.contains("sqlvanta-test-cancel") && o.kind == "query") {
-                    return m.cancel("sqlvanta-test-cancel").await;
-                }
+    let (running, stopped) = tokio::join!(m.run(&db, slow, true, 0, "sqlvanta-test-cancel"), async {
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if m.operations().await.unwrap().iter().any(|o| o.command.contains("sqlvanta-test-cancel") && o.kind == "query") {
+                return m.cancel("sqlvanta-test-cancel").await;
             }
-            panic!("the query was not listed");
         }
-    );
+        panic!("the query was not listed");
+    });
     stopped.unwrap();
     assert!(running.unwrap_err().to_string().contains("interrupted"));
 

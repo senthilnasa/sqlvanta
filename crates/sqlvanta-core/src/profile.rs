@@ -487,6 +487,14 @@ impl ConnectionProfile {
     }
 
     fn validate_nosql(&self) -> Result<()> {
+        if self.ssl_mode == SslMode::VerifyCa {
+            return Err(Error::invalid("MongoDB and Redis connections verify the certificate and the host name together"));
+        }
+        // Through a tunnel the server is reached as 127.0.0.1, which its
+        // certificate does not name.
+        if self.ssh.enabled && self.ssl_mode == SslMode::VerifyIdentity {
+            return Err(Error::invalid("Through an SSH tunnel the host name cannot be checked: use \"Required\" encryption"));
+        }
         match self.engine {
             EngineKind::Redis => {
                 let db = self.database.trim();

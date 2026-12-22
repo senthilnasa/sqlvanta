@@ -69,7 +69,9 @@ async fn every_type_is_read_edited_and_paged() {
     let large = vec![b'x'; STRING_PREVIEW as usize + 10];
     r.create(DB, b"sv_nosql:large", &Edit::SetString(large.clone())).await.unwrap();
     match read(r, b"sv_nosql:large", KeyType::String, &Position::default(), 1).await {
-        Content::String { value, length, truncated: true } => assert_eq!((value.len() as u64, length), (STRING_PREVIEW, large.len() as u64)),
+        Content::String { value, length, truncated: true } => {
+            assert_eq!((value.len() as u64, length), (STRING_PREVIEW, large.len() as u64))
+        }
         other => panic!("{other:?}"),
     }
     match r.read(DB, b"sv_nosql:large", KeyType::String, &Position::default(), 1, true).await.unwrap() {
