@@ -18,6 +18,7 @@ use crate::db::ddl::{ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind
 use crate::db::meta::ColumnInfo;
 use crate::db::value::{looks_numeric, ColumnMeta};
 use crate::db::{CancelToken, Cell, ExecOptions};
+use crate::engine::oracle::script::Lobs;
 use crate::engine::{Connection, Dialect, Session};
 use crate::sql::classify::is_read_only;
 use crate::{Error, Result};
@@ -802,8 +803,20 @@ impl NoOffset {
     }
 }
 
+/// The bytes of text such as `0x00FF` or `00ff`.
+fn hex_bytes(cell: &Cell) -> Option<Vec<u8>> {
+    let Cell::Text(text) = cell else { return None };
+    let t = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
+    if t.is_empty() || t.len() % 2 != 0 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..t.len()).step_by(2).map(|i| u8::from_str_radix(&t[i..i + 2], 16).ok()).collect()
+}
+
 struct Writer<'a> {
     conn: &'a mut Connection,
+    /// Oracle blocks in the last batch that carried large values.
+    blocks: usize,
     opts: &'a ImportOptions,
     dialect: Dialect,
     table: String,
@@ -811,6 +824,8 @@ struct Writer<'a> {
     source: Vec<usize>,
     /// Per imported column: number-like values go unquoted.
     numeric: Vec<bool>,
+    /// Oracle: `BLOB` and `RAW` columns, where text is hex.
+    binary: Vec<bool>,
     /// Per imported column: empty text means NULL (new typed columns).
     empty_null: Vec<bool>,
     /// Per imported column: a date and time type that keeps no UTC offset.
@@ -824,6 +839,10 @@ struct Writer<'a> {
 
 impl Writer<'_> {
     fn values(&self, r: &Record) -> Vec<String> {
+        self.values_with(r, &mut |c, numeric| literal(self.dialect, c, numeric))
+    }
+
+    fn values_with(&self, r: &Record, literal: &mut dyn FnMut(&Cell, bool) -> String) -> Vec<String> {
         self.source
             .iter()
             .zip(&self.numeric)
@@ -839,7 +858,7 @@ impl Writer<'_> {
                     (_, c) => to_utc(&c.display()),
                 };
                 match utc {
-                    None => literal(self.dialect, c, numeric),
+                    None => literal(c, numeric),
                     Some(t) => match (self.dialect.quote_literal(&t), no_offset) {
                         (t, NoOffset::MySqlTimestamp) => format!("CONVERT_TZ({t}, '+00:00', @@session.time_zone)"),
                         (t, _) => t,
@@ -914,45 +933,58 @@ impl Writer<'_> {
         let cols: Vec<String> = self.columns.iter().map(|c| d.quote_ident(c)).collect();
         let list = cols.join(", ");
         let keys: Vec<usize> = self.key.iter().filter_map(|k| self.columns.iter().position(|c| c == k)).collect();
+        // Values too large for a literal turn their statement into a block.
+        let values = |r: &Record, lobs: &mut Lobs| {
+            let mut r = r.clone();
+            for (i, _) in self.source.iter().zip(&self.binary).filter(|(_, binary)| **binary) {
+                if let Some(cell) = r.values.get_mut(*i) {
+                    if let Some(bytes) = hex_bytes(cell) {
+                        *cell = Cell::Bytes(bytes);
+                    }
+                }
+            }
+            self.values_with(&r, &mut |c, numeric| lobs.literal(c, numeric))
+        };
         match self.opts.mode {
             ImportMode::InsertIgnore if !keys.is_empty() => rows
                 .iter()
                 .map(|r| {
-                    let v = self.values(r);
+                    let mut lobs = Lobs::default();
+                    let v = values(r, &mut lobs);
                     let cond: Vec<String> = keys.iter().map(|&i| format!("{} = {}", cols[i], v[i])).collect();
-                    format!(
+                    lobs.wrap(format!(
                         "INSERT INTO {t} ({list}) SELECT {} FROM dual WHERE NOT EXISTS (SELECT 1 FROM {t} WHERE {})",
                         v.join(", "),
                         cond.join(" AND ")
-                    )
+                    ))
                 })
                 .collect(),
             ImportMode::Upsert if !keys.is_empty() => rows
                 .iter()
                 .map(|r| {
-                    let v = self.values(r);
+                    let mut lobs = Lobs::default();
+                    let v = values(r, &mut lobs);
                     let source: Vec<String> = v.iter().zip(&cols).map(|(v, c)| format!("{v} AS {c}")).collect();
                     let on: Vec<String> = keys.iter().map(|&i| format!("d.{0} = s.{0}", cols[i])).collect();
                     let set: Vec<String> =
                         (0..cols.len()).filter(|i| !keys.contains(i)).map(|i| format!("d.{0} = s.{0}", cols[i])).collect();
                     let update = if set.is_empty() { String::new() } else { format!(" WHEN MATCHED THEN UPDATE SET {}", set.join(", ")) };
                     let from: Vec<String> = cols.iter().map(|c| format!("s.{c}")).collect();
-                    format!(
+                    lobs.wrap(format!(
                         "MERGE INTO {t} d USING (SELECT {} FROM dual) s ON ({}){update} WHEN NOT MATCHED THEN INSERT ({list}) VALUES ({})",
                         source.join(", "),
                         on.join(" AND "),
                         from.join(", ")
-                    )
+                    ))
                 })
                 .collect(),
             _ => {
-                let one = |r: &Record| format!("INSERT INTO {t} ({list}) VALUES ({})", self.values(r).join(", "));
-                match rows {
-                    [r] => vec![one(r)],
-                    _ => {
-                        let body: String = rows.iter().map(|r| format!("  {};\n", one(r))).collect();
-                        vec![format!("BEGIN\n{body}END;")]
-                    }
+                let mut lobs = Lobs::default();
+                let mut inserts: Vec<String> =
+                    rows.iter().map(|r| format!("INSERT INTO {t} ({list}) VALUES ({})", values(r, &mut lobs).join(", "))).collect();
+                match inserts.len() {
+                    1 => vec![lobs.wrap(inserts.remove(0))],
+                    _ => vec![lobs.wrap_all(inserts)],
                 }
             }
         }
@@ -975,7 +1007,11 @@ impl Writer<'_> {
         }
         let mut n = 0;
         let mut outcome = Ok(());
+        self.blocks = 0;
         for sql in self.statements(rows) {
+            if sql.starts_with("DECLARE\n") {
+                self.blocks += 1;
+            }
             match exec(self.conn, &sql).await {
                 Ok(a) => n += a,
                 Err(e) => {
@@ -984,9 +1020,13 @@ impl Writer<'_> {
                 }
             }
         }
-        // A block reports one affected row; it either inserted all or nothing.
-        if self.dialect == Dialect::Oracle && self.opts.mode == ImportMode::Insert && rows.len() > 1 {
-            n = rows.len() as u64;
+        // A block reports no affected rows; a plain insert takes all or nothing.
+        if self.dialect == Dialect::Oracle && outcome.is_ok() {
+            if self.opts.mode == ImportMode::Insert {
+                n = rows.len() as u64;
+            } else {
+                n += self.blocks as u64;
+            }
         }
         if savepoint {
             let end = if outcome.is_ok() { "RELEASE SAVEPOINT sv_import" } else { "ROLLBACK TO SAVEPOINT sv_import" };
@@ -1131,11 +1171,13 @@ pub async fn import_table(
         return Err(Error::invalid("No columns are mapped for the import"));
     }
     let mut w = Writer {
+        blocks: 0,
         dialect,
         table,
         columns: Vec::new(),
         source: Vec::new(),
         numeric: Vec::new(),
+        binary: Vec::new(),
         empty_null: Vec::new(),
         no_offset: Vec::new(),
         key: conn.primary_key(db, &name).await?,
@@ -1162,6 +1204,8 @@ pub async fn import_table(
         w.columns.push(c.name.clone());
         w.source.push(*source);
         w.numeric.push(numeric);
+        let kind = c.column_type.to_ascii_uppercase();
+        w.binary.push(dialect == Dialect::Oracle && (kind.starts_with("BLOB") || kind.contains("RAW")));
         let typed = !matches!(ColType::parse(&c.column_type, None, None), ColType::Text(_) | ColType::LongText | ColType::Binary);
         w.empty_null.push(w.report.created && typed);
         w.no_offset.push(NoOffset::of(dialect, &c.column_type));

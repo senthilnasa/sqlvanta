@@ -15,9 +15,12 @@ mod admin;
 mod client;
 mod data;
 mod design;
+mod editable;
 mod exec;
 mod meta;
-pub(crate) mod split;
+pub mod script;
+pub(crate) mod serialize;
+mod split;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -29,9 +32,17 @@ use zeroize::Zeroizing;
 
 pub(crate) use client::map_err;
 pub use client::{set_client_dir, DOWNLOAD_PAGE, ENV_CLIENT_DIR};
+pub(crate) use data::select_expr;
 pub use data::ROWID;
+pub(crate) use exec::for_each_row;
 pub use meta::MAINTAINED;
+pub(crate) use meta::{get_ddl, is_not_null_check};
 pub use split::{split, statement_at};
+
+/// Whether only a `/` line ends the statement that starts `sql`.
+pub(crate) fn is_plsql(sql: &str) -> bool {
+    split::is_plsql(sql, 0)
+}
 
 use crate::db::{Flavor, ServerInfo, TestReport};
 use crate::profile::{ConnectionProfile, SslMode};
@@ -301,6 +312,12 @@ impl OraConn {
         blocking(move || f(&c)).await
     }
 
+    /// Run statements of the program's own, without committing.
+    pub(crate) async fn run(&self, sql: impl Into<String>) -> Result<()> {
+        let sql = sql.into();
+        self.call(move |c| execute(c, &sql, &[]).map(drop)).await
+    }
+
     pub(crate) async fn rows(&self, sql: impl Into<String>, binds: Vec<Bind>) -> Result<Vec<Vec<Option<String>>>> {
         let sql = sql.into();
         self.call(move |c| query(c, &sql, &binds)).await
@@ -322,6 +339,25 @@ impl OraConn {
         let r = self.rows("SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM dual", Vec::new()).await?;
         Ok(r.first().and_then(|r| r[0].clone()))
     }
+}
+
+/// Compile what is invalid in the current schema; returns what stays so.
+pub(crate) async fn compile_invalid(c: &OraConn) -> Result<Vec<String>> {
+    let invalid = "SELECT object_type, object_name FROM all_objects WHERE status = 'INVALID' \
+                   AND owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') ORDER BY 1, 2";
+    for r in c.rows(invalid, Vec::new()).await? {
+        let (kind, name) = (r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default());
+        let (word, part) = match kind.as_str() {
+            "PACKAGE BODY" => ("PACKAGE", " BODY"),
+            "TYPE BODY" => ("TYPE", " BODY"),
+            "PACKAGE" | "TYPE" | "VIEW" | "MATERIALIZED VIEW" | "PROCEDURE" | "FUNCTION" | "TRIGGER" | "SYNONYM" => (kind.as_str(), ""),
+            _ => continue,
+        };
+        // Failing to compile is what the second look reports.
+        let _ = c.run(format!("ALTER {word} {} COMPILE{part}", crate::engine::Dialect::Oracle.quote_ident(&name))).await;
+    }
+    let left = c.rows(invalid, Vec::new()).await?;
+    Ok(left.iter().map(|r| format!("{} {}", r[0].clone().unwrap_or_default(), r[1].clone().unwrap_or_default())).collect())
 }
 
 #[cfg(test)]

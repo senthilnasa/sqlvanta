@@ -1,4 +1,4 @@
-//! Users and permissions of PostgreSQL and SQL Server. (MySQL and MariaDB
+//! Users and permissions of PostgreSQL, SQL Server and Oracle. (MySQL and MariaDB
 //! accounts are in [`crate::db::users`].)
 //!
 //! Both engines share one model: what a principal holds is a set of privileges
@@ -7,6 +7,7 @@
 //! [`postgres::changes`] / [`mssql`] write only the difference as [`Stmt`]s.
 
 pub mod mssql;
+pub mod oracle;
 pub mod postgres;
 
 use std::collections::BTreeMap;
@@ -41,6 +42,8 @@ pub enum Kind {
     TableFunction,
     Procedure,
     Type,
+    /// Oracle package.
+    Package,
 }
 
 impl Kind {
@@ -52,6 +55,7 @@ impl Kind {
             Kind::Function | Kind::TableFunction => "function",
             Kind::Procedure => "procedure",
             Kind::Type => "type",
+            Kind::Package => "package",
         }
     }
 }

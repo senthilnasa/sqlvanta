@@ -145,6 +145,12 @@ impl ServerUsers {
                 self.user_fields(ui, &mut p);
                 Edit::Principal(p)
             }
+            Edit::Oracle(mut a) => {
+                if let Some(server) = self.oracle_server() {
+                    super::oracle::account_fields(ui, self.id, &server, &mut a, &mut self.pw, &mut self.pw2);
+                }
+                Edit::Oracle(a)
+            }
         };
         self.edit = Some(edit);
     }
@@ -316,6 +322,7 @@ impl ServerUsers {
     fn membership_pane(&mut self, ui: &mut egui::Ui) {
         let Some(mut edit) = self.edit.take() else { return };
         match &mut edit {
+            Edit::Oracle(a) => self.oracle_membership(ui, a),
             Edit::Role(r) => {
                 let Some(Engine::Pg(server)) = &self.engine else { return };
                 let options = server.has_member_options();
@@ -476,10 +483,20 @@ impl ServerUsers {
         }
         let before = edit.get(&on).cloned().unwrap_or_default();
         let mut states = before.clone();
-        ui.label(RichText::new(format!("Privileges on {}", on.label())).strong());
+        let oracle = matches!(engine, Engine::Ora(_));
+        if oracle && matches!(on, Securable::Schema { .. }) {
+            note(ui, "Oracle grants on objects, not on schemas: open the schema and choose one.");
+            return;
+        }
+        let system = oracle && on == Securable::Server;
+        let title = if system { "System privileges".to_string() } else { format!("Privileges on {}", on.label()) };
+        ui.label(RichText::new(title).strong());
         match &on {
             Securable::Database(db) if matches!(&engine, Engine::Pg(s) if s.database != *db) => {
                 note(ui, "Connect to this database to manage the schemas and objects in it.");
+            }
+            Securable::Column { .. } if oracle => {
+                note(ui, "Oracle cannot revoke one column: the privilege is revoked on the table and the rest granted again.");
             }
             Securable::Column { .. } => note(ui, "Privileges on the whole table apply to its columns too."),
             Securable::Schema { .. } if !denies => note(ui, "USAGE is needed to reach anything in the schema."),
@@ -503,7 +520,11 @@ impl ServerUsers {
         let filter = if long { self.filter.to_uppercase() } else { String::new() };
         egui::Grid::new((self.id, "privs")).num_columns(5).spacing([18.0, 4.0]).striped(true).show(ui, |ui| {
             ui.strong("Grant");
-            ui.strong("With grant").on_hover_text("WITH GRANT OPTION: may pass it on");
+            if system {
+                ui.strong("With admin").on_hover_text("WITH ADMIN OPTION: may pass it on");
+            } else {
+                ui.strong("With grant").on_hover_text("WITH GRANT OPTION: may pass it on");
+            }
             if denies {
                 ui.strong("Deny");
             }

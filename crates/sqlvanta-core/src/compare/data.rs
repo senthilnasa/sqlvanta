@@ -19,6 +19,7 @@ use super::sync::transaction_sql;
 use crate::db::meta::ColumnInfo;
 use crate::db::value::{looks_numeric, Cell};
 use crate::db::{CancelToken, ExecOptions, ResultSet, Session};
+use crate::engine::oracle::script::{terminated, Lobs};
 use crate::engine::{Connection, Dialect, Session as AnySession};
 use crate::sql::ident::hex_literal;
 use crate::{Error, Result};
@@ -513,8 +514,16 @@ impl TablePlan {
     /// Multi-row `INSERT`s of at most `max_bytes` each (a single larger row
     /// still goes alone). Returns each statement with its row count.
     pub fn inserts(&self, side: Side, rows: &[&Vec<Cell>], max_bytes: usize) -> Vec<(String, u64)> {
-        // Oracle takes one row per VALUES.
-        let max_bytes = if self.dialect == Dialect::Oracle { 0 } else { max_bytes };
+        // Oracle takes one row per VALUES, and large values need a block.
+        if self.dialect == Dialect::Oracle {
+            let (t, cols) = (self.name(side), self.column_list(&self.copy));
+            let one = |r: &&Vec<Cell>| {
+                let mut lobs = Lobs::default();
+                let v: Vec<String> = self.copy.iter().map(|&i| lobs.literal(&r[i], self.numeric[i])).collect();
+                (lobs.wrap(format!("INSERT INTO {t} ({cols}) VALUES ({})", v.join(", "))), 1)
+            };
+            return rows.iter().map(one).collect();
+        }
         let overriding = if self.overriding { " OVERRIDING SYSTEM VALUE" } else { "" };
         let head = format!("INSERT INTO {} ({}){overriding} VALUES ", self.name(side), self.column_list(&self.copy));
         let tuples = rows.iter().map(|r| format!("({})", self.copy.iter().map(|&i| self.lit(i, &r[i])).collect::<Vec<_>>().join(", ")));
@@ -532,9 +541,20 @@ impl TablePlan {
 
     /// `UPDATE` writing the copied non-key columns; `None` if there are none.
     pub fn update(&self, side: Side, row: &[Cell]) -> Option<String> {
-        let set: Vec<String> =
-            self.copy.iter().filter(|i| !self.key.contains(i)).map(|&i| format!("{} = {}", self.quoted(i), self.lit(i, &row[i]))).collect();
-        (!set.is_empty()).then(|| format!("UPDATE {} SET {} WHERE {}", self.name(side), set.join(", "), self.key_condition(row)))
+        let mut lobs = Lobs::default();
+        let set: Vec<String> = self
+            .copy
+            .iter()
+            .filter(|i| !self.key.contains(i))
+            .map(|&i| {
+                let value = match self.dialect {
+                    Dialect::Oracle => lobs.literal(&row[i], self.numeric[i]),
+                    _ => self.lit(i, &row[i]),
+                };
+                format!("{} = {value}", self.quoted(i))
+            })
+            .collect();
+        (!set.is_empty()).then(|| lobs.wrap(format!("UPDATE {} SET {} WHERE {}", self.name(side), set.join(", "), self.key_condition(row))))
     }
 
     pub fn deletes(&self, side: Side, rows: &[&Vec<Cell>], max_bytes: usize) -> Vec<(String, u64)> {
@@ -751,8 +771,8 @@ impl DataDiff {
             out.push_str("-- WARNING: statement list truncated\n");
         }
         for s in stmts {
-            out.push_str(&s.sql);
-            out.push_str(";\n");
+            out.push_str(&terminated(&s.sql));
+            out.push('\n');
         }
         out
     }

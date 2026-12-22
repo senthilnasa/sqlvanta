@@ -7,7 +7,7 @@ use ::oracle::sql_type::{OracleType, ToSql};
 use ::oracle::{Connection as Client, SqlValue, StatementType};
 
 use super::client::{is_cancel, message_of};
-use super::{map_err, query, split, text, OraConn};
+use super::{editable, map_err, query, serialize, split, text, OraConn};
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, ResultSet, StatementOutcome};
 use crate::sql::splitter::Statement;
 use crate::sql::text::words;
@@ -42,6 +42,22 @@ pub(super) fn cell(v: &SqlValue, t: &OracleType) -> Result<Cell> {
         return Ok(Cell::Null);
     }
     Ok(if is_binary(t) { Cell::Bytes(v.get::<Vec<u8>>().map_err(map_err)?) } else { Cell::Text(v.get::<String>().map_err(map_err)?) })
+}
+
+/// Every row of a query, one at a time, until `f` returns false.
+pub(crate) fn for_each_row(c: &Client, sql: &str, mut f: impl FnMut(&[Cell]) -> bool) -> Result<()> {
+    let mut stmt = c.statement(sql).fetch_array_size(100).build().map_err(map_err)?;
+    let none: &[&dyn ToSql] = &[];
+    let rows = stmt.query(none).map_err(map_err)?;
+    let types: Vec<OracleType> = rows.column_info().iter().map(|i| i.oracle_type().clone()).collect();
+    for row in rows {
+        let row = row.map_err(map_err)?;
+        let cells = row.sql_values().iter().zip(&types).map(|(v, t)| cell(v, t)).collect::<Result<Vec<_>>>()?;
+        if !f(&cells) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Words that start a statement which changes data and therefore has to be
@@ -80,18 +96,30 @@ fn fetch(c: &Client, sql: &str, row_limit: usize) -> Result<Ran> {
     let none: &[&dyn ToSql] = &[];
     let mut ran = Ran { kind: Some(kind), ..Default::default() };
     if stmt.is_query() {
-        let rows = stmt.query(none).map_err(map_err)?;
+        let mut wrapped;
+        let mut real = Vec::new();
+        let rows = match stmt.query(none) {
+            Err(e) if serialize::needed(&e) => {
+                let (again, types) = serialize::rewrite(c, sql)?;
+                real = types;
+                wrapped = c.statement(&again).fetch_array_size(200).build().map_err(map_err)?;
+                wrapped.query(none)
+            }
+            rows => rows,
+        }
+        .map_err(map_err)?;
         let types: Vec<OracleType> = rows.column_info().iter().map(|i| i.oracle_type().clone()).collect();
         let columns = rows
             .column_info()
             .iter()
-            .map(|i| ColumnMeta {
+            .enumerate()
+            .map(|(n, i)| ColumnMeta {
                 name: i.name().to_string(),
                 org_name: String::new(),
                 table: String::new(),
                 org_table: String::new(),
                 schema: String::new(),
-                type_name: type_name(i.oracle_type()),
+                type_name: real.get(n).copied().flatten().map_or_else(|| type_name(i.oracle_type()), str::to_string),
                 numeric: is_numeric(i.oracle_type()),
                 binary: is_binary(i.oracle_type()),
                 primary_key: false,
@@ -112,6 +140,8 @@ fn fetch(c: &Client, sql: &str, row_limit: usize) -> Result<Ran> {
             let values = row.sql_values();
             set.rows.push(values.iter().zip(&types).map(|(v, t)| cell(v, t)).collect::<Result<_>>()?);
         }
+        // Without it the result is only read-only.
+        let _ = editable::annotate(c, sql, &mut set);
         ran.sets.push(set);
     } else {
         stmt.execute(none).map_err(map_err)?;

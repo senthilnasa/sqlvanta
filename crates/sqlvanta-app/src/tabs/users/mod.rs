@@ -42,7 +42,7 @@ pub struct UsersTab {
 impl UsersTab {
     pub fn new(handle: ServerHandle) -> Self {
         let screen = match handle.session.dialect() {
-            Dialect::Postgres | Dialect::SqlServer => Screen::Server(Box::new(server::ServerUsers::new(handle.clone()))),
+            Dialect::Postgres | Dialect::SqlServer | Dialect::Oracle => Screen::Server(Box::new(server::ServerUsers::new(handle.clone()))),
             _ => Screen::MySql(Box::new(mysql::MySqlUsers::new(handle.clone()))),
         };
         Self { handle, screen }

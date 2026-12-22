@@ -251,6 +251,10 @@ impl SchemaPane {
             if lossy > 0 {
                 text.push_str(&format!(" {lossy} of them can lose data (marked ⚠)."));
             }
+            let commits = commits_each(ctx, ends);
+            if commits {
+                text.push_str(" Oracle commits each statement: if one fails, the ones before it are not rolled back.");
+            }
             match confirm(&egui_ctx, "schema_apply", "Apply schema changes?", &text, "Apply") {
                 Some(true) => {
                     self.ask = false;
@@ -277,6 +281,7 @@ impl SchemaPane {
             ui.label("Compare:");
             let tables = match dialect {
                 Dialect::Postgres => "Tables, types, sequences",
+                Dialect::Oracle => "Tables, types, sequences, synonyms",
                 Dialect::SqlServer => "Tables, sequences",
                 _ => "Tables",
             };
@@ -486,6 +491,10 @@ impl SchemaPane {
                 for f in &r.failures {
                     ui.colored_label(theme::DANGER, format!("{} — {}", f.sql, f.error));
                 }
+                if !r.failures.is_empty() && commits_each(ctx, ends) {
+                    let note = "Nothing was rolled back: Oracle commits each statement, so what ran before stays applied.";
+                    ui.colored_label(theme::WARNING, note);
+                }
             }
             Some(Err(e)) => {
                 ui.colored_label(theme::DANGER, e);
@@ -517,6 +526,11 @@ impl SchemaPane {
             },
         }
     }
+}
+
+/// Whether the target keeps what ran before a failing statement.
+fn commits_each(ctx: &AppCtx, ends: &Ends) -> bool {
+    ctx.server(ends.target.server).is_some_and(|s| s.session.dialect() == Dialect::Oracle)
 }
 
 #[cfg(test)]

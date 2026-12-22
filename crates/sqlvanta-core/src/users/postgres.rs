@@ -316,7 +316,7 @@ pub fn privileges(server: &Server, on: &Securable) -> Vec<&'static str> {
         Securable::Object { kind, .. } => match kind {
             Kind::Table | Kind::View => tables(),
             Kind::Sequence => sequences,
-            Kind::Function | Kind::TableFunction | Kind::Procedure => vec!["EXECUTE"],
+            Kind::Function | Kind::TableFunction | Kind::Procedure | Kind::Package => vec!["EXECUTE"],
             Kind::Type => vec!["USAGE"],
         },
         Securable::Default { kind, .. } => match kind {
@@ -339,7 +339,7 @@ fn target(on: &Securable) -> Result<String> {
             Kind::Table | Kind::View => format!("TABLE {}.{}", q(schema), q(name)),
             Kind::Sequence => format!("SEQUENCE {}.{}", q(schema), q(name)),
             Kind::Type => format!("TYPE {}.{}", q(schema), q(name)),
-            Kind::Function | Kind::TableFunction | Kind::Procedure => {
+            Kind::Function | Kind::TableFunction | Kind::Procedure | Kind::Package => {
                 // The argument types come from the server's catalog.
                 let (f, args) = name.split_once('(').unwrap_or((name, ")"));
                 if args.contains(';') {

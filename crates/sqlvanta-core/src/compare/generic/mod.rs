@@ -1,4 +1,4 @@
-//! Schema comparison for PostgreSQL, SQL Server and SQLite, and the entry
+//! Schema comparison for PostgreSQL, SQL Server, Oracle and SQLite, and the entry
 //! point that serves every engine.
 //!
 //! Each engine module reads both sides from its catalog and feeds a
@@ -7,6 +7,7 @@
 //! need them, so a partial selection still gets every statement it depends on.
 
 mod mssql;
+mod oracle;
 mod postgres;
 mod sqlite;
 
@@ -465,7 +466,7 @@ pub async fn compare_databases(
         EngineKind::Postgres => postgres::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::SqlServer => mssql::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::Sqlite => sqlite::compare(src, src_db, dst, dst_db, opts).await,
-        EngineKind::Oracle => Err(crate::engine::unsupported(a, "schema synchronisation")),
+        EngineKind::Oracle => oracle::compare(src, src_db, dst, dst_db, opts).await,
         EngineKind::MongoDb | EngineKind::Redis => Err(crate::engine::unsupported(a, "schema comparison")),
     }
 }
@@ -484,6 +485,9 @@ pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_d
         return s;
     }
     let end = if dialect == Dialect::SqlServer { "\nGO\n" } else { ";\n" };
+    if dialect == Dialect::Oracle {
+        s.push_str("-- Oracle commits every DDL statement at once: after a failure, what ran before stays.\n\n");
+    }
     for p in prologue(dialect, &diff.source_db, &diff.target_db) {
         s.push_str(&p);
         s.push_str(end);
@@ -499,8 +503,14 @@ pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_d
         if let Some(l) = &step.loss {
             s.push_str(&format!("-- DATA LOSS: {}\n", l.replace('\n', " ")));
         }
-        s.push_str(step.sql.trim_end().trim_end_matches(';'));
-        s.push_str(end);
+        // A PL/SQL unit keeps its `END;` and ends with a `/` line.
+        if dialect == Dialect::Oracle && crate::engine::oracle::is_plsql(&step.sql) {
+            s.push_str(step.sql.trim_end());
+            s.push_str("\n/\n");
+        } else {
+            s.push_str(step.sql.trim_end().trim_end_matches(';'));
+            s.push_str(end);
+        }
         if dialect == Dialect::SqlServer {
             s.push_str(GUARD);
             s.push_str(end);
@@ -523,6 +533,7 @@ fn prologue(dialect: Dialect, source: &str, db: &str) -> Vec<String> {
     let v: &[&str] = match dialect {
         Dialect::Postgres => &["BEGIN", "", "SET LOCAL check_function_bodies = off"],
         Dialect::Sqlite => &["PRAGMA foreign_keys=OFF", "PRAGMA legacy_alter_table=ON", "BEGIN"],
+        Dialect::Oracle => &["SET DEFINE OFF", "SET SQLBLANKLINES ON", ""],
         _ => &[
             "",
             "SET ANSI_NULLS ON",
@@ -541,6 +552,7 @@ fn prologue(dialect: Dialect, source: &str, db: &str) -> Vec<String> {
                 let public = if source == "public" && db != "public" { ", public" } else { "" };
                 format!("SET LOCAL search_path TO {}{public}", dialect.quote_ident(db))
             }
+            (Dialect::Oracle, true) => format!("ALTER SESSION SET CURRENT_SCHEMA = {}", dialect.quote_ident(db)),
             (_, true) => format!("USE {}", dialect.quote_ident(db)),
             _ => s.to_string(),
         })
@@ -551,6 +563,7 @@ fn epilogue(dialect: Dialect) -> Vec<String> {
     let v: &[&str] = match dialect {
         Dialect::Postgres => &["COMMIT"],
         Dialect::Sqlite => &["COMMIT", "PRAGMA legacy_alter_table=OFF", "PRAGMA foreign_keys=ON"],
+        Dialect::Oracle => &[],
         _ => &["IF @@TRANCOUNT > 0 COMMIT TRANSACTION", "SET NOEXEC OFF"],
     };
     v.iter().map(|s| s.to_string()).collect()
@@ -559,7 +572,7 @@ fn epilogue(dialect: Dialect) -> Vec<String> {
 impl SchemaDiff {
     /// Run the chosen items on the target of any engine. PostgreSQL, SQL
     /// Server and SQLite apply everything in one transaction, so a failure
-    /// changes nothing.
+    /// changes nothing. Oracle commits each statement.
     pub async fn apply_to(
         &self,
         target: &Session,
@@ -588,6 +601,7 @@ impl SchemaDiff {
         let mut report = match plan.dialect {
             Dialect::Postgres => postgres::apply(target, &before, &steps, cancel).await?,
             Dialect::Sqlite => sqlite::apply(target, &self.target_db, &steps, cancel).await?,
+            Dialect::Oracle => oracle::apply(target, &self.target_db, &steps, opts.stop_on_error, cancel).await?,
             _ => mssql::apply(target, &before, &steps, cancel).await?,
         };
         report.items_applied = if report.rolled_back {

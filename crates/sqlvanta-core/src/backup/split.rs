@@ -9,6 +9,8 @@ pub enum Flavor {
     SqlServer,
     /// `;` ends a statement, except inside a trigger body.
     Sqlite,
+    /// `;` ends SQL, a `/` line ends PL/SQL.
+    Oracle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +38,8 @@ pub struct Splitter {
     block: usize,
     /// Skipping the data lines of a `COPY ... FROM stdin`.
     copy: bool,
+    /// Whether the statement is PL/SQL (Oracle), once known.
+    plsql: Option<bool>,
 }
 
 /// `Some(count)` when the line is a `GO` separator.
@@ -80,6 +84,7 @@ impl Splitter {
             last_word: String::new(),
             block: 0,
             copy: false,
+            plsql: None,
         }
     }
 
@@ -89,6 +94,7 @@ impl Splitter {
         self.head.clear();
         self.last_word.clear();
         self.block = 0;
+        self.plsql = None;
         let text = text.trim();
         (had && !text.is_empty()).then(|| text.to_string())
     }
@@ -109,7 +115,7 @@ impl Splitter {
             let opens = match self.flavor {
                 Flavor::Postgres => word == "ATOMIC" && self.last_word == "BEGIN",
                 Flavor::Sqlite => word == "BEGIN" && self.head.iter().take(3).any(|w| w == "TRIGGER"),
-                Flavor::SqlServer => false,
+                Flavor::SqlServer | Flavor::Oracle => false,
             };
             if opens {
                 self.block = 1;
@@ -134,6 +140,10 @@ impl Splitter {
                     }
                     return out;
                 }
+            }
+            if self.flavor == Flavor::Oracle && trimmed == "/" {
+                out.extend(self.take());
+                return out;
             }
             // psql meta commands such as \connect.
             if self.flavor == Flavor::Postgres && !self.content && trimmed.starts_with('\\') {
@@ -163,7 +173,12 @@ impl Splitter {
                         i += 1;
                         continue;
                     }
-                    if c == b';' && self.block == 0 && self.flavor != Flavor::SqlServer {
+                    let ends = c == b';' && self.block == 0 && self.flavor != Flavor::SqlServer;
+                    if ends && self.flavor == Flavor::Oracle && self.plsql.is_none() {
+                        let so_far = format!("{}{}", self.buf, from.map_or("", |s| &line[s..i]));
+                        self.plsql = Some(crate::engine::oracle::is_plsql(so_far.trim_start()));
+                    }
+                    if ends && self.plsql != Some(true) {
                         if let Some(s) = from {
                             self.buf.push_str(&line[s..i]);
                         }
@@ -187,6 +202,20 @@ impl Splitter {
                             i += 1;
                         }
                         let word = &line[start..i];
+                        // q'[...]' ends at its own closing quote.
+                        let q = self.flavor == Flavor::Oracle && (word.eq_ignore_ascii_case("q") || word.eq_ignore_ascii_case("nq"));
+                        if q && b.get(i) == Some(&b'\'') && b.get(i + 1).is_some_and(u8::is_ascii) {
+                            let close = match b[i + 1] {
+                                b'[' => ']',
+                                b'{' => '}',
+                                b'<' => '>',
+                                b'(' => ')',
+                                other => other as char,
+                            };
+                            self.state = State::Dollar(format!("{close}'"));
+                            i += 2;
+                            continue;
+                        }
                         // E'...' strings take backslash escapes.
                         if self.flavor == Flavor::Postgres && word.eq_ignore_ascii_case("e") && b.get(i) == Some(&b'\'') {
                             self.state = State::Single(true);
@@ -243,7 +272,7 @@ impl Splitter {
                     }
                 }
                 State::Dollar(tag) => {
-                    if c == b'$' && b[i..].starts_with(tag.as_bytes()) {
+                    if b[i..].starts_with(tag.as_bytes()) {
                         i += tag.len();
                         self.state = State::Normal;
                         continue;
@@ -287,6 +316,18 @@ mod tests {
         assert!(s[1].ends_with("$fn$ LANGUAGE sql"), "{}", s[1]);
         assert!(s[2].ends_with("SELECT 2;\nEND"), "{}", s[2]);
         assert_eq!(s[3], "SELECT 'it''s\nfine;'");
+    }
+
+    #[test]
+    fn oracle_blocks() {
+        let s = split(
+            Flavor::Oracle,
+            "SET DEFINE OFF;\nSELECT q'[;']' FROM dual;\nCREATE OR REPLACE PROCEDURE p IS\nBEGIN\n  NULL; -- /\nEND;\n/\n\
+             CREATE TABLE t (a NUMBER);\nBEGIN\n  x := '\n/\n';\nEND;\n/\n",
+        );
+        assert_eq!(s.len(), 5, "{s:#?}");
+        assert_eq!(s[1], "SELECT q'[;']' FROM dual");
+        assert!(s[2].ends_with("END;") && s[4].contains("'\n/\n'"), "{s:#?}");
     }
 
     #[test]

@@ -475,7 +475,7 @@ pub fn privileges(server: &Server, on: &Securable) -> Vec<String> {
             Kind::Procedure => &PROCEDURE,
             Kind::Function => &FUNCTION,
             Kind::TableFunction => &TABLE_FUNCTION,
-            Kind::Sequence | Kind::Type => &[],
+            Kind::Sequence | Kind::Type | Kind::Package => &[],
         },
         Securable::Default { .. } => &[],
     };

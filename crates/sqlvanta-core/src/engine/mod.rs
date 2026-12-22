@@ -143,11 +143,11 @@ impl Capabilities {
                 functions: true,
                 triggers: true,
                 events: false,
-                users: false,
+                users: true,
                 processlist: true,
                 table_designer: true,
-                backup: false,
-                schema_compare: false,
+                backup: true,
+                schema_compare: true,
                 explain_json: true,
                 kill_query: true,
             },
@@ -385,6 +385,14 @@ impl Session {
     pub fn as_postgres(&self) -> Option<&postgres::PgSession> {
         match &self.backend {
             Backend::Postgres(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The Oracle session, for dumps.
+    pub fn as_oracle(&self) -> Option<&oracle::OraSession> {
+        match &self.backend {
+            Backend::Oracle(s) => Some(s),
             _ => None,
         }
     }
