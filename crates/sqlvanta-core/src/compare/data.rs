@@ -15,10 +15,11 @@ use std::collections::{HashMap, HashSet};
 use mysql_async::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::sync::transaction_sql;
 use crate::db::meta::ColumnInfo;
 use crate::db::value::{looks_numeric, Cell};
 use crate::db::{CancelToken, ExecOptions, ResultSet, Session};
-use crate::engine::{Connection, Dialect};
+use crate::engine::{Connection, Dialect, Session as AnySession};
 use crate::sql::ident::hex_literal;
 use crate::{Error, Result};
 
@@ -587,6 +588,91 @@ pub async fn prepare(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------ chosen rows
+
+/// Which way one row is synchronised.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    ToTarget,
+    ToSource,
+}
+
+impl TablePlan {
+    /// Statements for rows the user picked, as `(on the target, on the
+    /// source)`; deletes first, then updates, then inserts.
+    pub fn statements_for<'a>(&self, choices: impl IntoIterator<Item = (&'a RowDiff, Direction)>) -> (Vec<String>, Vec<String>) {
+        let mut out: [Vec<(DataOp, String)>; 2] = [Vec::new(), Vec::new()];
+        for (row, direction) in choices {
+            let (from, to, side, list) = match direction {
+                Direction::ToTarget => (&row.source, &row.target, Side::Target, 0),
+                Direction::ToSource => (&row.target, &row.source, Side::Source, 1),
+            };
+            match (from, to) {
+                (Some(new), None) => out[list].extend(self.inserts(side, &[new], usize::MAX).into_iter().map(|(s, _)| (DataOp::Insert, s))),
+                (Some(new), Some(_)) if row.state == RowState::Different => {
+                    out[list].extend(self.update(side, new).map(|s| (DataOp::Update, s)))
+                }
+                (None, Some(old)) => out[list].extend(self.deletes(side, &[old], usize::MAX).into_iter().map(|(s, _)| (DataOp::Delete, s))),
+                _ => {}
+            }
+        }
+        let [t, s] = out.map(|mut v| {
+            v.sort_by_key(|x| x.0);
+            v.into_iter().map(|x| x.1).collect::<Vec<_>>()
+        });
+        (t, s)
+    }
+}
+
+/// Run both statement lists, each in a transaction; any failure undoes both.
+pub async fn apply_both(source: &AnySession, target: &AnySession, on_target: &[String], on_source: &[String]) -> Result<()> {
+    let mut jobs = Vec::new();
+    for (session, statements) in [(target, on_target), (source, on_source)] {
+        if statements.is_empty() {
+            continue;
+        }
+        if session.profile().read_only {
+            return Err(Error::invalid("The connection is read-only"));
+        }
+        let mut conn = session.dedicated(0).await?;
+        prepare(&mut conn).await?;
+        match conn.dialect() {
+            Dialect::MySql => {
+                exec(&mut conn, "SET FOREIGN_KEY_CHECKS = 0").await?;
+            }
+            Dialect::Sqlite => {
+                exec(&mut conn, "PRAGMA foreign_keys = OFF").await?;
+            }
+            _ => {}
+        }
+        jobs.push((conn, statements));
+    }
+    let mut outcome = Ok(());
+    let mut open = 0;
+    'run: for (conn, statements) in &mut jobs {
+        let (begin, ..) = transaction_sql(conn.dialect());
+        if let Err(e) = exec(conn, begin).await {
+            outcome = Err(e);
+            break;
+        }
+        open += 1;
+        for s in statements.iter() {
+            if let Err(e) = exec(conn, s).await {
+                outcome = Err(Error::invalid(format!("{e} -- {}", s.chars().take(200).collect::<String>())));
+                break 'run;
+            }
+        }
+    }
+    for (conn, _) in jobs.iter_mut().take(open) {
+        let (_, commit, rollback) = transaction_sql(conn.dialect());
+        let end = exec(conn, if outcome.is_ok() { commit } else { rollback }).await;
+        if outcome.is_ok() {
+            outcome = end.map(|_| ());
+        }
+    }
+    outcome
+}
+
 // ------------------------------------------------------------ simple form
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -878,6 +964,22 @@ mod tests {
         assert_eq!(literal(Dialect::Sqlite, &bytes, false), "X'00FF'");
         assert_eq!(literal(Dialect::SqlServer, &Cell::Text("é'".into()), false), "N'é'''");
         assert_eq!(literal(Dialect::Postgres, &Cell::Text("12".into()), true), "12");
+    }
+
+    #[test]
+    fn chosen_rows_by_direction() {
+        let p = plan(Dialect::MySql);
+        let row = |a: i64| vec![Cell::Int(a), Cell::Text("k".into()), Cell::Int(a)];
+        let diff = |state, s: Option<Vec<Cell>>, t: Option<Vec<Cell>>| RowDiff { key: String::new(), state, source: s, target: t };
+        let only_s = diff(RowState::OnlySource, Some(row(1)), None);
+        let only_t = diff(RowState::OnlyTarget, None, Some(row(2)));
+        let changed = diff(RowState::Different, Some(row(3)), Some(row(3)));
+        let (t, s) = p.statements_for([(&only_s, Direction::ToTarget), (&only_t, Direction::ToTarget), (&changed, Direction::ToSource)]);
+        assert!(t[0].starts_with("DELETE FROM `d`.`t`") && t[1].starts_with("INSERT INTO `d`.`t`"), "{t:?}");
+        assert!(s[0].starts_with("UPDATE `s`.`t`"), "{s:?}");
+        let (t, s) = p.statements_for([(&only_s, Direction::ToSource), (&only_t, Direction::ToSource)]);
+        assert!(t.is_empty());
+        assert!(s[0].starts_with("DELETE FROM `s`.`t`") && s[1].starts_with("INSERT INTO `s`.`t`"), "{s:?}");
     }
 
     #[test]

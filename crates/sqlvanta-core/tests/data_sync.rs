@@ -2,7 +2,7 @@
 //! run when `SQLVANTA_TEST_*_URL` is set. Each test creates and drops its own
 //! throwaway database (or schema / file).
 
-use sqlvanta_core::compare::data::{Range, RowState, TablePlan, TableSpec};
+use sqlvanta_core::compare::data::{apply_both, Direction, Range, RowState, TablePlan, TableSpec};
 use sqlvanta_core::compare::sync::{run, SyncJob};
 use sqlvanta_core::db::{CancelToken, ExecOptions};
 use sqlvanta_core::engine::{Connection, Dialect, Session};
@@ -137,6 +137,17 @@ async fn scenario(s: &Session, a: &str, b: &str, label: &str) {
     assert_eq!(chunk.source_rows, 100, "{label}");
     assert_eq!(chunk.rows.iter().filter(|r| r.state == RowState::Different).count(), 1, "{label}");
     assert!(chunk.rows.iter().any(|r| r.state == RowState::Same));
+
+    // Apply one chosen row each way.
+    let changed = chunk.rows.iter().find(|r| r.state == RowState::Different).unwrap();
+    let (on_target, on_source) = plan.statements_for([(changed, Direction::ToSource)]);
+    apply_both(s, s, &on_target, &on_source).await.unwrap();
+    let source_table = c.dialect().qualified(a, "items");
+    assert_eq!(scalar(&mut c, &format!("SELECT qty FROM {source_table} WHERE id = 1")).await, "-1", "{label}");
+    // A failing statement undoes the whole set.
+    let bad = vec![format!("DELETE FROM {t} WHERE id = 1"), "DELETE FROM no_such_table_x".to_string()];
+    assert!(apply_both(s, s, &bad, &[]).await.is_err());
+    assert_eq!(scalar(&mut c, &format!("SELECT COUNT(*) FROM {t} WHERE id = 1")).await, "1", "{label}");
 }
 
 async fn on_server(var: &str) {
