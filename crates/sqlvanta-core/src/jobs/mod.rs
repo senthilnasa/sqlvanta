@@ -539,7 +539,7 @@ pub fn profile(data_dir: &Path, connection: &str) -> Result<(ConnectionProfile, 
 /// the connection's environment definition, `SQLVANTA_PASSWORD`, or the vault
 /// opened with `SQLVANTA_MASTER_PASSWORD`, in that order.
 pub fn resolve(data_dir: &Path, endpoint: &Endpoint) -> Result<Resolved> {
-    let (profile, env_pw) = profile(data_dir, &endpoint.connection)?;
+    let (mut profile, env_pw) = profile(data_dir, &endpoint.connection)?;
     let vault = match std::env::var("SQLVANTA_MASTER_PASSWORD") {
         Ok(m) if vault::exists(data_dir) => Some(Vault::unlock(data_dir, &Zeroizing::new(m))?),
         _ => None,
@@ -563,6 +563,8 @@ pub fn resolve(data_dir: &Path, endpoint: &Endpoint) -> Result<Resolved> {
     } else {
         None
     };
+    let id = profile.id;
+    profile.load_jump_secrets(id, |key| secret::get(&format!("ssh:{key}")).ok().flatten().or_else(|| from_vault(key.to_string())));
     Ok(Resolved { profile, password, ssh })
 }
 

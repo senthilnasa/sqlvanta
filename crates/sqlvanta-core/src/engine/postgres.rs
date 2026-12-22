@@ -335,7 +335,7 @@ pub struct PgSession {
     pub profile: ConnectionProfile,
     pub info: ServerInfo,
     /// Where new connections go (the tunnel's end, when there is one).
-    link: ConnectionProfile,
+    link: Box<ConnectionProfile>,
     password: Zeroizing<String>,
 }
 
@@ -359,7 +359,7 @@ impl PgSession {
         let info = read_info(&client).await?;
         drop(client);
         tracing::info!("connected to {} (PostgreSQL {})", profile.display_target(), info.version);
-        Ok(PgSession { link: profile.clone(), profile, info, password })
+        Ok(PgSession { link: Box::new(profile.clone()), profile, info, password })
     }
 
     /// A connection for metadata and background work.

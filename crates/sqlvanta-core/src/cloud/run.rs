@@ -1,6 +1,5 @@
 //! Running the vendor command line tools (`aws`, `az`, `gcloud`).
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
 
@@ -15,7 +14,7 @@ const ENV_CLI_PATH: &str = "SQLVANTA_CLI_PATH";
 /// Find a tool on the search path. The current folder is never searched.
 pub fn find(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os(ENV_CLI_PATH).map(PathBuf::from).into_iter().collect();
-    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_else(OsString::new)));
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
     find_in(name, &dirs)
 }
 
