@@ -18,7 +18,8 @@ use zeroize::Zeroizing;
 
 use crate::backup::DumpOptions;
 use crate::compare::schema::SchemaCompareOptions;
-use crate::io::import::ImportOptions;
+use crate::compare::sync::SyncJob;
+use crate::io::import::{FileOptions, ImportOptions};
 use crate::mail::MailSettings;
 use crate::profile::{profiles_from_env, ConnectionProfile};
 use crate::schedule::{job_slug, next_scheduled, Schedule};
@@ -110,28 +111,15 @@ impl Default for BackupTask {
 pub struct DataSyncTask {
     pub source: Endpoint,
     pub target: Endpoint,
-    /// `None` = every table of the source database, including new ones.
-    pub tables: Option<Vec<String>>,
-    pub include_deletes: bool,
-    /// Change the target; otherwise only compare (and write the script).
-    pub apply: bool,
-    /// Rows per `INSERT` statement.
-    pub chunk_rows: usize,
-    /// Optional file for the synchronization script.
-    pub script_file: String,
+    /// Tables, conditions and options. `source` and `target` above replace
+    /// the ends in here.
+    pub sync: SyncJob,
 }
 
 impl Default for DataSyncTask {
     fn default() -> Self {
-        Self {
-            source: Endpoint::default(),
-            target: Endpoint::default(),
-            tables: None,
-            include_deletes: false,
-            apply: true,
-            chunk_rows: 500,
-            script_file: String::new(),
-        }
+        let sync = SyncJob { all_tables: true, ..Default::default() };
+        Self { source: Endpoint::default(), target: Endpoint::default(), sync }
     }
 }
 
@@ -167,6 +155,10 @@ pub struct ImportTask {
     pub file: String,
     /// Empty the table first.
     pub truncate: bool,
+    /// How the file is read.
+    pub source: FileOptions,
+    /// `(file column, table column)`. Empty = matched by name.
+    pub mapping: Vec<(usize, String)>,
     pub options: ImportOptions,
 }
 
@@ -335,6 +327,9 @@ impl Job {
             Task::DataSync(t) => {
                 need_db(&t.source)?;
                 need_db(&t.target)?;
+                if t.sync.tables.is_empty() && !t.sync.all_tables {
+                    return err("Choose the tables to synchronize");
+                }
             }
             Task::SchemaSync(t) => {
                 need_db(&t.source)?;

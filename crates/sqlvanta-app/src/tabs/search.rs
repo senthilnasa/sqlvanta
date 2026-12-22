@@ -539,6 +539,9 @@ impl SearchTab {
 }
 
 impl TabView for SearchTab {
+    fn busy(&mut self) -> bool {
+        self.task.working()
+    }
     fn title(&self) -> String {
         "Data Search".into()
     }

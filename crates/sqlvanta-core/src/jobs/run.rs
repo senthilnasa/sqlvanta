@@ -8,19 +8,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::{Local, Utc};
-use mysql_async::prelude::*;
 
 use super::*;
 use crate::backup::{self, is_system_database};
-use crate::compare::data::{compare_table, DataApplyOptions, DataCompareOptions, DataDiff, DataOp, DataStatement};
 use crate::compare::schema::{compare_schemas, DiffStatus, SyncOptions};
+use crate::compare::sync::{self, JobEnd, SyncJob};
 use crate::db::{CancelToken, ExecOptions, ResultSet};
 use crate::engine::Session;
 use crate::io::export::{export_result, ExportFormat, ExportOptions};
-use crate::io::import::import;
+use crate::io::import::{import_table, Existing, RowSource, TargetTable};
+use crate::io::reader;
 use crate::mail::{self, Attachment, Mail};
 use crate::schedule::{job_slug, prune_old_backups};
-use crate::sql::{qualified, quote_ident};
 
 #[derive(Default)]
 pub struct RunOptions {
@@ -282,39 +281,6 @@ async fn backup_task(run: &mut Run<'_>, name: &str, t: &BackupTask) -> Result<()
     Ok(())
 }
 
-/// Join single-row `INSERT`s into statements of up to `rows` rows (and about
-/// 1 MiB), so that a synchronization sends fewer statements.
-pub fn chunk_inserts(statements: Vec<DataStatement>, rows: usize) -> Vec<DataStatement> {
-    let rows = rows.max(1);
-    if rows == 1 {
-        return statements;
-    }
-    let mut out: Vec<DataStatement> = Vec::with_capacity(statements.len());
-    let (mut head, mut count) = (String::new(), 0);
-    for s in statements {
-        let split = s.sql.find(") VALUES (").map(|p| p + ") VALUES ".len());
-        match split {
-            Some(at) if s.op == DataOp::Insert => {
-                let (h, values) = s.sql.split_at(at);
-                match out.last_mut() {
-                    Some(last) if last.op == DataOp::Insert && head == h && count < rows && last.sql.len() < 1 << 20 => {
-                        last.sql.push_str(", ");
-                        last.sql.push_str(values);
-                        count += 1;
-                    }
-                    _ => {
-                        head = h.to_string();
-                        count = 1;
-                        out.push(s);
-                    }
-                }
-            }
-            _ => out.push(s),
-        }
-    }
-    out
-}
-
 /// Append a script to the job's script file, emptied on first use.
 fn write_script(run: &mut Run<'_>, file: &str, script: &str) -> Result<()> {
     if file.trim().is_empty() {
@@ -339,62 +305,38 @@ fn refuse_read_only(session: &Session) -> Result<()> {
 
 async fn data_sync(run: &mut Run<'_>, t: &DataSyncTask) -> Result<()> {
     let (a, b) = (run.connect(&t.source).await?, run.connect(&t.target).await?);
-    let (src, dst) = (backup::mysql_session(&a)?, backup::mysql_session(&b)?);
-    if t.apply {
-        refuse_read_only(&b)?;
+    let end = |e: &Endpoint| JobEnd { connection: e.connection.clone(), database: e.database.clone() };
+    let job = SyncJob { source: end(&t.source), target: end(&t.target), ..t.sync.clone() };
+    if !job.execute && job.script.is_none() {
+        run.log("Comparing only: nothing is written");
     }
-    let tables = match &t.tables {
-        Some(list) => list.clone(),
-        None => {
-            let mut c = src.conn().await?;
-            crate::db::meta::list_objects(&mut c, &t.source.database).await?.tables.into_iter().map(|t| t.name).collect()
-        }
-    };
-    if tables.is_empty() {
+    let report = sync::run(&a, &b, &job, &run.opts.cancel, |_| {}).await?;
+    if report.tables.is_empty() && !report.cancelled {
         return Err(Error::invalid(format!("There is no table to synchronize in {}", t.source.database)));
     }
-    let options = DataCompareOptions { max_statements: 5_000_000, ..Default::default() };
-    for table in tables {
-        if run.stop() {
-            break;
+    for r in &report.tables {
+        if !r.note.is_empty() {
+            run.log(format!("{}: {}", r.table, r.note));
+            continue;
         }
-        let started = Instant::now();
-        let compared = compare_table(src, &t.source.database, dst, &t.target.database, &table, &options, &run.opts.cancel).await;
-        let mut diff: DataDiff = match compared {
-            Ok(d) => d,
-            Err(e) => {
-                run.error(format!("{table}: {e}"));
-                continue;
-            }
-        };
-        if !t.include_deletes {
-            diff.statements.retain(|s| s.op != DataOp::Delete);
+        let back = if job.two_way { format!(", {} copied to the source", r.to_source) } else { String::new() };
+        let kept = if job.delete_extra || job.two_way { "" } else { " (extra rows are kept)" };
+        let line = format!(
+            "{}: {} inserted, {} updated, {} deleted{back}, {} identical{kept}{}",
+            r.table,
+            r.inserted,
+            r.updated,
+            r.deleted,
+            r.same,
+            if job.execute { "" } else { " (not applied)" }
+        );
+        match r.errors.first() {
+            Some(e) => run.error(format!("{line}{}: {e}", if r.rolled_back { ", rolled back" } else { "" })),
+            None => run.log(line),
         }
-        run.log(format!(
-            "{table}: {} to insert, {} to update, {} to delete{}, {} identical",
-            diff.inserts,
-            diff.updates,
-            diff.deletes,
-            if t.include_deletes { "" } else { " (kept)" },
-            diff.same
-        ));
-        diff.statements = chunk_inserts(std::mem::take(&mut diff.statements), t.chunk_rows);
-        if !diff.statements.is_empty() {
-            write_script(run, &t.script_file, &diff.script())?;
-        }
-        if t.apply && !diff.statements.is_empty() {
-            let apply = DataApplyOptions { transaction: true, include_deletes: t.include_deletes, stop_on_error: true };
-            match diff.apply(dst, apply, &run.opts.cancel).await {
-                Ok(r) if r.failures.is_empty() && !r.cancelled => {
-                    run.log(format!("{table}: synchronized ({:.1}s)", started.elapsed().as_secs_f32()))
-                }
-                Ok(r) => {
-                    let why = r.failures.first().map(|f| f.1.clone()).unwrap_or_else(|| "stopped".into());
-                    run.error(format!("{table}: rolled back: {why}"));
-                }
-                Err(e) => run.error(format!("{table}: {e}")),
-            }
-        }
+    }
+    for n in &report.notes {
+        run.log(format!("Warning: {n}"));
     }
     Ok(())
 }
@@ -419,7 +361,7 @@ async fn schema_sync(run: &mut Run<'_>, t: &SchemaSyncTask) -> Result<()> {
     }
     write_script(run, &t.script_file, &diff.sync_script(t.include_drops))?;
     if t.apply {
-        let options = SyncOptions { include_drops: t.include_drops, stop_on_error: run.abort };
+        let options = SyncOptions { include_drops: t.include_drops, stop_on_error: run.abort, ..Default::default() };
         let r = diff.apply(dst, None, options, &run.opts.cancel).await?;
         for f in &r.failures {
             run.error(format!("{}: {}", f.sql, f.error));
@@ -432,19 +374,16 @@ async fn schema_sync(run: &mut Run<'_>, t: &SchemaSyncTask) -> Result<()> {
 async fn import_task(run: &mut Run<'_>, t: &ImportTask) -> Result<()> {
     let session = run.connect(&t.target).await?;
     refuse_read_only(&session)?;
-    let my = backup::mysql_session(&session)?;
-    let file = std::fs::File::open(&t.file).map_err(|e| Error::invalid(format!("Cannot open {}: {e}", t.file)))?;
-    let mut conn = my.dedicated().await?;
-    let db = &t.target.database;
-    if t.truncate {
-        conn.query_drop(format!("TRUNCATE TABLE {}", qualified(db, &t.table))).await?;
-        run.log(format!("Emptied {}", quote_ident(&t.table)));
-    }
-    let mut options = t.options.clone();
-    options.stop_on_error = run.abort;
-    let r = import(&mut conn, db, &t.table, std::io::BufReader::new(file), &options, &mut |_| {}, &run.opts.cancel).await?;
+    let records = reader::open(Path::new(t.file.trim()), &t.source)?;
+    let columns = records.columns.clone();
+    let mut conn = session.dedicated(0).await?;
+    let existing = if t.truncate { Existing::Truncate } else { Existing::Append };
+    let table = TargetTable { name: t.table.clone(), mapping: t.mapping.clone(), existing, ..Default::default() };
+    let options = ImportOptions { stop_on_error: run.abort, ..t.options };
+    let rows = RowSource::from(records);
+    let r = import_table(&mut conn, &t.target.database, &table, &columns, rows, &options, &run.opts.cancel, &mut |_| {}).await?;
     for e in &r.errors {
-        run.log(format!("Row {}: {}", e.row, e.message));
+        run.log(format!("Line {}: {}", e.line, e.message));
     }
     let done = format!("{}: {} rows read, {} affected, {} failed", t.table, r.rows_read, r.rows_affected, r.rows_failed);
     if r.ok() {
@@ -452,7 +391,6 @@ async fn import_task(run: &mut Run<'_>, t: &ImportTask) -> Result<()> {
     } else {
         run.error(format!("{done}{}", if r.rolled_back { ", rolled back" } else { "" }));
     }
-    let _ = conn.disconnect().await;
     Ok(())
 }
 
@@ -529,20 +467,4 @@ async fn query_task(run: &mut Run<'_>, t: &QueryTask) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inserts_are_chunked() {
-        let ins = |v: &str| DataStatement { op: DataOp::Insert, sql: format!("INSERT INTO `d`.`t` (`a`) VALUES ({v})") };
-        let upd = DataStatement { op: DataOp::Update, sql: "UPDATE t".into() };
-        let out = chunk_inserts(vec![upd.clone(), ins("1"), ins("2"), ins("3")], 2);
-        assert_eq!(out.len(), 3);
-        assert_eq!(out[1].sql, "INSERT INTO `d`.`t` (`a`) VALUES (1), (2)");
-        assert_eq!(out[2].sql, "INSERT INTO `d`.`t` (`a`) VALUES (3)");
-        assert_eq!(chunk_inserts(vec![ins("1"), ins("2")], 1).len(), 2);
-    }
 }

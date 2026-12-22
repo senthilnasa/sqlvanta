@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Weekday};
 use egui::RichText;
+use sqlvanta_core::compare::TableSpec;
 use sqlvanta_core::db::CancelToken;
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::io::import::{ImportFormat, ImportMode};
@@ -222,7 +223,7 @@ impl Editor {
                     e.databases_text = l.join(", ");
                 }
             }
-            JobTask::DataSync(t) => e.tables_text = t.tables.clone().unwrap_or_default().join(", "),
+            JobTask::DataSync(t) => e.tables_text = t.sync.tables.iter().map(|s| s.table.as_str()).collect::<Vec<_>>().join(", "),
             _ => {}
         }
         e.job = Some(job);
@@ -388,19 +389,35 @@ impl Editor {
             ui.label("Tables");
             let hint = "empty = every table, including new ones";
             if ui.add(egui::TextEdit::singleline(&mut self.tables_text).desired_width(420.0).hint_text(hint)).changed() {
-                let list = comma_list(&self.tables_text);
-                t.tables = (!list.is_empty()).then_some(list);
+                // Conditions and columns of tables that stay are kept.
+                let old = std::mem::take(&mut t.sync.tables);
+                let spec =
+                    |table: String| old.iter().find(|s| s.table == table).cloned().unwrap_or(TableSpec { table, ..Default::default() });
+                t.sync.tables = comma_list(&self.tables_text).into_iter().map(spec).collect();
+                t.sync.all_tables = t.sync.tables.is_empty();
             }
             ui.end_row();
-            ui.label("Rows per INSERT");
-            ui.add(egui::DragValue::new(&mut t.chunk_rows).range(1..=10_000));
+            let filtered = t.sync.tables.iter().filter(|s| !s.where_clause.trim().is_empty()).count();
+            if filtered > 0 {
+                ui.label("");
+                ui.label(RichText::new(format!("{filtered} table(s) have a WHERE condition")).color(theme::muted(ui)));
+                ui.end_row();
+            }
+            ui.label("Rows per comparison step");
+            ui.add(egui::DragValue::new(&mut t.sync.chunk_rows).range(10..=100_000));
             ui.end_row();
             ui.label("Script file");
-            file_row(ui, &mut t.script_file, true, ("SQL", &["sql"]));
+            let mut script = t.sync.script.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+            file_row(ui, &mut script, true, ("SQL", &["sql"]));
+            t.sync.script = (!script.trim().is_empty()).then(|| PathBuf::from(script.trim()));
             ui.end_row();
         });
-        ui.checkbox(&mut t.apply, "Synchronize the target (otherwise only compare and write the script)");
-        ui.checkbox(&mut t.include_deletes, "Delete rows that exist only in the target");
+        let o = &mut t.sync;
+        ui.checkbox(&mut o.execute, "Synchronize the target (otherwise only compare and write the script)");
+        ui.checkbox(&mut o.two_way, "Two-way: also copy rows that exist only in the target to the source");
+        ui.add_enabled(!o.two_way, egui::Checkbox::new(&mut o.delete_extra, "Delete rows that exist only in the target"));
+        ui.checkbox(&mut o.transaction, "One transaction per table");
+        ui.checkbox(&mut o.disable_fk_checks, "Disable foreign key checks");
     }
 
     fn schema_sync_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut SchemaSyncTask, connections: &[String]) {
@@ -431,12 +448,12 @@ impl Editor {
             ui.label("Table");
             ui.add(egui::TextEdit::singleline(&mut t.table).desired_width(232.0));
             ui.end_row();
-            ui.label("CSV / JSON file");
+            ui.label("File");
             let before = t.file.clone();
-            file_row(ui, &mut t.file, false, ("CSV or JSON", &["csv", "tsv", "txt", "json", "jsonl", "ndjson"]));
+            file_row(ui, &mut t.file, false, ("Data files", &["csv", "tsv", "txt", "json", "xml", "xlsx", "xlsm", "xlsb", "xls", "ods"]));
             if t.file != before {
                 if let Some(f) = ImportFormat::from_path(&t.file) {
-                    t.options.format = f;
+                    t.source.format = f;
                 }
             }
             ui.end_row();
@@ -447,19 +464,24 @@ impl Editor {
                 }
             });
             ui.end_row();
-            if t.options.format == ImportFormat::Csv {
-                ui.label("CSV");
-                ui.horizontal(|ui| {
-                    ui.label("delimiter");
-                    let mut d = if t.options.csv_delimiter == '\t' { "\\t".to_string() } else { t.options.csv_delimiter.to_string() };
-                    if ui.add(egui::TextEdit::singleline(&mut d).desired_width(30.0)).changed() {
-                        if let Some(c) = if d.starts_with("\\t") { Some('\t') } else { d.chars().last() } {
-                            t.options.csv_delimiter = c;
+            match t.source.format {
+                ImportFormat::Csv => {
+                    ui.label("Fields separated by");
+                    ui.horizontal(|ui| {
+                        let mut d = t.source.delimiter.replace('\t', "\\t");
+                        if ui.add(egui::TextEdit::singleline(&mut d).desired_width(40.0)).changed() && !d.is_empty() {
+                            t.source.delimiter = d.replace("\\t", "\t");
                         }
-                    }
-                    ui.checkbox(&mut t.options.has_header, "First row holds the column names");
-                });
-                ui.end_row();
+                        ui.checkbox(&mut t.source.has_header, "First row holds the column names");
+                    });
+                    ui.end_row();
+                }
+                ImportFormat::Xml => {
+                    ui.label("Tag of a row");
+                    ui.add(egui::TextEdit::singleline(&mut t.source.row_tag).desired_width(120.0));
+                    ui.end_row();
+                }
+                _ => {}
             }
         });
         ui.checkbox(&mut t.truncate, "Empty the table first");
@@ -1062,6 +1084,9 @@ impl SchedulesTab {
 }
 
 impl TabView for SchedulesTab {
+    fn busy(&mut self) -> bool {
+        self.running.iter_mut().any(|r| r.task.working())
+    }
     fn title(&self) -> String {
         if self.report {
             "SQL scheduler and reporting".into()

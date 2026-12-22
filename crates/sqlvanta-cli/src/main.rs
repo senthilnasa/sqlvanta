@@ -484,7 +484,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     .apply(
                         backup::mysql_session(&b)?,
                         None,
-                        sqlvanta_core::compare::schema::SyncOptions { include_drops: drops, stop_on_error: true },
+                        sqlvanta_core::compare::schema::SyncOptions { include_drops: drops, ..Default::default() },
                         &CancelToken::default(),
                     )
                     .await?;
@@ -533,7 +533,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 if d.statements.is_empty() {
                     continue;
                 }
-                d.statements = jobs::run::chunk_inserts(std::mem::take(&mut d.statements), chunk);
+                d.statements = sqlvanta_core::compare::data::chunk_inserts(std::mem::take(&mut d.statements), chunk);
                 print!("{}", d.script());
                 if apply {
                     let o = DataApplyOptions { include_deletes: !no_deletes, ..Default::default() };

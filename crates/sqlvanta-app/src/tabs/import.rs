@@ -1,395 +1,1405 @@
-//! Import of CSV / JSON files into a table.
+//! Import into tables of any connection: from delimited text, JSON, XML and
+//! spreadsheet files (one or many), another open connection, or an ODBC source.
 
-use std::path::PathBuf;
+mod source;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
-use sqlvanta_core::db::CancelToken;
+use serde::{Deserialize, Serialize};
+use sqlvanta_core::db::{CancelToken, Cell};
+use sqlvanta_core::engine::Dialect;
 use sqlvanta_core::io::import::{
-    self, ColumnMap, ImportFormat, ImportMode, ImportOptions, ImportPreview, ImportProgress, ImportReport, SourceRef,
+    auto_mapping, import_table, run_source_action, Existing, FileOptions, ImportFormat, ImportMode, ImportOptions, ImportProgress,
+    ImportReport, LineEnd, NewTable, SourceAction, TargetTable,
 };
-use sqlvanta_core::profile::EngineKind;
+use sqlvanta_core::io::reader;
+use sqlvanta_core::jobs::{Endpoint, ImportTask, Job, Task as JobTask};
 use uuid::Uuid;
 
+use self::source::{inspect, open, Loaded, OdbcRef, SourceSpec};
+use super::backup::is_system_schema;
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
 
-const PREVIEW_ROWS: usize = 50;
-const DELIMITERS: [(char, &str); 4] = [(',', "Comma  ,"), (';', "Semicolon  ;"), ('\t', "Tab"), ('|', "Pipe  |")];
+const TEXT_FILES: [&str; 10] = ["csv", "tsv", "txt", "json", "xml", "xlsx", "xlsm", "xlsb", "xls", "ods"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+enum Kind {
+    #[default]
+    Files,
+    Connection,
+    Odbc,
+}
+
+/// One source table and where it goes.
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Item {
+    include: bool,
+    /// File path, or the name of the source table (empty for a query).
+    from: String,
+    sheet: String,
+    where_clause: String,
+    query: String,
+    target: String,
+    existing: Existing,
+    structure_only: bool,
+    /// Source column -> target column (`None` = skip).
+    mapping: Vec<Option<String>>,
+    /// The new table, once the source was read (and possibly edited).
+    design: Option<NewTable>,
+    /// Edited CREATE TABLE text; `None` = generated from `design`.
+    sql: Option<String>,
+    #[serde(skip)]
+    loaded: Option<Result<Loaded, String>>,
+    #[cfg(windows)]
+    #[serde(skip)]
+    odbc: Option<sqlvanta_core::io::odbc::OdbcTable>,
+}
+
+/// The saved form of a setup. Passwords and connection strings are not kept.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Setup {
+    kind: Kind,
+    target_connection: String,
+    database: String,
+    source_connection: String,
+    source_db: String,
+    file: FileOptions,
+    items: Vec<Item>,
+    options: ImportOptions,
+}
 
 struct Run {
-    task: Task<Result<ImportReport, String>>,
-    progress: Arc<Mutex<ImportProgress>>,
+    task: Task<Vec<(String, Result<ImportReport, String>)>>,
+    progress: Arc<Mutex<(usize, usize, String, ImportProgress)>>,
     cancel: CancelToken,
 }
+
+/// Connected ODBC source.
+#[derive(Default)]
+struct Odbc {
+    dsns: Vec<(String, String)>,
+    connect: String,
+    user: String,
+    password: String,
+    #[cfg(windows)]
+    source: Option<sqlvanta_core::io::odbc::Source>,
+    #[cfg(windows)]
+    task: Option<Task<Result<sqlvanta_core::io::odbc::Source, String>>>,
+    /// The connection string in use, including the password (memory only).
+    full: String,
+}
+
+type Lists = Task<Result<(Vec<String>, Vec<String>), String>>;
+type Loading = Task<Result<Loaded, String>>;
+type Names = Task<Result<Vec<String>, String>>;
 
 pub struct ImportTab {
     server: ServerHandle,
     database: String,
-    table: String,
+    /// Databases and tables of the target.
+    databases: Vec<String>,
+    tables: Vec<String>,
+    lists: Lists,
+    listed: Option<(Uuid, String)>,
+    columns: HashMap<String, Result<Vec<String>, String>>,
+    columns_task: Option<(String, Names)>,
 
-    file: String,
-    opts: ImportOptions,
-    null_token_on: bool,
-    null_token: String,
+    kind: Kind,
+    file: FileOptions,
+    /// The options the sources were last read with.
+    read_with: FileOptions,
+    charset_found: String,
+    /// Chosen files being looked at (workbook sheets, character set).
+    picking: Task<(Vec<Item>, String)>,
+    picked: Option<Vec<PathBuf>>,
+    source_server: Option<Uuid>,
+    source_db: String,
+    source_lists: Lists,
+    source_listed: Option<(Uuid, String)>,
+    source_dbs: Vec<String>,
+    odbc: Odbc,
 
-    target_cols: Vec<String>,
-    cols_task: Task<Result<Vec<String>, String>>,
-    cols_loaded: bool,
+    items: Vec<Item>,
+    current: usize,
+    loading: Option<(usize, Loading)>,
+    sql_task: Option<(String, Names)>,
+    sql_text: (String, String),
 
-    preview: Option<Result<ImportPreview, String>>,
-    preview_task: Task<Result<ImportPreview, String>>,
-    preview_key: Option<String>,
-    /// Target column per source column (`None` = skip).
-    mapping: Vec<Option<String>>,
-
+    options: ImportOptions,
+    action: SourceAction,
+    action_set: String,
     run: Option<Run>,
-    report: Option<Result<ImportReport, String>>,
-    confirm: bool,
+    report: Vec<(String, Result<ImportReport, String>)>,
+    ask: bool,
+    error: Option<String>,
     refresh: bool,
+    /// The table the tab was opened from.
+    preset: Option<String>,
+}
+
+fn stem(path: &str) -> String {
+    Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn file_item(path: &str, sheet: &str, target: String) -> Item {
+    Item { include: true, from: path.into(), sheet: sheet.into(), target, ..Default::default() }
+}
+
+/// Items for chosen files: one per file, one per sheet of a workbook. A single
+/// source goes into `preset` when the tab was opened from a table.
+fn file_items(paths: &[PathBuf], sheets: impl Fn(&Path) -> Vec<String>, preset: Option<&str>) -> Vec<Item> {
+    let mut out = Vec::new();
+    for p in paths {
+        let path = p.display().to_string();
+        match sheets(p).as_slice() {
+            [] | [_] => out.push(file_item(&path, "", stem(&path))),
+            many => out.extend(many.iter().map(|s| file_item(&path, s, s.clone()))),
+        }
+    }
+    if let (Some(t), [one]) = (preset, out.as_mut_slice()) {
+        one.target = t.into();
+    }
+    out
+}
+
+/// Importable files of a folder, sorted.
+fn folder_files(dir: &Path) -> Vec<PathBuf> {
+    let known = |p: &PathBuf| p.extension().is_some_and(|e| TEXT_FILES.iter().any(|x| e.eq_ignore_ascii_case(x))) && p.is_file();
+    let mut files: Vec<PathBuf> =
+        std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).filter(known).collect()).unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// The new table with the user's names applied: skipped columns dropped, and
+/// indexes and foreign keys following renamed columns.
+fn design_for(design: &NewTable, source: &[String], mapping: &[Option<String>]) -> (NewTable, Vec<(usize, String)>) {
+    let mut table = design.clone();
+    let mut map = Vec::new();
+    let mut columns = Vec::new();
+    let mut renamed: HashMap<String, Option<String>> = HashMap::new();
+    for (i, c) in design.columns.iter().enumerate() {
+        let name = if mapping.get(i).is_some_and(Option::is_none) { None } else { Some(c.name.clone()) };
+        if let Some(n) = &name {
+            map.push((i, n.clone()));
+            columns.push(c.clone());
+        }
+        if let Some(s) = source.get(i) {
+            renamed.insert(s.clone(), name);
+        }
+    }
+    table.columns = columns;
+    let follow = |c: &String| renamed.get(c).cloned().unwrap_or_else(|| Some(c.clone()));
+    table.indexes.retain_mut(|ix| ix.parts.iter_mut().all(|p| follow(&p.column).map(|n| p.column = n).is_some()));
+    table.foreign_keys.retain_mut(|fk| fk.columns.iter_mut().all(|c| follow(c).map(|n| *c = n).is_some()));
+    (table, map)
+}
+
+fn split(sql: &str) -> Vec<String> {
+    sqlvanta_core::sql::split_statements(sql).into_iter().map(|s| s.sql).collect()
+}
+
+/// Everything the background import needs.
+struct Plan {
+    target: Arc<sqlvanta_core::engine::Session>,
+    database: String,
+    jobs: Vec<(Item, SourceSpec, bool)>,
+    options: ImportOptions,
+    action: SourceAction,
+}
+
+/// Change the source rows that were written, keyed by the source primary key.
+async fn source_action(spec: &SourceSpec, action: &SourceAction, key: &[String], rows: &[Vec<Cell>]) -> Result<u64, String> {
+    match spec {
+        SourceSpec::Db { session, db, table, .. } => {
+            run_source_action(session, db, table, action, key, rows).await.map_err(|e| e.to_string())
+        }
+        #[cfg(windows)]
+        SourceSpec::Odbc { from, .. } => {
+            use sqlvanta_core::io::{import::source_action_sql, odbc};
+            let (src, table) = from.table.as_ref().ok_or("No table")?;
+            let sql = source_action_sql(
+                action,
+                &src.table_sql(table),
+                |c| odbc::quote(src.quote, c),
+                |v| sqlvanta_core::compare::data::literal(Dialect::Sqlite, v, false),
+                key,
+                rows,
+            );
+            odbc::execute(&from.connection, &sql).map_err(|e| e.to_string())?;
+            Ok(rows.len() as u64)
+        }
+        _ => Ok(0),
+    }
+}
+
+async fn run_one(
+    plan: &Plan,
+    item: &Item,
+    spec: &SourceSpec,
+    exists: bool,
+    cancel: &CancelToken,
+    progress: &mut (dyn FnMut(ImportProgress) + Send),
+    foreign_keys: &mut Vec<String>,
+) -> Result<ImportReport, String> {
+    let e = |e: sqlvanta_core::Error| e.to_string();
+    let mut conn = plan.target.dedicated(0).await.map_err(e)?;
+    let dialect = conn.dialect();
+    let create_new = !exists || item.existing == Existing::Drop;
+    let needs_design = create_new || (plan.action != SourceAction::Keep && spec.is_table());
+    let loaded = match (&item.loaded, &item.design) {
+        (Some(Ok(l)), _) => Some(l.clone()),
+        _ if needs_design => Some(inspect(spec, dialect).await?),
+        _ => None,
+    };
+    let (source_columns, rows) = open(spec).await?;
+    let mut job =
+        TargetTable { name: item.target.clone(), existing: item.existing, structure_only: item.structure_only, ..Default::default() };
+    job.mapping = item.mapping.iter().enumerate().filter_map(|(i, t)| Some((i, t.clone()?))).collect();
+    let design = item.design.clone().or_else(|| loaded.as_ref().map(|l| l.design.clone()));
+    if create_new {
+        let design = design.as_ref().ok_or("The source has not been read")?;
+        let (table, map) = design_for(design, &source_columns, &item.mapping);
+        job.mapping = map;
+        job.create = match &item.sql {
+            Some(sql) => split(sql),
+            None => table.create_sql(&conn, &plan.database, &item.target).map_err(e)?,
+        };
+        foreign_keys.extend(table.foreign_key_sql(&conn, &plan.database, &item.target).map_err(e)?);
+    } else if !item.mapping.is_empty() && job.mapping.is_empty() {
+        return Err("No column is mapped".into());
+    }
+    // Primary key of the source, for actions on its rows.
+    let key: Vec<String> = match (&loaded, spec.is_table(), &plan.action) {
+        (Some(l), true, a) if *a != SourceAction::Keep => {
+            job.keep = l.design.columns.iter().enumerate().filter(|(_, c)| c.primary).map(|(i, _)| i).collect();
+            job.keep.iter().filter_map(|&i| source_columns.get(i).cloned()).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut report =
+        import_table(&mut conn, &plan.database, &job, &source_columns, rows, &plan.options, cancel, progress).await.map_err(e)?;
+    if plan.action != SourceAction::Keep && spec.is_table() && !item.structure_only {
+        report.note = if key.is_empty() {
+            "Source rows kept: the source table has no primary key.".into()
+        } else if !report.ok() || report.rows_failed > 0 {
+            "Source rows kept: not every row was imported.".into()
+        } else {
+            match source_action(spec, &plan.action, &key, &report.keys).await {
+                Ok(n) => format!("{n} source row(s) changed."),
+                Err(e) => format!("Source rows not changed: {e}"),
+            }
+        };
+    }
+    report.keys.clear();
+    Ok(report)
+}
+
+async fn run_all(
+    plan: Plan,
+    cancel: CancelToken,
+    progress: Arc<Mutex<(usize, usize, String, ImportProgress)>>,
+    repaint: egui::Context,
+) -> Vec<(String, Result<ImportReport, String>)> {
+    let mut out = Vec::new();
+    let mut foreign_keys = Vec::new();
+    let total = plan.jobs.len();
+    for (n, (item, spec, exists)) in plan.jobs.iter().enumerate() {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let zero = ImportProgress { rows_read: 0, rows_affected: 0, rows_failed: 0 };
+        if let Ok(mut g) = progress.lock() {
+            *g = (n, total, item.target.clone(), zero);
+        }
+        let mut tick = |p: ImportProgress| {
+            if let Ok(mut g) = progress.lock() {
+                g.3 = p;
+            }
+            repaint.request_repaint();
+        };
+        let r = run_one(&plan, item, spec, *exists, &cancel, &mut tick, &mut foreign_keys).await;
+        out.push((item.target.clone(), r));
+    }
+    // Foreign keys go last, when every referenced table is there.
+    if !foreign_keys.is_empty() && !cancel.is_cancelled() {
+        match plan.target.dedicated(0).await {
+            Ok(mut c) => {
+                for sql in foreign_keys {
+                    if let Err(e) = c.apply_ddl(std::slice::from_ref(&sql)).await {
+                        out.push(("Foreign key".into(), Err(format!("{e} -- {sql}"))));
+                    }
+                }
+            }
+            Err(e) => out.push(("Foreign keys".into(), Err(e.to_string()))),
+        }
+    }
+    out
 }
 
 impl ImportTab {
     pub fn new(server: ServerHandle, database: String, table: String) -> Self {
+        let preset = (!table.is_empty()).then_some(table);
         Self {
             server,
             database,
-            table,
-            file: String::new(),
-            opts: ImportOptions::default(),
-            null_token_on: true,
-            null_token: "NULL".into(),
-            target_cols: Vec::new(),
-            cols_task: Task::idle(),
-            cols_loaded: false,
-            preview: None,
-            preview_task: Task::idle(),
-            preview_key: None,
-            mapping: Vec::new(),
+            databases: Vec::new(),
+            tables: Vec::new(),
+            lists: Task::idle(),
+            listed: None,
+            columns: HashMap::new(),
+            columns_task: None,
+            kind: Kind::Files,
+            file: FileOptions::default(),
+            read_with: FileOptions::default(),
+            charset_found: String::new(),
+            picking: Task::idle(),
+            picked: None,
+            source_server: None,
+            source_db: String::new(),
+            source_lists: Task::idle(),
+            source_listed: None,
+            source_dbs: Vec::new(),
+            odbc: Odbc::default(),
+            items: Vec::new(),
+            current: 0,
+            loading: None,
+            sql_task: None,
+            sql_text: Default::default(),
+            options: ImportOptions::default(),
+            action: SourceAction::Keep,
+            action_set: String::new(),
             run: None,
-            report: None,
-            confirm: false,
+            report: Vec::new(),
+            ask: false,
+            error: None,
             refresh: false,
+            preset,
         }
     }
 
-    fn effective_opts(&self) -> ImportOptions {
-        let mut o = self.opts.clone();
-        o.null_token = if self.null_token_on { Some(self.null_token.clone()) } else { None };
-        o
+    /// The tab opened on "import external data", with ODBC or another
+    /// connection preselected.
+    pub fn external(server: ServerHandle, database: String) -> Self {
+        let mut tab = Self::new(server, database, String::new());
+        tab.kind = if cfg!(windows) { Kind::Odbc } else { Kind::Connection };
+        tab
     }
 
-    fn set_file(&mut self, path: String) {
-        if let Some(f) = ImportFormat::from_path(&path) {
-            self.opts.format = f;
-        }
-        if path.to_ascii_lowercase().ends_with(".tsv") {
-            self.opts.csv_delimiter = '\t';
-        }
-        self.file = path;
+    /// Preset a source file (used by the screenshot targets).
+    pub fn preset_file(&mut self, path: &str) {
+        self.set_files(&[PathBuf::from(path)]);
     }
 
-    fn key(&self) -> String {
-        let o = self.effective_opts();
-        format!(
-            "{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}",
-            self.file, o.format, o.csv_delimiter, o.csv_quote, o.has_header, o.null_token, o.empty_as_null, o.skip_rows
-        )
+    fn set_files(&mut self, paths: &[PathBuf]) {
+        if let Some(f) = paths.first().and_then(|p| ImportFormat::from_path(&p.display().to_string())) {
+            self.file.format = f;
+        }
+        if paths.first().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv"))) {
+            self.file.delimiter = "\t".into();
+        }
+        self.items.clear();
+        self.reset_sources();
+        self.read_with = self.file.clone();
+        self.picked = Some(paths.to_vec());
     }
 
-    fn load_preview(&mut self, ctx: &egui::Context) {
-        let opts = self.effective_opts();
-        let path = self.file.trim().to_string();
-        self.preview_key = Some(self.key());
-        if path.is_empty() {
-            self.preview = None;
-            return;
+    /// Open the picked files in the background.
+    fn look_at_files(&mut self, egui_ctx: &egui::Context) {
+        if let Some(paths) = self.picked.take() {
+            let preset = self.preset.clone();
+            self.picking = runtime::spawn(egui_ctx, async move {
+                let sheets = |p: &Path| {
+                    let excel = ImportFormat::from_path(&p.display().to_string()) == Some(ImportFormat::Excel);
+                    if excel {
+                        reader::sheet_names(p).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                let items = file_items(&paths, sheets, preset.as_deref());
+                let charset = paths.first().and_then(|p| reader::charset_of(p, "").ok());
+                (items, charset.map(|c| c.name().to_string()).unwrap_or_default())
+            });
         }
-        self.preview_task = runtime::spawn(ctx, async move {
-            let f = std::fs::File::open(&path).map_err(|e| format!("Cannot open {path}: {e}"))?;
-            import::preview(f, &opts, PREVIEW_ROWS).map_err(|e| e.to_string())
-        });
+        if let Some((items, charset)) = self.picking.take() {
+            if self.kind == Kind::Files {
+                if items.is_empty() {
+                    self.error = Some("No data files found.".into());
+                }
+                (self.items, self.charset_found) = (items, charset);
+            }
+        }
     }
 
-    fn poll(&mut self) {
-        if let Some(r) = self.cols_task.take() {
-            self.target_cols = r.unwrap_or_default();
-            self.automap();
+    fn reset_sources(&mut self) {
+        self.current = 0;
+        self.loading = None;
+        self.sql_task = None;
+        self.sql_text = Default::default();
+        self.report.clear();
+        self.error = None;
+    }
+
+    /// Read the sources again (options changed).
+    fn reread(&mut self) {
+        for i in &mut self.items {
+            (i.loaded, i.design, i.sql, i.mapping) = (None, None, None, Vec::new());
         }
-        if let Some(r) = self.preview_task.take() {
-            if let Ok(p) = &r {
-                // Keep the user's choices when only the rows changed.
-                let by_position = !self.opts.has_header && self.opts.format == ImportFormat::Csv;
-                if self.mapping.len() != p.columns.len() {
-                    self.mapping = auto_mapping(&p.columns, &self.target_cols, by_position);
+        self.loading = None;
+        self.sql_text = Default::default();
+    }
+
+    fn exists(&self, item: &Item) -> bool {
+        self.tables.iter().any(|t| t.eq_ignore_ascii_case(&item.target))
+    }
+
+    fn spec(&self, ctx: &AppCtx, item: &Item) -> Option<SourceSpec> {
+        match self.kind {
+            Kind::Files => {
+                let mut opts = self.file.clone();
+                opts.sheet = item.sheet.clone();
+                if let Some(f) = ImportFormat::from_path(&item.from) {
+                    opts.format = f;
+                }
+                Some(SourceSpec::File { path: PathBuf::from(&item.from), opts })
+            }
+            Kind::Connection => Some(SourceSpec::Db {
+                session: ctx.server(self.source_server?)?.session.clone(),
+                db: self.source_db.clone(),
+                table: item.from.clone(),
+                where_clause: item.where_clause.clone(),
+                query: item.query.clone(),
+            }),
+            Kind::Odbc => Some(SourceSpec::Odbc {
+                from: OdbcRef {
+                    connection: self.odbc.full.clone(),
+                    #[cfg(windows)]
+                    table: self.odbc.source.clone().zip(item.odbc.clone()),
+                },
+                where_clause: item.where_clause.clone(),
+                query: item.query.clone(),
+            }),
+        }
+    }
+
+    fn lists(&self, ctx: &egui::Context, session: Arc<sqlvanta_core::engine::Session>, db: String) -> Lists {
+        runtime::spawn(ctx, async move {
+            let mut c = session.conn().await.map_err(|e| e.to_string())?;
+            let dbs = c.list_databases().await.map_err(|e| e.to_string())?;
+            let tables = match db.is_empty() {
+                true => Vec::new(),
+                false => c.list_objects(&db).await.map_err(|e| e.to_string())?.tables.into_iter().map(|t| t.name).collect(),
+            };
+            Ok((dbs.into_iter().map(|d| d.name).filter(|n| !is_system_schema(n)).collect(), tables))
+        })
+    }
+
+    /// Start what is missing and collect what finished.
+    fn update(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) {
+        let target = (self.server.id, self.database.clone());
+        if self.listed.as_ref() != Some(&target) && !self.lists.is_running() {
+            self.listed = Some(target);
+            self.columns.clear();
+            self.lists = self.lists(egui_ctx, self.server.session.clone(), self.database.clone());
+        }
+        if let Some(r) = self.lists.take() {
+            match r {
+                Ok((d, t)) => (self.databases, self.tables) = (d, t),
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if let (Kind::Connection, Some(id)) = (self.kind, self.source_server) {
+            let key = (id, self.source_db.clone());
+            if self.source_listed.as_ref() != Some(&key) && !self.source_lists.is_running() {
+                if let Some(h) = ctx.server(id) {
+                    self.source_listed = Some(key);
+                    self.source_lists = self.lists(egui_ctx, h.session.clone(), self.source_db.clone());
                 }
             }
-            self.preview = Some(r);
+        }
+        if let Some(r) = self.source_lists.take() {
+            match r {
+                Ok((d, t)) => {
+                    self.source_dbs = d;
+                    self.items = t.into_iter().map(|t| Item { include: false, target: t.clone(), from: t, ..Default::default() }).collect();
+                    self.reset_sources();
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        self.look_at_files(egui_ctx);
+        self.poll_odbc();
+        self.load_current(egui_ctx, ctx);
+        if let Some((t, task)) = &mut self.columns_task {
+            if let Some(r) = task.take() {
+                self.columns.insert(t.clone(), r);
+                self.columns_task = None;
+            }
         }
         if let Some(run) = &mut self.run {
             if let Some(r) = run.task.take() {
-                self.report = Some(r);
+                self.report = r;
                 self.run = None;
                 self.refresh = true;
+                self.listed = None;
             }
         }
     }
 
-    fn automap(&mut self) {
-        if let Some(Ok(p)) = &self.preview {
-            let by_position = !self.opts.has_header && self.opts.format == ImportFormat::Csv;
-            self.mapping = auto_mapping(&p.columns, &self.target_cols, by_position);
+    fn load_current(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) {
+        if let Some((i, task)) = &mut self.loading {
+            let i = *i;
+            if let Some(r) = task.take() {
+                self.loading = None;
+                if let Some(item) = self.items.get_mut(i) {
+                    item.loaded = Some(r);
+                }
+            }
+            return;
+        }
+        let Some(item) = self.items.get(self.current) else { return };
+        if item.loaded.is_some() || self.run.is_some() {
+            return;
+        }
+        let Some(spec) = self.spec(ctx, item) else { return };
+        let dialect = self.server.session.dialect();
+        self.loading = Some((self.current, runtime::spawn(egui_ctx, async move { inspect(&spec, dialect).await })));
+    }
+
+    fn poll_odbc(&mut self) {
+        #[cfg(windows)]
+        if let Some(r) = self.odbc.task.as_mut().and_then(|t| t.take()) {
+            self.odbc.task = None;
+            match r {
+                Ok(s) => {
+                    self.items = s
+                        .tables
+                        .iter()
+                        .map(|t| Item { from: t.name.clone(), target: t.name.clone(), odbc: Some(t.clone()), ..Default::default() })
+                        .collect();
+                    self.odbc.source = Some(s);
+                    self.reset_sources();
+                }
+                Err(e) => self.error = Some(e),
+            }
         }
     }
 
-    fn start(&mut self, ctx: &egui::Context) {
-        let Some(Ok(p)) = &self.preview else { return };
-        let use_names = self.opts.has_header || self.opts.format == ImportFormat::Json;
-        let map = build_mapping(&p.columns, &self.mapping, use_names);
-        let mut opts = self.effective_opts();
-        opts.mapping = Some(map);
-        let path = PathBuf::from(self.file.trim());
-        let (db, table) = (self.database.clone(), self.table.clone());
-        let sess = self.server.session.clone();
-        let progress = Arc::new(Mutex::new(ImportProgress { rows_read: 0, rows_affected: 0, rows_failed: 0 }));
+    fn start(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) {
+        let jobs: Vec<(Item, SourceSpec, bool)> =
+            self.items.iter().filter(|i| i.include).filter_map(|i| Some((i.clone(), self.spec(ctx, i)?, self.exists(i)))).collect();
+        let action = match &self.action {
+            SourceAction::Update(_) => SourceAction::Update(self.action_set.clone()),
+            a => a.clone(),
+        };
+        let plan = Plan { target: self.server.session.clone(), database: self.database.clone(), jobs, options: self.options, action };
+        let progress = Arc::new(Mutex::new((0, 0, String::new(), ImportProgress { rows_read: 0, rows_affected: 0, rows_failed: 0 })));
         let cancel = CancelToken::new();
-        let (p2, c2, rctx) = (progress.clone(), cancel.clone(), ctx.clone());
-        self.report = None;
-        let task = runtime::spawn(ctx, async move {
-            let file = std::fs::File::open(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-            let mut conn = sess.dedicated(0).await.map_err(|e| e.to_string())?;
-            let c = conn.as_mysql().map_err(|e| e.to_string())?;
-            let mut cb = move |p: ImportProgress| {
-                if let Ok(mut g) = p2.lock() {
-                    *g = p;
-                }
-                rctx.request_repaint();
-            };
-            import::import(c, &db, &table, file, &opts, &mut cb, &c2).await.map_err(|e| e.to_string())
-        });
+        self.report.clear();
+        let task = runtime::spawn(egui_ctx, run_all(plan, cancel.clone(), progress.clone(), egui_ctx.clone()));
         self.run = Some(Run { task, progress, cancel });
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("File");
-            ui.add(egui::TextEdit::singleline(&mut self.file).desired_width(ui.available_width() - 100.0));
-            if ui.button("Browse…").clicked() {
-                if let Some(p) =
-                    rfd::FileDialog::new().add_filter("CSV / JSON", &["csv", "tsv", "txt", "json", "jsonl", "ndjson"]).pick_file()
-                {
-                    self.set_file(p.display().to_string());
-                }
-            }
-        });
-        let o = &mut self.opts;
-        egui::Grid::new("imp_opts").num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
-            ui.label("Format");
-            egui::ComboBox::from_id_salt("imp_fmt").selected_text(if o.format == ImportFormat::Csv { "CSV" } else { "JSON" }).show_ui(
-                ui,
-                |ui| {
-                    ui.selectable_value(&mut o.format, ImportFormat::Csv, "CSV");
-                    ui.selectable_value(&mut o.format, ImportFormat::Json, "JSON");
-                },
-            );
-            ui.label("Mode");
-            egui::ComboBox::from_id_salt("imp_mode").selected_text(o.mode.label()).show_ui(ui, |ui| {
-                for m in ImportMode::ALL {
-                    ui.selectable_value(&mut o.mode, m, m.label());
-                }
-            });
-            ui.end_row();
+    /// Why the import cannot start, if it cannot.
+    fn blocked(&self) -> Option<&'static str> {
+        let chosen: Vec<&Item> = self.items.iter().filter(|i| i.include).collect();
+        if self.server.session.profile().read_only {
+            Some("The target connection is read-only.")
+        } else if self.database.is_empty() {
+            Some("Choose the target database.")
+        } else if chosen.is_empty() {
+            Some("Tick at least one table to import.")
+        } else if chosen.iter().any(|i| i.target.trim().is_empty()) {
+            Some("Every ticked table needs a target name.")
+        } else {
+            None
+        }
+    }
 
-            if o.format == ImportFormat::Csv {
-                ui.label("Delimiter");
-                let cur = DELIMITERS.iter().find(|d| d.0 == o.csv_delimiter).map(|d| d.1).unwrap_or("Custom");
-                egui::ComboBox::from_id_salt("imp_delim").selected_text(cur).show_ui(ui, |ui| {
-                    for (c, l) in DELIMITERS {
-                        ui.selectable_value(&mut o.csv_delimiter, c, l);
-                    }
-                });
-                ui.label("Quote");
-                egui::ComboBox::from_id_salt("imp_quote").selected_text(o.csv_quote.to_string()).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut o.csv_quote, '"', "\"");
-                    ui.selectable_value(&mut o.csv_quote, '\'', "'");
-                });
-                ui.end_row();
-                ui.label("Header row");
-                ui.checkbox(&mut o.has_header, "first row has column names");
-                ui.label("Skip rows");
-                ui.add(egui::DragValue::new(&mut o.skip_rows).range(0..=1_000_000));
-                ui.end_row();
-            }
-            ui.label("NULL token");
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.null_token_on, "");
-                ui.add_enabled(self.null_token_on, egui::TextEdit::singleline(&mut self.null_token).desired_width(70.0));
-            });
-            ui.label("Empty as NULL");
-            ui.checkbox(&mut o.empty_as_null, "");
-            ui.end_row();
-            ui.label("Batch size");
-            ui.add(egui::DragValue::new(&mut o.batch_size).range(1..=10_000));
-            ui.label("Max errors kept");
-            ui.add(egui::DragValue::new(&mut o.max_errors).range(1..=10_000));
-            ui.end_row();
-        });
+    fn setup(&self, ctx: &AppCtx) -> Setup {
+        let source = self.source_server.and_then(|id| ctx.server(id)).map(|s| s.name.clone()).unwrap_or_default();
+        Setup {
+            kind: self.kind,
+            target_connection: self.server.name.clone(),
+            database: self.database.clone(),
+            source_connection: source,
+            source_db: self.source_db.clone(),
+            file: self.file.clone(),
+            items: self.items.clone(),
+            options: self.options,
+        }
+    }
+
+    /// A new scheduled job for the one chosen file.
+    fn schedule(&self, ctx: &mut AppCtx) {
+        let Some(item) = self.items.iter().find(|i| i.include) else { return };
+        let mut source = self.file.clone();
+        if let Some(f) = ImportFormat::from_path(&item.from) {
+            source.format = f;
+        }
+        source.sheet = item.sheet.clone();
+        let task = ImportTask {
+            target: Endpoint::new(self.server.name.clone(), self.database.clone()),
+            table: item.target.clone(),
+            file: item.from.clone(),
+            truncate: item.existing == Existing::Truncate,
+            source,
+            mapping: item.mapping.iter().enumerate().filter_map(|(i, t)| Some((i, t.clone()?))).collect(),
+            options: self.options,
+        };
+        let job = Job::new(format!("Import {}", item.target), JobTask::Import(Box::new(task)));
+        ctx.push(Action::OpenTab(Box::new(super::schedules::SchedulesTab::editing(job))));
+    }
+
+    fn apply_setup(&mut self, ctx: &AppCtx, s: Setup) {
+        let find = |name: &str| ctx.servers.values().find(|h| h.name == name);
+        if let Some(h) = find(&s.target_connection) {
+            self.server = h.clone();
+        }
+        (self.kind, self.database, self.file, self.options) = (s.kind, s.database, s.file, s.options);
+        self.read_with = self.file.clone();
+        self.source_server = find(&s.source_connection).map(|h| h.id);
+        self.source_db = s.source_db;
+        self.source_listed = self.source_server.map(|id| (id, self.source_db.clone()));
+        self.items = s.items;
+        self.reset_sources();
+        if self.kind == Kind::Odbc {
+            self.items.clear();
+            self.error = Some("ODBC passwords are not saved: connect to the source again.".into());
+        }
+    }
+
+    fn target_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut o.transaction, "Single transaction (all or nothing)");
-            ui.add_enabled(!o.transaction, egui::Checkbox::new(&mut o.stop_on_error, "Stop on first error"));
-            ui.checkbox(&mut o.disable_fk_checks, "Disable foreign key checks");
+            ui.label(RichText::new("Import into").strong());
+            let mut servers: Vec<&ServerHandle> = ctx.servers.values().collect();
+            servers.sort_by(|a, b| a.name.cmp(&b.name));
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("imp_target").selected_text(&self.server.name).width(150.0).show_ui(ui, |ui| {
+                for s in servers {
+                    if ui.selectable_label(s.id == self.server.id, &s.name).clicked() && s.id != self.server.id {
+                        picked = Some(s.clone());
+                    }
+                }
+            });
+            if let Some(s) = picked {
+                self.server = s;
+                self.database.clear();
+                self.tables.clear();
+                self.reread();
+            }
+            let text = if self.database.is_empty() { "Choose database…" } else { self.database.as_str() };
+            let mut db = None;
+            egui::ComboBox::from_id_salt("imp_target_db").selected_text(text).width(170.0).show_ui(ui, |ui| {
+                for d in &self.databases {
+                    if ui.selectable_label(*d == self.database, d).clicked() {
+                        db = Some(d.clone());
+                    }
+                }
+            });
+            if let Some(d) = db {
+                self.database = d;
+                self.preset = None;
+            }
+            ui.separator();
+            if ui.button("Load setup…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Import setup", &["json"]).pick_file() {
+                    let read = std::fs::read(&p).map_err(|e| e.to_string());
+                    match read.and_then(|b| serde_json::from_slice::<Setup>(&b).map_err(|e| e.to_string())) {
+                        Ok(s) => self.apply_setup(ctx, s),
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+            }
+            let one = self.kind == Kind::Files && self.items.iter().filter(|i| i.include).count() == 1;
+            let tip = "Run this import from a saved job (one file into one existing table)";
+            if ui.add_enabled(one, egui::Button::new("Schedule…")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                self.schedule(ctx);
+            }
+            if ui.add_enabled(!self.items.is_empty(), egui::Button::new("Save setup…")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().set_file_name("import.json").add_filter("Import setup", &["json"]).save_file() {
+                    let done = serde_json::to_vec_pretty(&self.setup(ctx))
+                        .map_err(|e| e.to_string())
+                        .and_then(|b| std::fs::write(&p, b).map_err(|e| e.to_string()));
+                    match done {
+                        Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
+                        Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+                    }
+                }
+            }
         });
     }
 
-    fn mapping_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(Ok(p)) = &self.preview else { return };
-        ui.label(RichText::new("Column mapping").strong());
-        egui::ScrollArea::vertical().id_salt("imp_map").max_height(180.0).show(ui, |ui| {
-            egui::Grid::new("imp_map_grid").striped(true).num_columns(3).spacing([14.0, 4.0]).show(ui, |ui| {
-                for (i, src) in p.columns.iter().enumerate() {
-                    ui.label(src);
-                    ui.label("➡");
-                    let Some(slot) = self.mapping.get_mut(i) else { continue };
-                    let text = slot.clone().unwrap_or_else(|| "(skip)".into());
-                    egui::ComboBox::from_id_salt(("imp_col", i)).selected_text(text).show_ui(ui, |ui| {
-                        ui.selectable_value(slot, None, "(skip)");
-                        for t in &self.target_cols {
-                            ui.selectable_value(slot, Some(t.clone()), t);
+    fn source_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        let before = self.kind;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Source").strong());
+            ui.selectable_value(&mut self.kind, Kind::Files, "Files (CSV, JSON, XML, Excel)");
+            ui.selectable_value(&mut self.kind, Kind::Connection, "Another connection");
+            ui.add_enabled_ui(cfg!(windows), |ui| {
+                ui.selectable_value(&mut self.kind, Kind::Odbc, "ODBC source")
+                    .on_disabled_hover_text("ODBC sources are available on Windows");
+            });
+        });
+        if before != self.kind {
+            self.items.clear();
+            self.source_listed = None;
+            self.reset_sources();
+        }
+        match self.kind {
+            Kind::Files => self.files_ui(ui),
+            Kind::Connection => self.connection_ui(ui, ctx),
+            Kind::Odbc => self.odbc_ui(ui),
+        }
+    }
+
+    fn files_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Choose file(s)…").clicked() {
+                let dialog = rfd::FileDialog::new().add_filter("Data files", &TEXT_FILES).add_filter("All files", &["*"]);
+                if let Some(paths) = dialog.pick_files() {
+                    self.set_files(&paths);
+                }
+            }
+            if ui.button("Folder of text files…").on_hover_text("One table per file").clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.set_files(&folder_files(&dir));
+                }
+            }
+            match self.items.as_slice() {
+                [] => ui.label(RichText::new("No file chosen").color(theme::muted(ui))),
+                [one] => ui.label(&one.from),
+                many => ui.label(format!("{} tables", many.len())),
+            };
+        });
+        if self.items.is_empty() {
+            return;
+        }
+        let is = |f: ImportFormat| self.items.iter().any(|i| ImportFormat::from_path(&i.from).unwrap_or(self.file.format) == f);
+        let (csv, xml, excel) = (is(ImportFormat::Csv), is(ImportFormat::Xml), is(ImportFormat::Excel));
+        let found = self.charset_found.clone();
+        let o = &mut self.file;
+        ui.horizontal_wrapped(|ui| {
+            if csv {
+                ui.label("Delimiter");
+                let mut shown = o.delimiter.replace('\t', "\\t");
+                if ui.add(egui::TextEdit::singleline(&mut shown).desired_width(30.0)).changed() {
+                    o.delimiter = shown.replace("\\t", "\t");
+                }
+                for (label, slot) in [("Enclosed by", &mut o.enclosure), ("Escaped by", &mut o.escape)] {
+                    ui.label(label);
+                    let mut text = slot.map(String::from).unwrap_or_default();
+                    if ui.add(egui::TextEdit::singleline(&mut text).desired_width(20.0).char_limit(1)).changed() {
+                        *slot = text.chars().next();
+                    }
+                }
+                ui.label("Line end");
+                let text = match &o.line_end {
+                    LineEnd::Auto => "Automatic",
+                    LineEnd::Custom(s) if s == "\n" => "LF",
+                    LineEnd::Custom(s) if s == "\r\n" => "CR LF",
+                    LineEnd::Custom(s) if s == "\r" => "CR",
+                    LineEnd::Custom(_) => "Other",
+                };
+                egui::ComboBox::from_id_salt("imp_eol").selected_text(text).width(90.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut o.line_end, LineEnd::Auto, "Automatic");
+                    for (v, l) in [("\n", "LF"), ("\r\n", "CR LF"), ("\r", "CR")] {
+                        ui.selectable_value(&mut o.line_end, LineEnd::Custom(v.into()), l);
+                    }
+                });
+                ui.label("NULL text");
+                let mut null = o.null_token.clone().unwrap_or_default();
+                if ui.add(egui::TextEdit::singleline(&mut null).desired_width(50.0)).changed() {
+                    o.null_token = (!null.is_empty()).then_some(null);
+                }
+                ui.checkbox(&mut o.empty_as_null, "Empty is NULL");
+            }
+            if csv || excel {
+                ui.checkbox(&mut o.has_header, "First line has column names");
+                ui.label("Skip rows");
+                ui.add(egui::DragValue::new(&mut o.skip_rows).range(0..=1_000_000));
+            }
+            if xml {
+                ui.label("Rows identified by");
+                ui.add(egui::TextEdit::singleline(&mut o.row_tag).desired_width(80.0));
+            }
+            if !excel {
+                ui.label("Character set");
+                let text = match o.charset.as_str() {
+                    "" => format!("Detect ({found})"),
+                    c => c.to_string(),
+                };
+                egui::ComboBox::from_id_salt("imp_charset").selected_text(text).width(140.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut o.charset, String::new(), "Detect");
+                    for c in reader::CHARSETS {
+                        ui.selectable_value(&mut o.charset, c.to_string(), c);
+                    }
+                });
+            }
+        });
+        // Not while a box is still being typed in.
+        if self.read_with != self.file && !ui.ctx().egui_wants_keyboard_input() {
+            self.read_with = self.file.clone();
+            self.reread();
+        }
+    }
+
+    fn connection_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        ui.horizontal(|ui| {
+            let mut servers: Vec<&ServerHandle> = ctx.servers.values().collect();
+            servers.sort_by(|a, b| a.name.cmp(&b.name));
+            let current = self.source_server.and_then(|id| ctx.server(id));
+            let text = current.map_or("Choose connection…", |s| s.name.as_str());
+            egui::ComboBox::from_id_salt("imp_source").selected_text(text).width(150.0).show_ui(ui, |ui| {
+                for s in servers {
+                    if ui.selectable_label(self.source_server == Some(s.id), &s.name).clicked() {
+                        self.source_server = Some(s.id);
+                        self.source_db.clear();
+                        self.items.clear();
+                    }
+                }
+            });
+            let text = if self.source_db.is_empty() { "Choose database…" } else { self.source_db.as_str() };
+            egui::ComboBox::from_id_salt("imp_source_db").selected_text(text).width(170.0).show_ui(ui, |ui| {
+                for d in &self.source_dbs {
+                    ui.selectable_value(&mut self.source_db, d.clone(), d);
+                }
+            });
+            let ready = self.source_server.is_some() && !self.source_db.is_empty();
+            if ui.add_enabled(ready, egui::Button::new("Add a query…")).on_hover_text("Import the result of a SELECT").clicked() {
+                self.add_query();
+            }
+        });
+    }
+
+    fn add_query(&mut self) {
+        let item = Item { include: true, query: "SELECT ".into(), target: "query_result".into(), ..Default::default() };
+        self.items.insert(0, item);
+        self.reset_sources();
+        // Wait for the user to write the query before reading it.
+        self.items[0].loaded = Some(Err("Write the query, then press Read.".into()));
+    }
+
+    #[cfg(not(windows))]
+    fn odbc_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label("ODBC sources are available on Windows.");
+    }
+
+    #[cfg(windows)]
+    fn odbc_ui(&mut self, ui: &mut egui::Ui) {
+        use sqlvanta_core::io::odbc;
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("imp_dsn").selected_text("Data sources (DSN)").width(170.0).show_ui(ui, |ui| {
+                if self.odbc.dsns.is_empty() {
+                    ui.label("Press Refresh to list them");
+                }
+                for (name, driver) in &self.odbc.dsns {
+                    if ui.selectable_label(false, format!("{name}  ({driver})")).clicked() {
+                        self.odbc.connect = odbc::attribute("DSN", name);
+                    }
+                }
+            });
+            if ui.button("Refresh").clicked() || self.odbc.dsns.is_empty() && ui.is_visible() && self.odbc.connect.is_empty() {
+                match odbc::data_sources() {
+                    Ok(d) => {
+                        self.odbc.dsns = d
+                            .into_iter()
+                            .map(|d| (d.name, format!("{}, {}", d.driver, if d.system { "system" } else { "user" })))
+                            .collect();
+                    }
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+                if self.odbc.connect.is_empty() {
+                    self.odbc.connect = "DSN=".into();
+                }
+            }
+            if ui.button("File DSN…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("File DSN", &["dsn"]).pick_file() {
+                    self.odbc.connect = odbc::attribute("FILEDSN", &p.display().to_string());
+                }
+            }
+            if ui.button("Access or Excel file…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Access, Excel", &["mdb", "accdb", "xls", "xlsx"]).pick_file() {
+                    if let Some(c) = odbc::file_connection_string(&p.display().to_string()) {
+                        self.odbc.connect = c;
+                    }
+                }
+            }
+            if ui.button("ODBC administrator").clicked() {
+                if let Err(e) = std::process::Command::new("odbcad32.exe").spawn() {
+                    self.error = Some(format!("Cannot open the ODBC administrator: {e}"));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Connection string");
+            ui.add(egui::TextEdit::singleline(&mut self.odbc.connect).desired_width(360.0));
+            ui.label("User");
+            ui.add(egui::TextEdit::singleline(&mut self.odbc.user).desired_width(100.0));
+            ui.label("Password");
+            ui.add(egui::TextEdit::singleline(&mut self.odbc.password).password(true).desired_width(100.0));
+            let busy = self.odbc.task.is_some();
+            if ui.add_enabled(!busy && !self.odbc.connect.trim().is_empty(), egui::Button::new("Connect")).clicked() {
+                self.odbc.full = odbc::connection_string(&self.odbc.connect, &self.odbc.user, &self.odbc.password);
+                let full = self.odbc.full.clone();
+                self.error = None;
+                self.odbc.task = Some(runtime::spawn(ui.ctx(), async move { odbc::open(&full).map_err(|e| e.to_string()) }));
+            }
+            if busy {
+                ui.spinner();
+            }
+            let connected = self.odbc.source.is_some();
+            if ui.add_enabled(connected, egui::Button::new("Add a query…")).clicked() {
+                self.add_query();
+            }
+        });
+    }
+
+    fn items_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.small_button("All").clicked() {
+                self.items.iter_mut().for_each(|i| i.include = true);
+            }
+            if ui.small_button("None").clicked() {
+                self.items.iter_mut().for_each(|i| i.include = false);
+            }
+        });
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (n, item) in self.items.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut item.include, "");
+                    let name = if !item.query.is_empty() {
+                        "(query)".to_string()
+                    } else if !item.sheet.is_empty() {
+                        item.sheet.clone()
+                    } else {
+                        Path::new(&item.from).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+                    };
+                    if ui.selectable_label(self.current == n, name).clicked() {
+                        self.current = n;
+                    }
+                });
+            }
+        });
+    }
+
+    fn item_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        let n = self.current;
+        let exists = self.items.get(n).is_some_and(|i| self.exists(i));
+        let kind = self.kind;
+        let loading = self.loading.as_ref().is_some_and(|l| l.0 == n);
+        let Some(item) = self.items.get_mut(n) else {
+            ui.label(RichText::new("Choose a source above.").color(theme::muted(ui)));
+            return;
+        };
+        let mut reread = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Target table");
+            if ui.add(egui::TextEdit::singleline(&mut item.target).desired_width(200.0)).changed() {
+                (item.mapping, item.sql) = (Vec::new(), None);
+            }
+            egui::ComboBox::from_id_salt("imp_existing_table").selected_text("Existing…").width(90.0).show_ui(ui, |ui| {
+                for t in &self.tables {
+                    if ui.selectable_label(*t == item.target, t).clicked() {
+                        item.target = t.clone();
+                        (item.mapping, item.sql) = (Vec::new(), None);
+                    }
+                }
+            });
+            if exists {
+                ui.label("The table exists:");
+                let before = item.existing;
+                egui::ComboBox::from_id_salt("imp_existing").selected_text(item.existing.label()).show_ui(ui, |ui| {
+                    for e in Existing::ALL {
+                        ui.selectable_value(&mut item.existing, e, e.label());
+                    }
+                });
+                if before != item.existing {
+                    (item.mapping, item.sql) = (Vec::new(), None);
+                }
+            } else {
+                ui.label(RichText::new("new table").color(theme::SUCCESS));
+            }
+            ui.checkbox(&mut item.structure_only, "Structure only");
+        });
+        if kind != Kind::Files {
+            if item.query.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label("WHERE");
+                    let w = ui.add(egui::TextEdit::singleline(&mut item.where_clause).desired_width(420.0));
+                    reread |= w.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    reread |= ui.button("Read").clicked();
+                });
+            } else {
+                ui.add(egui::TextEdit::multiline(&mut item.query).code_editor().desired_rows(2).desired_width(f32::INFINITY));
+                reread |= ui.button("Read").clicked();
+            }
+        }
+        if reread {
+            (item.loaded, item.design, item.sql, item.mapping) = (None, None, None, Vec::new());
+            return;
+        }
+        if loading {
+            ui.spinner();
+            return;
+        }
+        let loaded = match &item.loaded {
+            Some(Ok(l)) => l.clone(),
+            Some(Err(e)) => {
+                ui.colored_label(theme::DANGER, e);
+                return;
+            }
+            None => return,
+        };
+        let create_new = !exists || item.existing == Existing::Drop;
+        if create_new {
+            if item.design.is_none() || item.mapping.len() != loaded.columns.len() {
+                item.design.get_or_insert_with(|| loaded.design.clone());
+                if item.mapping.len() != loaded.columns.len() {
+                    item.mapping = loaded.columns.iter().cloned().map(Some).collect();
+                }
+            }
+        } else if item.mapping.len() != loaded.columns.len() {
+            let by_position = kind == Kind::Files
+                && !self.file.has_header
+                && matches!(ImportFormat::from_path(&item.from), Some(ImportFormat::Csv | ImportFormat::Excel));
+            let target = item.target.clone();
+            match self.columns.get(&target) {
+                Some(Ok(cols)) => item.mapping = auto_mapping(&loaded.columns, cols, by_position),
+                Some(Err(e)) => {
+                    ui.colored_label(theme::DANGER, e);
+                }
+                None => {
+                    if self.columns_task.is_none() {
+                        let (s, db, t) = (self.server.session.clone(), self.database.clone(), target.clone());
+                        let task = runtime::spawn(ui.ctx(), async move {
+                            let mut c = s.conn().await.map_err(|e| e.to_string())?;
+                            let cols = c.columns(&db, &t).await.map_err(|e| e.to_string())?;
+                            Ok(cols.into_iter().map(|c| c.name).collect())
+                        });
+                        self.columns_task = Some((target, task));
+                    }
+                    ui.spinner();
+                }
+            }
+        }
+        let loaded = &loaded;
+        let preview_height = (ui.available_height() * 0.38).clamp(90.0, 260.0);
+        egui::Panel::bottom(egui::Id::unique("imp_preview_panel"))
+            .resizable(true)
+            .default_size(preview_height)
+            .min_size(70.0)
+            .show(ui, |ui| preview_ui(ui, loaded));
+        egui::CentralPanel::default().show(ui, |ui| {
+            if create_new {
+                let dialect = self.server.session.dialect();
+                let columns = loaded.columns.clone();
+                self.design_ui(ui, ctx, n, &columns, dialect);
+            } else {
+                let cols = self.columns.get(&self.items[n].target).and_then(|c| c.as_ref().ok()).cloned().unwrap_or_default();
+                mapping_ui(ui, &mut self.items[n].mapping, &loaded.columns, &cols);
+            }
+        });
+    }
+
+    /// Editable definition of the new table.
+    fn design_ui(&mut self, ui: &mut egui::Ui, _ctx: &AppCtx, n: usize, source: &[String], dialect: Dialect) {
+        let mysql = dialect == Dialect::MySql;
+        let item = &mut self.items[n];
+        let Some(design) = &mut item.design else { return };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("New table").strong());
+            if mysql {
+                ui.label("Engine");
+                let text = if design.engine.is_empty() { "Server default" } else { design.engine.as_str() };
+                egui::ComboBox::from_id_salt("imp_engine").selected_text(text).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut design.engine, String::new(), "Server default");
+                    for e in ["InnoDB", "MyISAM", "MEMORY", "Aria", "ARCHIVE"] {
+                        ui.selectable_value(&mut design.engine, e.to_string(), e);
+                    }
+                });
+            }
+            let mut edit = item.sql.is_some();
+            if ui.checkbox(&mut edit, "Edit CREATE TABLE").changed() {
+                item.sql = edit.then(|| self.sql_text.1.clone());
+            }
+            if !design.indexes.is_empty() || !design.foreign_keys.is_empty() {
+                ui.label(format!("{} index(es), {} foreign key(s) come along", design.indexes.len(), design.foreign_keys.len()));
+            }
+        });
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            if let Some(sql) = &mut item.sql {
+                ui.add(egui::TextEdit::multiline(sql).code_editor().desired_width(f32::INFINITY).desired_rows(8));
+                return;
+            }
+            egui::Grid::new("imp_design").striped(true).spacing([8.0, 3.0]).show(ui, |ui| {
+                let mut heads = vec!["Import", "Column", "Type", "Length", "Default", "PK", "Not null"];
+                if mysql {
+                    heads.push("Unsigned");
+                }
+                heads.push("Auto incr.");
+                for h in heads {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for (i, c) in design.columns.iter_mut().enumerate() {
+                    let mut on = item.mapping.get(i).is_some_and(Option::is_some);
+                    if ui.checkbox(&mut on, "").changed() {
+                        if let Some(m) = item.mapping.get_mut(i) {
+                            *m = on.then(|| c.name.clone());
                         }
-                    });
+                    }
+                    let text = |ui: &mut egui::Ui, v: &mut String, w: f32| {
+                        ui.add_sized([w, ui.spacing().interact_size.y], egui::TextEdit::singleline(v)).changed()
+                    };
+                    if text(ui, &mut c.name, 150.0) && on {
+                        item.mapping[i] = Some(c.name.clone());
+                    }
+                    text(ui, &mut c.data_type, 100.0);
+                    text(ui, &mut c.length, 55.0);
+                    text(ui, &mut c.default, 90.0);
+                    ui.checkbox(&mut c.primary, "");
+                    ui.checkbox(&mut c.not_null, "");
+                    if mysql {
+                        ui.checkbox(&mut c.unsigned, "");
+                    }
+                    ui.checkbox(&mut c.auto_increment, "");
                     ui.end_row();
                 }
             });
+            // The statement as it will be run.
+            let (table, _) = design_for(design, source, &item.mapping);
+            let key = format!("{table:?}|{}|{}|{:?}", self.database, item.target, self.server.id);
+            if let Some((k, task)) = &mut self.sql_task {
+                if let Some(r) = task.take() {
+                    let text = r.map(|v| v.join(";\n") + ";").unwrap_or_else(|e| format!("-- {e}"));
+                    self.sql_text = (k.clone(), text);
+                    self.sql_task = None;
+                }
+            } else if self.sql_text.0 != key {
+                let (s, db, name) = (self.server.session.clone(), self.database.clone(), item.target.clone());
+                let task = runtime::spawn(ui.ctx(), async move {
+                    let c = s.conn().await.map_err(|e| e.to_string())?;
+                    table.create_sql(&c, &db, &name).map_err(|e| e.to_string())
+                });
+                self.sql_task = Some((key, task));
+            }
+            ui.add_space(6.0);
+            ui.add(egui::TextEdit::multiline(&mut self.sql_text.1.as_str()).code_editor().desired_width(f32::INFINITY));
         });
-        if ui.small_button("Reset mapping").clicked() {
-            self.automap();
-        }
     }
 
-    fn preview_ui(&mut self, ui: &mut egui::Ui) {
-        match &self.preview {
-            Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
-            }
-            Some(Ok(p)) => {
-                ui.label(RichText::new(format!("Preview (first {} rows)", p.rows.len())).strong());
-                if p.columns.is_empty() {
-                    return;
+    fn bottom_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        let dialect = self.server.session.dialect();
+        let o = &mut self.options;
+        if !o.mode.supported(dialect) {
+            o.mode = ImportMode::Insert;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Rows");
+            egui::ComboBox::from_id_salt("imp_mode").selected_text(o.mode.label()).show_ui(ui, |ui| {
+                for m in ImportMode::ALL {
+                    ui.add_enabled_ui(m.supported(dialect), |ui| ui.selectable_value(&mut o.mode, m, m.label()));
                 }
-                let h = 22.0;
-                TableBuilder::new(ui)
-                    .id_salt("imp_preview")
-                    .striped(true)
-                    .max_scroll_height(200.0)
-                    .columns(Column::auto().at_least(60.0).clip(true), p.columns.len())
-                    .header(h, |mut row| {
-                        for c in &p.columns {
-                            row.col(|ui| {
-                                ui.strong(c);
-                            });
-                        }
-                    })
-                    .body(|body| {
-                        body.rows(h, p.rows.len(), |mut row| {
-                            let r = &p.rows[row.index()];
-                            for i in 0..p.columns.len() {
-                                row.col(|ui| match r.get(i) {
-                                    Some(Some(v)) => {
-                                        ui.label(v);
-                                    }
-                                    _ => {
-                                        ui.label(RichText::new("NULL").italics().color(theme::muted(ui)));
-                                    }
-                                });
-                            }
-                        });
-                    });
-            }
-            None => {}
-        }
-    }
-
-    fn report_ui(&mut self, ui: &mut egui::Ui) {
-        if let Some(run) = &self.run {
-            let p = run.progress.lock().map(|g| *g).unwrap_or(ImportProgress { rows_read: 0, rows_affected: 0, rows_failed: 0 });
-            ui.add(egui::ProgressBar::new(0.0).animate(true));
-            ui.label(format!("{} rows read · {} affected · {} failed", p.rows_read, p.rows_affected, p.rows_failed));
-        }
-        match &self.report {
-            Some(Ok(r)) => {
-                let colour = if r.ok() { theme::SUCCESS } else { theme::WARNING };
-                let state = if r.cancelled {
-                    " (cancelled)"
-                } else if r.rolled_back {
-                    " (rolled back)"
-                } else if r.aborted {
-                    " (stopped at the first error)"
-                } else {
-                    ""
+            });
+            ui.label("Batch");
+            ui.add(egui::DragValue::new(&mut o.batch_size).range(1..=10_000));
+            ui.checkbox(&mut o.transaction, "All or nothing per table");
+            ui.add_enabled(!o.transaction, egui::Checkbox::new(&mut o.stop_on_error, "Stop on first error"));
+            ui.checkbox(&mut o.disable_fk_checks, "Disable foreign key checks");
+        });
+        let has_tables = self.kind != Kind::Files;
+        if has_tables {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Source rows after import");
+                let text = match self.action {
+                    SourceAction::Keep => "Keep",
+                    SourceAction::Delete => "Delete them",
+                    SourceAction::Update(_) => "Update them",
                 };
-                ui.colored_label(
-                    colour,
-                    format!("{} rows read, {} affected, {} failed{state}", r.rows_read, r.rows_affected, r.rows_failed),
-                );
-                if !r.ignored_columns.is_empty() {
-                    ui.label(RichText::new(format!("Ignored columns: {}", r.ignored_columns.join(", "))).color(theme::muted(ui)));
+                egui::ComboBox::from_id_salt("imp_action").selected_text(text).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.action, SourceAction::Keep, "Keep");
+                    ui.selectable_value(&mut self.action, SourceAction::Delete, "Delete them");
+                    let update = matches!(self.action, SourceAction::Update(_));
+                    if ui.selectable_label(update, "Update them").clicked() {
+                        self.action = SourceAction::Update(String::new());
+                    }
+                });
+                if matches!(self.action, SourceAction::Update(_)) {
+                    ui.label("SET");
+                    ui.add(egui::TextEdit::singleline(&mut self.action_set).hint_text("imported = 1").desired_width(260.0));
                 }
-                if !r.errors.is_empty() {
-                    egui::ScrollArea::vertical().id_salt("imp_errors").max_height(200.0).show(ui, |ui| {
-                        egui::Grid::new("imp_err_grid").striped(true).num_columns(2).show(ui, |ui| {
-                            ui.label(RichText::new("Row").strong());
-                            ui.label(RichText::new("Error").strong());
-                            ui.end_row();
-                            for e in &r.errors {
-                                ui.label(e.row.to_string());
-                                ui.colored_label(theme::DANGER, &e.message);
-                                ui.end_row();
-                            }
-                        });
-                    });
-                }
-            }
-            Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
-            }
-            None => {}
+            });
+        } else {
+            self.action = SourceAction::Keep;
         }
+        ui.horizontal(|ui| {
+            if let Some(run) = &self.run {
+                if ui.button("Stop").clicked() {
+                    run.cancel.cancel();
+                }
+                let (n, total, table, p) = run.progress.lock().map(|g| g.clone()).unwrap_or_else(|p| p.into_inner().clone());
+                ui.spinner();
+                ui.label(format!(
+                    "{table} ({}/{total}): {} rows read, {} affected, {} failed",
+                    n + 1,
+                    p.rows_read,
+                    p.rows_affected,
+                    p.rows_failed
+                ));
+                return;
+            }
+            let blocked = self.blocked();
+            let incomplete = matches!(&self.action, SourceAction::Update(_)) && self.action_set.trim().is_empty();
+            if ui.add_enabled(blocked.is_none() && !incomplete, egui::Button::new("⬇ Start import")).clicked() {
+                let destructive = self.action != SourceAction::Keep
+                    || self.options.mode == ImportMode::Replace
+                    || self.items.iter().any(|i| i.include && self.exists(i) && matches!(i.existing, Existing::Drop | Existing::Truncate));
+                if destructive {
+                    self.ask = true;
+                } else {
+                    let egui_ctx = ui.ctx().clone();
+                    self.start(&egui_ctx, ctx);
+                }
+            }
+            if let Some(why) = blocked {
+                ui.label(RichText::new(why).color(theme::muted(ui)));
+            }
+        });
+        if !self.report.is_empty() {
+            report_ui(ui, &self.report);
+        }
+    }
+
+    /// Exactly what the import will destroy.
+    fn warning(&self) -> String {
+        let mut lines = Vec::new();
+        for i in self.items.iter().filter(|i| i.include && self.exists(i)) {
+            match i.existing {
+                Existing::Drop => lines.push(format!("Table '{}' is dropped and created again.", i.target)),
+                Existing::Truncate => lines.push(format!("All rows of table '{}' are deleted first.", i.target)),
+                _ => {}
+            }
+        }
+        if self.options.mode == ImportMode::Replace {
+            lines.push("Rows with the same key as an imported row are replaced.".into());
+        }
+        match self.action {
+            SourceAction::Delete => lines.push("The imported rows are DELETED FROM THE SOURCE.".into()),
+            SourceAction::Update(_) => lines.push(format!("The imported rows of the SOURCE are updated: SET {}", self.action_set)),
+            SourceAction::Keep => {}
+        }
+        format!("Target: database '{}' on {}.\n{}\nThis cannot be undone.", self.database, self.server.name, lines.join("\n"))
     }
 }
 
-/// Pick a target column for every source column: by name (case-insensitive),
-/// otherwise by position when `by_position` (headerless CSV).
-pub fn auto_mapping(source: &[String], target: &[String], by_position: bool) -> Vec<Option<String>> {
-    source
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            if by_position {
-                return target.get(i).cloned();
+fn mapping_ui(ui: &mut egui::Ui, mapping: &mut [Option<String>], source: &[String], target: &[String]) {
+    ui.label(RichText::new("Column mapping").strong());
+    egui::ScrollArea::vertical().id_salt("imp_map").auto_shrink([false, false]).show(ui, |ui| {
+        egui::Grid::new("imp_map_grid").striped(true).num_columns(3).spacing([14.0, 4.0]).show(ui, |ui| {
+            for (i, (src, slot)) in source.iter().zip(mapping).enumerate() {
+                ui.label(src);
+                ui.label("➡");
+                let text = slot.clone().unwrap_or_else(|| "(skip)".into());
+                egui::ComboBox::from_id_salt(("imp_col", i)).selected_text(text).width(200.0).show_ui(ui, |ui| {
+                    ui.selectable_value(slot, None, "(skip)");
+                    for t in target {
+                        ui.selectable_value(slot, Some(t.clone()), t);
+                    }
+                });
+                ui.end_row();
             }
-            target.iter().find(|t| t.eq_ignore_ascii_case(s.trim())).cloned()
-        })
-        .collect()
+        });
+    });
 }
 
-/// Turn the UI choices into the core column map (skipped columns omitted).
-pub fn build_mapping(source: &[String], choices: &[Option<String>], use_names: bool) -> Vec<ColumnMap> {
-    source
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| {
-            let target = choices.get(i)?.clone()?;
-            let source = if use_names { SourceRef::Name(s.clone()) } else { SourceRef::Index(i) };
-            Some(ColumnMap { source, target })
-        })
-        .collect()
+fn preview_ui(ui: &mut egui::Ui, loaded: &Loaded) {
+    ui.label(RichText::new(format!("Preview (first {} rows)", loaded.preview.len())).strong());
+    if loaded.columns.is_empty() {
+        return;
+    }
+    let h = 20.0;
+    egui::ScrollArea::horizontal().id_salt("imp_preview_scroll").show(ui, |ui| {
+        TableBuilder::new(ui)
+            .id_salt("imp_preview")
+            .striped(true)
+            .columns(Column::initial(110.0).at_least(50.0).clip(true).resizable(true), loaded.columns.len())
+            .header(h, |mut row| {
+                for c in &loaded.columns {
+                    row.col(|ui| {
+                        ui.strong(c);
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(h, loaded.preview.len(), |mut row| {
+                    let r = &loaded.preview[row.index()];
+                    for i in 0..loaded.columns.len() {
+                        row.col(|ui| match r.values.get(i) {
+                            Some(c) if !c.is_null() => {
+                                ui.label(c.display().chars().take(120).collect::<String>());
+                            }
+                            _ => {
+                                ui.label(RichText::new("NULL").italics().color(theme::muted(ui)));
+                            }
+                        });
+                    }
+                });
+            });
+    });
+}
+
+fn report_ui(ui: &mut egui::Ui, report: &[(String, Result<ImportReport, String>)]) {
+    egui::ScrollArea::vertical().id_salt("imp_report").max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
+        for (table, r) in report {
+            match r {
+                Err(e) => {
+                    ui.colored_label(theme::DANGER, format!("{table}: {e}"));
+                }
+                Ok(r) => {
+                    let state = if r.cancelled {
+                        " (stopped)"
+                    } else if r.rolled_back {
+                        " (rolled back)"
+                    } else if r.aborted {
+                        " (stopped at the first error)"
+                    } else {
+                        ""
+                    };
+                    let colour = if r.ok() { theme::SUCCESS } else { theme::WARNING };
+                    let created = if r.created { "created, " } else { "" };
+                    ui.colored_label(
+                        colour,
+                        format!(
+                            "{table}: {created}{} rows read, {} affected, {} failed{state} {}",
+                            r.rows_read, r.rows_affected, r.rows_failed, r.note
+                        ),
+                    );
+                    for e in &r.errors {
+                        ui.colored_label(theme::DANGER, format!("    line {}: {}", e.line, e.message));
+                    }
+                }
+            }
+        }
+    });
 }
 
 impl TabView for ImportTab {
     fn title(&self) -> String {
-        format!("Import · {}", self.table)
+        match &self.preset {
+            Some(t) => format!("Import · {t}"),
+            None => format!("Import · {}", if self.database.is_empty() { &self.server.name } else { &self.database }),
+        }
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::DbImport
@@ -400,85 +1410,45 @@ impl TabView for ImportTab {
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }
+    fn dirty(&self) -> bool {
+        self.run.is_some()
+    }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        if self.server.session.kind() != EngineKind::MySql {
-            ui.add_space(20.0);
-            ui.label(
-                RichText::new(format!(
-                    "Import is available for MySQL and MariaDB tables; {} is not supported yet.",
-                    self.server.session.kind().label()
-                ))
-                .color(theme::muted(ui)),
-            );
-            return;
-        }
         let egui_ctx = ui.ctx().clone();
-        if !self.cols_loaded {
-            self.cols_loaded = true;
-            let (sess, db, table) = (self.server.session.clone(), self.database.clone(), self.table.clone());
-            self.cols_task = runtime::spawn(&egui_ctx, async move {
-                let mut c = sess.conn().await.map_err(|e| e.to_string())?;
-                let cols = c.columns(&db, &table).await.map_err(|e| e.to_string())?;
-                Ok(cols.into_iter().map(|c| c.name).collect())
-            });
-        }
-        self.poll();
+        self.update(&egui_ctx, ctx);
         if self.refresh {
             self.refresh = false;
             ctx.push(Action::Refresh { server: self.server.id, database: Some(self.database.clone()) });
         }
-        if self.run.is_some() {
+        if self.run.is_some() || self.loading.is_some() {
             egui_ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-
-        ui.heading(format!("Import into {}.{}", self.database, self.table));
-        let read_only = self.server.session.profile().read_only;
-        if read_only {
-            ui.colored_label(theme::WARNING, "This connection is read-only; importing is disabled.");
-        }
         let busy = self.run.is_some();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_enabled_ui(!busy, |ui| self.options_ui(ui));
-            if !self.file.trim().is_empty() && self.preview_key.as_deref() != Some(self.key().as_str()) && !self.preview_task.is_running() {
-                self.load_preview(&egui_ctx);
-            }
-            ui.separator();
-            self.preview_ui(ui);
-            ui.add_space(6.0);
-            ui.add_enabled_ui(!busy, |ui| self.mapping_ui(ui));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if busy {
-                    if ui.button("Cancel").clicked() {
-                        if let Some(r) = &self.run {
-                            r.cancel.cancel();
-                        }
-                    }
-                } else {
-                    let mapped = self.mapping.iter().any(|m| m.is_some());
-                    let ready = matches!(&self.preview, Some(Ok(_))) && mapped && !read_only;
-                    if ui.add_enabled(ready, egui::Button::new("⬇ Start import")).clicked() {
-                        if self.opts.mode == ImportMode::Replace {
-                            self.confirm = true;
-                        } else {
-                            self.start(&egui_ctx);
-                        }
-                    }
-                }
+        egui::Panel::top(egui::Id::unique("imp_top")).show(ui, |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                self.target_ui(ui, ctx);
+                self.source_ui(ui, ctx);
             });
-            ui.add_space(6.0);
-            self.report_ui(ui);
+            if let Some(e) = &self.error {
+                ui.colored_label(theme::DANGER, e);
+            }
+            ui.add_space(2.0);
+        });
+        egui::Panel::bottom(egui::Id::unique("imp_bottom")).show(ui, |ui| self.bottom_ui(ui, ctx));
+        if self.items.len() > 1 {
+            egui::Panel::left(egui::Id::unique("imp_items")).resizable(true).default_size(190.0).show(ui, |ui| self.items_ui(ui));
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.add_enabled_ui(!busy, |ui| self.item_ui(ui, ctx));
         });
 
-        if self.confirm {
+        if self.ask {
             let mut decision = None;
-            egui::Modal::new(egui::Id::unique("imp_confirm")).show(&egui_ctx, |ui| {
-                ui.heading("Replace existing rows?");
-                ui.label(format!(
-                    "Rows in {}.{} with the same key as an imported row will be deleted and re-inserted.",
-                    self.database, self.table
-                ));
+            let response = egui::Modal::new(egui::Id::unique("imp_confirm")).show(&egui_ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.heading("Run the import?");
+                ui.label(self.warning());
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("Import").color(theme::DANGER)).clicked() {
                         decision = Some(true);
@@ -488,50 +1458,104 @@ impl TabView for ImportTab {
                     }
                 });
             });
-            match decision {
-                Some(true) => {
-                    self.confirm = false;
-                    self.start(&egui_ctx);
+            if response.should_close() {
+                decision.get_or_insert(false);
+            }
+            if let Some(go) = decision {
+                self.ask = false;
+                if go {
+                    self.start(&egui_ctx, ctx);
                 }
-                Some(false) => self.confirm = false,
-                None => {}
             }
         }
-    }
-
-    fn dirty(&self) -> bool {
-        self.run.is_some()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlvanta_core::db::ddl::{IndexDef, IndexPart};
+    use sqlvanta_core::io::import::NewColumn;
 
-    fn s(v: &[&str]) -> Vec<String> {
-        v.iter().map(|x| x.to_string()).collect()
+    #[test]
+    fn one_item_per_file_or_sheet() {
+        let none = |_: &Path| Vec::new();
+        let items = file_items(&[PathBuf::from("a/cities.csv")], none, Some("towns"));
+        assert_eq!((items[0].target.as_str(), items.len()), ("towns", 1));
+        let two = |_: &Path| vec!["One".to_string(), "Two".to_string()];
+        let items = file_items(&[PathBuf::from("book.xlsx")], two, Some("towns"));
+        assert_eq!(items.iter().map(|i| i.target.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
     }
 
     #[test]
-    fn maps_by_name_case_insensitively() {
-        let m = auto_mapping(&s(&["ID", "Name", "extra"]), &s(&["id", "name", "age"]), false);
-        assert_eq!(m, vec![Some("id".into()), Some("name".into()), None]);
+    fn renames_and_skips_follow_into_indexes() {
+        let column = |n: &str| NewColumn { name: n.into(), ..Default::default() };
+        let index = |c: &str| IndexDef {
+            name: format!("ix_{c}"),
+            parts: vec![IndexPart { column: c.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let mut design = NewTable { columns: vec![column("a2"), column("b")], ..Default::default() };
+        design.indexes = vec![index("a"), index("b")];
+        let source = ["a".to_string(), "b".to_string()];
+        let (t, map) = design_for(&design, &source, &[Some("a2".into()), None]);
+        assert_eq!(t.columns.len(), 1);
+        assert_eq!(map, [(0, "a2".to_string())]);
+        assert_eq!(t.indexes.len(), 1);
+        assert_eq!(t.indexes[0].parts[0].column, "a2");
     }
 
     #[test]
-    fn maps_by_position_without_header() {
-        let m = auto_mapping(&s(&["column1", "column2", "column3"]), &s(&["a", "b"]), true);
-        assert_eq!(m, vec![Some("a".into()), Some("b".into()), None]);
+    fn a_file_becomes_a_new_table_and_refills_it() {
+        use sqlvanta_core::engine::Session;
+        use sqlvanta_core::profile::{ConnectionProfile, EngineKind};
+        let dir = tempfile_dir();
+        let csv = dir.join("towns.csv");
+        std::fs::write(&csv, "id,town\n1,Pune\n2,Kochi\n").unwrap();
+        let db = dir.join("t.db");
+        let _ = std::fs::remove_file(&db);
+        let profile = ConnectionProfile { engine: EngineKind::Sqlite, host: db.display().to_string(), ..Default::default() };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let target = Arc::new(Session::connect(profile, None).await.unwrap());
+            let spec = SourceSpec::File { path: csv.clone(), opts: FileOptions::default() };
+            let mut item = file_item(&csv.display().to_string(), "", "towns".into());
+            item.existing = Existing::Truncate;
+            for exists in [false, true] {
+                let plan = Plan {
+                    target: target.clone(),
+                    database: "main".into(),
+                    jobs: vec![(item.clone(), spec.clone(), exists)],
+                    options: ImportOptions::default(),
+                    action: SourceAction::Keep,
+                };
+                let zero = ImportProgress { rows_read: 0, rows_affected: 0, rows_failed: 0 };
+                let progress = Arc::new(Mutex::new((0, 0, String::new(), zero)));
+                let out = run_all(plan, CancelToken::new(), progress, egui::Context::default()).await;
+                let report = out[0].1.as_ref().unwrap();
+                assert!(report.ok(), "{report:?}");
+                assert_eq!((report.created, report.rows_affected), (!exists, 2));
+            }
+            // Every column skipped is an error, not a silent match by name.
+            item.mapping = vec![None, None];
+            let cancel = CancelToken::new();
+            let plan =
+                Plan { target, database: "main".into(), jobs: Vec::new(), options: ImportOptions::default(), action: SourceAction::Keep };
+            let r = run_one(&plan, &item, &spec, true, &cancel, &mut |_| {}, &mut Vec::new()).await;
+            assert_eq!(r.unwrap_err(), "No column is mapped");
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sqlvanta-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
-    fn builds_core_mapping_skipping_columns() {
-        let src = s(&["x", "y", "z"]);
-        let choices = vec![Some("a".to_string()), None, Some("c".to_string())];
-        let by_name = build_mapping(&src, &choices, true);
-        assert_eq!(by_name.len(), 2);
-        assert_eq!(by_name[1], ColumnMap { source: SourceRef::Name("z".into()), target: "c".into() });
-        let by_index = build_mapping(&src, &choices, false);
-        assert_eq!(by_index[1].source, SourceRef::Index(2));
+    fn a_saved_setup_holds_no_connection_string() {
+        let text = serde_json::to_string(&Setup::default()).unwrap();
+        assert!(!text.contains("connect\"") && !text.contains("password"));
     }
 }

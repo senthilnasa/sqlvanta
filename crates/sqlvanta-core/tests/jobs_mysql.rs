@@ -281,7 +281,7 @@ async fn every_job_type_runs() {
         SchemaSyncTask { source: at(&src), target: at(&dst), apply: true, script_file: script.display().to_string(), ..Default::default() };
     run_job(&Job::new("schema", Task::SchemaSync(Box::new(task))), data, &sessions).await;
     assert!(std::fs::read_to_string(&script).unwrap().contains("CREATE TABLE"));
-    let task = DataSyncTask { source: at(&src), target: at(&dst), chunk_rows: 2, ..Default::default() };
+    let task = DataSyncTask { source: at(&src), target: at(&dst), ..Default::default() };
     run_job(&Job::new("data", Task::DataSync(Box::new(task))), data, &sessions).await;
     assert_eq!(rows_of(&s, &dst).await, rows_of(&s, &src).await);
 

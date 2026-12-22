@@ -29,28 +29,77 @@ pub struct DiffItem {
     pub kind: ObjectKind,
     pub name: String,
     pub status: DiffStatus,
-    /// Statements to run on the target (empty for `Same`). Each is a single
+    /// Statements to run on the target when drops are not wanted. They never
+    /// remove anything that exists only in the target. Each is a single
     /// executable statement without a delimiter.
     pub statements: Vec<String>,
+    /// Statements to run when drops are wanted: makes the target equal to the
+    /// source, removing what the source does not have.
+    pub with_drops: Vec<String>,
     /// The item only removes an object from the target; skipped unless
     /// drops are requested.
     pub destructive: bool,
     /// Human readable one-line description of the difference.
     pub summary: String,
+    /// `CREATE` statement on each side, where the object exists.
+    pub source_sql: Option<String>,
+    pub target_sql: Option<String>,
+    /// Columns, indexes, keys, checks and options of a table.
+    pub children: Vec<ChildDiff>,
+}
+
+/// One part of a table (column, index...) on both sides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChildDiff {
+    /// "Column", "Index", "Foreign key", "Check" or "Option".
+    pub kind: String,
+    pub name: String,
+    pub status: DiffStatus,
+    pub source: Option<String>,
+    pub target: Option<String>,
+}
+
+impl DiffItem {
+    /// The statements that apply with drops on or off.
+    pub fn sql(&self, include_drops: bool) -> &[String] {
+        if include_drops {
+            &self.with_drops
+        } else {
+            &self.statements
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SchemaCompareOptions {
     pub tables: bool,
     pub views: bool,
     pub routines: bool,
     pub triggers: bool,
     pub events: bool,
+    pub ignore_definer: bool,
+    /// Character sets and collations of tables and columns.
+    pub ignore_charset: bool,
+    pub ignore_comments: bool,
+    pub ignore_auto_increment: bool,
+    pub ignore_row_format: bool,
 }
 
 impl Default for SchemaCompareOptions {
     fn default() -> Self {
-        Self { tables: true, views: true, routines: true, triggers: true, events: true }
+        Self {
+            tables: true,
+            views: true,
+            routines: true,
+            triggers: true,
+            events: true,
+            ignore_definer: true,
+            ignore_charset: false,
+            ignore_comments: false,
+            ignore_auto_increment: true,
+            ignore_row_format: true,
+        }
     }
 }
 
@@ -90,15 +139,18 @@ pub struct ApplyReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncOptions {
-    /// Also run the `DROP`s of objects that exist only in the target.
+    /// Also remove objects, columns, indexes, keys and checks that exist only
+    /// in the target.
     pub include_drops: bool,
     /// Stop at the first failing statement.
     pub stop_on_error: bool,
+    /// Run `SET FOREIGN_KEY_CHECKS = 0` on the target first.
+    pub disable_fk_checks: bool,
 }
 
 impl Default for SyncOptions {
     fn default() -> Self {
-        Self { include_drops: false, stop_on_error: true }
+        Self { include_drops: false, stop_on_error: true, disable_fk_checks: true }
     }
 }
 
@@ -127,7 +179,7 @@ impl SchemaDiff {
             .enumerate()
             .filter(|(i, it)| {
                 it.status != DiffStatus::Same
-                    && !it.statements.is_empty()
+                    && !it.sql(include_drops).is_empty()
                     && selected.map(|s| s.contains(i)).unwrap_or(true)
                     && (include_drops || !it.destructive)
             })
@@ -154,13 +206,13 @@ impl SchemaDiff {
             let program = matches!(it.kind, ObjectKind::Procedure | ObjectKind::Function | ObjectKind::Trigger | ObjectKind::Event);
             if program {
                 s.push_str("DELIMITER ;;\n");
-                for st in &it.statements {
+                for st in it.sql(include_drops) {
                     s.push_str(st);
                     s.push_str(" ;;\n");
                 }
                 s.push_str("DELIMITER ;\n");
             } else {
-                for st in &it.statements {
+                for st in it.sql(include_drops) {
                     s.push_str(st);
                     s.push_str(";\n");
                 }
@@ -184,14 +236,16 @@ impl SchemaDiff {
         let mut report = ApplyReport::default();
         let mut conn = target.dedicated().await?;
         conn.query_drop(format!("USE {}", quote_ident(&self.target_db))).await?;
-        conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
+        if opts.disable_fk_checks {
+            conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
+        }
         'items: for (idx, item) in chosen {
             if cancel.is_cancelled() {
                 report.cancelled = true;
                 break;
             }
             let mut failed = false;
-            for st in &item.statements {
+            for st in item.sql(opts.include_drops) {
                 match conn.query_drop(st).await {
                     Ok(()) => report.statements_executed += 1,
                     Err(e) => {
@@ -226,11 +280,70 @@ struct Side {
     functions: BTreeMap<String, String>,
     triggers: BTreeMap<String, String>,
     events: BTreeMap<String, String>,
+    /// Table name -> (row format, next auto increment value).
+    extras: BTreeMap<String, (String, u64)>,
     warnings: Vec<String>,
 }
 
-fn normalize(text: &str, db: &str) -> String {
-    collapse_whitespace(&strip_definer(&strip_db_qualifier(text, db)))
+/// Comparable form of a view or routine text.
+fn normalize(text: &str, db: &str, opts: &SchemaCompareOptions) -> String {
+    let mut t = strip_db_qualifier(text, db);
+    if opts.ignore_definer {
+        t = strip_definer(&t);
+    }
+    if opts.ignore_comments {
+        t = strip_comment_clauses(&t);
+    }
+    collapse_whitespace(&t)
+}
+
+/// Remove `COMMENT '...'` clauses that are outside of other strings.
+fn strip_comment_clauses(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    // End of the quoted string that starts at `i`.
+    let skip = |i: usize| {
+        let q = b[i];
+        let mut j = i + 1;
+        while j < b.len() {
+            if b[j] == b'\\' && q != b'`' {
+                j += 2;
+                continue;
+            }
+            if b[j] == q {
+                if b.get(j + 1) == Some(&q) {
+                    j += 2;
+                    continue;
+                }
+                return j + 1;
+            }
+            j += 1;
+        }
+        b.len()
+    };
+    let mut i = 0;
+    while i < b.len() {
+        if matches!(b[i], b'\'' | b'"' | b'`') {
+            let end = skip(i).min(b.len());
+            out.extend_from_slice(&b[i..end]);
+            i = end;
+        } else if b.len() >= i + 8 && b[i..i + 8].eq_ignore_ascii_case(b"COMMENT ") {
+            let mut j = i + 8;
+            while j < b.len() && (b[j] == b' ' || b[j] == b'=') {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'\'' {
+                i = skip(j).min(b.len());
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 async fn load_side(session: &Session, db: &str, opts: &SchemaCompareOptions) -> Result<Side> {
@@ -244,9 +357,13 @@ async fn load_side(session: &Session, db: &str, opts: &SchemaCompareOptions) -> 
         functions: BTreeMap::new(),
         triggers: BTreeMap::new(),
         events: BTreeMap::new(),
+        extras: BTreeMap::new(),
         warnings: Vec::new(),
     };
     if opts.tables {
+        let rows: Vec<(String, Option<String>, Option<u64>)> =
+            conn.exec("SELECT TABLE_NAME, ROW_FORMAT, AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?", (db,)).await?;
+        side.extras = rows.into_iter().map(|(n, f, a)| (n, (f.unwrap_or_default(), a.unwrap_or(0)))).collect();
         let cols = meta::all_columns(&mut conn, db).await?;
         let idx = meta::all_indexes(&mut conn, db).await?;
         let fks = meta::all_foreign_keys(&mut conn, db).await?;
@@ -328,8 +445,107 @@ fn replace_view_stmt(text: &str) -> String {
     }
 }
 
-fn clean(text: &str, db: &str) -> String {
-    strip_definer(&strip_db_qualifier(text, db)).trim().to_string()
+fn clean(text: &str, db: &str, opts: &SchemaCompareOptions) -> String {
+    let t = strip_db_qualifier(text, db);
+    if opts.ignore_definer {
+        strip_definer(&t).trim().to_string()
+    } else {
+        t.trim().to_string()
+    }
+}
+
+/// `new` (the aligned source design) plus everything only `old` (the target)
+/// has, so that altering `old` into it removes nothing.
+fn keep_extras(old: &TableDesign, mut new: TableDesign) -> TableDesign {
+    for (i, c) in old.columns.iter().enumerate() {
+        if !new.columns.iter().any(|n| n.name.eq_ignore_ascii_case(&c.name)) {
+            // After the column it follows in the target, so nothing moves.
+            let at = i
+                .checked_sub(1)
+                .and_then(|p| new.columns.iter().position(|n| n.name.eq_ignore_ascii_case(&old.columns[p].name)))
+                .map_or(0, |p| p + 1);
+            let mut c = c.clone();
+            c.original_name = Some(c.name.clone());
+            new.columns.insert(at, c);
+        }
+    }
+    for x in &old.indexes {
+        if !new.indexes.iter().any(|n| n.name.eq_ignore_ascii_case(&x.name)) {
+            new.indexes.push(x.clone());
+        }
+    }
+    for x in &old.foreign_keys {
+        if !new.foreign_keys.iter().any(|n| n.name.eq_ignore_ascii_case(&x.name)) {
+            new.foreign_keys.push(x.clone());
+        }
+    }
+    for x in &old.checks {
+        if !new.checks.iter().any(|n| n.name.eq_ignore_ascii_case(&x.name)) {
+            new.checks.push(x.clone());
+        }
+    }
+    new
+}
+
+/// Make the source design `s` adopt the target's values for ignored parts.
+fn apply_ignores(mut s: TableDesign, t: &TableDesign, opts: &SchemaCompareOptions) -> TableDesign {
+    if opts.ignore_comments {
+        s.comment = t.comment.clone();
+        for c in &mut s.columns {
+            if let Some(o) = t.columns.iter().find(|o| o.name == c.name) {
+                c.comment = o.comment.clone();
+            }
+        }
+        for c in &mut s.indexes {
+            if let Some(o) = t.indexes.iter().find(|o| o.name == c.name) {
+                c.comment = o.comment.clone();
+            }
+        }
+    }
+    if opts.ignore_charset {
+        s.collation = t.collation.clone();
+        for c in &mut s.columns {
+            c.collation = t.columns.iter().find(|o| o.name == c.name).map(|o| o.collation.clone()).unwrap_or_default();
+        }
+    }
+    s
+}
+
+/// Pair the parts of two tables by name.
+fn pair<T>(out: &mut Vec<ChildDiff>, kind: &str, source: &[T], target: &[T], name: impl Fn(&T) -> String, text: impl Fn(&T) -> String) {
+    let child = |name: String, status, source, target| ChildDiff { kind: kind.into(), name, status, source, target };
+    for s in source {
+        let (n, a) = (name(s), text(s));
+        match target.iter().find(|t| name(t).eq_ignore_ascii_case(&n)) {
+            Some(t) => {
+                let b = text(t);
+                let status = if a == b { DiffStatus::Same } else { DiffStatus::Different };
+                out.push(child(n, status, Some(a), Some(b)));
+            }
+            None => out.push(child(n, DiffStatus::OnlyInSource, Some(a), None)),
+        }
+    }
+    for t in target {
+        let n = name(t);
+        if !source.iter().any(|s| name(s).eq_ignore_ascii_case(&n)) {
+            out.push(child(n, DiffStatus::OnlyInTarget, None, Some(text(t))));
+        }
+    }
+}
+
+fn table_children(s: &TableDesign, t: &TableDesign) -> Vec<ChildDiff> {
+    let mut out = Vec::new();
+    pair(&mut out, "Column", &s.columns, &t.columns, |c| c.name.clone(), |c| c.definition("").unwrap_or_else(|_| c.data_type.clone()));
+    pair(&mut out, "Index", &s.indexes, &t.indexes, |c| c.name.clone(), |c| c.clause().unwrap_or_default());
+    pair(&mut out, "Foreign key", &s.foreign_keys, &t.foreign_keys, |c| c.name.clone(), |c| c.clause().unwrap_or_default());
+    pair(&mut out, "Check", &s.checks, &t.checks, |c| c.name.clone(), |c| c.clause.trim().to_string());
+    let options = |d: &TableDesign| [("Engine", d.engine.clone()), ("Collation", d.collation.clone()), ("Comment", d.comment.clone())];
+    for ((n, a), (_, b)) in options(s).into_iter().zip(options(t)) {
+        if a != b {
+            out.push(ChildDiff { kind: "Option".into(), name: n.into(), status: DiffStatus::Different, source: Some(a), target: Some(b) });
+        }
+    }
+    out
 }
 
 /// Compare database `src_db` on `src` with `dst_db` on `dst`.
@@ -351,53 +567,93 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
     // ---- tables
     if opts.tables {
         let mut sconn = src.conn().await?;
+        let mut dconn = dst.conn().await?;
         let names: BTreeSet<&String> = a.designs.keys().chain(b.designs.keys()).collect();
         for name in names {
-            match (a.designs.get(name), b.designs.get(name)) {
-                (Some(_), None) => {
+            let ssql = match a.designs.contains_key(name) {
+                true => {
                     let (text, _) = show_create_full(&mut sconn, ObjectKind::Table, src_db, name).await?;
-                    let text = strip_auto_increment_option(&strip_db_qualifier(&text, src_db));
-                    table_items.push(DiffItem {
-                        kind: ObjectKind::Table,
-                        name: name.clone(),
-                        status: DiffStatus::OnlyInSource,
-                        statements: vec![text],
-                        destructive: false,
-                        summary: "missing in target: create table".into(),
-                    });
+                    Some(strip_db_qualifier(&text, src_db))
                 }
-                (None, Some(_)) => table_drops.push(DiffItem {
-                    kind: ObjectKind::Table,
-                    name: name.clone(),
-                    status: DiffStatus::OnlyInTarget,
-                    statements: vec![format!("DROP TABLE {}", qualified(dst_db, name))],
-                    destructive: true,
-                    summary: "only in target: drop table".into(),
-                }),
-                (Some(s), Some(t)) => {
-                    let new = align(s.clone(), t);
-                    match alter_table_sql(dst_db, t, &new) {
-                        Ok(stmts) if stmts.is_empty() => table_items.push(same(ObjectKind::Table, name)),
-                        Ok(stmts) => {
-                            let summary = describe_alter(s, t);
-                            table_items.push(DiffItem {
-                                kind: ObjectKind::Table,
-                                name: name.clone(),
-                                status: DiffStatus::Different,
-                                statements: stmts,
-                                destructive: false,
-                                summary,
-                            })
-                        }
-                        Err(e) => table_items.push(DiffItem {
-                            kind: ObjectKind::Table,
-                            name: name.clone(),
-                            status: DiffStatus::Different,
-                            statements: Vec::new(),
-                            destructive: false,
-                            summary: format!("differs, but no script could be generated: {e}"),
-                        }),
+                false => None,
+            };
+            let tsql = match b.designs.contains_key(name) {
+                true => show_create_full(&mut dconn, ObjectKind::Table, dst_db, name)
+                    .await
+                    .ok()
+                    .map(|(text, _)| strip_db_qualifier(&text, dst_db)),
+                false => None,
+            };
+            let mut item = same(ObjectKind::Table, name);
+            (item.source_sql, item.target_sql) = (ssql.clone(), tsql);
+            match (a.designs.get(name), b.designs.get(name)) {
+                (Some(d), None) => {
+                    let mut text = ssql.unwrap_or_default();
+                    if opts.ignore_auto_increment {
+                        text = strip_auto_increment_option(&text);
                     }
+                    item.status = DiffStatus::OnlyInSource;
+                    item.children = table_children(d, &TableDesign::default());
+                    item.children.retain(|c| c.kind != "Option");
+                    item.statements = vec![text.clone()];
+                    item.with_drops = vec![text];
+                    item.summary = "missing in target: create table".into();
+                    table_items.push(item);
+                }
+                (None, Some(d)) => {
+                    item.status = DiffStatus::OnlyInTarget;
+                    item.children = table_children(&TableDesign::default(), d);
+                    item.children.retain(|c| c.kind != "Option");
+                    item.with_drops = vec![format!("DROP TABLE {}", qualified(dst_db, name))];
+                    item.destructive = true;
+                    item.summary = "only in target: drop table".into();
+                    table_drops.push(item);
+                }
+                (Some(s), Some(t)) => {
+                    let s = apply_ignores(s.clone(), t, opts);
+                    let new = align(s.clone(), t);
+                    let safe = alter_table_sql(dst_db, t, &keep_extras(t, new.clone()));
+                    let mut full = alter_table_sql(dst_db, t, &new);
+                    let mut safe = safe;
+                    // Options that are not part of the design.
+                    let none = (String::new(), 0);
+                    let (sf, sa) = a.extras.get(name).unwrap_or(&none);
+                    let (tf, ta) = b.extras.get(name).unwrap_or(&none);
+                    let mut extra = Vec::new();
+                    item.children = table_children(&s, t);
+                    let mut option = |label: &str, a: String, b: String, clause: String| {
+                        extra.push(format!("ALTER TABLE {} {clause}", qualified(dst_db, name)));
+                        item.children.push(ChildDiff {
+                            kind: "Option".into(),
+                            name: label.into(),
+                            status: DiffStatus::Different,
+                            source: Some(a),
+                            target: Some(b),
+                        });
+                    };
+                    if !opts.ignore_row_format && sf != tf && !sf.is_empty() && sf.chars().all(|c| c.is_ascii_alphabetic()) {
+                        option("Row format", sf.clone(), tf.clone(), format!("ROW_FORMAT={sf}"));
+                    }
+                    if !opts.ignore_auto_increment && sa > ta {
+                        option("Auto increment", sa.to_string(), ta.to_string(), format!("AUTO_INCREMENT={sa}"));
+                    }
+                    for r in [&mut safe, &mut full].into_iter().flatten() {
+                        r.extend(extra.iter().cloned());
+                    }
+                    match (safe, full) {
+                        (Ok(safe), Ok(full)) if full.is_empty() && safe.is_empty() => {}
+                        (Ok(safe), Ok(full)) => {
+                            item.status = DiffStatus::Different;
+                            item.summary = describe_alter(&s, t);
+                            item.statements = safe;
+                            item.with_drops = full;
+                        }
+                        (Err(e), _) | (_, Err(e)) => {
+                            item.status = DiffStatus::Different;
+                            item.summary = format!("differs, but no script could be generated: {e}");
+                        }
+                    }
+                    table_items.push(item);
                 }
                 (None, None) => {}
             }
@@ -421,43 +677,36 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
         let mut created: Vec<DiffItem> = Vec::new();
         for name in names {
             let drop_stmt = format!("DROP {} IF EXISTS {}", kind.keyword(), qualified(dst_db, name));
-            let item = match (sm.get(name), tm.get(name)) {
-                (Some(s), None) => DiffItem {
-                    kind,
-                    name: name.clone(),
-                    status: DiffStatus::OnlyInSource,
-                    statements: vec![clean(s, src_db)],
-                    destructive: false,
-                    summary: format!("missing in target: create {}", kind.keyword().to_lowercase()),
-                },
+            let mut item = same(kind, name);
+            item.source_sql = sm.get(name).map(|s| clean(s, src_db, opts));
+            item.target_sql = tm.get(name).map(|t| clean(t, dst_db, opts));
+            match (sm.get(name), tm.get(name)) {
+                (Some(_), None) => {
+                    item.status = DiffStatus::OnlyInSource;
+                    item.statements = item.source_sql.iter().cloned().collect();
+                    item.with_drops = item.statements.clone();
+                    item.summary = format!("missing in target: create {}", kind.keyword().to_lowercase());
+                }
                 (None, Some(_)) => {
-                    drops_first.push(DiffItem {
-                        kind,
-                        name: name.clone(),
-                        status: DiffStatus::OnlyInTarget,
-                        statements: vec![drop_stmt],
-                        destructive: true,
-                        summary: format!("only in target: drop {}", kind.keyword().to_lowercase()),
-                    });
+                    item.status = DiffStatus::OnlyInTarget;
+                    item.with_drops = vec![drop_stmt];
+                    item.destructive = true;
+                    item.summary = format!("only in target: drop {}", kind.keyword().to_lowercase());
+                    drops_first.push(item);
                     continue;
                 }
                 (Some(s), Some(t)) => {
-                    if normalize(s, src_db) == normalize(t, dst_db) {
-                        same(kind, name)
-                    } else {
-                        let create = clean(s, src_db);
-                        DiffItem {
-                            kind,
-                            name: name.clone(),
-                            status: DiffStatus::Different,
-                            statements: if kind == ObjectKind::View { vec![replace_view_stmt(&create)] } else { vec![drop_stmt, create] },
-                            destructive: false,
-                            summary: "definition differs".into(),
-                        }
+                    if normalize(s, src_db, opts) != normalize(t, dst_db, opts) {
+                        let create = clean(s, src_db, opts);
+                        item.status = DiffStatus::Different;
+                        // Re-creating under the same name replaces, it does not remove.
+                        item.statements = if kind == ObjectKind::View { vec![replace_view_stmt(&create)] } else { vec![drop_stmt, create] };
+                        item.with_drops = item.statements.clone();
+                        item.summary = "definition differs".into();
                     }
                 }
                 (None, None) => continue,
-            };
+            }
             created.push(item);
         }
         if kind == ObjectKind::View {
@@ -486,8 +735,12 @@ fn same(kind: ObjectKind, name: &str) -> DiffItem {
         name: name.to_string(),
         status: DiffStatus::Same,
         statements: Vec::new(),
+        with_drops: Vec::new(),
         destructive: false,
         summary: "identical".into(),
+        source_sql: None,
+        target_sql: None,
+        children: Vec::new(),
     }
 }
 
@@ -499,7 +752,7 @@ fn order_view_items(items: Vec<DiffItem>) -> Vec<DiffItem> {
     while !remaining.is_empty() {
         let names: Vec<String> = remaining.iter().map(|i| quote_ident(&i.name)).collect();
         let pick = remaining.iter().enumerate().position(|(i, it)| {
-            let text = it.statements.last().cloned().unwrap_or_default();
+            let text = it.with_drops.last().cloned().unwrap_or_default();
             let upper = text.to_ascii_uppercase();
             let body = upper.find(" AS ").map(|p| &text[p..]).unwrap_or(&text);
             names.iter().enumerate().all(|(j, n)| j == i || !body.contains(n.as_str()))
@@ -547,13 +800,14 @@ mod tests {
     use super::*;
 
     fn item(kind: ObjectKind, name: &str, status: DiffStatus, stmts: &[&str], destructive: bool) -> DiffItem {
+        let all: Vec<String> = stmts.iter().map(|s| s.to_string()).collect();
         DiffItem {
-            kind,
-            name: name.into(),
             status,
-            statements: stmts.iter().map(|s| s.to_string()).collect(),
+            statements: if destructive { Vec::new() } else { all.clone() },
+            with_drops: all,
             destructive,
             summary: "x".into(),
+            ..same(kind, name)
         }
     }
 
@@ -594,6 +848,76 @@ mod tests {
         let d = SchemaDiff { items: vec![same(ObjectKind::Table, "t")], ..Default::default() };
         assert!(d.is_identical());
         assert!(d.sync_script(true).contains("Nothing to do"));
+    }
+
+    #[test]
+    fn without_drops_nothing_is_removed() {
+        use crate::db::ddl::{CheckDef, ColumnDef, ForeignKeyDef, IndexDef, IndexKind, IndexPart};
+        let col = |n: &str| ColumnDef {
+            name: n.into(),
+            data_type: "int".into(),
+            nullable: true,
+            original_name: Some(n.into()),
+            ..Default::default()
+        };
+        let index = |n: &str, kind, c: &str| IndexDef {
+            name: n.into(),
+            kind,
+            parts: vec![IndexPart { column: c.into(), ..Default::default() }],
+            original_name: Some(n.into()),
+            ..Default::default()
+        };
+        let target = TableDesign {
+            name: "t".into(),
+            columns: vec![col("id"), col("extra_a"), col("b"), col("extra_z")],
+            indexes: vec![index("PRIMARY", IndexKind::Primary, "id"), index("ix_extra", IndexKind::Index, "extra_a")],
+            foreign_keys: vec![ForeignKeyDef {
+                name: "fk_extra".into(),
+                columns: vec!["extra_z".into()],
+                ref_table: "p".into(),
+                ref_columns: vec!["id".into()],
+                original_name: Some("fk_extra".into()),
+                ..Default::default()
+            }],
+            checks: vec![CheckDef { name: "ck_extra".into(), clause: "b > 0".into(), original_name: Some("ck_extra".into()) }],
+            original_name: Some("t".into()),
+            ..Default::default()
+        };
+        let source = TableDesign { name: "t".into(), columns: vec![col("id"), col("b"), col("new_c")], ..Default::default() };
+        let new = align(source, &target);
+        let safe = alter_table_sql("d", &target, &keep_extras(&target, new.clone())).unwrap();
+        let text = safe.join(";\n");
+        assert!(text.contains("ADD COLUMN `new_c`"), "{text}");
+        assert!(!text.to_uppercase().contains("DROP"), "{text}");
+        assert!(!text.contains("CHANGE COLUMN"), "{text}");
+        let full = alter_table_sql("d", &target, &new).unwrap().join(";\n");
+        for part in [
+            "DROP COLUMN `extra_a`",
+            "DROP INDEX `ix_extra`",
+            "DROP FOREIGN KEY `fk_extra`",
+            "DROP CONSTRAINT `ck_extra`",
+            "DROP PRIMARY KEY",
+        ] {
+            assert!(full.contains(part), "{part} missing in {full}");
+        }
+    }
+
+    #[test]
+    fn removal_only_items_are_not_chosen_without_drops() {
+        let mut it = item(ObjectKind::Table, "t", DiffStatus::Different, &["ALTER TABLE `t` DROP COLUMN `a`"], false);
+        it.statements.clear();
+        let d = SchemaDiff { items: vec![it], ..Default::default() };
+        assert!(d.chosen(None, false).is_empty());
+        assert!(!d.sync_script(false).contains("DROP"));
+        assert!(d.sync_script(true).contains("DROP COLUMN"));
+    }
+
+    #[test]
+    fn comment_clauses_are_stripped() {
+        assert_eq!(
+            strip_comment_clauses("CREATE PROCEDURE p() COMMENT 'it''s' SELECT 'COMMENT x', `COMMENT `"),
+            "CREATE PROCEDURE p()  SELECT 'COMMENT x', `COMMENT `"
+        );
     }
 
     #[test]

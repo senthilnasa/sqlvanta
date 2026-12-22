@@ -247,6 +247,9 @@ impl CopyTab {
 }
 
 impl TabView for CopyTab {
+    fn busy(&mut self) -> bool {
+        self.run.as_mut().is_some_and(|r| r.task.working())
+    }
     fn title(&self) -> String {
         format!("Copy · {}", self.database)
     }
