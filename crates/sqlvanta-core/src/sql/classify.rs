@@ -176,6 +176,42 @@ pub fn is_allowed_read_only(sql: &str, mysql: bool) -> bool {
     }
 }
 
+/// [`is_read_only`] for a whole T-SQL batch, where statements need no `;`
+/// between them: no word that changes anything may appear anywhere.
+pub fn is_batch_read_only(sql: &str) -> bool {
+    const WRITES: [&str; 28] = [
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "TRUNCATE",
+        "CREATE",
+        "ALTER",
+        "DROP",
+        "INTO",
+        "EXEC",
+        "EXECUTE",
+        "GRANT",
+        "REVOKE",
+        "DENY",
+        "BACKUP",
+        "RESTORE",
+        "BULK",
+        "DBCC",
+        "KILL",
+        "SHUTDOWN",
+        "RECONFIGURE",
+        "ENABLE",
+        "DISABLE",
+        "WRITETEXT",
+        "UPDATETEXT",
+        "OPENROWSET",
+        "OPENQUERY",
+        "OPENDATASOURCE",
+    ];
+    is_read_only(sql) && !words(sql).iter().any(|w| WRITES.contains(&w.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +247,14 @@ mod tests {
         assert!(!is_read_only("explain analyze delete from t"));
         assert!(!is_read_only("with a as (select 1) delete from t"));
         assert!(is_read_only("explain analyze select 1"));
+    }
+
+    #[test]
+    fn read_only_batches() {
+        assert!(is_batch_read_only("select a, 'delete' from t -- drop it"));
+        for q in ["select 1; delete from t", "select 1 delete from t", "select * into x from t", "select 1\nexec p", "update t set a = 1"] {
+            assert!(!is_batch_read_only(q), "{q}");
+        }
     }
 
     #[test]

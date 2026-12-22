@@ -53,7 +53,7 @@ use crate::db::meta::{
 use crate::db::value::looks_numeric;
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
 use crate::profile::{ConnectionProfile, EngineKind, SslMode};
-use crate::sql::classify::{is_read_only, leading_keywords};
+use crate::sql::classify::{is_batch_read_only, leading_keywords};
 use crate::sql::ident::{validate_data_type, validate_ident};
 use crate::sql::split_statements;
 use crate::{Error, Result};
@@ -1085,7 +1085,7 @@ impl MsConn {
                     warning_list: Vec::new(),
                     transfer: Duration::ZERO,
                 };
-                let (sets, affected, err) = if opts.read_only && !is_read_only(&b.sql) {
+                let (sets, affected, err) = if opts.read_only && !is_batch_read_only(&b.sql) {
                     (
                         Vec::new(),
                         0,
