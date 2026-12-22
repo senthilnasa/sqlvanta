@@ -23,6 +23,9 @@ pub struct SceneNode {
 pub struct SceneEdge {
     pub route: Route,
     pub dashed: bool,
+    /// Whether each end is the "one" side.
+    pub a_one: bool,
+    pub b_one: bool,
 }
 
 pub struct SceneCluster {
@@ -156,9 +159,17 @@ pub fn render(scene: &Scene) -> String {
         }
         let dash = if e.dashed { r#" stroke-dasharray="6 4""# } else { "" };
         let _ = writeln!(o, r#"<path class="edge" d="{}" fill="none" stroke="{line}" stroke-width="1.5"{dash}/>"#, d.trim_end());
+        if scene.end_style == EndStyle::Numbers {
+            for (p, dir, one) in [(r.start(), r.a_dir, e.a_one), (r.end(), r.b_dir, e.b_one)] {
+                let (x, y) = (f(p[0] + dir * 10.0 + ox), f(p[1] - 5.0 + oy));
+                let mark = if one { "1" } else { "∞" };
+                let _ = writeln!(o, r#"<text class="end" x="{x}" y="{y}" text-anchor="middle" font-size="13" fill="{line}">{mark}</text>"#);
+            }
+            continue;
+        }
         let arrow = scene.end_style == EndStyle::Arrow;
-        let mut marks = end_marks(r.start(), r.a_dir, true, arrow);
-        marks.extend(end_marks(r.end(), r.b_dir, false, arrow));
+        let mut marks = end_marks(r.start(), r.a_dir, !e.a_one, arrow);
+        marks.extend(end_marks(r.end(), r.b_dir, !e.b_one, arrow));
         let mut md = String::new();
         for m in marks {
             let _ = write!(md, "M {} {} L {} {} ", f(m[0][0] + ox), f(m[0][1] + oy), f(m[1][0] + ox), f(m[1][1] + oy));
@@ -328,7 +339,10 @@ mod tests {
         let e = route(a.rect, 70.0, b.rect, 70.0, style);
         Scene {
             nodes: vec![a, b],
-            edges: vec![SceneEdge { route: e.clone(), dashed: false }, SceneEdge { route: e, dashed: true }],
+            edges: vec![
+                SceneEdge { route: e.clone(), dashed: false, a_one: false, b_one: true },
+                SceneEdge { route: e, dashed: true, a_one: false, b_one: true },
+            ],
             clusters: vec![SceneCluster { label: "shop & co".into(), rect: [-24.0, -52.0, 640.0, 160.0], color: [0x3b, 0x82, 0xf6] }],
             end_style: EndStyle::CrowsFoot,
             dark,

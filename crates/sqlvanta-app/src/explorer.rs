@@ -1251,6 +1251,13 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
 }
 
 /// A menu entry for `cmd`; sets `out` when chosen.
+/// The object browser's context menu of one table or view, for other screens.
+pub fn table_menu(ui: &mut egui::Ui, s: &ServerHandle, database: &str, table: &str, is_view: bool) -> Option<ObjCmd> {
+    let kind = if is_view { ObjectKind::View } else { ObjectKind::Table };
+    let ex = Explorer { selected: Node::Object(database.into(), kind, table.into()), ..Explorer::default() };
+    ex.node_menu(ui, s)
+}
+
 pub fn item(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option<ObjCmd>, cmd: ObjCmd) {
     let (label, icon, key) = describe(cmd);
     if menu_item(ui, ex.enabled(cmd, s), icon, &label, key) {

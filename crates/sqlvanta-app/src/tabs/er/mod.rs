@@ -2,8 +2,11 @@
 //! connections), foreign-key and virtual relations, auto layout, SVG / PNG
 //! export and saved layouts.
 
+mod file;
 pub mod layout;
 pub mod model;
+mod print;
+mod relate;
 pub mod svg;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -12,12 +15,17 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use serde::{Deserialize, Serialize};
-use sqlvanta_core::db::meta::{ColumnInfo, ForeignKeyInfo};
+use sqlvanta_core::db::ddl::{ForeignKeyDef, TableDesign};
+use sqlvanta_core::db::meta::{ColumnInfo, ForeignKeyInfo, IndexInfo};
+use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
 use self::layout::{Algo, LNode};
 use self::model::{EdgeStyle, EndStyle, HEADER_H, ROW_H};
-use super::{Action, AppCtx, ServerHandle, TabView};
+use self::relate::RelDialog;
+use super::designer::DesignerTab;
+use super::{Action, AppCtx, Cmd, DraggedTable, ServerHandle, TabView};
+use crate::icons::{self, Icon};
 use crate::runtime::{self, Task};
 use crate::theme;
 
@@ -54,6 +62,21 @@ pub struct FileNode {
     pub key: NodeKey,
     pub x: f32,
     pub y: f32,
+    /// Size set by dragging the corner.
+    #[serde(default)]
+    pub size: Option<[f32; 2]>,
+    /// Column types shown.
+    #[serde(default = "yes")]
+    pub types: bool,
+    /// `CREATE` statement and design when the file was saved.
+    #[serde(default)]
+    pub create: String,
+    #[serde(default)]
+    pub design: Option<TableDesign>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Saved diagram (`.sqlvanta-er.json`).
@@ -66,6 +89,8 @@ pub struct ErFile {
     /// Server names, so a file can be reopened with different connection ids.
     #[serde(default)]
     pub server_names: BTreeMap<Uuid, String>,
+    #[serde(default)]
+    pub database: String,
 }
 
 struct ErCol {
@@ -86,6 +111,8 @@ struct ErNode {
     visible: Vec<usize>,
     pos: [f32; 2],
     size: [f32; 2],
+    user_size: Option<[f32; 2]>,
+    types: bool,
 }
 
 impl ErNode {
@@ -112,13 +139,29 @@ struct DbData {
     cols: BTreeMap<String, Vec<ColumnInfo>>,
     fks: Vec<ForeignKeyInfo>,
     views: HashSet<String>,
+    /// Indexes of the tables that take part in a foreign key.
+    indexes: HashMap<String, Vec<IndexInfo>>,
     error: Option<String>,
+}
+
+impl DbData {
+    /// Whether one value of `column` occurs in one row only.
+    fn unique(&self, table: &str, column: &str) -> bool {
+        let indexed =
+            self.indexes.get(table).is_some_and(|v| v.iter().any(|i| i.unique && i.columns.len() == 1 && i.columns[0].name == column));
+        indexed
+            || self
+                .cols
+                .get(table)
+                .is_some_and(|c| c.iter().filter(|c| c.key.eq_ignore_ascii_case("PRI")).map(|c| c.name.as_str()).eq([column]))
+    }
 }
 
 struct LoadOut {
     cols: Result<BTreeMap<String, Vec<ColumnInfo>>, String>,
     fks: Result<Vec<ForeignKeyInfo>, String>,
     views: HashSet<String>,
+    indexes: HashMap<String, Vec<IndexInfo>>,
 }
 
 struct LoadJob {
@@ -165,10 +208,25 @@ struct PngJob {
 }
 
 enum Deferred {
-    OpenData(usize),
-    OpenDesigner(usize),
+    Menu(usize, crate::explorer::ObjCmd),
+    Designer(usize, DesignerPage),
     Remove(usize),
     SelectRelated(usize),
+}
+
+#[derive(Clone, Copy)]
+enum DesignerPage {
+    Columns,
+    Indexes,
+    ForeignKeys,
+}
+
+/// What a drag that started on a node is doing.
+#[derive(Clone, Copy)]
+enum Drag {
+    /// Drawing a relation from this column.
+    Link(usize, usize),
+    Resize,
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +312,28 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+const MIN_W: f32 = 120.0;
+/// Width the header icons take.
+const ICONS_W: f32 = 70.0;
+
+/// Icons on a table's header, right to left: what they are, their tooltip and
+/// the designer page they open (`None` shows or hides the column types).
+fn header_icons(view: bool) -> Vec<(Icon, &'static str, Option<DesignerPage>)> {
+    let mut v = vec![(Icon::Text, "Names only, or names and types", None)];
+    if !view {
+        v.push((Icon::TableKey, "Foreign keys", Some(DesignerPage::ForeignKeys)));
+        v.push((Icon::Index, "Indexes", Some(DesignerPage::Indexes)));
+        v.push((Icon::TableEdit, "Alter table", Some(DesignerPage::Columns)));
+    }
+    v
+}
+
+fn icon_rect(node: Rect, zoom: f32, slot: usize) -> Rect {
+    let size = 14.0 * zoom;
+    let min = Pos2::new(node.max.x - (slot as f32 + 1.0) * (size + 2.0 * zoom) - 2.0 * zoom, node.min.y + 5.0 * zoom);
+    Rect::from_min_size(min, Vec2::splat(size))
+}
+
 // ---------------------------------------------------------------------------
 // The tab
 // ---------------------------------------------------------------------------
@@ -297,6 +377,34 @@ pub struct ErTab {
     add_checked: BTreeSet<String>,
 
     png: Option<PngJob>,
+
+    drag: Option<Drag>,
+    /// The relation that was right-clicked.
+    menu_edge: Option<Edge>,
+    rel: Option<RelDialog>,
+    /// Sizes and view options of tables about to be added again.
+    restore: HashMap<NodeKey, (Option<[f32; 2]>, bool)>,
+
+    // layout file
+    modified: bool,
+    file_path: Option<PathBuf>,
+    recent: Option<Vec<PathBuf>>,
+    saving: Task<Result<PathBuf, String>>,
+    opening: Task<Result<file::Check, String>>,
+    sync: Option<Sync>,
+    print: Option<print::PageSetup>,
+}
+
+/// The "layout is out of sync" dialog.
+struct Sync {
+    check: file::Check,
+    /// Where missing tables are created.
+    database: String,
+    /// Statements awaiting approval.
+    sql: Option<(Vec<String>, bool)>,
+    run: Task<Result<(), String>>,
+    plan: Task<Result<Vec<String>, String>>,
+    error: Option<String>,
 }
 
 impl ErTab {
@@ -322,7 +430,7 @@ impl ErTab {
             show_types: true,
             keys_only: false,
             edge_style: EdgeStyle::Orthogonal,
-            end_style: EndStyle::CrowsFoot,
+            end_style: EndStyle::Numbers,
             algo: Algo::Layered,
             clusters: true,
             link_mode: false,
@@ -331,6 +439,17 @@ impl ErTab {
             add_filter: String::new(),
             add_checked: BTreeSet::new(),
             png: None,
+            drag: None,
+            menu_edge: None,
+            rel: None,
+            restore: HashMap::new(),
+            modified: false,
+            file_path: None,
+            recent: None,
+            saving: Task::idle(),
+            opening: Task::idle(),
+            sync: None,
+            print: None,
         }
     }
 
@@ -352,13 +471,20 @@ impl ErTab {
                 Ok(c) => c,
                 Err(e) => {
                     let m = e.to_string();
-                    return LoadOut { cols: Err(m.clone()), fks: Err(m), views: HashSet::new() };
+                    return LoadOut { cols: Err(m.clone()), fks: Err(m), views: HashSet::new(), indexes: HashMap::new() };
                 }
             };
             let cols = conn.all_columns(&dbn).await.map_err(|e| e.to_string());
             let fks = conn.all_foreign_keys(&dbn).await.map_err(|e| e.to_string());
             let views = conn.list_objects(&dbn).await.map(|o| o.views.into_iter().collect()).unwrap_or_default();
-            LoadOut { cols, fks, views }
+            let mut indexes = HashMap::new();
+            let related: BTreeSet<&str> = fks.iter().flatten().flat_map(|f| [f.table.as_str(), f.ref_table.as_str()]).collect();
+            for t in related {
+                if let Ok(i) = conn.indexes(&dbn, t).await {
+                    indexes.insert(t.to_string(), i);
+                }
+            }
+            LoadOut { cols, fks, views, indexes }
         });
         self.loads.push(LoadJob { server: h.id, db: db.to_string(), task });
     }
@@ -386,6 +512,7 @@ impl ErTab {
                         data.cols = c;
                         data.fks = out.fks.unwrap_or_default();
                         data.views = out.views;
+                        data.indexes = out.indexes;
                     }
                     Err(e) => data.error = Some(e),
                 }
@@ -451,7 +578,10 @@ impl ErTab {
                     })
                     .collect();
                 let pos = p.pos.get(&t).copied();
+                let (user_size, types) = self.restore.remove(&key).unwrap_or((None, self.show_types));
                 self.nodes.push(ErNode {
+                    user_size,
+                    types,
                     key,
                     server_name: h.name.clone(),
                     color,
@@ -507,7 +637,12 @@ impl ErTab {
         for n in &mut self.nodes {
             n.visible = (0..n.cols.len()).filter(|&i| !self.keys_only || n.cols[i].keyish).collect();
             let rows: Vec<(&str, &str)> = n.visible.iter().map(|&i| (n.cols[i].name.as_str(), n.cols[i].ty.as_str())).collect();
-            n.size = model::node_size(&n.title(), &n.subtitle(), &rows, self.show_types);
+            n.size = model::node_size(&n.title(), &n.subtitle(), &rows, n.types);
+            // Room for the icons in the header.
+            n.size[0] = n.size[0].max(model::text_w(&n.title()) * 1.08 + 28.0 + ICONS_W);
+            if let Some([w, h]) = n.user_size {
+                n.size = [w.max(MIN_W), h.max(HEADER_H + ROW_H)];
+            }
         }
         edges
     }
@@ -581,20 +716,19 @@ impl ErTab {
                     .iter()
                     .map(|&i| svg::SceneRow {
                         name: n.cols[i].name.clone(),
-                        ty: self.show_types.then(|| n.cols[i].ty.clone()),
+                        ty: n.types.then(|| n.cols[i].ty.clone()),
                         pk: n.cols[i].pk,
                         fk: n.cols[i].fk,
                     })
+                    .take(((n.size[1] - HEADER_H) / ROW_H) as usize)
                     .collect(),
             })
             .collect();
         let edges = edges
             .iter()
             .map(|e| {
-                let (a, b) = (&self.nodes[e.a], &self.nodes[e.b]);
-                let ay = model::row_center_y(a.pos[1], a.row_of(e.ac));
-                let by = model::row_center_y(b.pos[1], b.row_of(e.bc));
-                svg::SceneEdge { route: model::route(a.rect(), ay, b.rect(), by, self.edge_style), dashed: e.virt }
+                let (a_one, b_one) = self.ones(e);
+                svg::SceneEdge { route: self.route(e), dashed: e.virt, a_one, b_one }
             })
             .collect();
         let clusters = if self.clusters {
@@ -633,62 +767,63 @@ impl ErTab {
 
     fn to_file(&self) -> ErFile {
         ErFile {
-            version: 1,
-            nodes: self.nodes.iter().map(|n| FileNode { key: n.key.clone(), x: n.pos[0], y: n.pos[1] }).collect(),
+            version: 2,
+            database: self.database.clone(),
+            nodes: self
+                .nodes
+                .iter()
+                .map(|n| FileNode {
+                    key: n.key.clone(),
+                    x: n.pos[0],
+                    y: n.pos[1],
+                    size: n.user_size,
+                    types: n.types,
+                    create: String::new(),
+                    design: None,
+                })
+                .collect(),
             virtuals: self.virtuals.clone(),
             server_names: self.nodes.iter().map(|n| (n.key.server, n.server_name.clone())).collect(),
         }
     }
 
-    fn save_layout(&self, ctx: &mut AppCtx) {
-        let Some(p) = rfd::FileDialog::new().add_filter("ER diagram", &["json"]).set_file_name("diagram.sqlvanta-er.json").save_file()
-        else {
-            return;
-        };
-        let res = serde_json::to_string_pretty(&self.to_file())
-            .map_err(|e| e.to_string())
-            .and_then(|s| std::fs::write(&p, s).map_err(|e| e.to_string()));
-        match res {
-            Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
-            Err(e) => ctx.toasts.error(format!("Could not save layout: {e}")),
-        }
+    fn servers(&self, ctx: &AppCtx) -> HashMap<Uuid, ServerHandle> {
+        let mut m: HashMap<Uuid, ServerHandle> = ctx.servers.iter().map(|(k, v)| (*k, v.clone())).collect();
+        m.entry(self.server.id).or_insert_with(|| self.server.clone());
+        m
     }
 
-    fn load_layout(&mut self, ctx: &mut AppCtx) {
-        let Some(p) = rfd::FileDialog::new().add_filter("ER diagram", &["json"]).pick_file() else {
-            return;
+    fn save_layout(&mut self, ctx: &mut AppCtx, egui: &egui::Context, choose: bool) {
+        let path = match self.file_path.clone().filter(|_| !choose) {
+            Some(p) => p,
+            None => {
+                let dialog = rfd::FileDialog::new().add_filter("Schema design", &["json"]);
+                let Some(p) = dialog.set_file_name("diagram.sqlvanta-er.json").save_file() else { return };
+                p
+            }
         };
-        let res: Result<ErFile, String> =
-            std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()));
-        match res {
-            Ok(f) => self.apply_file(ctx, f),
-            Err(e) => ctx.toasts.error(format!("Could not read layout: {e}")),
+        self.modified = false;
+        self.saving = runtime::spawn(egui, file::save(path, self.to_file(), self.servers(ctx)));
+    }
+
+    fn open_layout(&mut self, ctx: &mut AppCtx, egui: &egui::Context, path: Option<PathBuf>) {
+        let pick = || rfd::FileDialog::new().add_filter("Schema design", &["json"]).pick_file();
+        if let Some(p) = path.or_else(pick) {
+            self.opening = runtime::spawn(egui, file::open(p, self.servers(ctx)));
         }
     }
 
     fn apply_file(&mut self, ctx: &mut AppCtx, file: ErFile) {
-        // Map saved server ids to connected servers (by id, then by name).
-        let mut remap: HashMap<Uuid, Uuid> = HashMap::new();
-        let mut ids: BTreeSet<Uuid> = file.nodes.iter().map(|n| n.key.server).collect();
-        ids.extend(file.virtuals.iter().flat_map(|v| [v.from.key.server, v.to.key.server]));
-        for id in ids {
-            if self.handle(ctx, id).is_some() {
-                remap.insert(id, id);
-            } else if let Some(name) = file.server_names.get(&id) {
-                if let Some(s) = ctx.servers.values().find(|s| &s.name == name) {
-                    remap.insert(id, s.id);
-                }
-            }
-        }
         let mut skipped = 0;
         let mut batches: BTreeMap<(Uuid, String), PendingAdd> = BTreeMap::new();
+        self.restore.clear();
         for n in &file.nodes {
-            let Some(&sid) = remap.get(&n.key.server) else {
+            if self.handle(ctx, n.key.server).is_none() {
                 skipped += 1;
                 continue;
-            };
-            let b = batches.entry((sid, n.key.database.clone())).or_insert_with(|| PendingAdd {
-                server: sid,
+            }
+            let b = batches.entry((n.key.server, n.key.database.clone())).or_insert_with(|| PendingAdd {
+                server: n.key.server,
                 db: n.key.database.clone(),
                 tables: Some(Vec::new()),
                 pos: HashMap::new(),
@@ -697,19 +832,436 @@ impl ErTab {
                 t.push(n.key.table.clone());
             }
             b.pos.insert(n.key.table.clone(), [n.x, n.y]);
+            self.restore.insert(n.key.clone(), (n.size, n.types));
         }
-        let fix = |mut c: ColRef, remap: &HashMap<Uuid, Uuid>| {
-            c.key.server = *remap.get(&c.key.server)?;
-            Some(c)
-        };
         self.nodes.clear();
+        self.store.clear();
+        self.loads.clear();
         self.selected.clear();
         self.link_src = None;
-        self.virtuals =
-            file.virtuals.into_iter().filter_map(|v| Some(VirtualRel { from: fix(v.from, &remap)?, to: fix(v.to, &remap)? })).collect();
+        self.virtuals = file.virtuals;
         self.pending = batches.into_values().collect();
+        self.modified = false;
         if skipped > 0 {
             ctx.toasts.warn(format!("{skipped} table(s) skipped: their connection is not open"));
+        }
+    }
+
+    /// Read the tables again, keeping the layout.
+    fn reload(&mut self) {
+        let mut batches: BTreeMap<(Uuid, String), PendingAdd> = BTreeMap::new();
+        for n in &self.nodes {
+            let b = batches.entry((n.key.server, n.key.database.clone())).or_insert_with(|| PendingAdd {
+                server: n.key.server,
+                db: n.key.database.clone(),
+                tables: Some(Vec::new()),
+                pos: HashMap::new(),
+            });
+            if let Some(t) = b.tables.as_mut() {
+                t.push(n.key.table.clone());
+            }
+            b.pos.insert(n.key.table.clone(), n.pos);
+            self.restore.insert(n.key.clone(), (n.user_size, n.types));
+        }
+        self.nodes.clear();
+        self.store.clear();
+        self.loads.clear();
+        self.selected.clear();
+        self.link_src = None;
+        self.pending.extend(batches.into_values());
+    }
+
+    /// Add one table of `server` at a point of the diagram.
+    fn add_table(&mut self, server: Uuid, db: String, table: String, pos: Option<[f32; 2]>) {
+        if self.nodes.iter().any(|n| n.key.server == server && n.key.database == db && n.key.table == table) {
+            return;
+        }
+        let pos = pos.map(|p| HashMap::from([(table.clone(), p)])).unwrap_or_default();
+        self.pending.push(PendingAdd { server, db, tables: Some(vec![table]), pos });
+        self.modified = true;
+    }
+
+    // ---- relations -------------------------------------------------------
+
+    fn route(&self, e: &Edge) -> model::Route {
+        let (a, b) = (&self.nodes[e.a], &self.nodes[e.b]);
+        // Rows cut off by a resized box end at its bottom edge.
+        let y = |n: &ErNode, c: usize| model::row_center_y(n.pos[1], n.row_of(c)).min(n.pos[1] + n.size[1] - 4.0);
+        model::route(a.rect(), y(a, e.ac), b.rect(), y(b, e.bc), self.edge_style)
+    }
+
+    /// Whether each end of a relation is its "one" side.
+    fn ones(&self, e: &Edge) -> (bool, bool) {
+        let one = |n: usize, c: usize| {
+            let k = &self.nodes[n].key;
+            self.store.get(&(k.server, k.database.clone())).is_some_and(|d| d.unique(&k.table, &self.nodes[n].cols[c].name))
+        };
+        // The referenced side is one row by definition.
+        (one(e.a, e.ac), one(e.b, e.bc) || !e.virt)
+    }
+
+    /// The foreign key a drawn line stands for.
+    fn foreign_key(&self, e: &Edge) -> Option<ForeignKeyDef> {
+        let (a, b) = (&self.nodes[e.a], &self.nodes[e.b]);
+        let data = self.store.get(&(a.key.server, a.key.database.clone()))?;
+        let f = data.fks.iter().find(|f| {
+            f.table == a.key.table
+                && f.ref_table == b.key.table
+                && f.columns.iter().zip(&f.ref_columns).any(|(c, r)| *c == a.cols[e.ac].name && *r == b.cols[e.bc].name)
+        })?;
+        Some(ForeignKeyDef {
+            name: f.name.clone(),
+            columns: f.columns.clone(),
+            ref_schema: f.ref_schema.clone(),
+            ref_table: f.ref_table.clone(),
+            ref_columns: f.ref_columns.clone(),
+            on_delete: f.on_delete.clone(),
+            on_update: f.on_update.clone(),
+            original_name: Some(f.name.clone()),
+        })
+    }
+
+    /// A line was drawn from a child column to a parent table.
+    fn link(&mut self, ctx: &mut AppCtx, (a, ac): (usize, usize), b: usize, bc: Option<usize>, virt: bool) {
+        // Dropped on the header: the primary key, else the first unique column.
+        let bc = bc.or_else(|| {
+            let n = &self.nodes[b];
+            let data = self.store.get(&(n.key.server, n.key.database.clone()))?;
+            n.cols.iter().position(|c| c.pk).or_else(|| n.cols.iter().position(|c| data.unique(&n.key.table, &c.name)))
+        });
+        let Some(bc) = bc else {
+            ctx.toasts.warn("The table has no primary key: drop the line on a column");
+            return;
+        };
+        if (a, ac) == (b, bc) {
+            return;
+        }
+        let (from, to) = (self.nodes[a].key.clone(), self.nodes[b].key.clone());
+        let (fc, tc) = (self.nodes[a].cols[ac].name.clone(), self.nodes[b].cols[bc].name.clone());
+        let Some(h) = self.handle(ctx, from.server) else { return };
+        let dialect = h.session.dialect();
+        let real =
+            !virt && from.server == to.server && (from.database == to.database || matches!(dialect, Dialect::MySql | Dialect::Postgres));
+        if !real {
+            if !virt {
+                ctx.toasts.info("A foreign key cannot reach there; added as a virtual relation");
+            }
+            let rel = VirtualRel { from: ColRef { key: from, column: fc }, to: ColRef { key: to, column: tc } };
+            if !self.virtuals.contains(&rel) {
+                self.virtuals.push(rel);
+                self.modified = true;
+            }
+            return;
+        }
+        let ref_schema = if from.database == to.database { String::new() } else { to.database.clone() };
+        let fk = ForeignKeyDef { columns: vec![fc], ref_schema, ref_table: to.table, ref_columns: vec![tc], ..Default::default() };
+        self.rel = Some(RelDialog::create(h, from.database, from.table, fk));
+    }
+
+    /// Menu of a right-clicked relation.
+    fn edge_menu(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, e: Edge) {
+        let (from, to) = (&self.nodes[e.a], &self.nodes[e.b]);
+        let (fk_col, pk_col) = (&from.cols[e.ac].name, &to.cols[e.bc].name);
+        ui.label(egui::RichText::new(format!("{}.{fk_col} ➡ {}.{pk_col}", from.key.table, to.key.table)).strong());
+        if e.virt {
+            if ui.button("Remove virtual relation").clicked() {
+                let rel = VirtualRel {
+                    from: ColRef { key: from.key.clone(), column: fk_col.clone() },
+                    to: ColRef { key: to.key.clone(), column: pk_col.clone() },
+                };
+                self.virtuals.retain(|v| *v != rel);
+                self.modified = true;
+                ui.close();
+            }
+            return;
+        }
+        let key = from.key.clone();
+        let Some(h) = self.handle(ctx, key.server) else { return };
+        let rw = !h.session.profile().read_only;
+        let (edit, drop) = (
+            ui.add_enabled(rw, egui::Button::new("Edit relationship…")).clicked(),
+            ui.add_enabled(rw, egui::Button::new("Drop relationship…")).clicked(),
+        );
+        if edit || drop {
+            if let Some(fk) = self.foreign_key(&e) {
+                self.rel = Some(if edit {
+                    RelDialog::edit(h, key.database, key.table, fk)
+                } else {
+                    RelDialog::drop_key(ui.ctx(), h, key.database, key.table, fk)
+                });
+            }
+            ui.close();
+        }
+    }
+
+    fn open_designer(&mut self, ctx: &mut AppCtx, server: Uuid, db: String, table: Option<String>, page: DesignerPage) {
+        let Some(h) = self.handle(ctx, server) else { return };
+        let mut tab = DesignerTab::open(h, db, table);
+        match page {
+            DesignerPage::Columns => {}
+            DesignerPage::Indexes => tab = tab.on_indexes(),
+            DesignerPage::ForeignKeys => tab = tab.on_foreign_keys(),
+        }
+        ctx.push(Action::OpenTab(Box::new(tab)));
+    }
+
+    fn print_to_html(&mut self, ctx: &mut AppCtx, egui: &egui::Context, setup: print::PageSetup) {
+        let scene = self.scene(false);
+        let html = print::html(&scene, setup, &format!("Schema of {}", self.database));
+        let dir = ctx.data_dir.join("print");
+        let path = dir.join("schema.html");
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, html)) {
+            Ok(()) => {
+                let url = path.display().to_string().replace('\\', "/").replace(' ', "%20").replace('#', "%23");
+                egui.open_url(egui::OpenUrl::new_tab(format!("file:///{}", url.trim_start_matches('/'))));
+                ctx.toasts.info(format!("Opened {} to print from the browser", path.display()));
+            }
+            Err(e) => ctx.toasts.error(format!("Could not write the page: {e}")),
+        }
+    }
+
+    // ---- dialogs ---------------------------------------------------------
+
+    fn poll_files(&mut self, ctx: &mut AppCtx) {
+        if let Some(r) = self.saving.take() {
+            match r {
+                Ok(p) => {
+                    let list = self.recent.get_or_insert_with(|| file::recent(ctx.data_dir));
+                    file::remember(ctx.data_dir, list, &p);
+                    ctx.toasts.success(format!("Saved {}", p.display()));
+                    self.file_path = Some(p);
+                }
+                Err(e) => {
+                    self.modified = true;
+                    ctx.toasts.error(e);
+                }
+            }
+        }
+        if let Some(r) = self.opening.take() {
+            match r {
+                Ok(check) => {
+                    let list = self.recent.get_or_insert_with(|| file::recent(ctx.data_dir));
+                    file::remember(ctx.data_dir, list, &check.path);
+                    self.file_path = Some(check.path.clone());
+                    if check.missing.is_empty() && check.differing.is_empty() {
+                        self.apply_file(ctx, check.file);
+                    } else {
+                        self.sync = Some(Sync {
+                            database: self.database.clone(),
+                            check,
+                            sql: None,
+                            run: Task::idle(),
+                            plan: Task::idle(),
+                            error: None,
+                        });
+                    }
+                }
+                Err(e) => ctx.toasts.error(e),
+            }
+        }
+    }
+
+    fn sync_dialog(&mut self, ctx: &mut AppCtx, egui: &egui::Context) {
+        let Some(mut sync) = self.sync.take() else { return };
+        if let Some(r) = sync.plan.take() {
+            match r {
+                Ok(v) if v.is_empty() => sync.error = Some("The file holds no definitions for these tables".into()),
+                Ok(v) => sync.sql = sync.sql.take().map(|(_, create)| (v, create)),
+                Err(e) => {
+                    sync.sql = None;
+                    sync.error = Some(e);
+                }
+            }
+        }
+        let mut update = false;
+        if let Some(r) = sync.run.take() {
+            match r {
+                Ok(()) => {
+                    // Created tables are now where the user asked for them.
+                    if sync.sql.as_ref().is_some_and(|s| s.1) {
+                        for n in &mut sync.check.file.nodes {
+                            if sync.check.missing.contains(&n.key) {
+                                n.key.database = sync.database.clone();
+                            }
+                        }
+                        ctx.push(Action::Refresh { server: self.server.id, database: Some(sync.database.clone()) });
+                    }
+                    ctx.toasts.success("Database changed");
+                    update = true;
+                }
+                Err(e) => sync.error = Some(e),
+            }
+        }
+        let read_only = self.server.session.profile().read_only;
+        let names = self.db_lists.get(&self.server.id).and_then(|l| l.names.clone()).unwrap_or_default();
+        self.ensure_db_list(egui, &self.server.clone());
+        let mut keep = true;
+        let mut start: Option<bool> = None;
+        egui::Modal::new(egui::Id::unique(self.id).with("sync")).show(egui, |ui| {
+            ui.set_width(560.0);
+            ui.heading("Layout is out of sync");
+            ui.label("The tables in the database differ from the ones in this file.");
+            let list = |ui: &mut egui::Ui, title: &str, v: &[NodeKey]| {
+                if !v.is_empty() {
+                    ui.label(egui::RichText::new(title).strong());
+                    let names: Vec<String> = v.iter().map(|k| format!("{}.{}", k.database, k.table)).collect();
+                    egui::ScrollArea::vertical().id_salt(title).max_height(90.0).show(ui, |ui| ui.label(names.join(", ")));
+                }
+            };
+            list(ui, "Not in the database", &sync.check.missing);
+            list(ui, "Changed since the file was saved", &sync.check.differing);
+            ui.add_space(6.0);
+            if let Some((sql, _)) = &sync.sql {
+                if sql.is_empty() {
+                    ui.spinner();
+                } else {
+                    let text = sql.iter().map(|s| format!("{s};")).collect::<Vec<_>>().join("\n");
+                    egui::ScrollArea::vertical().id_salt("sync-sql").max_height(220.0).show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut text.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+                    });
+                }
+            } else {
+                if !sync.check.missing.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label("Create missing tables in");
+                        egui::ComboBox::from_id_salt("sync-db").selected_text(sync.database.clone()).show_ui(ui, |ui| {
+                            for n in &names {
+                                ui.selectable_value(&mut sync.database, n.clone(), n);
+                            }
+                        });
+                        if ui.add_enabled(!read_only, egui::Button::new("Create…")).clicked() {
+                            start = Some(true);
+                        }
+                    });
+                }
+                if !sync.check.differing.is_empty()
+                    && ui.add_enabled(!read_only, egui::Button::new("Change tables to match the layout…")).clicked()
+                {
+                    start = Some(false);
+                }
+            }
+            if let Some(e) = &sync.error {
+                ui.colored_label(theme::DANGER, e);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if sync.run.is_running() {
+                    ui.spinner();
+                } else if let Some((sql, _)) = sync.sql.clone().filter(|s| !s.0.is_empty()) {
+                    if ui.button("Run").clicked() {
+                        let session = self.server.session.clone();
+                        sync.error = None;
+                        sync.run = runtime::spawn(ui.ctx(), async move {
+                            let mut conn = session.conn().await.map_err(|e| e.to_string())?;
+                            conn.apply_ddl(&sql).await.map_err(|e| e.to_string())
+                        });
+                    }
+                }
+                if ui.button("Update layout to match the database").clicked() {
+                    update = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        if let Some(create) = start {
+            sync.sql = Some((Vec::new(), create));
+            sync.error = None;
+            let session = self.server.session.clone();
+            let database = sync.database.clone();
+            let wanted = if create { &sync.check.missing } else { &sync.check.differing };
+            let nodes: Vec<FileNode> =
+                sync.check.file.nodes.iter().filter(|n| n.key.server == self.server.id && wanted.contains(&n.key)).cloned().collect();
+            sync.plan = runtime::spawn(egui, async move {
+                let mut conn = session.conn().await.map_err(|e| e.to_string())?;
+                if create {
+                    return file::create_sql(&conn, &database, &nodes.iter().collect::<Vec<_>>());
+                }
+                let mut out = Vec::new();
+                for n in &nodes {
+                    let Some(want) = &n.design else { continue };
+                    let now = conn.table_design(&n.key.database, &n.key.table).await.map_err(|e| e.to_string())?;
+                    let mut new = file::comparable(want);
+                    // Mark what exists, so it is altered rather than re-added.
+                    for c in &mut new.columns {
+                        c.original_name = now.columns.iter().find(|x| x.name == c.name).map(|x| x.name.clone());
+                    }
+                    for i in &mut new.indexes {
+                        i.original_name = now.indexes.iter().find(|x| x.name == i.name).and_then(|x| x.original_name.clone());
+                    }
+                    for f in &mut new.foreign_keys {
+                        f.original_name = now.foreign_keys.iter().find(|x| x.name == f.name).and_then(|x| x.original_name.clone());
+                    }
+                    for c in &mut new.checks {
+                        c.original_name = now.checks.iter().find(|x| x.name == c.name).and_then(|x| x.original_name.clone());
+                    }
+                    new.original_name = now.original_name.clone();
+                    out.extend(conn.design_sql(&n.key.database, Some(&now), &new).map_err(|e| e.to_string())?);
+                }
+                Ok(out)
+            });
+        }
+        if update {
+            self.apply_file(ctx, sync.check.file);
+        } else if keep {
+            self.sync = Some(sync);
+        }
+    }
+
+    fn print_dialog(&mut self, ctx: &mut AppCtx, egui: &egui::Context) {
+        let Some(mut setup) = self.print else { return };
+        let scene = self.scene(false);
+        let size = print::svg_size(&svg::render(&scene));
+        let (mut keep, mut go) = (true, false);
+        egui::Modal::new(egui::Id::unique(self.id).with("print")).show(egui, |ui| {
+            ui.set_width(520.0);
+            ui.heading("Print schema");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut setup.letter, false, "A4");
+                ui.radio_value(&mut setup.letter, true, "Letter");
+                ui.separator();
+                ui.checkbox(&mut setup.landscape, "Landscape");
+                ui.separator();
+                ui.checkbox(&mut setup.one_page, "Fit on one page");
+                ui.add_enabled(!setup.one_page, egui::DragValue::new(&mut setup.scale).range(10..=400).suffix(" %"));
+            });
+            // Preview: the pages with the table boxes on them.
+            let (s, nx, ny) = setup.layout(size);
+            ui.label(format!("{} page(s)", nx * ny));
+            let page = setup.page();
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(500.0, 280.0), Sense::hover());
+            let k = (rect.width() / (page[0] * nx as f32)).min(rect.height() / (page[1] * ny as f32));
+            let painter = ui.painter_at(rect);
+            for y in 0..ny {
+                for x in 0..nx {
+                    let min = rect.min + Vec2::new(x as f32 * page[0], y as f32 * page[1]) * k;
+                    let r = Rect::from_min_size(min, Vec2::new(page[0], page[1]) * k).shrink(1.0);
+                    painter.rect_filled(r, 0.0, Color32::WHITE);
+                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::GRAY), StrokeKind::Inside);
+                }
+            }
+            // The same offset the SVG renderer applies.
+            let min = self.bounds().map_or(Pos2::ZERO, |b| b.min);
+            for n in &self.nodes {
+                let at = Vec2::new(n.pos[0] - min.x + 30.0, n.pos[1] - min.y + 30.0) * (s * k);
+                let r = Rect::from_min_size(rect.min + at, Vec2::new(n.size[0], n.size[1]) * (s * k));
+                painter.rect_filled(r, 1.0, theme::rgb(n.color).gamma_multiply(0.6));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Print…").on_hover_text("Opens a page in the browser, which prints it or saves a PDF").clicked() {
+                    go = true;
+                    keep = false;
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    keep = false;
+                }
+            });
+        });
+        self.print = keep.then_some(setup);
+        if go {
+            self.print_to_html(ctx, egui, setup);
         }
     }
 
@@ -731,7 +1283,12 @@ impl ErTab {
             }
             ui.checkbox(&mut self.clusters, "Clusters").on_hover_text("Group tables by connection and database");
             ui.separator();
-            ui.checkbox(&mut self.show_types, "Types");
+            if ui.checkbox(&mut self.show_types, "Types").changed() {
+                for n in &mut self.nodes {
+                    n.types = self.show_types;
+                    n.user_size = None;
+                }
+            }
             ui.checkbox(&mut self.keys_only, "Keys only");
             egui::ComboBox::from_id_salt("er_edges")
                 .selected_text(match self.edge_style {
@@ -744,10 +1301,12 @@ impl ErTab {
                 });
             egui::ComboBox::from_id_salt("er_ends")
                 .selected_text(match self.end_style {
+                    EndStyle::Numbers => "1 / ∞",
                     EndStyle::CrowsFoot => "Crow's foot",
                     EndStyle::Arrow => "Arrows",
                 })
                 .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.end_style, EndStyle::Numbers, "1 / ∞");
                     ui.selectable_value(&mut self.end_style, EndStyle::CrowsFoot, "Crow's foot");
                     ui.selectable_value(&mut self.end_style, EndStyle::Arrow, "Arrows");
                 });
@@ -782,11 +1341,7 @@ impl ErTab {
                 }
                 if ui.button("PNG image…").clicked() {
                     ui.close();
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("diagram.png").save_file() {
-                        self.png = Some(PngJob { path: p, stage: PngStage::Prepare });
-                        self.want_fit = true;
-                        ui.ctx().request_repaint();
-                    }
+                    self.save_png(ui.ctx());
                 }
                 if ui.button("Copy as SVG").clicked() {
                     ui.close();
@@ -795,13 +1350,43 @@ impl ErTab {
                     ctx.toasts.info("SVG copied to the clipboard");
                 }
             });
-            if ui.button("💾 Save layout").clicked() {
-                self.save_layout(ctx);
+            if ui.button("Print…").clicked() {
+                self.print = Some(print::PageSetup::default());
             }
-            if ui.button("📂 Load layout").clicked() {
-                self.load_layout(ctx);
+            ui.separator();
+            if ui.button("💾 Save").on_hover_text("Save the layout file (Ctrl+S)").clicked() {
+                self.save_layout(ctx, ui.ctx(), false);
             }
+            if ui.button("Save as…").clicked() {
+                self.save_layout(ctx, ui.ctx(), true);
+            }
+            ui.menu_button("📂 Open ⏷", |ui| {
+                if ui.button("Layout file…").clicked() {
+                    ui.close();
+                    self.open_layout(ctx, ui.ctx(), None);
+                }
+                let recent = self.recent.get_or_insert_with(|| file::recent(ctx.data_dir)).clone();
+                if !recent.is_empty() {
+                    ui.separator();
+                    ui.label("Recent");
+                    for p in recent {
+                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        if ui.button(name).on_hover_text(p.display().to_string()).clicked() {
+                            ui.close();
+                            self.open_layout(ctx, ui.ctx(), Some(p));
+                        }
+                    }
+                }
+            });
         });
+    }
+
+    fn save_png(&mut self, egui: &egui::Context) {
+        if let Some(p) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("diagram.png").save_file() {
+            self.png = Some(PngJob { path: p, stage: PngStage::Prepare });
+            self.want_fit = true;
+            egui.request_repaint();
+        }
     }
 
     fn zoom_about_center(&mut self, f: f32) {
@@ -914,6 +1499,7 @@ impl ErTab {
         });
         if let Some(tables) = add {
             self.pending.push(PendingAdd { server: sid, db: db.clone(), tables: Some(tables), pos: HashMap::new() });
+            self.modified = true;
             self.add_checked.clear();
         }
 
@@ -989,7 +1575,7 @@ impl ErTab {
                 self.pan += ui.input(|i| i.pointer.delta());
             }
         }
-        if bg.dragged_by(egui::PointerButton::Primary) {
+        if bg.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() {
             self.pan += bg.drag_delta();
         }
         if bg.clicked() && !ui.input(|i| i.modifiers.shift) {
@@ -1030,7 +1616,19 @@ impl ErTab {
                     continue;
                 }
                 let resp = ui.interact(r, egui::Id::unique(self.id).with(("er_node", i)), Sense::click_and_drag());
-                if resp.dragged_by(egui::PointerButton::Primary) && !self.link_mode {
+                // The column row under a point of the node.
+                let row_at = |n: &ErNode, p: Pos2| {
+                    let rel = to_world(p)[1] - n.pos[1] - HEADER_H;
+                    (rel >= 0.0).then(|| n.visible.get((rel / ROW_H) as usize).copied()).flatten()
+                };
+                // Dragging a column draws a relation; the title moves the table.
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    let press = ui.input(|i| i.pointer.press_origin());
+                    if let Some(c) = press.filter(|_| zoom >= 0.4).and_then(|p| row_at(&self.nodes[i], p)) {
+                        self.drag = Some(Drag::Link(i, c));
+                    }
+                }
+                if resp.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() {
                     if resp.drag_started() && !self.selected.contains(&i) {
                         self.selected.clear();
                         self.selected.insert(i);
@@ -1039,15 +1637,8 @@ impl ErTab {
                 }
                 if resp.clicked() {
                     if self.link_mode {
-                        if let Some(p) = resp.interact_pointer_pos() {
-                            let w = to_world(p);
-                            let n = &self.nodes[i];
-                            let rel = w[1] - n.pos[1] - HEADER_H;
-                            if rel >= 0.0 {
-                                if let Some(&c) = n.visible.get((rel / ROW_H) as usize) {
-                                    link_click = Some((i, c));
-                                }
-                            }
+                        if let Some(c) = resp.interact_pointer_pos().and_then(|p| row_at(&self.nodes[i], p)) {
+                            link_click = Some((i, c));
                         }
                     } else {
                         select_click = Some((i, ui.input(|inp| inp.modifiers.shift)));
@@ -1056,25 +1647,83 @@ impl ErTab {
                 if resp.double_clicked() && !self.link_mode {
                     open_table = Some(i);
                 }
+                let k = &self.nodes[i].key;
+                let handle = self.handle(ctx, k.server);
                 resp.context_menu(|ui| {
-                    if ui.button("Open data").clicked() {
-                        deferred = Some(Deferred::OpenData(i));
-                        ui.close();
+                    if let Some(h) = &handle {
+                        if let Some(c) = crate::explorer::table_menu(ui, h, &k.database, &k.table, self.nodes[i].is_view) {
+                            deferred = Some(Deferred::Menu(i, c));
+                            ui.close();
+                        }
                     }
-                    if ui.button("Open designer").clicked() {
-                        deferred = Some(Deferred::OpenDesigner(i));
-                        ui.close();
-                    }
+                    ui.separator();
                     if ui.button("Select related").clicked() {
                         deferred = Some(Deferred::SelectRelated(i));
                         ui.close();
                     }
-                    ui.separator();
                     if ui.button("Remove from diagram").clicked() {
                         deferred = Some(Deferred::Remove(i));
                         ui.close();
                     }
                 });
+
+                // Header icons.
+                let nr = node_screen(&self.nodes[i]);
+                if zoom >= 0.6 {
+                    for (slot, (_, tip, what)) in header_icons(self.nodes[i].is_view).into_iter().enumerate() {
+                        let ir = icon_rect(nr, zoom, slot).intersect(rect);
+                        let id = egui::Id::unique(self.id).with(("er_icon", i, slot));
+                        if ir.width() > 0.0 && ui.interact(ir, id, Sense::click()).on_hover_text(tip).clicked() {
+                            match what {
+                                Some(page) => deferred = Some(Deferred::Designer(i, page)),
+                                None => {
+                                    let n = &mut self.nodes[i];
+                                    n.types = !n.types;
+                                    n.user_size = None;
+                                    self.modified = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Resize corner.
+                let corner = Rect::from_min_max(nr.max - Vec2::splat(12.0), nr.max).intersect(rect);
+                if corner.width() > 0.0 {
+                    let id = egui::Id::unique(self.id).with(("er_size", i));
+                    let resize = ui.interact(corner, id, Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+                    if resize.drag_started() {
+                        self.drag = Some(Drag::Resize);
+                        self.nodes[i].user_size = Some(self.nodes[i].size);
+                    }
+                    if resize.dragged() {
+                        let d = resize.drag_delta() / zoom;
+                        if let Some(s) = &mut self.nodes[i].user_size {
+                            *s = [(s[0] + d.x).max(MIN_W), (s[1] + d.y).max(HEADER_H + ROW_H)];
+                        }
+                        self.modified = true;
+                    }
+                }
+            }
+        }
+        // End of a column drag.
+        let released = ui.input(|i| i.pointer.any_released() || !i.pointer.any_down());
+        if released {
+            if let (Some(Drag::Link(a, ac)), Some(p), Some(b)) = (self.drag, ptr, hovered) {
+                let n = &self.nodes[b];
+                let rel = to_world(p)[1] - n.pos[1] - HEADER_H;
+                let bc = (rel >= 0.0).then(|| n.visible.get((rel / ROW_H) as usize).copied()).flatten();
+                if a != b || bc.is_some_and(|c| c != ac) {
+                    self.link(ctx, (a, ac), b, bc, self.link_mode);
+                    edges = self.refresh();
+                }
+            }
+            self.drag = None;
+        }
+        // Tables dropped from the object browser.
+        let over = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        if let (true, Some(p)) = (ui.input(|i| i.pointer.any_released()), over) {
+            if let Some(t) = egui::DragAndDrop::take_payload::<DraggedTable>(ui.ctx()) {
+                self.add_table(t.server, t.database.clone(), t.table.clone(), Some(to_world(p)));
             }
         }
         if let Some((i, shift)) = select_click {
@@ -1093,20 +1742,15 @@ impl ErTab {
                 self.nodes[s].pos[0] += d.x;
                 self.nodes[s].pos[1] += d.y;
             }
+            self.modified |= d != Vec2::ZERO;
         }
         if let Some((n, c)) = link_click {
             match self.link_src.take() {
                 None => self.link_src = Some((n, c)),
-                Some((sn, sc)) => {
-                    if (sn, sc) != (n, c) {
-                        let rel = VirtualRel {
-                            from: ColRef { key: self.nodes[sn].key.clone(), column: self.nodes[sn].cols[sc].name.clone() },
-                            to: ColRef { key: self.nodes[n].key.clone(), column: self.nodes[n].cols[c].name.clone() },
-                        };
-                        if !self.virtuals.contains(&rel) {
-                            self.virtuals.push(rel);
-                            edges = self.refresh();
-                        }
+                Some(from) => {
+                    if from != (n, c) {
+                        self.link(ctx, from, n, Some(c), true);
+                        edges = self.refresh();
                     }
                 }
             }
@@ -1123,21 +1767,19 @@ impl ErTab {
         }
         if let Some(d) = deferred {
             match d {
-                Deferred::OpenData(i) => {
+                Deferred::Menu(i, cmd) => {
                     let k = &self.nodes[i].key;
-                    ctx.push(Action::OpenTable {
+                    ctx.push(Action::TableCommand {
                         server: k.server,
                         database: k.database.clone(),
                         table: k.table.clone(),
                         is_view: self.nodes[i].is_view,
-                        new_tab: true,
+                        cmd,
                     });
                 }
-                Deferred::OpenDesigner(i) => {
+                Deferred::Designer(i, page) => {
                     let k = self.nodes[i].key.clone();
-                    if let Some(h) = self.handle(ctx, k.server) {
-                        ctx.push(Action::OpenTab(Box::new(super::designer::DesignerTab::open(h, k.database, Some(k.table)))));
-                    }
+                    self.open_designer(ctx, k.server, k.database, Some(k.table), page);
                 }
                 Deferred::SelectRelated(i) => {
                     self.selected.insert(i);
@@ -1156,10 +1798,55 @@ impl ErTab {
                     self.virtuals.retain(|v| v.from.key != key && v.to.key != key);
                     self.selected.clear();
                     self.link_src = None;
+                    self.modified = true;
                     edges = self.refresh();
                 }
             }
         }
+
+        // Right click: a relation's menu, else the canvas menu.
+        if bg.secondary_clicked() {
+            self.menu_edge = bg.interact_pointer_pos().and_then(|p| {
+                edges.iter().copied().find(|e| {
+                    let pts: Vec<Pos2> = self.route(e).flatten().into_iter().map(to_screen).collect();
+                    pts.windows(2).any(|w| model::dist_to_segment([p.x, p.y], [w[0].x, w[0].y], [w[1].x, w[1].y]) < 6.0)
+                })
+            });
+        }
+        bg.context_menu(|ui| {
+            if let Some(e) = self.menu_edge.filter(|e| edges.contains(e)) {
+                self.edge_menu(ui, ctx, e);
+                return;
+            }
+            if ui.button("Add tables…").clicked() {
+                self.add_open = true;
+                ui.close();
+            }
+            let caps = self.server.session.capabilities();
+            let rw = !self.server.session.profile().read_only;
+            if ui.add_enabled(caps.table_designer && rw, egui::Button::new("Create table…")).clicked() {
+                self.open_designer(ctx, self.server.id, self.database.clone(), None, DesignerPage::Columns);
+                ui.close();
+            }
+            if ui.button("Refresh").clicked() {
+                self.reload();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Auto layout").clicked() {
+                self.auto_layout();
+                self.modified = true;
+                ui.close();
+            }
+            if ui.button("Save picture…").clicked() {
+                ui.close();
+                self.save_png(ui.ctx());
+            }
+            if ui.button("Print…").clicked() {
+                self.print = Some(print::PageSetup::default());
+                ui.close();
+            }
+        });
         let hovered = if exporting { None } else { hovered.filter(|&h| h < self.nodes.len()) };
 
         // Painting.
@@ -1205,10 +1892,7 @@ impl ErTab {
         let active: BTreeSet<usize> = if exporting { BTreeSet::new() } else { self.selected.iter().copied().chain(hovered).collect() };
         let arrow = self.end_style == EndStyle::Arrow;
         for e in &edges {
-            let (a, b) = (&self.nodes[e.a], &self.nodes[e.b]);
-            let ay = model::row_center_y(a.pos[1], a.row_of(e.ac));
-            let by = model::row_center_y(b.pos[1], b.row_of(e.bc));
-            let r = model::route(a.rect(), ay, b.rect(), by, self.edge_style);
+            let r = self.route(e);
             let hot = active.contains(&e.a) || active.contains(&e.b);
             let dim = !active.is_empty() && !hot;
             let width = (if hot { 2.4 } else { 1.5 } * zoom.clamp(0.7, 1.4)).max(1.0);
@@ -1234,9 +1918,23 @@ impl ErTab {
             } else {
                 painter.add(Shape::line(pts, stroke));
             }
-            for m in model::end_marks(r.start(), r.a_dir, true, arrow).into_iter().chain(model::end_marks(r.end(), r.b_dir, false, arrow)) {
-                painter.line_segment([to_screen(m[0]), to_screen(m[1])], stroke);
+            let (a_one, b_one) = self.ones(e);
+            for (p, dir, one) in [(r.start(), r.a_dir, a_one), (r.end(), r.b_dir, b_one)] {
+                if self.end_style == EndStyle::Numbers {
+                    let at = to_screen([p[0] + dir * 10.0, p[1] - 8.0]);
+                    let mark = if one { "1" } else { "∞" };
+                    painter.text(at, Align2::CENTER_CENTER, mark, FontId::proportional((13.0 * zoom).max(8.0)), color);
+                } else {
+                    for m in model::end_marks(p, dir, !one, arrow) {
+                        painter.line_segment([to_screen(m[0]), to_screen(m[1])], stroke);
+                    }
+                }
             }
+        }
+        if let (Some(Drag::Link(a, ac)), Some(p)) = (self.drag, ptr) {
+            let n = &self.nodes[a];
+            let from = to_screen([n.pos[0] + n.size[0], model::row_center_y(n.pos[1], n.row_of(ac))]);
+            painter.line_segment([from, p], Stroke::new(2.0, theme::ACCENT));
         }
 
         // Nodes.
@@ -1264,6 +1962,12 @@ impl ErTab {
                 continue;
             }
             let clip = painter.with_clip_rect(r.intersect(rect));
+            if !exporting {
+                // Resize corner.
+                for d in [4.0, 8.0] {
+                    clip.line_segment([r.max - Vec2::new(d, 1.0), r.max - Vec2::new(1.0, d)], Stroke::new(1.0, muted_col));
+                }
+            }
             clip.text(
                 r.min + Vec2::new(10.0, 14.0) * zoom,
                 Align2::LEFT_CENTER,
@@ -1271,6 +1975,11 @@ impl ErTab {
                 FontId::proportional(13.0 * zoom),
                 Color32::WHITE,
             );
+            if zoom >= 0.6 && !exporting {
+                for (slot, (icon, ..)) in header_icons(n.is_view).into_iter().enumerate() {
+                    icons::paint(&clip, icon_rect(r, zoom, slot), icon, dark, Some(Color32::WHITE));
+                }
+            }
             if zoom > 0.45 {
                 clip.text(
                     r.min + Vec2::new(10.0, 29.0) * zoom,
@@ -1310,7 +2019,7 @@ impl ErTab {
                     clip.text(Pos2::new(r.min.x + 8.0 * zoom, cy), Align2::LEFT_CENTER, b, FontId::proportional(9.0 * zoom), col);
                 }
                 clip.text(Pos2::new(r.min.x + 30.0 * zoom, cy), Align2::LEFT_CENTER, &c.name, FontId::proportional(12.0 * zoom), text_col);
-                if self.show_types {
+                if n.types {
                     clip.text(
                         Pos2::new(r.max.x - 8.0 * zoom, cy),
                         Align2::RIGHT_CENTER,
@@ -1333,7 +2042,7 @@ impl ErTab {
             }
             if self.nodes.is_empty() {
                 let msg = if self.loads.is_empty() && self.pending.is_empty() {
-                    "No tables yet — use “Add tables…”"
+                    "Drag tables here from the object browser, or use “Add tables…”"
                 } else {
                     "Loading…"
                 };
@@ -1356,10 +2065,24 @@ impl TabView for ErTab {
     fn server(&self) -> Option<Uuid> {
         Some(self.server.id)
     }
+    fn dirty(&self) -> bool {
+        self.modified && !self.nodes.is_empty()
+    }
+    fn command(&mut self, cmd: &Cmd, ctx: &mut AppCtx, egui: &egui::Context) -> bool {
+        match cmd {
+            // Double-click in the object browser adds the table.
+            Cmd::ShowTable { database, table, .. } => self.add_table(self.server.id, database.clone(), table.clone(), None),
+            Cmd::Save => self.save_layout(ctx, egui, false),
+            Cmd::RefreshData => self.reload(),
+            _ => return false,
+        }
+        true
+    }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let egui_ctx = ui.ctx().clone();
         self.poll();
+        self.poll_files(ctx);
         self.process_pending(ctx, &egui_ctx);
         if !self.loads.is_empty() || !self.pending.is_empty() {
             egui_ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1375,6 +2098,18 @@ impl TabView for ErTab {
             }
         }
         self.canvas(ui, ctx);
+        if let Some(mut d) = self.rel.take() {
+            match d.show(&egui_ctx, egui::Id::unique(self.id).with("rel")) {
+                relate::Outcome::Open => self.rel = Some(d),
+                relate::Outcome::Closed => {}
+                relate::Outcome::Changed => {
+                    ctx.toasts.success("Relationship saved");
+                    self.reload();
+                }
+            }
+        }
+        self.sync_dialog(ctx, &egui_ctx);
+        self.print_dialog(ctx, &egui_ctx);
 
         // PNG capture state machine.
         if let Some(mut job) = self.png.take() {
@@ -1424,6 +2159,8 @@ mod tests {
             visible: vec![],
             pos: [0.0, 0.0],
             size: [100.0, 100.0],
+            user_size: None,
+            types: true,
         }
     }
 
@@ -1500,8 +2237,9 @@ mod tests {
         let s = Uuid::new_v4();
         let key = NodeKey { server: s, database: "shop".into(), table: "orders".into() };
         let f = ErFile {
-            version: 1,
-            nodes: vec![FileNode { key: key.clone(), x: 10.5, y: -4.0 }],
+            version: 2,
+            database: "shop".into(),
+            nodes: vec![FileNode { key: key.clone(), x: 10.5, y: -4.0, size: None, types: false, create: "CREATE".into(), design: None }],
             virtuals: vec![VirtualRel {
                 from: ColRef { key: key.clone(), column: "a".into() },
                 to: ColRef { key: key.clone(), column: "b".into() },

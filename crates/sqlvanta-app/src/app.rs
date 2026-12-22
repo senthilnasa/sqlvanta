@@ -488,6 +488,17 @@ impl SqlVantaApp {
                     self.query_command(&Cmd::Insert(sql), ctx, &mut more);
                 }
                 Action::Export(job) => self.export = Some(job),
+                Action::TableCommand { server, database, table, is_view, cmd } => {
+                    self.goto_server(server);
+                    if let Some(w) = self.workspace(server) {
+                        let kind = if is_view { ObjectKind::View } else { ObjectKind::Table };
+                        w.explorer.reveal(explorer::Node::Object(database.clone(), kind, table.clone()));
+                        w.explorer.selected = explorer::Node::Object(database, kind, table);
+                        if let Some(s) = w.server.clone() {
+                            w.explorer.exec(cmd, ctx, &s, &mut more);
+                        }
+                    }
+                }
                 Action::Refresh { server, database } => {
                     if let Some(w) = self.workspace(server) {
                         w.explorer.refresh(database.as_deref());

@@ -87,6 +87,14 @@ pub enum Action {
         then: Box<Action>,
     },
     Disconnect(Uuid),
+    /// Run a command of the object browser's table menu from another screen.
+    TableCommand {
+        server: Uuid,
+        database: String,
+        table: String,
+        is_view: bool,
+        cmd: crate::explorer::ObjCmd,
+    },
 }
 
 /// Commands from the menus, toolbar and shortcuts to the current tab.
@@ -157,11 +165,11 @@ pub struct Selection {
 /// A table or view dragged out of the object browser (egui `dnd` payload),
 /// dropped on the schema designer or the query builder.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct DraggedTable {
     pub server: Uuid,
     pub database: String,
     pub table: String,
+    #[allow(dead_code)]
     pub is_view: bool,
 }
 
