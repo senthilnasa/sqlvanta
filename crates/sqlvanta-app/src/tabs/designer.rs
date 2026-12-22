@@ -3,14 +3,19 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::RichText;
-use sqlvanta_core::db::ddl::{CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS};
-use sqlvanta_core::db::meta;
+use egui_extras::{Column, TableBuilder};
+use sqlvanta_core::db::ddl::{
+    engine_has_foreign_keys, CheckDef, ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign, FK_ACTIONS,
+    ROW_FORMATS,
+};
+use sqlvanta_core::db::{meta, Flavor, ServerInfo};
 use sqlvanta_core::profile::EngineKind;
 use uuid::Uuid;
 
-use super::{Action, AppCtx, ServerHandle, TabView};
+use super::{Action, AppCtx, Cmd, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
+use crate::widgets::strip::{strip, StripEvent, StripTab};
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit tested)
@@ -167,19 +172,29 @@ fn unique_name(existing: impl Iterator<Item = String>, base: &str) -> String {
     (2..).map(|n| format!("{base}_{n}")).find(|n| !set.contains(n)).unwrap()
 }
 
-fn common_types(kind: EngineKind) -> &'static [&'static str] {
-    match kind {
+/// Data types offered for a server, newest ones only where it has them.
+fn data_types(kind: EngineKind, server: &ServerInfo) -> Vec<&'static str> {
+    let list: &[&str] = match kind {
         EngineKind::MySql => &[
             "tinyint",
             "smallint",
             "mediumint",
             "int",
             "bigint",
+            "serial",
             "decimal",
+            "numeric",
             "float",
             "double",
+            "real",
             "bit",
+            "bool",
             "boolean",
+            "date",
+            "datetime",
+            "timestamp",
+            "time",
+            "year",
             "char",
             "varchar",
             "tinytext",
@@ -192,17 +207,16 @@ fn common_types(kind: EngineKind) -> &'static [&'static str] {
             "blob",
             "mediumblob",
             "longblob",
-            "date",
-            "time",
-            "datetime",
-            "timestamp",
-            "year",
             "enum",
             "set",
-            "json",
-            "uuid",
             "geometry",
             "point",
+            "linestring",
+            "polygon",
+            "multipoint",
+            "multilinestring",
+            "multipolygon",
+            "geometrycollection",
         ],
         EngineKind::Postgres => &[
             "smallint",
@@ -257,7 +271,95 @@ fn common_types(kind: EngineKind) -> &'static [&'static str] {
             "xml",
         ],
         EngineKind::Sqlite => &["integer", "text", "real", "blob", "numeric", "boolean", "varchar", "date", "datetime"],
+    };
+    let mut types = list.to_vec();
+    if kind == EngineKind::MySql {
+        let maria = server.flavor == Flavor::MariaDb;
+        for (name, maria_since, mysql_since) in [
+            ("json", Some((10, 2, 7)), Some((5, 7, 8))),
+            ("uuid", Some((10, 7, 0)), None),
+            ("inet4", Some((10, 10, 0)), None),
+            ("inet6", Some((10, 5, 0)), None),
+            ("vector", Some((11, 7, 0)), Some((9, 0, 0))),
+        ] {
+            let since = if maria { maria_since } else { mysql_since };
+            if since.is_some_and(|(a, b, c)| server.at_least(a, b, c)) {
+                types.push(name);
+            }
+        }
     }
+    types
+}
+
+/// The Default cell: empty = none, `NULL`, `CURRENT_TIMESTAMP`, `(expression)`
+/// or a value. Values that would read as one of those are quoted.
+pub fn default_text(d: &DefaultValue) -> String {
+    match d {
+        DefaultValue::None => String::new(),
+        DefaultValue::Null => "NULL".into(),
+        DefaultValue::Expression(e) => e.clone(),
+        DefaultValue::Literal(v) if parse_default_text(v) == *d => v.clone(),
+        DefaultValue::Literal(v) => format!("'{v}'"),
+    }
+}
+
+pub fn parse_default_text(text: &str) -> DefaultValue {
+    let upper = text.to_ascii_uppercase();
+    if text.is_empty() {
+        DefaultValue::None
+    } else if upper == "NULL" {
+        DefaultValue::Null
+    } else if text.len() >= 2 && text.starts_with('\'') && text.ends_with('\'') {
+        DefaultValue::Literal(text[1..text.len() - 1].to_string())
+    } else if ["CURRENT_TIMESTAMP", "CURRENT_DATE", "NOW(", "LOCALTIME"].iter().any(|p| upper.starts_with(p))
+        || (text.starts_with('(') && text.ends_with(')'))
+        || text.ends_with("()")
+    {
+        DefaultValue::Expression(text.to_string())
+    } else {
+        DefaultValue::Literal(text.to_string())
+    }
+}
+
+/// Values of an `ENUM(...)` / `SET(...)` argument list.
+pub fn parse_enum(args: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = args.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\'' {
+            continue;
+        }
+        let mut v = String::new();
+        while let Some(c) = chars.next() {
+            if c == '\'' {
+                if chars.peek() != Some(&'\'') {
+                    break;
+                }
+                chars.next();
+            }
+            v.push(c);
+        }
+        out.push(v);
+    }
+    out
+}
+
+pub fn compose_enum(values: &[String]) -> String {
+    values.iter().map(|v| format!("'{}'", v.replace('\'', "''"))).collect::<Vec<_>>().join(",")
+}
+
+/// Columns whose type has a character set.
+fn is_textual(base: &str) -> bool {
+    let t = base.to_ascii_lowercase();
+    ["char", "text", "enum", "set"].iter().any(|p| t.contains(p)) && !t.contains("binary")
+}
+
+/// Indexes and foreign keys that use any of `columns`.
+pub fn column_users(d: &TableDesign, columns: &[String]) -> Vec<String> {
+    let mut out: Vec<String> =
+        d.indexes.iter().filter(|i| i.parts.iter().any(|p| columns.contains(&p.column))).map(|i| format!("index {}", i.name)).collect();
+    out.extend(d.foreign_keys.iter().filter(|f| f.columns.iter().any(|c| columns.contains(c))).map(|f| format!("foreign key {}", f.name)));
+    out
 }
 
 fn default_text_type(kind: EngineKind) -> &'static str {
@@ -302,7 +404,31 @@ enum Page {
     Indexes,
     ForeignKeys,
     Checks,
-    Options,
+    Advanced,
+    Preview,
+}
+
+const PAGES: [(Page, &str); 6] = [
+    (Page::Columns, "Columns"),
+    (Page::Indexes, "Indexes"),
+    (Page::ForeignKeys, "Foreign Keys"),
+    (Page::Checks, "Check Constraint"),
+    (Page::Advanced, "Advanced"),
+    (Page::Preview, "SQL Preview"),
+];
+
+/// Selection and dialogs of the column grid.
+#[derive(Default)]
+struct ColumnGrid {
+    /// Row the keyboard commands apply to.
+    current: usize,
+    /// Rows ticked for deleting.
+    marked: HashSet<usize>,
+    hide_language: bool,
+    /// Rows waiting for "Do you want to drop…?".
+    drop_ask: Option<Vec<usize>>,
+    /// ENUM / SET editor: row and values.
+    values: Option<(usize, Vec<String>)>,
 }
 
 #[derive(Default)]
@@ -334,6 +460,7 @@ pub struct DesignerTab {
     load_error: Option<String>,
 
     page: Page,
+    grid: ColumnGrid,
     sel_index: usize,
     sel_fk: usize,
 
@@ -346,7 +473,6 @@ pub struct DesignerTab {
     ref_cols: HashMap<(String, String), Vec<String>>,
     requested: HashSet<String>,
 
-    show_preview: bool,
     preview_task: Task<Result<Vec<String>, String>>,
     preview: Option<Result<Vec<String>, String>>,
     preview_for: Option<TableDesign>,
@@ -372,6 +498,7 @@ impl DesignerTab {
             load_task: Task::idle(),
             load_error: None,
             page: Page::Columns,
+            grid: ColumnGrid::default(),
             sel_index: 0,
             sel_fk: 0,
             meta_task: Task::idle(),
@@ -382,7 +509,6 @@ impl DesignerTab {
             ref_tables: HashMap::new(),
             ref_cols: HashMap::new(),
             requested: HashSet::new(),
-            show_preview: false,
             preview_task: Task::idle(),
             preview: None,
             preview_for: None,
@@ -412,7 +538,8 @@ impl DesignerTab {
         self.preview_for = None;
         match self.table.clone() {
             None => {
-                let d = new_design(self.kind);
+                let mut d = new_design(self.kind);
+                d.options.mariadb = self.server.session.info().flavor == Flavor::MariaDb;
                 self.baseline = d.clone();
                 self.original = None;
                 self.design = Some(d);
@@ -555,7 +682,7 @@ impl DesignerTab {
     }
 
     fn update_preview(&mut self, ctx: &egui::Context) {
-        if !self.show_preview || self.preview_task.is_running() {
+        if self.page != Page::Preview || self.preview_task.is_running() {
             return;
         }
         let Some(d) = &self.design else { return };
@@ -579,184 +706,455 @@ impl DesignerTab {
 
     // -- Columns -----------------------------------------------------------
 
-    fn columns_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
-        let kind = self.kind;
-        let mysql = self.is_mysql();
-        let has_comment = matches!(kind, EngineKind::MySql | EngineKind::Postgres);
-        let types = common_types(kind);
+    fn add_column(&mut self, d: &mut TableDesign, at: usize) {
+        let name = unique_name(d.columns.iter().map(|c| c.name.clone()), "column");
+        let column = ColumnDef { name, data_type: default_text_type(self.kind).into(), nullable: true, ..Default::default() };
+        let at = at.min(d.columns.len());
+        d.columns.insert(at, column);
+        self.grid.current = at;
+        self.grid.marked.clear();
+    }
 
-        ui.horizontal(|ui| {
-            if ui.button("➕ Add column").clicked() {
-                let name = unique_name(d.columns.iter().map(|c| c.name.clone()), "column");
-                d.columns.push(ColumnDef { name, data_type: default_text_type(kind).into(), nullable: true, ..Default::default() });
+    /// The ticked rows, or the current one.
+    fn chosen_columns(&self, d: &TableDesign) -> Vec<usize> {
+        let mut v: Vec<usize> = self.grid.marked.iter().copied().filter(|i| *i < d.columns.len()).collect();
+        if v.is_empty() && self.grid.current < d.columns.len() {
+            v.push(self.grid.current);
+        }
+        v.sort_unstable();
+        v
+    }
+
+    fn move_column(&mut self, d: &mut TableDesign, down: bool) {
+        let i = self.grid.current;
+        let j = if down { i + 1 } else { i.wrapping_sub(1) };
+        if i < d.columns.len() && j < d.columns.len() {
+            d.columns.swap(i, j);
+            self.grid.current = j;
+            self.grid.marked.clear();
+        }
+    }
+
+    /// Ask before dropping columns the table already has; new ones just go.
+    fn delete_columns(&mut self, d: &mut TableDesign) {
+        let rows = self.chosen_columns(d);
+        if rows.iter().any(|i| d.columns[*i].original_name.is_some() && self.original.is_some()) {
+            self.grid.drop_ask = Some(rows);
+        } else {
+            self.remove_columns(d, &rows);
+        }
+    }
+
+    fn remove_columns(&mut self, d: &mut TableDesign, rows: &[usize]) {
+        for i in rows.iter().rev().filter(|i| **i < d.columns.len()).copied().collect::<Vec<_>>() {
+            let name = d.columns.remove(i).name;
+            remove_column_refs(d, &name);
+        }
+        self.grid.marked.clear();
+        self.grid.current = self.grid.current.min(d.columns.len().saturating_sub(1));
+        self.sel_index = self.sel_index.min(d.indexes.len().saturating_sub(1));
+        self.sel_fk = self.sel_fk.min(d.foreign_keys.len().saturating_sub(1));
+    }
+
+    fn drop_question(&mut self, ctx: &egui::Context, d: &mut TableDesign) {
+        let Some(rows) = self.grid.drop_ask.clone() else { return };
+        let names: Vec<String> = rows.iter().filter_map(|i| d.columns.get(*i)).map(|c| c.name.clone()).collect();
+        let users = column_users(d, &names);
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique((self.uid, "dropcols"))).show(ctx, |ui| {
+            ui.set_max_width(440.0);
+            ui.heading("Drop column");
+            ui.label(format!("Do you want to drop the selected column(s)?\n\n{}", names.join(", ")));
+            if !users.is_empty() {
+                ui.add_space(6.0);
+                ui.colored_label(
+                    theme::WARNING,
+                    format!("Used by {}. They will be changed, or removed when no column is left.", users.join(", ")),
+                );
             }
-            ui.label(RichText::new("Changing a column name keeps indexes and keys pointing at it.").color(theme::muted(ui)).small());
-        });
-        ui.add_space(4.0);
-
-        let mut remove: Option<usize> = None;
-        let mut up: Option<usize> = None;
-        let mut down: Option<usize> = None;
-        let mut dup: Option<usize> = None;
-        let mut renames: Vec<(String, String)> = Vec::new();
-        let mut pk_toggles: Vec<(String, bool)> = Vec::new();
-        let n = d.columns.len();
-
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            egui::Grid::new(self.uid.to_string() + "cols").striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
-                for h in ["#", "PK", "Name", "Type", "Length / values"] {
-                    ui.label(RichText::new(h).strong());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Yes").clicked() {
+                    answer = Some(true);
                 }
-                ui.label(RichText::new("Null").strong());
-                ui.label(RichText::new("Default").strong());
-                ui.label(RichText::new("AI").strong());
-                if mysql {
-                    ui.label(RichText::new("Unsigned").strong());
-                    ui.label(RichText::new("Zerofill").strong());
-                }
-                if has_comment {
-                    ui.label(RichText::new("Comment").strong());
-                }
-                ui.label(RichText::new("Generated as").strong());
-                ui.label("");
-                ui.end_row();
-
-                for i in 0..n {
-                    let pk_now = is_pk(d, &d.columns[i].name);
-                    let c = &mut d.columns[i];
-                    ui.label(RichText::new((i + 1).to_string()).color(theme::muted(ui)));
-                    let mut pk = pk_now;
-                    if ui.checkbox(&mut pk, "").changed() {
-                        pk_toggles.push((c.name.clone(), pk));
-                    }
-                    let old_name = c.name.clone();
-                    if ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(130.0)).changed() {
-                        renames.push((old_name, c.name.clone()));
-                    }
-                    // Type: free text with a list of common types.
-                    let mut parts = parse_type(&c.data_type);
-                    let before = parts.clone();
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut parts.base).desired_width(100.0));
-                        ui.menu_button("⏷", |ui| {
-                            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                                for t in types {
-                                    if ui.selectable_label(parts.base.eq_ignore_ascii_case(t), *t).clicked() {
-                                        parts.base = (*t).to_string();
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        });
-                    });
-                    ui.add(egui::TextEdit::singleline(&mut parts.args).desired_width(80.0));
-                    if parts != before {
-                        c.data_type = compose_type(&parts);
-                    }
-                    ui.checkbox(&mut c.nullable, "");
-                    // Default.
-                    ui.horizontal(|ui| {
-                        let generated = !c.generated.trim().is_empty();
-                        ui.add_enabled_ui(!generated, |ui| {
-                            let cur = match &c.default {
-                                DefaultValue::None => 0,
-                                DefaultValue::Null => 1,
-                                DefaultValue::Literal(_) => 2,
-                                DefaultValue::Expression(_) => 3,
-                            };
-                            let mut sel = cur;
-                            egui::ComboBox::from_id_salt((self.uid, "def", i))
-                                .width(90.0)
-                                .selected_text(["none", "NULL", "literal", "expression"][cur])
-                                .show_ui(ui, |ui| {
-                                    for (k, l) in ["none", "NULL", "literal", "expression"].iter().enumerate() {
-                                        ui.selectable_value(&mut sel, k, *l);
-                                    }
-                                });
-                            if sel != cur {
-                                let text = match &c.default {
-                                    DefaultValue::Literal(s) | DefaultValue::Expression(s) => s.clone(),
-                                    _ => String::new(),
-                                };
-                                c.default = match sel {
-                                    0 => DefaultValue::None,
-                                    1 => DefaultValue::Null,
-                                    2 => DefaultValue::Literal(text),
-                                    _ => DefaultValue::Expression(text),
-                                };
-                            }
-                            match &mut c.default {
-                                DefaultValue::Literal(s) | DefaultValue::Expression(s) => {
-                                    ui.add(egui::TextEdit::singleline(s).desired_width(110.0));
-                                }
-                                _ => {}
-                            }
-                        });
-                    });
-                    ui.checkbox(&mut c.auto_increment, "");
-                    if mysql {
-                        let mut p = parse_type(&c.data_type);
-                        let (mut u, mut z) = (p.unsigned, p.zerofill);
-                        let uc = ui.checkbox(&mut u, "").changed();
-                        let zc = ui.checkbox(&mut z, "").changed();
-                        if uc || zc {
-                            p.unsigned = u;
-                            p.zerofill = z;
-                            c.data_type = compose_type(&p);
-                        }
-                    }
-                    if has_comment {
-                        ui.add(egui::TextEdit::singleline(&mut c.comment).desired_width(140.0));
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut c.generated).desired_width(120.0).hint_text("expression"));
-                        if !c.generated.trim().is_empty() {
-                            ui.checkbox(&mut c.generated_stored, "stored");
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(i > 0, egui::Button::new("⏶").small()).on_hover_text("Move up").clicked() {
-                            up = Some(i);
-                        }
-                        if ui.add_enabled(i + 1 < n, egui::Button::new("⏷").small()).on_hover_text("Move down").clicked() {
-                            down = Some(i);
-                        }
-                        if ui.add(egui::Button::new("⎘").small()).on_hover_text("Duplicate").clicked() {
-                            dup = Some(i);
-                        }
-                        if ui.add(egui::Button::new(RichText::new("🗑").color(theme::DANGER)).small()).on_hover_text("Remove").clicked() {
-                            remove = Some(i);
-                        }
-                    });
-                    ui.end_row();
+                if ui.button("No").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(false);
                 }
             });
         });
+        if let Some(yes) = answer {
+            self.grid.drop_ask = None;
+            if yes {
+                self.remove_columns(d, &rows);
+            }
+        }
+    }
 
+    /// The ENUM / SET value list editor.
+    fn values_editor(&mut self, ctx: &egui::Context, d: &mut TableDesign) {
+        let Some((row, mut values)) = self.grid.values.take() else { return };
+        let Some(column) = d.columns.get_mut(row) else { return };
+        let mut open = true;
+        egui::Modal::new(egui::Id::unique((self.uid, "values"))).show(ctx, |ui| {
+            ui.set_min_width(340.0);
+            ui.heading(format!("Values of {}", column.name));
+            let mut action = None;
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for (i, v) in values.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(v).desired_width(220.0).id(egui::Id::unique((self.uid, "value", i))));
+                        for (label, tip, op) in [("⏶", "Move up", 0), ("⏷", "Move down", 1), ("✖", "Remove", 2)] {
+                            if ui.small_button(label).on_hover_text(tip).clicked() {
+                                action = Some((i, op));
+                            }
+                        }
+                    });
+                }
+            });
+            match action {
+                Some((i, 0)) if i > 0 => values.swap(i, i - 1),
+                Some((i, 1)) if i + 1 < values.len() => values.swap(i, i + 1),
+                Some((i, 2)) => {
+                    values.remove(i);
+                }
+                _ => {}
+            }
+            if ui.button("➕ Add value").clicked() {
+                values.push(String::new());
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    let mut p = parse_type(&column.data_type);
+                    p.args = compose_enum(&values);
+                    column.data_type = compose_type(&p);
+                    open = false;
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    open = false;
+                }
+            });
+        });
+        if open {
+            self.grid.values = Some((row, values));
+        }
+    }
+
+    fn columns_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
+        let mysql = self.is_mysql();
+        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
+        let types = data_types(self.kind, self.server.session.info());
+        let language = mysql && !self.grid.hide_language;
+        let n = d.columns.len();
+
+        ui.horizontal(|ui| {
+            if ui.button("➕").on_hover_text("Add column (Alt+Ins inserts above the current one)").clicked() {
+                self.add_column(d, n);
+            }
+            let any = !d.columns.is_empty();
+            if ui.add_enabled(any, egui::Button::new("➖")).on_hover_text("Drop selected column(s) (Alt+Del)").clicked() {
+                self.delete_columns(d);
+            }
+            if ui.add_enabled(any, egui::Button::new("⏶")).on_hover_text("Move up (Alt+Up)").clicked() {
+                self.move_column(d, false);
+            }
+            if ui.add_enabled(any, egui::Button::new("⏷")).on_hover_text("Move down (Alt+Down)").clicked() {
+                self.move_column(d, true);
+            }
+            if mysql {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.checkbox(&mut self.grid.hide_language, "Hide language options");
+                });
+            }
+        });
+
+        // (heading, width, minimum width)
+        let mut heads: Vec<(&str, f32, f32)> =
+            vec![("", 24.0, 24.0), ("Column Name", 180.0, 90.0), ("Data Type", 140.0, 90.0), ("Length", 70.0, 40.0)];
+        heads.extend([("Default", 130.0, 60.0), ("PK?", 34.0, 30.0), ("Not Null?", 66.0, 40.0)]);
+        if mysql {
+            heads.push(("Unsigned?", 72.0, 40.0));
+        }
+        heads.push(("Auto Incr?", 72.0, 40.0));
+        if mysql {
+            heads.push(("Zerofill?", 62.0, 40.0));
+        }
+        if language {
+            heads.extend([("Charset", 100.0, 60.0), ("Collation", 160.0, 60.0)]);
+        }
+        if mysql {
+            heads.push(("On Update", 76.0, 40.0));
+        }
+        if has_comment {
+            heads.push(("Comment", 180.0, 60.0));
+        }
+        heads.extend([("Virtuality", 96.0, 70.0), ("Expression", 200.0, 80.0)]);
+
+        let height = ui.text_style_height(&egui::TextStyle::Body) + 9.0;
+        let mut renames: Vec<(String, String)> = Vec::new();
+        let mut pk_toggles: Vec<(String, bool)> = Vec::new();
+        let mut new_name = String::new();
+        let mut current = None;
+        let mut values_for = None;
+
+        egui::ScrollArea::horizontal().id_salt((self.uid, "colsx", language)).auto_shrink([false, false]).show(ui, |ui| {
+            let mut table = TableBuilder::new(ui)
+                .id_salt((self.uid, "cols", language))
+                .striped(true)
+                .auto_shrink([false, false])
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+            for (_, width, min) in &heads {
+                table = table.column(Column::initial(*width).at_least(*min).resizable(true).clip(true));
+            }
+            let table = table.header(height, |mut header| {
+                for (title, ..) in &heads {
+                    header.col(|ui| {
+                        ui.add(egui::Label::new(RichText::new(*title).strong()).truncate());
+                    });
+                }
+            });
+            table.body(|body| {
+                body.rows(height, n + 1, |mut row| {
+                    let i = row.index();
+                    row.set_selected(i == self.grid.current || self.grid.marked.contains(&i));
+                    let id = |what: &str| egui::Id::unique((self.uid, what, i));
+                    let text = |ui: &mut egui::Ui, value: &mut String, what: &str| {
+                        ui.add(egui::TextEdit::singleline(value).id(id(what)).desired_width(f32::INFINITY).frame(egui::Frame::NONE))
+                    };
+                    // The blank row at the end adds a column as soon as it is named.
+                    if i == n {
+                        row.col(|_| {});
+                        row.col(|ui| {
+                            text(ui, &mut new_name, "name");
+                        });
+                        for _ in 2..heads.len() {
+                            row.col(|_| {});
+                        }
+                        return;
+                    }
+                    let pk = is_pk(d, &d.columns[i].name);
+                    let table_collation = d.collation.clone();
+                    let c = &mut d.columns[i];
+                    let mut parts = parse_type(&c.data_type);
+                    let before = parts.clone();
+                    let mut touched = false;
+                    let mut see = |r: &egui::Response| touched |= r.has_focus() || r.clicked();
+
+                    row.col(|ui| {
+                        let mut on = self.grid.marked.contains(&i);
+                        if ui.checkbox(&mut on, "").changed() {
+                            if on {
+                                self.grid.marked.insert(i);
+                            } else {
+                                self.grid.marked.remove(&i);
+                            }
+                        }
+                    });
+                    row.col(|ui| {
+                        let old = c.name.clone();
+                        let r = text(ui, &mut c.name, "name");
+                        see(&r);
+                        if r.changed() {
+                            renames.push((old, c.name.clone()));
+                        }
+                    });
+                    row.col(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button("⏷", |ui| {
+                                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                                    for t in &types {
+                                        if ui.selectable_label(parts.base.eq_ignore_ascii_case(t), *t).clicked() {
+                                            let list = |b: &str| b.eq_ignore_ascii_case("enum") || b.eq_ignore_ascii_case("set");
+                                            // ENUM and SET open their editor right away.
+                                            if list(t) {
+                                                values_for = Some(i);
+                                            }
+                                            if list(t) != list(&parts.base) {
+                                                parts.args.clear();
+                                            }
+                                            if t.eq_ignore_ascii_case("varchar") && parts.args.is_empty() {
+                                                parts.args = "255".into();
+                                            }
+                                            parts.base = (*t).to_string();
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                            see(&text(ui, &mut parts.base, "type"));
+                        });
+                    });
+                    row.col(|ui| {
+                        if parts.base.eq_ignore_ascii_case("enum") || parts.base.eq_ignore_ascii_case("set") {
+                            let label = if parts.args.is_empty() { "values…" } else { &parts.args };
+                            if ui.add(egui::Button::new(label).frame(false).truncate()).on_hover_text("Edit the values").clicked() {
+                                values_for = Some(i);
+                            }
+                        } else {
+                            see(&text(ui, &mut parts.args, "length"));
+                        }
+                    });
+                    let generated = !c.generated.trim().is_empty();
+                    row.col(|ui| {
+                        ui.add_enabled_ui(!generated, |ui| {
+                            let mut v = default_text(&c.default);
+                            let r = text(ui, &mut v, "default");
+                            see(&r);
+                            if r.on_hover_text("Empty: no default. NULL, CURRENT_TIMESTAMP, (expression) or a value; '' for empty text")
+                                .changed()
+                            {
+                                c.default = parse_default_text(&v);
+                            }
+                        });
+                    });
+                    row.col(|ui| {
+                        let mut on = pk;
+                        if ui.checkbox(&mut on, "").changed() {
+                            pk_toggles.push((c.name.clone(), on));
+                        }
+                    });
+                    row.col(|ui| {
+                        let mut not_null = !c.nullable;
+                        if ui.add_enabled(!pk, egui::Checkbox::without_text(&mut not_null)).changed() {
+                            c.nullable = !not_null;
+                        }
+                    });
+                    if mysql {
+                        row.col(|ui| {
+                            ui.checkbox(&mut parts.unsigned, "");
+                        });
+                    }
+                    row.col(|ui| {
+                        ui.checkbox(&mut c.auto_increment, "");
+                    });
+                    if mysql {
+                        row.col(|ui| {
+                            ui.checkbox(&mut parts.zerofill, "");
+                        });
+                    }
+                    if language {
+                        let textual = is_textual(&parts.base);
+                        let charset = self
+                            .mysql_meta
+                            .collations
+                            .iter()
+                            .find(|(name, _)| *name == c.collation)
+                            .map(|(_, cs)| cs.clone())
+                            .unwrap_or_default();
+                        row.col(|ui| {
+                            ui.add_enabled_ui(textual, |ui| {
+                                egui::ComboBox::from_id_salt(id("charset"))
+                                    .width(ui.available_width() - 8.0)
+                                    .selected_text(&charset)
+                                    .show_ui(ui, |ui| {
+                                        if ui.selectable_label(c.collation.is_empty(), "(table default)").clicked() {
+                                            c.collation.clear();
+                                        }
+                                        for (cs, default) in &self.mysql_meta.charsets {
+                                            if ui.selectable_label(*cs == charset, cs).clicked() {
+                                                c.collation = default.clone();
+                                            }
+                                        }
+                                    });
+                            });
+                        });
+                        row.col(|ui| {
+                            ui.add_enabled_ui(textual, |ui| {
+                                egui::ComboBox::from_id_salt(id("collation"))
+                                    .width(ui.available_width() - 8.0)
+                                    .truncate()
+                                    .selected_text(&c.collation)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut c.collation, String::new(), "(table default)");
+                                        let of = if charset.is_empty() {
+                                            self.mysql_meta.collations.iter().find(|(n, _)| *n == table_collation).map(|x| x.1.clone())
+                                        } else {
+                                            Some(charset.clone())
+                                        };
+                                        for (name, cs) in &self.mysql_meta.collations {
+                                            if of.as_ref().map_or(true, |o| o == cs) {
+                                                ui.selectable_value(&mut c.collation, name.clone(), name);
+                                            }
+                                        }
+                                    });
+                            });
+                        });
+                    }
+                    if mysql {
+                        row.col(|ui| {
+                            let timed = matches!(parts.base.to_ascii_lowercase().as_str(), "timestamp" | "datetime");
+                            let mut on = !c.on_update.is_empty();
+                            let r = ui.add_enabled(timed || on, egui::Checkbox::without_text(&mut on));
+                            if r.on_hover_text("ON UPDATE CURRENT_TIMESTAMP").changed() {
+                                c.on_update = match (on, parts.args.trim()) {
+                                    (false, _) => String::new(),
+                                    (true, "") => "CURRENT_TIMESTAMP".into(),
+                                    (true, precision) => format!("CURRENT_TIMESTAMP({precision})"),
+                                };
+                            }
+                        });
+                    }
+                    if has_comment {
+                        row.col(|ui| {
+                            see(&text(ui, &mut c.comment, "comment"));
+                        });
+                    }
+                    row.col(|ui| {
+                        ui.add_enabled_ui(generated, |ui| {
+                            let shown = match (generated, c.generated_stored) {
+                                (false, _) => "(none)",
+                                (true, true) => "STORED",
+                                (true, false) => "VIRTUAL",
+                            };
+                            egui::ComboBox::from_id_salt(id("virtual")).width(ui.available_width() - 8.0).selected_text(shown).show_ui(
+                                ui,
+                                |ui| {
+                                    if ui.selectable_label(false, "(none)").clicked() {
+                                        c.generated.clear();
+                                    }
+                                    ui.selectable_value(&mut c.generated_stored, false, "VIRTUAL");
+                                    ui.selectable_value(&mut c.generated_stored, true, "STORED");
+                                },
+                            );
+                        })
+                        .response
+                        .on_disabled_hover_text("Type an expression first");
+                    });
+                    row.col(|ui| {
+                        see(&text(ui, &mut c.generated, "expression"));
+                    });
+
+                    if parts != before {
+                        c.data_type = compose_type(&parts);
+                    }
+                    if touched || row.response().clicked() {
+                        current = Some(i);
+                    }
+                });
+            });
+        });
+
+        if let Some(i) = current {
+            self.grid.current = i;
+        }
+        if !new_name.is_empty() {
+            d.columns.push(ColumnDef {
+                name: new_name,
+                data_type: default_text_type(self.kind).into(),
+                nullable: true,
+                ..Default::default()
+            });
+            self.grid.current = n;
+        }
         for (old, new) in renames {
             rename_column_refs(d, &old, &new);
         }
         for (name, on) in pk_toggles {
             set_pk(d, &name, on);
         }
-        if let Some(i) = up {
-            d.columns.swap(i, i - 1);
-        }
-        if let Some(i) = down {
-            d.columns.swap(i, i + 1);
-        }
-        if let Some(i) = dup {
-            let mut c = d.columns[i].clone();
-            c.original_name = None;
-            c.name = unique_name(d.columns.iter().map(|c| c.name.clone()), &format!("{}_copy", c.name));
-            c.auto_increment = false;
-            d.columns.insert(i + 1, c);
-        }
-        if let Some(i) = remove {
-            let name = d.columns.remove(i).name;
-            remove_column_refs(d, &name);
-            self.sel_index = self.sel_index.min(d.indexes.len().saturating_sub(1));
-            self.sel_fk = self.sel_fk.min(d.foreign_keys.len().saturating_sub(1));
+        if let Some(i) = values_for {
+            let args = parse_type(&d.columns[i].data_type).args;
+            self.grid.values = Some((i, parse_enum(&args)));
         }
     }
 
@@ -775,14 +1173,8 @@ impl DesignerTab {
 
         egui::Panel::left(self.uid.to_string() + "ixlist").resizable(true).default_size(220.0).show(ui, |ui| {
             if ui.button("➕ Add index").clicked() {
-                let name = unique_name(d.indexes.iter().map(|i| i.name.clone()), "idx");
-                d.indexes.push(IndexDef {
-                    name,
-                    kind: IndexKind::Index,
-                    parts: col_names.first().map(|c| IndexPart { column: c.clone(), ..Default::default() }).into_iter().collect(),
-                    ..Default::default()
-                });
-                sel = d.indexes.len() - 1;
+                self.add_index(d);
+                sel = self.sel_index;
             }
             ui.separator();
             for (i, ix) in d.indexes.iter().enumerate() {
@@ -800,7 +1192,11 @@ impl DesignerTab {
             let mut remove = false;
             ui.horizontal(|ui| {
                 ui.label("Name");
+                let before = ix.name.clone();
                 ui.add(egui::TextEdit::singleline(&mut ix.name).desired_width(160.0));
+                if before != ix.name && d.options.invisible.remove(&before) {
+                    d.options.invisible.insert(ix.name.clone());
+                }
                 ui.label("Kind");
                 egui::ComboBox::from_id_salt((self.uid, "ixkind")).selected_text(ix.kind.label()).show_ui(ui, |ui| {
                     for k in &kinds {
@@ -815,6 +1211,29 @@ impl DesignerTab {
                 ui.horizontal(|ui| {
                     ui.label("Comment");
                     ui.add(egui::TextEdit::singleline(&mut ix.comment).desired_width(300.0));
+                });
+                let server = self.server.session.info();
+                let supported = if server.flavor == Flavor::MariaDb { server.at_least(10, 6, 0) } else { server.at_least(8, 0, 11) };
+                ui.horizontal(|ui| {
+                    ui.label("Visibility");
+                    let mut hidden = d.options.invisible.contains(&ix.name);
+                    let off = if d.options.mariadb { "IGNORED" } else { "INVISIBLE" };
+                    ui.add_enabled_ui(supported && ix.kind != IndexKind::Primary, |ui| {
+                        egui::ComboBox::from_id_salt((self.uid, "ixvis")).selected_text(if hidden { off } else { "VISIBLE" }).show_ui(
+                            ui,
+                            |ui| {
+                                ui.selectable_value(&mut hidden, false, "VISIBLE");
+                                ui.selectable_value(&mut hidden, true, off);
+                            },
+                        );
+                    })
+                    .response
+                    .on_disabled_hover_text("Needs MySQL 8.0.11 or MariaDB 10.6; primary keys are always visible");
+                    if hidden {
+                        d.options.invisible.insert(ix.name.clone());
+                    } else {
+                        d.options.invisible.remove(&ix.name);
+                    }
                 });
             }
             ui.add_space(6.0);
@@ -892,18 +1311,16 @@ impl DesignerTab {
         let mut sel = self.sel_fk;
         let current_db = self.database.clone();
 
+        if self.is_mysql() && !engine_has_foreign_keys(&d.engine) {
+            ui.colored_label(
+                theme::WARNING,
+                format!("The {} engine does not enforce foreign keys: the server ignores them. Change the engine to InnoDB.", d.engine),
+            );
+        }
         egui::Panel::left(self.uid.to_string() + "fklist").resizable(true).default_size(220.0).show(ui, |ui| {
             if ui.button("➕ Add foreign key").clicked() {
-                let name = unique_name(d.foreign_keys.iter().map(|f| f.name.clone()), &format!("fk_{}", own_name));
-                d.foreign_keys.push(ForeignKeyDef {
-                    name,
-                    columns: vec![own_cols.first().cloned().unwrap_or_default()],
-                    ref_columns: vec![String::new()],
-                    on_delete: "RESTRICT".into(),
-                    on_update: "RESTRICT".into(),
-                    ..Default::default()
-                });
-                sel = d.foreign_keys.len() - 1;
+                self.add_foreign_key(d);
+                sel = self.sel_fk;
             }
             ui.separator();
             for (i, f) in d.foreign_keys.iter().enumerate() {
@@ -1046,8 +1463,7 @@ impl DesignerTab {
 
     fn checks_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         if ui.button("➕ Add check").clicked() {
-            let name = unique_name(d.checks.iter().map(|c| c.name.clone()), "chk");
-            d.checks.push(CheckDef { name, clause: String::new(), original_name: None });
+            add_check(d);
         }
         ui.add_space(4.0);
         let mut rm: Option<usize> = None;
@@ -1072,78 +1488,254 @@ impl DesignerTab {
         }
     }
 
-    // -- Options -----------------------------------------------------------
+    // -- Header and advanced options ---------------------------------------
 
-    fn options_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
+    /// Table name, database, engine, character set and collation.
+    fn header_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
         let mysql = self.is_mysql();
-        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
-        egui::Grid::new(self.uid.to_string() + "opts").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label("Table name");
-            ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(260.0));
-            ui.end_row();
+        let width = 240.0;
+        egui::Grid::new((self.uid, "head")).num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("Table Name");
+            ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(width));
             if mysql {
                 ui.label("Engine");
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut d.engine).desired_width(140.0));
-                    egui::ComboBox::from_id_salt((self.uid, "engine")).selected_text("pick").width(80.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt((self.uid, "engine"))
+                    .width(width)
+                    .selected_text(if d.engine.is_empty() { "(server default)" } else { &d.engine })
+                    .show_ui(ui, |ui| {
                         for e in &self.mysql_meta.engines {
                             ui.selectable_value(&mut d.engine, e.clone(), e);
                         }
                     });
-                });
-                ui.end_row();
+            }
+            ui.end_row();
 
-                let cur_charset =
-                    self.mysql_meta.collations.iter().find(|(c, _)| *c == d.collation).map(|(_, cs)| cs.clone()).unwrap_or_default();
-                ui.label("Character set");
+            let charset = self.mysql_meta.collations.iter().find(|(c, _)| *c == d.collation).map(|(_, cs)| cs.clone()).unwrap_or_default();
+            ui.label("Database");
+            // An existing table stays in its database.
+            ui.add_enabled_ui(self.table.is_none(), |ui| {
+                egui::ComboBox::from_id_salt((self.uid, "database")).width(width).selected_text(&self.database).show_ui(ui, |ui| {
+                    for db in &self.databases {
+                        ui.selectable_value(&mut self.database, db.clone(), db);
+                    }
+                });
+            });
+            if mysql {
+                ui.label("Character Set");
                 egui::ComboBox::from_id_salt((self.uid, "charset"))
-                    .selected_text(if cur_charset.is_empty() { "(server default)" } else { &cur_charset })
+                    .width(width)
+                    .selected_text(if charset.is_empty() { "(database default)" } else { &charset })
                     .show_ui(ui, |ui| {
-                        for (cs, default_coll) in &self.mysql_meta.charsets {
-                            if ui.selectable_label(*cs == cur_charset, cs).clicked() {
-                                d.collation = default_coll.clone();
+                        for (cs, default) in &self.mysql_meta.charsets {
+                            if ui.selectable_label(*cs == charset, cs).clicked() {
+                                d.collation = default.clone();
                             }
                         }
                     });
                 ui.end_row();
+                ui.label("");
+                ui.label("");
                 ui.label("Collation");
                 egui::ComboBox::from_id_salt((self.uid, "collation"))
-                    .selected_text(if d.collation.is_empty() { "(server default)" } else { &d.collation })
+                    .width(width)
+                    .selected_text(if d.collation.is_empty() { "(database default)" } else { &d.collation })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.collation, String::new(), "(server default)");
+                        if self.original.is_none() {
+                            ui.selectable_value(&mut d.collation, String::new(), "(database default)");
+                        }
                         for (coll, cs) in &self.mysql_meta.collations {
-                            if cur_charset.is_empty() || *cs == cur_charset {
+                            if charset.is_empty() || *cs == charset {
                                 ui.selectable_value(&mut d.collation, coll.clone(), coll);
                             }
                         }
                     });
-                ui.end_row();
             }
-            if has_comment {
-                ui.label("Comment");
-                ui.add(egui::TextEdit::multiline(&mut d.comment).desired_rows(3).desired_width(360.0));
+            ui.end_row();
+        });
+    }
+
+    fn advanced_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
+        let mysql = self.is_mysql();
+        let has_comment = matches!(self.kind, EngineKind::MySql | EngineKind::Postgres);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            egui::Grid::new((self.uid, "advanced")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                if has_comment {
+                    ui.label("Comment");
+                    ui.add(egui::TextEdit::multiline(&mut d.comment).desired_rows(2).desired_width(360.0));
+                    ui.end_row();
+                }
+                if !mysql {
+                    return;
+                }
+                let o = &mut d.options;
+                for (label, value) in [
+                    ("Auto increment", &mut o.auto_increment),
+                    ("Average row length", &mut o.avg_row_length),
+                    ("Maximum rows", &mut o.max_rows),
+                    ("Minimum rows", &mut o.min_rows),
+                ] {
+                    ui.label(label);
+                    if ui.add(egui::TextEdit::singleline(value).desired_width(160.0)).changed() {
+                        value.retain(|c| c.is_ascii_digit());
+                    }
+                    ui.end_row();
+                }
+                ui.label("Row format");
+                egui::ComboBox::from_id_salt((self.uid, "rowformat"))
+                    .width(160.0)
+                    .selected_text(if o.row_format.is_empty() { "DEFAULT" } else { &o.row_format })
+                    .show_ui(ui, |ui| {
+                        for f in ROW_FORMATS {
+                            if ui.selectable_label(o.row_format == f, f).clicked() {
+                                o.row_format = f.to_string();
+                            }
+                        }
+                    });
                 ui.end_row();
+                ui.label("Checksum");
+                ui.checkbox(&mut o.checksum, "Maintain a live checksum");
+                ui.end_row();
+                ui.label("Delay key write");
+                ui.checkbox(&mut o.delay_key_write, "Write keys when the table is closed (MyISAM, Aria)");
+                ui.end_row();
+            });
+            if !mysql {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!("The advanced table options are specific to MySQL and MariaDB; {} has none.", self.kind.label()))
+                        .color(theme::muted(ui)),
+                );
             }
         });
-        if !mysql {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(format!(
-                    "Engine, character set and collation are specific to MySQL and MariaDB; {} does not use them.",
-                    self.kind.label()
-                ))
-                .color(theme::muted(ui)),
-            );
+    }
+
+    fn preview_ui(&mut self, ui: &mut egui::Ui, app: &AppCtx) {
+        let text = match &self.preview {
+            Some(Ok(s)) if !s.is_empty() => s.iter().map(|x| format!("{x};")).collect::<Vec<_>>().join("\n\n"),
+            _ => String::new(),
+        };
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!text.is_empty(), egui::Button::new("Copy")).clicked() {
+                ui.ctx().copy_text(text.clone());
+            }
+            if self.preview_task.is_running() {
+                ui.spinner();
+            }
+        });
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match &self.preview {
+            None => {
+                ui.label(RichText::new("Calculating…").color(theme::muted(ui)));
+            }
+            Some(Err(e)) => {
+                ui.colored_label(theme::DANGER, e);
+            }
+            Some(Ok(_)) if text.is_empty() => {
+                ui.label(RichText::new("No changes").color(theme::muted(ui)));
+            }
+            Some(Ok(_)) => {
+                let font = egui::FontId::monospace(app.settings.font_size);
+                let job = crate::widgets::highlight::layout(&text, font, &theme::syntax(app.dark));
+                ui.add(egui::Label::new(job).selectable(true));
+            }
+        });
+    }
+
+    // -- Keyboard and saving -------------------------------------------------
+
+    fn can_save(&self) -> bool {
+        !self.server.session.profile().read_only
+            && !self.save_task.is_running()
+            && self.design.as_ref().is_some_and(|d| *d != self.baseline)
+    }
+
+    fn revert(&mut self) {
+        self.design = Some(self.baseline.clone());
+        self.grid = ColumnGrid { hide_language: self.grid.hide_language, ..Default::default() };
+        self.sel_index = 0;
+        self.sel_fk = 0;
+        self.save_error = None;
+    }
+
+    /// Alt+Ins / Del / Up / Down act on the rows of the current page.
+    fn keys(&mut self, ctx: &egui::Context, d: &mut TableDesign) {
+        use egui::{Key, Modifiers};
+        let [insert, delete, up, down] =
+            ctx.input_mut(|i| [Key::Insert, Key::Delete, Key::ArrowUp, Key::ArrowDown].map(|k| i.consume_key(Modifiers::ALT, k)));
+        match self.page {
+            Page::Columns => {
+                if insert {
+                    self.add_column(d, self.grid.current);
+                }
+                if delete && !d.columns.is_empty() {
+                    self.delete_columns(d);
+                }
+                if up || down {
+                    self.move_column(d, down);
+                }
+            }
+            Page::Indexes => {
+                if insert {
+                    self.add_index(d);
+                }
+                if delete && self.sel_index < d.indexes.len() {
+                    d.indexes.remove(self.sel_index);
+                    self.sel_index = self.sel_index.saturating_sub(1);
+                }
+            }
+            Page::ForeignKeys => {
+                if insert {
+                    self.add_foreign_key(d);
+                }
+                if delete && self.sel_fk < d.foreign_keys.len() {
+                    d.foreign_keys.remove(self.sel_fk);
+                    self.sel_fk = self.sel_fk.saturating_sub(1);
+                }
+            }
+            Page::Checks => {
+                if insert {
+                    add_check(d);
+                }
+            }
+            Page::Advanced | Page::Preview => {}
         }
     }
+
+    fn add_index(&mut self, d: &mut TableDesign) {
+        let name = unique_name(d.indexes.iter().map(|i| i.name.clone()), "idx");
+        let parts = d.columns.first().map(|c| IndexPart { column: c.name.clone(), ..Default::default() }).into_iter().collect();
+        d.indexes.push(IndexDef { name, kind: IndexKind::Index, parts, ..Default::default() });
+        self.sel_index = d.indexes.len() - 1;
+    }
+
+    fn add_foreign_key(&mut self, d: &mut TableDesign) {
+        let name = unique_name(d.foreign_keys.iter().map(|f| f.name.clone()), &format!("fk_{}", d.name));
+        d.foreign_keys.push(ForeignKeyDef {
+            name,
+            columns: vec![d.columns.first().map(|c| c.name.clone()).unwrap_or_default()],
+            ref_columns: vec![String::new()],
+            on_delete: "RESTRICT".into(),
+            on_update: "RESTRICT".into(),
+            ..Default::default()
+        });
+        self.sel_fk = d.foreign_keys.len() - 1;
+    }
+}
+
+fn add_check(d: &mut TableDesign) {
+    let name = unique_name(d.checks.iter().map(|c| c.name.clone()), "chk");
+    d.checks.push(CheckDef { name, clause: String::new(), original_name: None });
 }
 
 impl TabView for DesignerTab {
     fn title(&self) -> String {
+        let star = if self.dirty() { "*" } else { "" };
         match &self.table {
-            Some(t) => format!("Design · {t}"),
-            None => "New table".into(),
+            Some(t) => format!("{t}{star}"),
+            None => format!("New table{star}"),
         }
+    }
+    fn tip(&self) -> String {
+        format!("Table designer: {}.{}", self.database, self.table.as_deref().unwrap_or("(new)"))
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::TableEdit
@@ -1156,6 +1748,24 @@ impl TabView for DesignerTab {
     }
     fn key(&self) -> Option<String> {
         Some(format!("design:{}:{}:{}", self.server.id, self.database, self.table.clone().unwrap_or_else(|| format!("new-{}", self.uid))))
+    }
+
+    fn command(&mut self, cmd: &Cmd, _ctx: &mut AppCtx, egui: &egui::Context) -> bool {
+        match cmd {
+            // Alt+S / Ctrl+S
+            Cmd::Save => {
+                if self.can_save() {
+                    self.save(egui);
+                }
+            }
+            // Alt+1…6 pick a page.
+            Cmd::LowerTab(n) => match PAGES.get(n.wrapping_sub(1)) {
+                Some((p, _)) => self.page = *p,
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, app: &mut AppCtx) {
@@ -1178,6 +1788,10 @@ impl TabView for DesignerTab {
             }
             return;
         }
+        // Alt+R
+        if ectx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::R)) && self.dirty() {
+            self.revert();
+        }
         let Some(mut d) = self.design.take() else {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1186,86 +1800,73 @@ impl TabView for DesignerTab {
             return;
         };
         let read_only = self.server.session.profile().read_only;
-        let saving = self.save_task.is_running();
-        let dirty = d != self.baseline;
+        self.keys(&ectx, &mut d);
 
-        ui.horizontal(|ui| {
-            let can_save = dirty && !read_only && !saving;
-            if ui.add_enabled(can_save, egui::Button::new("💾 Save")).clicked() {
-                self.design = Some(d.clone());
-                self.save(&ectx);
-            }
-            if ui.add_enabled(dirty && !saving, egui::Button::new("↺ Revert")).clicked() {
-                d = self.baseline.clone();
-                self.sel_index = 0;
-                self.sel_fk = 0;
-            }
-            ui.toggle_value(&mut self.show_preview, "Preview SQL");
-            if saving {
-                ui.spinner();
-            }
-            ui.separator();
-            ui.label(RichText::new(format!("{}.{}", self.database, if d.name.is_empty() { "?" } else { &d.name })).strong());
-            if dirty {
-                ui.label(RichText::new("⏺ unsaved changes").color(theme::WARNING));
-            }
-            if read_only {
-                ui.label(RichText::new("Read-only connection: saving is disabled").color(theme::WARNING));
-            }
-        });
-        if let Some(e) = &self.save_error {
-            ui.colored_label(theme::DANGER, e);
+        self.header_ui(ui, &mut d);
+        ui.add_space(4.0);
+        let labels: Vec<StripTab> = PAGES
+            .iter()
+            .enumerate()
+            .map(|(i, (p, name))| {
+                let count = match p {
+                    Page::Columns => Some(d.columns.len()),
+                    Page::Indexes => Some(d.indexes.len()),
+                    Page::ForeignKeys => Some(d.foreign_keys.len()),
+                    Page::Checks => Some(d.checks.len()),
+                    _ => None,
+                };
+                let count = count.map(|c| format!(" ({c})")).unwrap_or_default();
+                StripTab { icon: None, label: format!("{} {name}{count}", i + 1), tip: String::new(), closable: false, color: None }
+            })
+            .collect();
+        let active = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
+        let strip_id = egui::Id::unique((self.uid, "pages"));
+        if let Some(StripEvent::Select(i)) = strip(ui, strip_id, &labels, active, false, theme::strip(app.dark), &mut |_, _| {}) {
+            self.page = PAGES[i].0;
         }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.page, Page::Columns, format!("Columns ({})", d.columns.len()));
-            ui.selectable_value(&mut self.page, Page::Indexes, format!("Indexes ({})", d.indexes.len()));
-            ui.selectable_value(&mut self.page, Page::ForeignKeys, format!("Foreign keys ({})", d.foreign_keys.len()));
-            ui.selectable_value(&mut self.page, Page::Checks, format!("Checks ({})", d.checks.len()));
-            ui.selectable_value(&mut self.page, Page::Options, "Options");
-        });
-        ui.separator();
 
-        if self.show_preview {
-            egui::Panel::bottom(self.uid.to_string() + "preview").resizable(true).default_size(170.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("SQL preview").strong());
-                    if self.preview_task.is_running() {
+        let (mut save, mut revert) = (false, false);
+        let dirty = d != self.baseline;
+        egui::Panel::bottom((self.uid, "buttons")).show(ui, |ui| {
+            if let Some(e) = &self.save_error {
+                ui.colored_label(theme::DANGER, e);
+            }
+            ui.horizontal(|ui| {
+                if read_only {
+                    ui.label(RichText::new("Read-only connection: saving is disabled").color(theme::WARNING));
+                } else if dirty {
+                    ui.label(RichText::new("⏺ unsaved changes").color(theme::WARNING));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let size = egui::vec2(80.0, 24.0);
+                    let saving = self.save_task.is_running();
+                    revert = ui.add_enabled(dirty && !saving, egui::Button::new("Revert").min_size(size)).on_hover_text("Alt+R").clicked();
+                    let can = dirty && !read_only && !saving;
+                    save = ui.add_enabled(can, egui::Button::new("Save").min_size(size)).on_hover_text("Alt+S").clicked();
+                    if saving {
                         ui.spinner();
                     }
                 });
-                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match &self.preview {
-                    None => {
-                        ui.label(RichText::new("Calculating…").color(theme::muted(ui)));
-                    }
-                    Some(Err(e)) => {
-                        ui.colored_label(theme::DANGER, e);
-                    }
-                    Some(Ok(s)) if s.is_empty() => {
-                        ui.label(RichText::new("No changes").color(theme::muted(ui)));
-                    }
-                    Some(Ok(s)) => {
-                        let text = s.iter().map(|x| format!("{x};")).collect::<Vec<_>>().join("\n\n");
-                        let job = crate::widgets::highlight::layout(
-                            &text,
-                            egui::FontId::monospace(app.settings.font_size),
-                            &theme::syntax(app.dark),
-                        );
-                        ui.add(egui::Label::new(job).selectable(true));
-                    }
-                });
             });
-        }
+        });
 
         egui::CentralPanel::default().show(ui, |ui| match self.page {
             Page::Columns => self.columns_ui(ui, &mut d),
             Page::Indexes => self.indexes_ui(ui, &mut d),
             Page::ForeignKeys => self.fks_ui(ui, &mut d, &ectx),
             Page::Checks => self.checks_ui(ui, &mut d),
-            Page::Options => self.options_ui(ui, &mut d),
+            Page::Advanced => self.advanced_ui(ui, &mut d),
+            Page::Preview => self.preview_ui(ui, app),
         });
+        self.drop_question(&ectx, &mut d);
+        self.values_editor(&ectx, &mut d);
 
-        if self.design.is_none() {
-            self.design = Some(d);
+        self.design = Some(d);
+        if save {
+            self.save(&ectx);
+        }
+        if revert {
+            self.revert();
         }
         self.update_preview(&ectx);
     }
@@ -1353,6 +1954,51 @@ mod tests {
         let d = new_design(EngineKind::MySql);
         assert_eq!(d.engine, "InnoDB");
         assert!(is_pk(&d, "id"));
+    }
+
+    #[test]
+    fn default_cell_round_trips() {
+        for d in [
+            DefaultValue::None,
+            DefaultValue::Null,
+            DefaultValue::Literal(String::new()),
+            DefaultValue::Literal("NULL".into()),
+            DefaultValue::Literal("a b".into()),
+            DefaultValue::Literal("now()".into()),
+            DefaultValue::Expression("CURRENT_TIMESTAMP(3)".into()),
+            DefaultValue::Expression("uuid()".into()),
+            DefaultValue::Expression("(1 + 1)".into()),
+        ] {
+            assert_eq!(parse_default_text(&default_text(&d)), d, "{d:?}");
+        }
+    }
+
+    #[test]
+    fn enum_values_round_trip() {
+        let v = vec!["a".to_string(), "it's".to_string(), "b,c".to_string()];
+        assert_eq!(parse_enum(&compose_enum(&v)), v);
+        assert_eq!(compose_enum(&v), "'a','it''s','b,c'");
+    }
+
+    #[test]
+    fn types_follow_the_server_version() {
+        let server = |v: &str| {
+            let (flavor, major, minor, patch) = ServerInfo::parse_version(v);
+            ServerInfo { version: v.into(), flavor, major, minor, patch, tls: false, current_user: String::new() }
+        };
+        let old = data_types(EngineKind::MySql, &server("10.4.2-MariaDB"));
+        assert!(old.contains(&"json") && !old.contains(&"uuid"));
+        let new = data_types(EngineKind::MySql, &server("11.8.1-MariaDB"));
+        assert!(["uuid", "inet4", "inet6", "vector"].iter().all(|t| new.contains(t)));
+        assert!(!data_types(EngineKind::MySql, &server("8.4.0")).contains(&"uuid"));
+    }
+
+    #[test]
+    fn column_users_lists_indexes_and_keys() {
+        let mut d = design();
+        set_pk(&mut d, "owner", true);
+        assert_eq!(column_users(&d, &["owner".into()]), ["index PRIMARY", "foreign key fk"]);
+        assert!(column_users(&d, &["id".into()]).is_empty());
     }
 
     #[test]
