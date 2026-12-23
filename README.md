@@ -335,9 +335,10 @@ The tests only create and drop their own objects, whose names start with `sqlvan
 
 ## Code signing policy
 
-Windows builds are not signed yet, so Windows shows "Unknown publisher". SQLvanta plans to apply to the free programme for
-open-source projects of the SignPath Foundation. Signed releases would then carry this note: free code signing provided by
-[SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+SQLvanta uses the [SignPath Foundation](https://signpath.org) for code signing. This is being set up: releases are not signed
+yet, so Windows shows "Unknown publisher". For signed releases: free code signing provided by
+[SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the full
+[code signing and privacy policy](https://sqlvanta.senthilnasa.me/code-signing.html).
 
 - Committer, reviewer and approver: [senthilnasa](https://github.com/senthilnasa)
 - Only files that the public [Build & Release](https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml) workflow

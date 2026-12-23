@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Code Signing Policy &amp; Privacy — SQLvanta</title>
+  <meta name="description" content="How SQLvanta releases are built, approved and signed with the SignPath Foundation, and what data the program sends.">
+  <meta name="author" content="Senthilnasa">
+  <link rel="canonical" href="https://sqlvanta.senthilnasa.me/code-signing.html">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://sqlvanta.senthilnasa.me/code-signing.html">
+  <meta property="og:title" content="SQLvanta code signing policy">
+  <meta property="og:description" content="How SQLvanta releases are built, approved and signed with the SignPath Foundation, and what data the program sends.">
+  <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SQLvanta code signing policy">
+  <meta name="twitter:description" content="How SQLvanta releases are built, approved and signed with the SignPath Foundation, and what data the program sends.">
+  <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/x-icon" href="icon/favicon.ico">
+  <link rel="icon" type="image/png" sizes="32x32" href="icon/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="theme-color" content="#1565C0">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .contrib-page { max-width: 860px; margin: 0 auto; padding: 7rem 1.5rem 5rem; }
+    .page-hero { text-align: center; margin-bottom: 4rem; }
+    .page-hero h1 { font-size: clamp(2rem, 5vw, 3rem); margin-bottom: 1rem; }
+    .page-hero p { font-size: 1.05rem; color: var(--text-secondary); max-width: 580px; margin: 0 auto; }
+
+    /* Steps */
+    .steps { display: flex; flex-direction: column; gap: 2rem; }
+    .step {
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      gap: 1.25rem;
+      align-items: start;
+    }
+    .step-num {
+      width: 56px; height: 56px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.2rem; font-weight: 800;
+      color: #fff;
+      flex-shrink: 0;
+    }
+    .step-body h3 { font-size: 1.2rem; margin-bottom: 0.4rem; }
+    .step-body p  { color: var(--text-secondary); font-size: 0.95rem; line-height: 1.7; margin-bottom: 0.75rem; }
+
+    /* Code blocks */
+    pre.code-block {
+      background: #0f172a;
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 12px;
+      padding: 1.1rem 1.4rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.83rem;
+      color: #e2e8f0;
+      overflow-x: auto;
+      line-height: 1.8;
+      margin-bottom: 0.75rem;
+    }
+    pre.code-block .cmd     { color: #4ec9b0; }
+    pre.code-block .flag    { color: #ce9178; }
+    pre.code-block .comment { color: #6a9955; }
+    pre.code-block .branch  { color: #c084fc; }
+    pre.code-block .string  { color: #ce9178; }
+
+    /* Info callouts */
+    .callout {
+      display: flex; gap: 0.75rem; align-items: flex-start;
+      padding: 1rem 1.25rem;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      line-height: 1.6;
+      margin-bottom: 0.75rem;
+    }
+    .callout-info  { background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.25); color: #93c5fd; }
+    .callout-tip   { background: rgba(34,197,94,0.08);  border: 1px solid rgba(34,197,94,0.25);  color: #86efac; }
+    .callout-warn  { background: rgba(234,179,8,0.08);  border: 1px solid rgba(234,179,8,0.25);  color: #fde047; }
+    .callout-icon  { font-size: 1.1rem; flex-shrink: 0; }
+
+    /* Arch mini-diagram */
+    .arch-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+    .arch-chip {
+      padding: 0.3rem 0.9rem;
+      border-radius: 20px;
+      font-size: 0.8rem;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .chip-domain  { background: rgba(59,130,246,0.15); border: 1px solid rgba(59,130,246,0.3); color: #60a5fa; }
+    .chip-data    { background: rgba(34,197,94,0.15);  border: 1px solid rgba(34,197,94,0.3);  color: #4ade80; }
+    .chip-pres    { background: rgba(139,92,246,0.15); border: 1px solid rgba(139,92,246,0.3); color: #c084fc; }
+
+    /* PR checklist */
+    .checklist { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .checklist li {
+      display: flex; align-items: center; gap: 0.75rem;
+      padding: 0.65rem 1rem;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.07);
+      font-size: 0.9rem;
+      color: var(--text-secondary);
+    }
+    .checklist li::before { content: '☐'; font-size: 1rem; color: #3b82f6; flex-shrink: 0; }
+
+    /* Divider */
+    .divider { height: 1px; background: rgba(255,255,255,0.07); margin: 3rem 0; }
+
+    @media (max-width: 560px) {
+      .step { grid-template-columns: 1fr; }
+      .step-num { width: 44px; height: 44px; font-size: 1rem; }
+    }
+    .policy h2 { font-size: 1.35rem; margin: 2.25rem 0 0.75rem; scroll-margin-top: 6rem; }
+    .policy p, .policy li { color: var(--text-secondary); line-height: 1.7; margin-bottom: 0.75rem; }
+    .policy ul { padding-left: 1.25rem; }
+    .policy a { color: var(--brand-primary); }
+  </style>
+
+  <!-- Microsoft Clarity -->
+  <script>
+    (function(c,l,a,r,i,t,y){
+      c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+      t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i+"?ref=bwt";
+      y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    })(window, document, "clarity", "script", "w6bocbwf8q");
+  </script>
+
+  <!-- Google Analytics -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-5L4DY990VP"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-5L4DY990VP');
+  </script>
+</head>
+<body>
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+  <div class="grid-bg"></div>
+
+  <!-- Nav -->
+  <header class="glass-header">
+    <div class="container nav-container">
+      <a href="index.html" class="logo-link">
+        <img src="assets/logo.png" alt="SQLvanta" class="nav-logo">
+      </a>
+      <nav>
+        <ul class="nav-links">
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" class="btn btn-outline" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="contrib-page">
+
+    <section class="page-hero">
+      <h1>Code signing policy</h1>
+      <p>How SQLvanta releases are built, approved and signed, and what data the program sends.</p>
+    </section>
+
+    <section class="policy">
+      <h2>Signing</h2>
+      <p>SQLvanta uses the <a href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a> for code signing. <strong>This is being set up: releases are not signed yet</strong>, so Windows shows "Unknown publisher". For signed releases:</p>
+      <p>Free code signing provided by <a href="https://signpath.io" target="_blank" rel="noopener">SignPath.io</a>, certificate by <a href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a>.</p>
+      <p>Windows then shows "SignPath Foundation" as the publisher. macOS and Linux packages are not signed with this certificate.</p>
+
+      <h2>How a release is made</h2>
+      <ul>
+        <li>Everything is built from the <a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">public source code</a> by the <a href="https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml" target="_blank" rel="noopener">Build &amp; Release</a> workflow on GitHub's own machines. Nothing built on a private computer is published.</li>
+        <li>The tests have to pass on Windows, macOS and Linux first.</li>
+        <li>Each release is approved for signing by hand.</li>
+      </ul>
+
+      <h2>Team roles</h2>
+      <ul>
+        <li>Committer and reviewer: <a href="https://github.com/senthilnasa" target="_blank" rel="noopener">senthilnasa</a></li>
+        <li>Approver: <a href="https://github.com/senthilnasa" target="_blank" rel="noopener">senthilnasa</a></li>
+      </ul>
+      <p>Changes from other people are reviewed before they are merged.</p>
+
+      <h2 id="privacy">Privacy policy</h2>
+      <p>This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except for the update check:</p>
+      <ul>
+        <li><strong>Update check:</strong> versions after 2.0.0 ask GitHub for the latest release at start and once a day. The request contains nothing about you or your databases, but GitHub sees your IP address, as with any request. Turn it off in the update popup or under Tools &gt; Preferences &gt; Others. See <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement" target="_blank" rel="noopener">GitHub's privacy statement</a>.</li>
+        <li><strong>Your servers:</strong> SQLvanta connects to the databases, SSH hosts and sign-in services that you set up.</li>
+        <li><strong>AI assistant:</strong> off by default. When you ask it something, your question, the SQL concerned and the names of the tables and columns involved go to the service you chose; sample rows only if you allow it.</li>
+        <li>There is no telemetry and no account. Saved passwords are encrypted on your computer.</li>
+      </ul>
+      <p>This website, unlike the program, uses Microsoft Clarity to see how its pages are used. See <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener">Microsoft's privacy statement</a>.</p>
+
+      <h2>Report a problem</h2>
+      <p>If a file that claims to be SQLvanta looks wrong, open an <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" rel="noopener">issue</a>.</p>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer style="text-align:center;padding:2rem;color:var(--text-secondary);font-size:0.85rem;border-top:1px solid rgba(255,255,255,0.07);margin-top:2rem;">
+    <p>© 2026 SQLvanta by <a href="https://senthilnasa.me" style="color:var(--brand-primary);text-decoration:none;">Senthilnasa</a> · <a href="https://github.com/senthilnasa/sqlvanta" style="color:var(--brand-primary);text-decoration:none;">GitHub</a> · <a href="code-signing.html" style="color:var(--text-secondary);text-decoration:none;">Code signing policy</a> · <a href="code-signing.html#privacy" style="color:var(--text-secondary);text-decoration:none;">Privacy</a> · <a href="sitemap.xml" style="color:var(--text-secondary);text-decoration:none;">Sitemap</a></p>
+    <p style="margin-top:0.4rem;">Code signing through the <a href="https://signpath.org" target="_blank" rel="noopener" style="color:var(--brand-primary);text-decoration:none;">SignPath Foundation</a> is being set up.</p>
+  </footer>
+</body>
+</html>
