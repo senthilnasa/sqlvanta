@@ -2131,8 +2131,12 @@ impl ErTab {
             };
             painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), muted_col);
         }
-        let status =
-            format!("{} tables · {} relations ({} virtual)", self.nodes.len(), edges.len(), edges.iter().filter(|e| e.virt).count());
+        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let mut status = format!("{} · {}", count(self.nodes.len(), "table"), count(edges.len(), "relation"));
+        let virt = edges.iter().filter(|e| e.virt).count();
+        if virt > 0 {
+            status.push_str(&format!(" ({virt} virtual)"));
+        }
         // On a plate of its own: tables can lie under it.
         let galley = painter.layout_no_wrap(status, FontId::proportional(11.0), muted_col);
         let plate = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -galley.size().y - 14.0), galley.size() + Vec2::new(12.0, 6.0));
