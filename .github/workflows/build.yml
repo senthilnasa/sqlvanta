@@ -102,6 +102,10 @@ jobs:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     needs: check
+    env:
+      # Releases are signed by SignPath once the project has an account there:
+      # the variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN.
+      SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -121,6 +125,40 @@ jobs:
           key: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }} -p sqlvanta -p sqlvanta-cli
+      - name: Send the programs to be signed
+        id: programs
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-programs
+          path: |
+            target/${{ matrix.target }}/release/sqlvanta.exe
+            target/${{ matrix.target }}/release/sqlvanta-cli.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the programs
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: sqlvanta
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: programs
+          github-artifact-id: ${{ steps.programs.outputs.artifact-id }}
+          # Every release is approved by hand on signpath.io.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-programs
+      - name: Use the signed programs
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($name in "sqlvanta.exe", "sqlvanta-cli.exe") {
+            $s = Get-AuthenticodeSignature "signed-programs/$name"
+            if ($s.Status -ne "Valid") { throw "$name is not signed: $($s.StatusMessage)" }
+            Copy-Item "signed-programs/$name" "target/${{ matrix.target }}/release/$name" -Force
+          }
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -170,6 +208,37 @@ jobs:
           Start-Process "$dir\uninstall.exe" -ArgumentList "/S","_?=$dir" -Wait
           if (Test-Path "$dir\sqlvanta.exe") { throw "uninstall left files behind" }
 
+      - name: Send the installer to be signed
+        id: setup
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-setup
+          path: sqlvanta-${{ matrix.name }}-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the installer
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: sqlvanta
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          # Every release is approved by hand on signpath.io.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-setup
+      - name: Use the signed installer
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $name = "sqlvanta-${{ matrix.name }}-setup.exe"
+          $s = Get-AuthenticodeSignature "signed-setup/$name"
+          if ($s.Status -ne "Valid") { throw "$name is not signed: $($s.StatusMessage)" }
+          Copy-Item "signed-setup/$name" $name -Force
+
       - name: Packages (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -211,6 +280,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          # Not the unsigned copies that were sent to be signed.
+          pattern: sqlvanta-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
