@@ -379,7 +379,7 @@ impl ServerUsers {
                             note(ui, "Kept users are left orphaned. Schemas and roles they own go to dbo.");
                         }
                         if !owned.is_empty() {
-                            ui.colored_label(theme::WARNING, format!("It owns databases, which sa takes over: {}", owned.join(", ")));
+                            ui.colored_label(theme::warning(), format!("It owns databases, which sa takes over: {}", owned.join(", ")));
                         }
                     }
                     Dialog::DropOracle { state, owned, cascade } => {
@@ -396,7 +396,7 @@ impl ServerUsers {
                     }
                 }
                 if let Some(e) = &error {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -483,7 +483,7 @@ impl ServerUsers {
             ui.label("It owns no objects. Privileges naming it are revoked first.");
             return;
         }
-        ui.colored_label(theme::WARNING, format!("{name} owns objects, so it cannot just be dropped."));
+        ui.colored_label(theme::warning(), format!("{name} owns objects, so it cannot just be dropped."));
         for db in &deps.owned_databases {
             ui.label(format!("• the database {db}"));
         }
@@ -502,7 +502,7 @@ impl ServerUsers {
             let roles: Vec<String> = self.lists.roles.iter().filter(|r| !r.builtin && r.name != name).map(|r| r.name.clone()).collect();
             ui.indent("reassign-to", |ui| combo(ui, (self.id, "reassign"), to, &roles, ""));
         }
-        ui.radio_value(reassign, false, RichText::new("Delete them and their data (DROP OWNED)").color(theme::DANGER));
+        ui.radio_value(reassign, false, RichText::new("Delete them and their data (DROP OWNED)").color(theme::danger()));
         if !*reassign && !deps.owned_databases.is_empty() {
             note(ui, "Databases are not deleted: you become their owner.");
         }

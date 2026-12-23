@@ -614,10 +614,11 @@ impl MySqlUsers {
                     }
                 });
             let have = self.held.is_some();
-            if ui.add_enabled(!read_only, egui::Button::new("Add new user…")).on_hover_text("Ctrl+U").clicked() {
+            if ui.add_enabled(!read_only, egui::Button::new("Add new user…")).on_hover_text(crate::icons::keys("Ctrl+U")).clicked() {
                 self.open_add();
             }
-            if ui.add_enabled(!read_only && have, egui::Button::new("Edit user")).on_hover_text("Ctrl+Alt+U").clicked() {
+            if ui.add_enabled(!read_only && have, egui::Button::new("Edit user")).on_hover_text(crate::icons::keys("Ctrl+Alt+U")).clicked()
+            {
                 self.node = Node::Account;
             }
             if ui.add_enabled(!read_only && have, egui::Button::new("Clone user…")).clicked() {
@@ -626,7 +627,7 @@ impl MySqlUsers {
                 self.dialog = Some(Dialog::Clone(Form { settings, host, ..Default::default() }));
                 self.dialog_error = None;
             }
-            if ui.add_enabled(!read_only && have, egui::Button::new(RichText::new("Delete user").color(theme::DANGER))).clicked() {
+            if ui.add_enabled(!read_only && have, egui::Button::new(RichText::new("Delete user").color(theme::danger()))).clicked() {
                 match self.delete_plan() {
                     Ok(p) => self.pending = Some(p),
                     Err(e) => self.error = Some(e),
@@ -639,7 +640,7 @@ impl MySqlUsers {
                 ui.spinner();
             }
             if read_only {
-                ui.colored_label(theme::WARNING, "Read-only connection");
+                ui.colored_label(theme::warning(), "Read-only connection");
             }
         });
         if let Some(a) = pick {
@@ -693,7 +694,7 @@ impl MySqlUsers {
                     }
                 }
                 if let Some(e) = &error {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -792,7 +793,7 @@ fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bo
         }
         if s.has_expire() {
             ui.label("Expire password");
-            ui.checkbox(&mut f.settings.expired, "must be changed at next login");
+            ui.checkbox(&mut f.settings.expired, "change at next login");
             ui.end_row();
         }
     });
@@ -813,7 +814,7 @@ impl MySqlUsers {
         if self.server.is_none() {
             match &self.error {
                 Some(e) => {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                     if ui.button("Retry").clicked() {
                         self.reload(&egui_ctx);
                     }
@@ -845,7 +846,7 @@ impl MySqlUsers {
                     self.error = None;
                 }
                 if let Some(e) = &self.error {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
             });
             ui.add_space(4.0);

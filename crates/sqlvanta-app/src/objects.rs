@@ -240,7 +240,7 @@ impl Dialog for DatabaseDialog {
                 ui.label(RichText::new("Only tables created from now on use the new defaults.").color(theme::muted(ui)));
             }
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let ok = if self.alter.is_some() { "Alter" } else { "Create" };
             let choice = buttons(ui, ok, true);
@@ -389,7 +389,7 @@ impl Dialog for NewObjectDialog {
         let keep = modal(ctx, "new-object", &title, 400.0, |ui| {
             let enter = self.form(ui);
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let choice = buttons(ui, "Create", true);
             if choice == Some(true) || enter {
@@ -517,7 +517,7 @@ impl Dialog for DuplicateDialog {
                 );
             }
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let choice = buttons(ui, "Duplicate", !self.task.is_running());
             if choice == Some(true) {
@@ -595,7 +595,7 @@ impl Dialog for ReorderDialog {
                 }
             });
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let changed = self.original.as_ref().is_some_and(|o| o.columns.iter().map(|c| &c.name).ne(self.order.iter()));
             let choice = buttons(ui, "Reorder", changed);
@@ -676,11 +676,11 @@ impl Dialog for EngineDialog {
                 combo(ui, "new-engine", &mut self.engine, "choose…", &self.engines);
             });
             if self.has_keys && !sqlvanta_core::db::ddl::engine_has_foreign_keys(&self.engine) {
-                ui.colored_label(theme::WARNING, format!("{} has no foreign keys, and this table takes part in one.", self.engine));
+                ui.colored_label(theme::warning(), format!("{} has no foreign keys, and this table takes part in one.", self.engine));
             }
             ui.label(RichText::new("The table is rebuilt. Some settings and data types may not survive.").color(theme::muted(ui)));
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let choice = buttons(ui, "Change", !self.engine.is_empty());
             if choice == Some(true) {
@@ -821,7 +821,7 @@ impl Dialog for DiagnosticsDialog {
                 }
             });
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             if !self.rows.is_empty() {
                 ui.separator();
@@ -959,16 +959,16 @@ impl Dialog for FlushDialog {
             ui.separator();
             ui.checkbox(&mut self.local, "Do not write to the binary log (LOCAL)");
             if self.locked {
-                ui.colored_label(theme::WARNING, "All tables are locked for reading until you unlock them or close this dialog.");
+                ui.colored_label(theme::warning(), "All tables are locked for reading until you unlock them or close this dialog.");
             }
             for (item, e) in &self.report {
                 match e {
-                    None => ui.colored_label(theme::SUCCESS, format!("{item}: done")),
-                    Some(e) => ui.colored_label(theme::DANGER, format!("{item}: {e}")),
+                    None => ui.colored_label(theme::success(), format!("{item}: done")),
+                    Some(e) => ui.colored_label(theme::danger(), format!("{item}: {e}")),
                 };
             }
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             ui.label(RichText::new("FLUSH needs the RELOAD privilege.").color(theme::muted(ui)));
             let mut keep = true;
@@ -1272,7 +1272,7 @@ impl Dialog for OptimizerDialog {
                 });
             });
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let choice = buttons(ui, "Open ALTER script", self.proposals.iter().any(|p| p.1));
             if choice == Some(true) {

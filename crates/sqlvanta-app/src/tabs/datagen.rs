@@ -595,7 +595,7 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
         }
         Generator::ForeignKey(v) => {
             ui.label(RichText::new(format!("{} parent values", v.len())).color(if v.is_empty() {
-                theme::WARNING
+                theme::warning()
             } else {
                 theme::muted(ui)
             }));
@@ -768,7 +768,7 @@ impl TabView for DataGenTab {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
             if ui.button("Retry").clicked() {
                 self.error = None;
             }
@@ -823,16 +823,16 @@ impl TabView for DataGenTab {
         }
         let Some(plan) = self.plan.as_ref() else { return };
         for w in plan.warnings() {
-            ui.label(RichText::new(format!("⚠ {w}")).color(theme::WARNING));
+            ui.label(RichText::new(format!("⚠ {w}")).color(theme::warning()));
         }
         if self.loaded.as_ref().map(|l| l.fks.iter().any(|f| f.columns.len() > 1)).unwrap_or(false) {
             ui.label(
                 RichText::new("⚠ Composite foreign keys are filled per column; combinations may not exist in the parent table.")
-                    .color(theme::WARNING),
+                    .color(theme::warning()),
             );
         }
         if plan.active().next().is_none() {
-            ui.label(RichText::new("Every column is skipped; nothing would be inserted.").color(theme::WARNING));
+            ui.label(RichText::new("Every column is skipped; nothing would be inserted.").color(theme::warning()));
         }
 
         // Actions.
@@ -842,11 +842,11 @@ impl TabView for DataGenTab {
         let mut save = false;
         ui.horizontal(|ui| {
             let can_insert = !read_only && !inserting && has_active;
-            let btn =
-                ui.add_enabled(can_insert, egui::Button::new(RichText::new(format!("▶ Insert {} rows", self.rows)).color(theme::SUCCESS)));
+            let btn = ui
+                .add_enabled(can_insert, egui::Button::new(RichText::new(format!("▶ Insert {} rows", self.rows)).color(theme::success())));
             if read_only {
                 btn.on_disabled_hover_text("This connection is read-only");
-                ui.label(RichText::new("READ-ONLY connection: inserting is disabled").color(theme::WARNING));
+                ui.label(RichText::new("READ-ONLY connection: inserting is disabled").color(theme::warning()));
             } else if btn.clicked() {
                 self.confirm = true;
             }
@@ -911,7 +911,7 @@ impl TabView for DataGenTab {
                         .color(theme::muted(ui)),
                 );
                 ui.horizontal(|ui| {
-                    go = ui.button(RichText::new("Insert").color(theme::SUCCESS)).clicked();
+                    go = ui.button(RichText::new("Insert").color(theme::success())).clicked();
                     cancel = ui.button("Cancel").clicked();
                 });
             });

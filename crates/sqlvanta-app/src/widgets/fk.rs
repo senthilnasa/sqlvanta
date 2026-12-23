@@ -217,7 +217,7 @@ impl Lookup {
                 ui.allocate_space(egui::vec2(ui.available_width(), table_height));
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             Some(Ok(f)) => {
                 let rs = &f.page.result;

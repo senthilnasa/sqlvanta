@@ -86,6 +86,7 @@ pub fn query_ui(ui: &mut egui::Ui, t: &mut QueryTask, state: &mut TestState, sto
         ui.checkbox(&mut t.csv, "Attach results as CSV");
         ui.checkbox(&mut t.include_query, "Include the query text");
         ui.checkbox(&mut t.include_messages, "Include server messages");
+        ui.end_row();
         ui.label("Rows per result");
         ui.add(egui::DragValue::new(&mut t.row_limit).range(0..=1_000_000)).on_hover_text("0 = all rows");
     });
@@ -114,7 +115,7 @@ pub fn query_ui(ui: &mut egui::Ui, t: &mut QueryTask, state: &mut TestState, sto
     match &state.result {
         Some(Ok(outcomes)) => results(ui, outcomes),
         Some(Err(e)) => {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         None => {}
     }
@@ -124,8 +125,8 @@ fn results(ui: &mut egui::Ui, outcomes: &[StatementOutcome]) {
     egui::ScrollArea::both().id_salt("report_test").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
         for (i, o) in outcomes.iter().enumerate() {
             match &o.error {
-                Some(e) => ui.colored_label(theme::DANGER, format!("Line {}: {e}", o.line)),
-                None => ui.colored_label(theme::SUCCESS, format!("Line {}: {}", o.line, o.summary())),
+                Some(e) => ui.colored_label(theme::danger(), format!("Line {}: {e}", o.line)),
+                None => ui.colored_label(theme::success(), format!("Line {}: {}", o.line, o.summary())),
             };
             for (n, rs) in o.result_sets.iter().enumerate() {
                 egui::Grid::new(("report_rs", i, n)).striped(true).num_columns(rs.columns.len()).show(ui, |ui| {

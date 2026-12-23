@@ -128,7 +128,7 @@ impl SqlVantaApp {
                     add(ui, shell, None, "Open in current tab…", t(Cmd::OpenHere));
                     add(ui, shell, Some(Icon::Save), "Save", t(Cmd::Save));
                     add(ui, shell, None, "Save as…", t(Cmd::SaveAs));
-                    ui.menu_button("      Recent files", |ui| {
+                    ui.menu_button(crate::icons::indented("Recent files"), |ui| {
                         for p in recent_menu(ui, Recent::load(&self.data_dir).sql) {
                             add(ui, true, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
                         }
@@ -143,7 +143,7 @@ impl SqlVantaApp {
                 ui.separator();
                 add(ui, true, None, "Disconnect", Do::Disconnect);
                 add(ui, true, None, "Disconnect all", Do::DisconnectAll);
-                add(ui, true, None, "Lock (disconnect and close the vault)", Do::Lock);
+                add(ui, true, None, "Lock (disconnect and ask for the master password)", Do::Lock);
                 ui.separator();
                 add(ui, true, None, "Exit", Do::Quit);
             });
@@ -164,7 +164,7 @@ impl SqlVantaApp {
                     add(ui, shell, None, "Find next", t(Cmd::FindNext));
                     add(ui, shell, None, "Replace…", t(Cmd::Replace));
                     add(ui, shell, None, "Go to line…", t(Cmd::Goto));
-                    ui.menu_button("      Advanced", |ui| {
+                    ui.menu_button(crate::icons::indented("Advanced"), |ui| {
                         add(ui, shell, None, "Make selection upper case", t(Cmd::Upper));
                         add(ui, shell, None, "Make selection lower case", t(Cmd::Lower));
                         add(ui, shell, None, "Comment lines", t(Cmd::Comment));
@@ -223,7 +223,7 @@ impl SqlVantaApp {
                 if mongo {
                     add(ui, shell, Some(Icon::Clock), "History", t(Cmd::ShowHistory));
                 }
-                ui.menu_button("      Theme", |ui| {
+                ui.menu_button(crate::icons::indented("Theme"), |ui| {
                     for (theme, l) in [(Theme::Light, "Light"), (Theme::Dark, "Dark"), (Theme::System, "Same as the system")] {
                         if ui.radio(self.settings.theme == theme, l).clicked() {
                             picked_theme(ui, theme);

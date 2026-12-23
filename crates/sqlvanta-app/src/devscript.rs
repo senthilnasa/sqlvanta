@@ -10,7 +10,10 @@
 //! ctrl+click teams        drag users -> @700,300
 //! key Ctrl+Shift+M        type select 1      wait 500
 //! expect Truncate         absent Error       shot menu       dump
+//! size 1000,650           font 18            audit
 //! ```
+//!
+//! `audit` reports text that is cut off, shortened or drawn over other text.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -28,11 +31,15 @@ pub struct Script {
     steps: VecDeque<String>,
     frames: VecDeque<(Modifiers, Vec<Event>)>,
     texts: Vec<(String, Rect)>,
+    /// Text on screen with its clip rectangle and whether it was shortened.
+    placed: Vec<(String, Rect, Rect, bool)>,
     resume: Instant,
     /// When the current step was first tried.
     tried: Option<Instant>,
     failures: usize,
     closing: bool,
+    /// Font size asked for by the script, for the app to apply.
+    pub font: Option<f32>,
 }
 
 fn collect(shape: &Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
@@ -46,6 +53,42 @@ fn collect(shape: &Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
         Shape::Vec(v) => v.iter().for_each(|s| collect(s, clip, out)),
         _ => {}
     }
+}
+
+fn place(shape: &Shape, clip: Rect, out: &mut Vec<(String, Rect, Rect, bool)>) {
+    match shape {
+        Shape::Text(t) => {
+            let r = t.visual_bounding_rect();
+            if clip.intersects(r) && !t.galley.text().trim().is_empty() {
+                out.push((t.galley.text().to_string(), r, clip, t.galley.elided));
+            }
+        }
+        Shape::Vec(v) => v.iter().for_each(|s| place(s, clip, out)),
+        _ => {}
+    }
+}
+
+/// Texts that cannot be read in full where they are drawn.
+fn audit(placed: &[(String, Rect, Rect, bool)], screen: Rect) -> Vec<String> {
+    let short = |s: &str| s.chars().take(60).collect::<String>().replace('\n', " / ");
+    let mut out = Vec::new();
+    for (i, (text, r, clip, elided)) in placed.iter().enumerate() {
+        let area = clip.intersect(screen);
+        let at = format!("{:.0},{:.0}", r.left(), r.top());
+        if r.right() > area.right() + 2.0 || r.left() < area.left() - 2.0 {
+            out.push(format!("  CUT      {at} {:?} by {:.0}", short(text), (r.right() - area.right()).max(area.left() - r.left())));
+        }
+        if *elided {
+            out.push(format!("  SHORT    {at} {:?}", short(text)));
+        }
+        for (other, o, c, _) in &placed[..i] {
+            let x = r.intersect(*o);
+            if c == clip && other != text && x.width() > 2.0 && x.height() > 3.0 && x.intersects(*clip) {
+                out.push(format!("  OVERLAP  {at} {:?} on {:?}", short(text), short(other)));
+            }
+        }
+    }
+    out
 }
 
 fn parse_key(text: &str) -> Option<(Modifiers, Key)> {
@@ -70,8 +113,8 @@ impl Script {
         let steps = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
         let log = File::create(path.with_extension("log")).ok()?;
         let resume = Instant::now() + Duration::from_secs(4);
-        let (frames, texts) = (VecDeque::new(), Vec::new());
-        Some(Self { path, log, steps, frames, texts, resume, tried: None, failures: 0, closing: false })
+        let (frames, texts, placed) = (VecDeque::new(), Vec::new(), Vec::new());
+        Some(Self { path, log, steps, frames, texts, placed, resume, tried: None, failures: 0, closing: false, font: None })
     }
 
     fn say(&mut self, line: &str) {
@@ -140,6 +183,23 @@ impl Script {
                     return Err(format!("'{arg}' is on screen"));
                 }
             }
+            "size" => {
+                let (w, h) = arg.split_once(',').ok_or("size needs w,h")?;
+                let size = egui::vec2(w.trim().parse().map_err(|_| "bad size")?, h.trim().parse().map_err(|_| "bad size")?);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                return Ok(700);
+            }
+            "font" => {
+                self.font = Some(arg.parse().map_err(|_| "font needs a size")?);
+                return Ok(500);
+            }
+            "audit" => {
+                let found = audit(&self.placed, ctx.content_rect());
+                self.say(&format!("== {arg}: {}", found.len()));
+                if !found.is_empty() {
+                    self.say(&found.join("\n"));
+                }
+            }
             "dump" => {
                 let all: Vec<String> = self.texts.iter().map(|t| format!("  {:?} {:?}", t.1.center(), t.0)).collect();
                 self.say(&all.join("\n"));
@@ -196,8 +256,10 @@ impl Script {
 
     pub fn output(&mut self, output: &egui::FullOutput) {
         self.texts.clear();
+        self.placed.clear();
         for s in &output.shapes {
             collect(&s.shape, s.clip_rect, &mut self.texts);
+            place(&s.shape, s.clip_rect, &mut self.placed);
         }
     }
 }

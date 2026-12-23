@@ -14,7 +14,8 @@ pub fn text_w(s: &str) -> f32 {
 
 /// Width and height of a table node.
 pub fn node_size(title: &str, subtitle: &str, rows: &[(&str, &str)], show_types: bool) -> [f32; 2] {
-    let mut w = (text_w(title) * 1.08 + 28.0).max(text_w(subtitle) * 0.85 + 28.0);
+    // The title shares its line with four icons.
+    let mut w = (text_w(title) * 1.08 + 28.0 + 66.0).max(text_w(subtitle) * 0.85 + 28.0);
     for (name, ty) in rows {
         let mut rw = 34.0 + text_w(name) + 14.0;
         if show_types {
@@ -104,13 +105,16 @@ pub fn route(a: [f32; 4], ay: f32, b: [f32; 4], by: f32, style: EdgeStyle) -> Ro
     let p0 = [ax, ay];
     let p3 = [bx, by];
     if style == EdgeStyle::Bezier {
-        let d = if a_dir == -b_dir { ((bx - ax).abs() / 2.0).max(40.0) } else { 60.0 + (ay - by).abs() / 4.0 };
+        let d = if a_dir == -b_dir { ((bx - ax).abs() / 2.0).clamp(40.0, 160.0) } else { 60.0 + (ay - by).abs() / 4.0 };
         return Route { pts: vec![p0, [ax + a_dir * d, ay], [bx + b_dir * d, by], p3], bezier: true, a_dir, b_dir };
     }
     let p1x = ax + a_dir * STUB;
     let p2x = bx + b_dir * STUB;
     let pts = if a_dir == -b_dir {
-        let mx = (p1x + p2x) / 2.0;
+        // Bend in the free space before the table on the right, not half way,
+        // where another table may be. Neighbouring lines bend apart.
+        let apart = ((ay + by) * 0.37).rem_euclid(40.0);
+        let mx = ax.max(bx) - (STUB + apart).min((bx - ax).abs() / 2.0);
         vec![p0, [mx, ay], [mx, by], p3]
     } else {
         let out = if a_dir > 0.0 { p1x.max(p2x) } else { p1x.min(p2x) };

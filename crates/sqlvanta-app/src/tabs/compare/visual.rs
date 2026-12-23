@@ -289,10 +289,10 @@ impl VisualPane {
         }
         match &self.message {
             Some(Ok(m)) => {
-                ui.colored_label(theme::SUCCESS, m);
+                ui.colored_label(theme::success(), m);
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             None => {}
         }
@@ -356,7 +356,7 @@ impl VisualPane {
                 self.preview = true;
             }
             let blocked = self.choices.values().any(|c| ro(c.1));
-            let button = egui::Button::new(RichText::new(format!("Synchronize {n} row(s)…")).color(theme::DANGER));
+            let button = egui::Button::new(RichText::new(format!("Synchronize {n} row(s)…")).color(theme::danger()));
             if ui.add_enabled(n > 0 && !blocked && !self.busy(), button).clicked() {
                 self.ask_apply = true;
             }
@@ -426,9 +426,9 @@ impl VisualPane {
                         });
                         row.col(|ui| {
                             let (text, colour) = match r.state {
-                                RowState::OnlySource => ("new", theme::SUCCESS),
-                                RowState::OnlyTarget => ("extra", theme::DANGER),
-                                RowState::Different => ("differs", theme::WARNING),
+                                RowState::OnlySource => ("new", theme::success()),
+                                RowState::OnlyTarget => ("extra", theme::danger()),
+                                RowState::Different => ("differs", theme::warning()),
                                 RowState::Same => ("same", theme::muted(ui)),
                             };
                             ui.colored_label(colour, text);

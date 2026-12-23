@@ -204,7 +204,7 @@ impl SchemaPane {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         let Some(diff) = self.diff.clone() else { return };
         let dark = ctx.dark;
@@ -224,12 +224,12 @@ impl SchemaPane {
         if !diff.warnings.is_empty() {
             egui::ScrollArea::vertical().id_salt("schema_warnings").max_height(54.0).show(ui, |ui| {
                 for w in &diff.warnings {
-                    ui.label(RichText::new(w).color(theme::WARNING));
+                    ui.label(RichText::new(w).color(theme::warning()));
                 }
             });
         }
         if diff.is_identical() {
-            ui.label(RichText::new("The schemas are identical.").color(theme::SUCCESS));
+            ui.label(RichText::new("The schemas are identical.").color(theme::success()));
         }
 
         // The splitter: the definitions and script below, the trees above.
@@ -308,7 +308,7 @@ impl SchemaPane {
             ui.checkbox(&mut h.different, "Different");
             ui.checkbox(&mut h.only_source, "To be created in target");
             ui.checkbox(&mut h.only_target, "To be dropped in target");
-            ui.separator();
+            ui.end_row();
             ui.label("Filter");
             ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("name, % and _; \\ escapes").desired_width(170.0));
         });
@@ -463,12 +463,12 @@ impl SchemaPane {
             }
             let ro = ends.read_only(ctx, &ends.target);
             let busy = self.apply.is_running();
-            let button = egui::Button::new(RichText::new(format!("Execute {} selected…", sel.len())).color(theme::DANGER));
+            let button = egui::Button::new(RichText::new(format!("Execute {} selected…", sel.len())).color(theme::danger()));
             if ui.add_enabled(!sel.is_empty() && !ro && !busy, button).clicked() {
                 self.ask = true;
             }
             if ro {
-                ui.label(RichText::new("The target connection is read-only").color(theme::WARNING));
+                ui.label(RichText::new("The target connection is read-only").color(theme::warning()));
             }
             if busy {
                 ui.spinner();
@@ -476,7 +476,7 @@ impl SchemaPane {
         });
         match &self.report {
             Some(Ok(r)) => {
-                let colour = if r.failures.is_empty() { theme::SUCCESS } else { theme::WARNING };
+                let colour = if r.failures.is_empty() { theme::success() } else { theme::warning() };
                 let text = if r.rolled_back {
                     "A statement failed, so the whole transaction was rolled back: the target is unchanged.".to_string()
                 } else {
@@ -489,15 +489,15 @@ impl SchemaPane {
                 };
                 ui.colored_label(colour, text);
                 for f in &r.failures {
-                    ui.colored_label(theme::DANGER, format!("{} — {}", f.sql, f.error));
+                    ui.colored_label(theme::danger(), format!("{} — {}", f.sql, f.error));
                 }
                 if !r.failures.is_empty() && commits_each(ctx, ends) {
                     let note = "Nothing was rolled back: Oracle commits each statement, so what ran before stays applied.";
-                    ui.colored_label(theme::WARNING, note);
+                    ui.colored_label(theme::warning(), note);
                 }
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             None => {}
         }

@@ -72,9 +72,9 @@ impl Toasts {
                 for (i, t) in self.items.iter().enumerate() {
                     let (c, icon) = match t.level {
                         Level::Info => (theme::ACCENT, "ℹ"),
-                        Level::Success => (theme::SUCCESS, "✔"),
-                        Level::Warning => (theme::WARNING, "⚠"),
-                        Level::Error => (theme::DANGER, "✖"),
+                        Level::Success => (theme::success(), "✔"),
+                        Level::Warning => (theme::warning(), "⚠"),
+                        Level::Error => (theme::danger(), "✖"),
                     };
                     let r = egui::Frame::popup(ui.style())
                         .stroke(egui::Stroke::new(1.0, c))

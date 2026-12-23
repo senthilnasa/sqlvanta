@@ -215,13 +215,13 @@ impl ServerUsers {
         } else if owned.is_empty() {
             ui.label("It owns nothing.");
         } else {
-            ui.colored_label(theme::WARNING, format!("{} owns objects, so it cannot just be dropped:", state.name));
+            ui.colored_label(theme::warning(), format!("{} owns objects, so it cannot just be dropped:", state.name));
             for (kind, n) in owned {
                 ui.label(format!("• {n} {}", kind.to_lowercase()));
             }
             ui.add_space(6.0);
             let text = "DROP USER … CASCADE: delete the schema, every object in it and all their data";
-            ui.checkbox(cascade, RichText::new(text).color(theme::DANGER));
+            ui.checkbox(cascade, RichText::new(text).color(theme::danger()));
         }
     }
 

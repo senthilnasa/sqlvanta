@@ -282,7 +282,7 @@ impl DataPane {
             self.load_tables(&egui_ctx, ctx, ends);
         }
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         egui::Panel::bottom(egui::Id::unique("ds_nav")).show(ui, |ui| {
             ui.add_space(4.0);
@@ -590,10 +590,10 @@ impl DataPane {
             }
         });
         if blocked {
-            ui.colored_label(theme::WARNING, "A connection that would be written is read-only.");
+            ui.colored_label(theme::warning(), "A connection that would be written is read-only.");
         }
         if need_script {
-            ui.colored_label(theme::WARNING, "Choose the script file in step 3.");
+            ui.colored_label(theme::warning(), "Choose the script file in step 3.");
         }
         if let Some(run) = &self.run {
             let p = run.progress.lock().map(|g| g.clone()).unwrap_or_default();
@@ -604,7 +604,7 @@ impl DataPane {
         let report = match report {
             Ok(r) => r,
             Err(e) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
                 return;
             }
         };
@@ -629,13 +629,13 @@ impl DataPane {
                     }
                     if let Some(e) = t.errors.first() {
                         let text = if t.rolled_back { format!("rolled back: {e}") } else { e.clone() };
-                        ui.colored_label(theme::DANGER, text).on_hover_text(t.errors.join("\n"));
+                        ui.colored_label(theme::danger(), text).on_hover_text(t.errors.join("\n"));
                     } else if !t.note.is_empty() {
-                        ui.colored_label(theme::WARNING, &t.note);
+                        ui.colored_label(theme::warning(), &t.note);
                     } else if t.is_identical() {
-                        ui.colored_label(theme::SUCCESS, "identical");
+                        ui.colored_label(theme::success(), "identical");
                     } else {
-                        ui.colored_label(theme::SUCCESS, "ok");
+                        ui.colored_label(theme::success(), "ok");
                     }
                     ui.end_row();
                 }

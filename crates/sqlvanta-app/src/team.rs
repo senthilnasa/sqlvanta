@@ -537,7 +537,7 @@ impl TeamHub {
                     }
                 });
                 if let Some(e) = &self.form.error {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
             });
         self.window = open;
@@ -561,7 +561,7 @@ impl TeamHub {
                 });
                 ui.label(RichText::new(display(&path)).small().color(theme::muted(ui)));
                 if let Some(e) = self.error_of(id) {
-                    ui.colored_label(theme::DANGER, e.to_string());
+                    ui.colored_label(theme::danger(), e.to_string());
                 }
                 let mut on = editable;
                 if ui.checkbox(&mut on, "Edit from this computer").changed() {
@@ -574,7 +574,7 @@ impl TeamHub {
                 ui.horizontal(|ui| {
                     if self.form.confirm_detach == Some(id) {
                         ui.label("Detach? Your saved passwords for it are removed; the file stays.");
-                        if ui.button(RichText::new("Detach").color(theme::DANGER)).clicked() {
+                        if ui.button(RichText::new("Detach").color(theme::danger())).clicked() {
                             self.detach(id, vault.as_deref_mut());
                             self.form.confirm_detach = None;
                         }
@@ -601,7 +601,7 @@ impl TeamHub {
     fn passphrase_ui(&mut self, ui: &mut egui::Ui, id: Uuid, editable: bool) {
         let (has, open) = self.lock_state(id);
         if open {
-            ui.colored_label(theme::SUCCESS, "Shared passwords are open");
+            ui.colored_label(theme::success(), "Shared passwords are open");
             return;
         }
         if !has && !editable {

@@ -586,7 +586,7 @@ pub fn keyboard(
         }
         return None;
     }
-    if pressed(Key::Space).is_some_and(|m| m.command) {
+    if pressed(Key::Space).is_some_and(|m| m.command || m.ctrl) {
         if o.foreign_key(c).is_some() && o.can_edit(c) {
             return Some((r, c, Local::Lookup));
         }
@@ -708,7 +708,7 @@ pub fn cell_menu(
     }
     ui.separator();
     let col = &rs.columns[c].name;
-    ui.menu_button("      Filter", |ui| {
+    ui.menu_button(crate::icons::indented("Filter"), |ui| {
         for f in quick_filters(col, value.as_ref().unwrap_or(&Cell::Null)) {
             match f {
                 None => {
@@ -737,7 +737,7 @@ pub fn cell_menu(
     if menu_item(ui, true, Some(Icon::Export), "Export all rows as…", "Ctrl+Shift+E") {
         action = Some(GridAction::Export);
     }
-    ui.menu_button("      Copy", |ui| {
+    ui.menu_button(crate::icons::indented("Copy"), |ui| {
         if menu_item(ui, true, Some(Icon::Copy), "Copy cell data", "Ctrl+C") {
             local = Some(Local::CopyCell);
         }
@@ -755,7 +755,7 @@ pub fn cell_menu(
             local = Some(Local::CopyRows(true));
         }
     });
-    ui.menu_button("      Paste", |ui| {
+    ui.menu_button(crate::icons::indented("Paste"), |ui| {
         for (label, new) in [("Paste into cells", false), ("Paste as new rows", true)] {
             if menu_item(ui, editable, None, label, if new { "" } else { "Ctrl+V" }) {
                 state.paste_new = new;
@@ -773,7 +773,7 @@ pub fn cell_menu(
     if menu_item(ui, true, None, "Find…", "Ctrl+F") {
         action = Some(GridAction::Find);
     }
-    ui.menu_button("      Columns", |ui| columns_menu(ui, rs, state));
+    ui.menu_button(crate::icons::indented("Columns"), |ui| columns_menu(ui, rs, state));
     let mut auto = prefs::get(|p| p.auto_save);
     if editable && ui.checkbox(&mut auto, "Save when moving to another row").changed() {
         prefs::update(|p| p.auto_save = auto);
@@ -801,7 +801,7 @@ fn document_menu(
         *action = Some(GridAction::Unsort);
     }
     let col = &rs.columns[c].name;
-    ui.menu_button("      Filter these rows", |ui| {
+    ui.menu_button(crate::icons::indented("Filter these rows"), |ui| {
         for f in quick_filters(col, value.as_ref().unwrap_or(&Cell::Null)) {
             match f {
                 None => {
@@ -820,7 +820,7 @@ fn document_menu(
         }
     });
     ui.separator();
-    ui.menu_button("      Copy", |ui| {
+    ui.menu_button(crate::icons::indented("Copy"), |ui| {
         if menu_item(ui, true, Some(Icon::Copy), "Copy cell data", "Ctrl+C") {
             *local = Some(Local::CopyCell);
         }
@@ -834,7 +834,7 @@ fn document_menu(
     if menu_item(ui, true, None, "Select all rows", "Ctrl+A") {
         state.selected_rows = state.order.iter().copied().collect();
     }
-    ui.menu_button("      Columns", |ui| columns_menu(ui, rs, state));
+    ui.menu_button(crate::icons::indented("Columns"), |ui| columns_menu(ui, rs, state));
 }
 
 /// Show and hide columns, and size them to the data.
@@ -888,9 +888,9 @@ pub fn result_grid(
     let mono = theme::font(theme::Area::Grid, opts.font_size);
     let row_h = mono.size + 7.0;
     let muted = theme::muted(ui);
-    let changed_bg = theme::WARNING.gamma_multiply(0.25);
-    let deleted_bg = theme::DANGER.gamma_multiply(0.25);
-    let new_bg = theme::SUCCESS.gamma_multiply(0.20);
+    let changed_bg = theme::warning().gamma_multiply(0.25);
+    let deleted_bg = theme::danger().gamma_multiply(0.25);
+    let new_bg = theme::success().gamma_multiply(0.20);
     let sel_bg = ui.visuals().selection.bg_fill;
     ui.visuals_mut().widgets.noninteractive.bg_stroke.width = 1.0;
 
@@ -1013,7 +1013,7 @@ pub fn result_grid(
                         if let Some(f) = fk {
                             tip.push_str(&format!("\nForeign key to {}.{} ({})", f.ref_schema, f.ref_table, f.ref_columns.join(", ")));
                         }
-                        tip.push_str("\nClick to sort, Ctrl+click to sort by several columns");
+                        tip.push_str(&crate::icons::keys("\nClick to sort, Ctrl+click to sort by several columns"));
                         ui.label(tip);
                     });
                     if r.clicked() {
@@ -1042,7 +1042,7 @@ pub fn result_grid(
                         if menu_item(ui, cols.len() > 1, None, "Hide column", "") {
                             state.hidden.insert(ci);
                         }
-                        ui.menu_button("      Columns", |ui| columns_menu(ui, rs, state));
+                        ui.menu_button(crate::icons::indented("Columns"), |ui| columns_menu(ui, rs, state));
                     });
                 }
             })
@@ -1154,7 +1154,7 @@ pub fn result_grid(
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if lookup {
                                     let b = egui::Button::new("…").small().min_size(egui::vec2(16.0, row_h - 4.0));
-                                    if ui.add(b).on_hover_text("Foreign key lookup (Ctrl+Space)").clicked() {
+                                    if ui.add(b).on_hover_text(crate::icons::keys("Foreign key lookup (Ctrl+Space)")).clicked() {
                                         state.selected = Some((r, c));
                                         state.cell_rect = Some(ui.max_rect());
                                         local = Some((r, c, Local::Lookup));

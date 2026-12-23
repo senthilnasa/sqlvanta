@@ -749,7 +749,7 @@ impl Editor {
             }
         });
         if let Some(p) = &problem {
-            ui.label(RichText::new(p).color(theme::WARNING));
+            ui.label(RichText::new(p).color(theme::warning()));
         }
         if system {
             let note = format!("{scheduler} runs this job. After changing its schedule or log file, schedule it again.");
@@ -942,7 +942,7 @@ impl SchedulesTab {
         let note = "Jobs run here while SQLvanta is open, or with the application closed once scheduled with the operating system.";
         ui.label(RichText::new(note).small().color(theme::muted(ui)));
         for p in &self.problems {
-            ui.colored_label(theme::DANGER, p);
+            ui.colored_label(theme::danger(), p);
         }
         ui.separator();
         if self.jobs.is_empty() {
@@ -1002,7 +1002,7 @@ impl SchedulesTab {
                     match s.state.last_run {
                         Some(t) => {
                             let text = format!("{}  {}", t.with_timezone(&Local).format("%Y-%m-%d %H:%M"), s.state.last_status);
-                            let colour = if s.state.ok { theme::muted(ui) } else { theme::DANGER };
+                            let colour = if s.state.ok { theme::muted(ui) } else { theme::danger() };
                             ui.label(RichText::new(text).color(colour));
                         }
                         None => {
@@ -1082,7 +1082,7 @@ impl SchedulesTab {
                 ui.label(RichText::new(&r.shown).monospace());
             }
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Delete").color(theme::DANGER)).clicked() {
+                if ui.button(RichText::new("Delete").color(theme::danger())).clicked() {
                     decision = Some(true);
                 }
                 if ui.button("Cancel").clicked() {

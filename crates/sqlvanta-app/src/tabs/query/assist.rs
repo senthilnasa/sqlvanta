@@ -268,7 +268,7 @@ impl QueryTab {
             crate::icons::show(ui, Icon::Message, 16.0);
             ui.strong("Assistant");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✖").on_hover_text("Close (Ctrl+Shift+A)").clicked() {
+                if ui.small_button("✖").on_hover_text(crate::icons::keys("Close (Ctrl+Shift+A)")).clicked() {
                     self.assist.open = false;
                 }
                 let tip = "Forget this tab's conversation";
@@ -325,7 +325,7 @@ impl QueryTab {
                         });
                     }
                     if let Some((note, error)) = &said.note {
-                        let color = if *error { theme::DANGER } else { theme::muted(ui) };
+                        let color = if *error { theme::danger() } else { theme::muted(ui) };
                         ui.add(egui::Label::new(RichText::new(note).color(color)).wrap().selectable(true));
                     }
                 });
@@ -566,13 +566,13 @@ impl QueryTab {
             match (&self.database, &self.assist.schema) {
                 (None, _) => hint(ui, "No database is selected, so no table names are sent."),
                 (_, Some((_, Err(e)))) => {
-                    ui.add(egui::Label::new(RichText::new(format!("Table names could not be read: {e}")).color(theme::WARNING)).wrap());
+                    ui.add(egui::Label::new(RichText::new(format!("Table names could not be read: {e}")).color(theme::warning())).wrap());
                 }
                 _ => {}
             }
         }
         if config.share_samples {
-            ui.add(egui::Label::new(RichText::new("⚠ Sample rows of your tables are sent.").small().color(theme::WARNING)).wrap());
+            ui.add(egui::Label::new(RichText::new("⚠ Sample rows of your tables are sent.").small().color(theme::warning())).wrap());
         }
         egui::CollapsingHeader::new("Context: what will be sent").id_salt(("assist-context", self.id)).show(ui, |ui| match &prepared {
             Ok(p) => {

@@ -1,16 +1,18 @@
 //! The Preferences dialog, with the tabs General, Power tools, Fonts &
-//! colours, Editor and Others.
+//! colours, Editor, Others, Assistant and Security.
 
 use std::path::Path;
 
 use egui::{RichText, Ui};
 use sqlvanta_core::config::{AreaFont, Settings, StartTab, Theme};
-use sqlvanta_core::vault::Vault;
+use sqlvanta_core::vault::{Cost, Vault};
+use zeroize::Zeroizing;
 
+use crate::login;
 use crate::theme::{self, Area};
 use crate::widgets::strip::{strip, StripEvent, StripTab};
 
-const TABS: [&str; 6] = ["General", "Power tools", "Fonts & colours", "Editor", "Others", "Assistant"];
+const TABS: [&str; 7] = ["General", "Power tools", "Fonts & colours", "Editor", "Others", "Assistant", "Security"];
 /// Index of the assistant's page.
 pub const ASSISTANT_TAB: usize = 5;
 
@@ -19,6 +21,76 @@ pub struct Preferences {
     pub open: bool,
     pub tab: usize,
     assistant: crate::assistant_prefs::AssistantPage,
+    security: Security,
+}
+
+/// The Security page: auto-lock and changing the master password.
+#[derive(Default)]
+struct Security {
+    current: Zeroizing<String>,
+    new: Zeroizing<String>,
+    repeated: Zeroizing<String>,
+    visible: bool,
+    /// Outcome of the last change.
+    result: Option<Result<(), String>>,
+}
+
+impl Security {
+    fn ui(&mut self, ui: &mut Ui, s: &mut Settings, data_dir: &Path, vault: Option<&mut Vault>) {
+        grid(ui, "prefs-security", |ui| {
+            ui.label("Lock after inactivity");
+            ui.add(
+                egui::DragValue::new(&mut s.auto_lock_minutes)
+                    .range(0..=1440)
+                    .custom_formatter(|v, _| match v as u32 {
+                        0 => "never".into(),
+                        1 => "1 minute".into(),
+                        n => format!("{n} minutes"),
+                    })
+                    .custom_parser(|t| t.split_whitespace().next().and_then(|t| if t == "never" { Some(0.0) } else { t.parse().ok() })),
+            )
+            .on_hover_text("Disconnects and asks for the master password again. Drag the number or click it to type; 0 turns it off.");
+            ui.end_row();
+        });
+        ui.add_space(10.0);
+        ui.label(RichText::new("Change the master password").strong());
+        ui.label(RichText::new("Your saved connection passwords are kept.").color(theme::muted(ui)));
+        ui.add_space(6.0);
+        let Some(vault) = vault else { return };
+        ui.scope(|ui| {
+            ui.set_max_width(320.0);
+            let mut typed = false;
+            for (label, value) in [
+                ("Current master password", &mut self.current),
+                ("New master password", &mut self.new),
+                ("Repeat the new password", &mut self.repeated),
+            ] {
+                typed |= login::password_field(ui, label, value, self.visible).changed();
+            }
+            if typed {
+                self.result = None;
+            }
+            ui.checkbox(&mut self.visible, "Show passwords");
+            ui.add_space(4.0);
+            let missing = login::missing(&self.new, &self.repeated);
+            match &self.result {
+                Some(Ok(())) => {
+                    ui.label(RichText::new("✔ The master password was changed. Use the new one from now on.").color(theme::success()))
+                }
+                Some(Err(e)) => ui.colored_label(theme::danger(), e),
+                None => {
+                    login::new_password_hint(ui, missing.as_deref());
+                    ui.label("")
+                }
+            };
+            let ready = missing.is_none() && !self.current.is_empty();
+            if ui.add_enabled(ready, egui::Button::new("Change password")).clicked() {
+                // Proves that the person at the keyboard knows the old one.
+                let r = Vault::unlock(data_dir, &self.current).and_then(|_| vault.change_master(&self.new, Cost::default()));
+                *self = Self { result: Some(r.map_err(|e| e.to_string())), ..Self::default() };
+            }
+        });
+    }
 }
 
 impl Preferences {
@@ -49,6 +121,7 @@ impl Preferences {
                 2 => fonts(ui, s),
                 3 => editor(ui, s),
                 ASSISTANT_TAB => self.assistant.ui(ui, &mut s.assistant, vault),
+                6 => self.security.ui(ui, s, data_dir, vault),
                 _ => others(ui, s),
             });
             ui.separator();
@@ -57,6 +130,7 @@ impl Preferences {
         self.open = open;
         if !open {
             self.assistant.closed();
+            self.security = Security::default();
         }
         s.sanitize();
         *s != before
@@ -251,10 +325,6 @@ fn others(ui: &mut Ui, s: &mut Settings) {
             }
             ui.hyperlink_to("Download", sqlvanta_core::engine::oracle::DOWNLOAD_PAGE);
         });
-        ui.end_row();
-        ui.label("Auto-lock (min)");
-        ui.add(egui::DragValue::new(&mut s.auto_lock_minutes).range(0..=1440))
-            .on_hover_text("Lock the vault and disconnect after this much inactivity. 0 = never.");
         ui.end_row();
     });
 }

@@ -118,11 +118,11 @@ impl AssistantPage {
                 ),
             ),
             Err(e) => {
-                ui.add(egui::Label::new(RichText::new(e.to_string()).color(theme::DANGER)).wrap());
+                ui.add(egui::Label::new(RichText::new(e.to_string()).color(theme::danger())).wrap());
             }
         }
         if let Some((said, error)) = &self.said {
-            let color = if *error { theme::DANGER } else { theme::SUCCESS };
+            let color = if *error { theme::danger() } else { theme::success() };
             ui.add(egui::Label::new(RichText::new(said).color(color)).wrap().selectable(true));
         }
         ui.add_space(8.0);
@@ -133,7 +133,7 @@ impl AssistantPage {
         ui.checkbox(&mut config.share_samples, "Sample rows");
         ui.add(
             egui::Label::new(
-                RichText::new("⚠ Sends data: up to 3 rows of up to 5 tables a request is about.").small().color(theme::WARNING),
+                RichText::new("⚠ Sends data: up to 3 rows of up to 5 tables a request is about.").small().color(theme::warning()),
             )
             .wrap(),
         );

@@ -291,10 +291,10 @@ impl ConnectionManager {
                     self.tabs(ui, body - 112.0 - banner);
                     match (&self.error, &self.test_result) {
                         (Some(e), _) | (None, Some(Err(e))) => {
-                            ui.colored_label(theme::DANGER, e);
+                            ui.colored_label(theme::danger(), e);
                         }
                         (None, Some(Ok(m))) => {
-                            ui.colored_label(theme::SUCCESS, m);
+                            ui.colored_label(theme::success(), m);
                         }
                         _ => {}
                     }
@@ -419,7 +419,7 @@ impl ConnectionManager {
                     Some(_) => format!("Delete “{}” from the team file, for everyone?", self.draft.name),
                     None => format!("Delete “{}” and its saved password?", self.draft.name),
                 });
-                if ui.button(RichText::new("Delete").color(theme::DANGER)).clicked() {
+                if ui.button(RichText::new("Delete").color(theme::danger())).clicked() {
                     if let Some(r) = self.team_ref {
                         self.team.delete(ui.ctx(), r, &self.draft.name);
                     } else if let Some(id) = self.selected {
@@ -499,7 +499,7 @@ impl ConnectionManager {
                         let mode = if a.editable { "" } else { " (read-only)" };
                         ui.label(RichText::new(format!("👥 Team: {}{mode}", a.name)).strong().color(theme::ACCENT));
                         if let Some(e) = self.team.error_of(a.id) {
-                            ui.colored_label(theme::DANGER, e);
+                            ui.colored_label(theme::danger(), e);
                         }
                         for (r, p) in self.team.connections(a) {
                             if !p.name.to_lowercase().contains(&q) && !p.host.contains(&self.search) {
@@ -571,7 +571,7 @@ impl ConnectionManager {
         let entry = self.team.entry(r).cloned();
         if !self.team.accepted(r) {
             let target = entry.as_ref().map(|e| format!("{}:{}", e.connection.host, e.connection.port)).unwrap_or_default();
-            ui.colored_label(theme::WARNING, format!("From the team file “{name}”: new or changed. It connects to {target}."));
+            ui.colored_label(theme::warning(), format!("From the team file “{name}”: new or changed. It connects to {target}."));
             let mut accept = false;
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Check the Server, SSH and Advanced pages, then").small());
@@ -584,7 +584,7 @@ impl ConnectionManager {
                 }
             }
         } else if self.conflict {
-            ui.colored_label(theme::WARNING, "Someone else changed this connection in the team file.");
+            ui.colored_label(theme::warning(), "Someone else changed this connection in the team file.");
             let (mut theirs, mut mine) = (false, false);
             ui.horizontal(|ui| {
                 theirs = ui.button("Load theirs").clicked();
@@ -920,7 +920,7 @@ impl ConnectionManager {
         if !d.charset.is_empty() {
             let note = "A character set other than utf8mb4 is for data stored that way by older programs: text is still read and \
                         written as UTF-8 bytes, so accented letters typed here may be stored wrongly.";
-            ui.label(RichText::new(note).small().color(theme::WARNING));
+            ui.label(RichText::new(note).small().color(theme::warning()));
         }
         ui.label("Commands to run after connecting");
         let a = ui.add(egui::TextEdit::multiline(&mut d.init_sql).code_editor().desired_rows(3).desired_width(f32::INFINITY));

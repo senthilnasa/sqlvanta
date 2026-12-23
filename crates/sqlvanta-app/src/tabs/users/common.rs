@@ -74,7 +74,7 @@ pub fn preview_modal(
         ui.set_width(620.0);
         ui.heading(title);
         for w in warnings {
-            ui.colored_label(theme::WARNING, w);
+            ui.colored_label(theme::warning(), w);
         }
         ui.label("The following SQL will be executed:");
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
@@ -82,7 +82,7 @@ pub fn preview_modal(
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let ok = if danger { RichText::new(ok).color(theme::DANGER) } else { RichText::new(ok) };
+            let ok = if danger { RichText::new(ok).color(theme::danger()) } else { RichText::new(ok) };
             if ui.button(ok).clicked() {
                 answer = Some(true);
             }

@@ -203,7 +203,7 @@ cargo run --release -p sqlvanta          # desktop app
 cargo run --release -p sqlvanta-cli -- --help</pre>
         <p>Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>. Docker images are described on the <a href="download.html#docker" style="color:var(--brand-primary)">Download page</a>.</p>
         <img src="assets/screenshots/login.png" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords, with master password and repeat password fields and a Create vault button" loading="lazy" style="width:100%;max-width:640px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
-        <div class="callout"><strong>Vault:</strong> saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity. The master password cannot be recovered if you forget it.</div>
+        <div class="callout"><strong>Vault:</strong> saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity. Set the time and change the master password in <strong>Tools → Preferences → Security</strong>. The master password cannot be recovered if you forget it.</div>
       </section>
 
       <!-- Connect -->
@@ -272,7 +272,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Layout</strong> — drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.</li>
           <li><strong>Relationships</strong> — foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.</li>
-          <li><strong>Export</strong> to SVG and PNG; save and load layouts.</li>
+          <li><strong>Export</strong> the whole diagram to SVG and PNG, or print it; save and load layouts.</li>
         </ul>
       </section>
 

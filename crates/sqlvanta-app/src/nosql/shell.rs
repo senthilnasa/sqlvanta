@@ -235,7 +235,7 @@ impl ShellTab {
                     ui.label(format!("{} document(s)", self.docs.documents.len()));
                     if self.truncated {
                         let more = format!("only the first {RESULT_LIMIT}; add .skip() or .limit()");
-                        ui.label(RichText::new(more).color(theme::WARNING));
+                        ui.label(RichText::new(more).color(theme::warning()));
                     }
                     if ui.add_enabled(!self.docs.documents.is_empty(), egui::Button::new("Export…").small()).clicked() {
                         self.docs.export(ctx, "result");
@@ -253,7 +253,7 @@ impl ShellTab {
             Lower::Messages => {
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     for (ok, m) in &self.messages {
-                        let color = if *ok { ui.visuals().text_color() } else { theme::DANGER };
+                        let color = if *ok { ui.visuals().text_color() } else { theme::danger() };
                         ui.add(egui::Label::new(RichText::new(m).monospace().color(color)).wrap_mode(egui::TextWrapMode::Wrap));
                     }
                 });
@@ -277,7 +277,7 @@ pub fn history_ui(ui: &mut egui::Ui, ctx: &mut AppCtx, connection: &str, filter:
         for e in &entries[range] {
             ui.horizontal(|ui| {
                 let at = e.at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S");
-                let color = if e.ok { theme::muted(ui) } else { theme::DANGER };
+                let color = if e.ok { theme::muted(ui) } else { theme::danger() };
                 ui.label(RichText::new(format!("[{at}] {} ms", e.duration_ms)).monospace().color(color));
                 let line: String = e.sql.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
                 let label = egui::Label::new(RichText::new(line).monospace()).sense(egui::Sense::click());

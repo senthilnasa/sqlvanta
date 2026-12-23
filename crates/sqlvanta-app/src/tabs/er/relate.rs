@@ -141,17 +141,17 @@ impl RelDialog {
                 });
             }
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             if read_only {
-                ui.colored_label(theme::WARNING, "Read-only connection: nothing can be changed.");
+                ui.colored_label(theme::warning(), "Read-only connection: nothing can be changed.");
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if self.plan.is_running() || self.run.is_running() {
                     ui.spinner();
                 } else if let Some(sql) = self.sql.clone() {
-                    let label = if self.drop { egui::RichText::new("Drop").color(theme::DANGER) } else { egui::RichText::new("Run") };
+                    let label = if self.drop { egui::RichText::new("Drop").color(theme::danger()) } else { egui::RichText::new("Run") };
                     if ui.add_enabled(!read_only, egui::Button::new(label)).clicked() {
                         let session = self.server.session.clone();
                         self.error = None;

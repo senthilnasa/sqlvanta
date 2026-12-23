@@ -113,11 +113,11 @@ pub fn favorites_menu(ui: &mut egui::Ui, data_dir: &std::path::Path, engine: Opt
         folders.entry(folder).or_default().push(s);
     }
     if folders.is_empty() {
-        ui.add_enabled(false, egui::Button::new("      No favorites yet"));
+        ui.add_enabled(false, egui::Button::new(crate::icons::indented("No favorites yet")));
     }
     let mut picked = None;
     let mut entry = |ui: &mut egui::Ui, s: &Snippet| {
-        if ui.button(format!("      {}", s.name)).on_hover_text(&s.sql).clicked() {
+        if ui.button(crate::icons::indented(s.name.as_str())).on_hover_text(&s.sql).clicked() {
             picked = Some(expand_with(&s.sql, &[]));
             ui.close();
         }
@@ -128,7 +128,7 @@ pub fn favorites_menu(ui: &mut egui::Ui, data_dir: &std::path::Path, engine: Opt
                 entry(ui, s);
             }
         } else {
-            ui.menu_button(format!("      {folder}"), |ui| {
+            ui.menu_button(crate::icons::indented(folder), |ui| {
                 for s in list {
                     entry(ui, s);
                 }
@@ -302,10 +302,10 @@ impl SnippetsTab {
                 save = ui.add_enabled(draft.dirty(), egui::Button::new("💾 Save")).clicked();
                 if draft.id.is_some() {
                     duplicate = ui.button("🗐 Duplicate").clicked();
-                    delete = ui.button(RichText::new("🗑 Delete").color(theme::DANGER)).clicked();
+                    delete = ui.button(RichText::new("🗑 Delete").color(theme::danger())).clicked();
                 }
             }
-            insert = ui.button(RichText::new("▶ Insert into new query tab").color(theme::SUCCESS)).clicked() || insert;
+            insert = ui.button(RichText::new("▶ Insert into new query tab").color(theme::success())).clicked() || insert;
         });
         ui.add_space(4.0);
         egui::Grid::new(("snip-meta", self.id)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
@@ -387,7 +387,7 @@ impl SnippetsTab {
                 ui.heading("Delete snippet");
                 ui.label(format!("Delete \"{name}\"? This cannot be undone."));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Delete").color(theme::DANGER)).clicked() {
+                    if ui.button(RichText::new("Delete").color(theme::danger())).clicked() {
                         if let Some(store) = self.store.as_mut() {
                             match store.delete(id) {
                                 Ok(()) => {
@@ -426,7 +426,7 @@ impl SnippetsTab {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    run = ui.button(RichText::new("Insert").color(theme::SUCCESS)).clicked();
+                    run = ui.button(RichText::new("Insert").color(theme::success())).clicked();
                     cancel = ui.button("Cancel").clicked();
                 });
             });
@@ -467,7 +467,7 @@ impl TabView for SnippetsTab {
             }
         }
         if let Some(e) = &self.load_error {
-            ui.colored_label(theme::DANGER, format!("Cannot load snippets: {e}"));
+            ui.colored_label(theme::danger(), format!("Cannot load snippets: {e}"));
             return;
         }
         let engine = self.engine(ctx);

@@ -315,7 +315,7 @@ impl TableTab {
         let egui = ui.ctx().clone();
         let ro = self.is_view || self.server.session.profile().read_only;
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         let Some(p) = &self.page else {
             if self.page_task.is_running() {
@@ -389,7 +389,7 @@ impl TableTab {
                 ui.spinner();
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             Some(Ok(s)) => {
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
@@ -593,7 +593,7 @@ impl TabView for TableTab {
                     ui.spinner();
                 }
                 Some(Err(e)) => {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
                 Some(Ok(d)) => {
                     let d = d.clone();

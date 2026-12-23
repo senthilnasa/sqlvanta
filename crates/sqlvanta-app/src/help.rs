@@ -103,7 +103,7 @@ impl ErrorDialog {
         let mut open = true;
         egui::Modal::new(egui::Id::unique("error-details")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(RichText::new(&self.title).color(theme::DANGER));
+            ui.heading(RichText::new(&self.title).color(theme::danger()));
             ui.add_space(4.0);
             if let Some(why) = explain(&self.error) {
                 ui.label(why);

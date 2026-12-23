@@ -4,7 +4,7 @@ members = ["crates/sqlvanta-core", "crates/sqlvanta-cli", "crates/sqlvanta-app"]
 default-members = ["crates/sqlvanta-core", "crates/sqlvanta-cli", "crates/sqlvanta-app"]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["Senthil Nasa <senthilnasa@users.noreply.github.com>"]
@@ -42,6 +42,43 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 mongodb = { version = "3", default-features = false, features = ["compat-3-3-0", "bson-2", "rustls-tls", "dns-resolver"] }
 redis = { version = "1", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-webpki-roots", "tls-rustls-insecure", "streams", "acl"] }
 rpassword = "7"
+
+# Drawing a picture of a diagram takes minutes without this.
+[profile.dev.package.resvg]
+opt-level = 3
+
+[profile.dev.package.usvg]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+[profile.dev.package.fontdb]
+opt-level = 3
+
+[profile.dev.package.skrifa]
+opt-level = 3
+
+[profile.dev.package.harfrust]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

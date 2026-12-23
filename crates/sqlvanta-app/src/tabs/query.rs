@@ -1198,7 +1198,7 @@ impl QueryTab {
                     match &o.error {
                         Some(e) => {
                             let code = o.error_code.as_ref().map(|c| format!("Error Code: {c}\n")).unwrap_or_default();
-                            text(ui, RichText::new(format!("{code}{e}")).color(theme::DANGER));
+                            text(ui, RichText::new(format!("{code}{e}")).color(theme::danger()));
                         }
                         None => {
                             let line = if sets.is_empty() {
@@ -1208,12 +1208,12 @@ impl QueryTab {
                             };
                             text(ui, RichText::new(line));
                             if o.warnings > 0 {
-                                ui.colored_label(theme::WARNING, format!("{} warning(s)", o.warnings));
+                                ui.colored_label(theme::warning(), format!("{} warning(s)", o.warnings));
                             }
                         }
                     }
                     for (level, code, message) in &o.warning_list {
-                        text(ui, RichText::new(format!("{level} {code}: {message}")).color(theme::WARNING));
+                        text(ui, RichText::new(format!("{level} {code}: {message}")).color(theme::warning()));
                     }
                     if !o.info.is_empty() {
                         text(ui, RichText::new(&o.info).color(theme::muted(ui)));
@@ -1258,7 +1258,7 @@ impl QueryTab {
             for e in &entries[range] {
                 ui.horizontal(|ui| {
                     let at = e.at.with_timezone(&chrono::Local).format("%Y-%m-%d %I:%M:%S %p");
-                    let color = if e.ok { theme::muted(ui) } else { theme::DANGER };
+                    let color = if e.ok { theme::muted(ui) } else { theme::danger() };
                     ui.label(RichText::new(format!("/*[{at}][{} ms]*/", e.duration_ms)).monospace().color(color));
                     let line = e.sql.split_whitespace().collect::<Vec<_>>().join(" ");
                     let mut line: String = line.chars().take(300).collect();
@@ -1298,7 +1298,7 @@ impl QueryTab {
             if !same {
                 if self.table.as_ref().is_some_and(|x| x.dirty()) {
                     let old = self.table.as_ref().map(|x| x.table.clone()).unwrap_or_default();
-                    ui.colored_label(theme::WARNING, format!("“{old}” has unsaved changes. Save or cancel them to open “{t}”."));
+                    ui.colored_label(theme::warning(), format!("“{old}” has unsaved changes. Save or cancel them to open “{t}”."));
                 } else {
                     let tab = TableTab::new(self.server.clone(), d, t, v, ctx.settings.page_size);
                     self.table = Some(tab.paged(ctx.settings.auto_paging).embedded());
@@ -1350,7 +1350,7 @@ impl QueryTab {
         }
         add(ui, true, None, "Copy as one line", "Alt+C", Cmd::CopyOneLine);
         ui.separator();
-        ui.menu_button("      Format", |ui| {
+        ui.menu_button(crate::icons::indented("Format"), |ui| {
             add(ui, true, Some(Icon::Format), "Format current query", "F12", Cmd::FormatCurrent);
             add(ui, sel, None, "Format selected query", "Ctrl+F12", Cmd::FormatSelected);
             add(ui, true, None, "Format all queries", "Shift+F12", Cmd::FormatAll);
@@ -1689,7 +1689,7 @@ impl QueryTab {
             format!("Ctrl+Space lists tables, columns and functions, Ctrl+J keywords, Ctrl+Shift+Space parameters.  {} runs the statement at the cursor.", run_key());
         egui::Frame::new().fill(theme::tree_bg(ctx.dark)).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(hint).small().color(theme::muted(ui))).truncate());
+            ui.add(egui::Label::new(RichText::new(crate::icons::keys(&hint)).small().color(theme::muted(ui))).truncate());
         });
         let id = egui::Id::unique(self.id).with("editor");
         let catalog = self.catalog.clone();
@@ -1784,7 +1784,7 @@ impl QueryTab {
         egui::Modal::new(egui::Id::unique(self.id).with("confirm")).show(egui_ctx, |ui| {
             ui.set_max_width(520.0);
             let title = if dangers.is_empty() { "⚠ This commits your transaction" } else { "⚠ Confirm destructive statements" };
-            ui.heading(RichText::new(title).color(theme::WARNING));
+            ui.heading(RichText::new(title).color(theme::warning()));
             let list = |ui: &mut egui::Ui, intro: &str, items: &[String]| {
                 if !items.is_empty() {
                     ui.label(intro);
@@ -1800,7 +1800,7 @@ impl QueryTab {
             list(ui, "The script contains statements that can destroy data:", &dangers);
             list(ui, "A transaction is open. The server commits it before these statements, so it can no longer be rolled back:", &commits);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Run anyway").color(theme::DANGER)).clicked() {
+                if ui.button(RichText::new("Run anyway").color(theme::danger())).clicked() {
                     decision = Some(true);
                 }
                 if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {

@@ -296,14 +296,14 @@ impl KeyTab {
             ui.separator();
             ui.label(format!("{length} bytes"));
             if truncated {
-                ui.label(RichText::new("only the first part is shown").color(theme::WARNING));
+                ui.label(RichText::new("only the first part is shown").color(theme::warning()));
                 if ui.button("Load all").clicked() {
                     self.all = true;
                     self.reload(&egui);
                 }
             }
             let can = self.writable() && !truncated && self.string_dirty() && self.shape == Shape::Text;
-            if ui.add_enabled(can, egui::Button::new("Save")).on_hover_text("Ctrl+S").clicked() {
+            if ui.add_enabled(can, egui::Button::new("Save")).on_hover_text(crate::icons::keys("Ctrl+S")).clicked() {
                 self.save_string(&egui);
             }
         });
@@ -597,7 +597,7 @@ impl KeyTab {
                     });
                     self.ttl.clear();
                 }
-                if ui.button(RichText::new("Delete key").color(theme::DANGER)).clicked() {
+                if ui.button(RichText::new("Delete key").color(theme::danger())).clicked() {
                     let message = format!("Delete the key “{}” of database {db}? This cannot be undone.", show_bytes(&key));
                     self.ask = Some(Ask::new("Delete key", message, "Delete", Op::Delete));
                 }

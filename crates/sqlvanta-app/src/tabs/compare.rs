@@ -145,7 +145,7 @@ impl Ends {
             pick(ui, "cmp_dst", "Target", &mut self.target, &targets);
         });
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         before != (self.source.clone(), self.target.clone())
     }
@@ -177,7 +177,7 @@ fn confirm(egui_ctx: &egui::Context, id: &str, title: &str, text: &str, action: 
         ui.label(text);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button(RichText::new(action).color(theme::DANGER)).clicked() {
+            if ui.button(RichText::new(action).color(theme::danger())).clicked() {
                 decision = Some(true);
             }
             if ui.button("Cancel").clicked() {

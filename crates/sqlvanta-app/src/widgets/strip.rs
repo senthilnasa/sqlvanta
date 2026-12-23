@@ -119,7 +119,7 @@ pub fn strip_with(
                     if t.closable && (sel || resp.hovered()) {
                         let c = Rect::from_center_size(pos2(rect.right() - 10.0, mid), vec2(14.0, 14.0));
                         let cr = ui.interact(c, id.with(("x", i)), Sense::click());
-                        let st = Stroke::new(1.4, if cr.hovered() { theme::DANGER } else { color });
+                        let st = Stroke::new(1.4, if cr.hovered() { theme::danger() } else { color });
                         let k = c.shrink(4.0);
                         ui.painter().line_segment([k.left_top(), k.right_bottom()], st);
                         ui.painter().line_segment([k.right_top(), k.left_bottom()], st);

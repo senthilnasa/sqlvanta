@@ -442,7 +442,7 @@ impl InfoPane {
         }
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             if let Some(Err(e)) = &current {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             let Some((sections, ddl)) = &shown else { return };
             if self.plain {
@@ -453,10 +453,10 @@ impl InfoPane {
             ui.heading(&title);
             if let Some(r) = &self.redundant_result {
                 if r.is_empty() {
-                    ui.colored_label(theme::SUCCESS, "No redundant indexes found.");
+                    ui.colored_label(theme::success(), "No redundant indexes found.");
                 }
                 for l in r {
-                    ui.colored_label(theme::DANGER, l);
+                    ui.colored_label(theme::danger(), l);
                 }
             }
             for sec in sections {

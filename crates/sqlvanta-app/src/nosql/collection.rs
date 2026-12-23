@@ -488,10 +488,10 @@ impl CollectionTab {
             });
             error_label(ui, &e.error);
             if e.conflict.is_some() {
-                ui.label(RichText::new("⚠ Someone else changed this document since you opened it.").color(theme::WARNING));
+                ui.label(RichText::new("⚠ Someone else changed this document since you opened it.").color(theme::warning()));
                 ui.horizontal(|ui| {
                     reload = ui.button("Load their version").on_hover_text("Your changes in the editor are lost").clicked();
-                    overwrite = ui.button(RichText::new("Overwrite with mine").color(theme::DANGER)).clicked();
+                    overwrite = ui.button(RichText::new("Overwrite with mine").color(theme::danger())).clicked();
                     close = ui.button("Cancel").clicked();
                 });
             } else {
@@ -684,7 +684,7 @@ impl CollectionTab {
                     let share = 100.0 * f.documents as f64 / s.sampled.max(1) as f64;
                     ui.label(format!("{} ({share:.0} %)", f.documents));
                     let types: Vec<String> = f.types.iter().map(|(t, n)| format!("{t} {n}")).collect();
-                    let color = if f.types.len() > 1 { theme::WARNING } else { ui.visuals().text_color() };
+                    let color = if f.types.len() > 1 { theme::warning() } else { ui.visuals().text_color() };
                     ui.label(RichText::new(types.join(", ")).color(color));
                     ui.label(RichText::new(f.example.chars().take(80).collect::<String>()).monospace());
                     ui.end_row();

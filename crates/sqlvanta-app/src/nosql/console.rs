@@ -311,7 +311,7 @@ impl TabView for ConsoleTab {
                         let color = match l.kind {
                             LineKind::Command => theme::ACCENT,
                             LineKind::Reply => ui.visuals().text_color(),
-                            LineKind::Error => theme::DANGER,
+                            LineKind::Error => theme::danger(),
                         };
                         let text = RichText::new(&l.text).font(font.clone()).color(color);
                         ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));

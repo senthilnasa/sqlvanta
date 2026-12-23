@@ -116,7 +116,7 @@ impl Transfer {
                     let note = "Commands to run after connecting and notes are written as they are.";
                     ui.label(RichText::new(note).small().color(theme::muted(ui)));
                     if let Some(e) = error {
-                        ui.colored_label(theme::DANGER, e.as_str());
+                        ui.colored_label(theme::danger(), e.as_str());
                     }
                     ui.horizontal(|ui| {
                         if ui.add_enabled(!chosen.is_empty(), egui::Button::new("Export…")).clicked() {
@@ -162,7 +162,7 @@ impl Transfer {
                     }
                     ui.label(RichText::new("A name already in use gets _(1), _(2)…").small().color(theme::muted(ui)));
                     if let Some(e) = error {
-                        ui.colored_label(theme::DANGER, e.as_str());
+                        ui.colored_label(theme::danger(), e.as_str());
                     }
                     ui.horizontal(|ui| {
                         if ui.add_enabled(chosen.contains(&true), egui::Button::new("Import")).clicked() {

@@ -43,7 +43,7 @@ starts in well under a second.
 - Team connections in a shared file (a network or synchronized folder). Passwords stay personal, or are encrypted with a team passphrase.
 - A connection dialog with Server, SSH, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
 - Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.
-- Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.
+- Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity (Tools → Preferences → Security, where the password can also be changed).
 - Connections can also come from environment variables (`SQLVANTA_CONNECTIONS`), for scripts and containers.
 
 **SQL editor**
@@ -74,7 +74,7 @@ starts in well under a second.
 - **ER diagram** across databases and across connections:
   - Layout: drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.
   - Relationships: foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.
-  - Export to SVG and PNG; save and load layouts.
+  - Export the whole diagram to SVG and PNG, or print it; save and load layouts.
 - **Visual query builder:**
   - Add tables by drag and drop; joins are suggested from foreign keys.
   - Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits.

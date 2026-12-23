@@ -792,14 +792,18 @@ impl Explorer {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.toggle_value(&mut f.regex, ".*").on_hover_text("Regular expression");
-                let r = ui.add(egui::TextEdit::singleline(&mut f.text).hint_text("Filter (Ctrl+Shift+B)").desired_width(f32::INFINITY));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut f.text)
+                        .hint_text(crate::icons::keys("Filter (Ctrl+Shift+B)"))
+                        .desired_width(f32::INFINITY),
+                );
                 if std::mem::take(&mut self.focus_filter) {
                     r.request_focus();
                 }
             });
         });
         if f.regex && RegexBuilder::new(&f.text).build().is_err() {
-            ui.add(egui::Label::new(RichText::new("Not a regular expression yet").small().color(theme::DANGER)).truncate());
+            ui.add(egui::Label::new(RichText::new("Not a regular expression yet").small().color(theme::danger())).truncate());
         }
         if f != before {
             self.filters.insert(scope, f);
@@ -922,6 +926,7 @@ impl Explorer {
             // No bold face is bundled: overprint half a pixel to the right.
             ui.painter().galley(pos + vec2(0.5, 0.0), galley.clone(), color);
         }
+        let cut = pos.x + galley.size().x > ui.clip_rect().right();
         ui.painter().galley(pos, galley, color);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, true, selected, &r.label));
 
@@ -986,7 +991,14 @@ impl Explorer {
                 _ => {}
             }
         }
-        let resp = if r.detail.is_empty() || matches!(r.node, Node::Folder(..)) { resp } else { resp.on_hover_text(&r.detail) };
+        // The name too when the panel is too narrow for it.
+        let detail = if matches!(r.node, Node::Folder(..)) { "" } else { r.detail.as_str() };
+        let tip = match (cut, detail) {
+            (true, "") => r.label.clone(),
+            (true, d) => format!("{}\n{d}", r.label),
+            (false, d) => d.to_string(),
+        };
+        let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
         resp.context_menu(|ui| {
             if let Some(cmd) = self.node_menu(ui, s) {
                 self.exec(cmd, &ui.ctx().clone(), s, actions);
@@ -1083,21 +1095,21 @@ impl Explorer {
             }
             Node::Database(_) => {
                 items!(ui, C::CreateDatabase, C::AlterDatabase);
-                ui.menu_button("      Create", |ui| {
+                ui.menu_button(crate::icons::indented("Create"), |ui| {
                     for k in [ObjectKind::Table, ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function] {
                         item(ui, self, s, &mut cmd, C::Create(k));
                     }
                     items!(ui, C::Create(ObjectKind::Trigger), C::Create(ObjectKind::Event));
                 });
-                ui.menu_button("      More database operations", |ui| {
+                ui.menu_button(crate::icons::indented("More database operations"), |ui| {
                     items!(ui, C::DropDatabase, C::TruncateDatabase, C::EmptyDatabase, C::RenameDatabase, C::CopyName);
                 });
                 ui.separator();
                 items!(ui, C::CopyDatabase);
-                ui.menu_button("      Backup / Export", |ui| {
+                ui.menu_button(crate::icons::indented("Backup / Export"), |ui| {
                     items!(ui, C::Backup, C::ExportData, C::ScheduledBackup);
                 });
-                ui.menu_button("      Import", |ui| {
+                ui.menu_button(crate::icons::indented("Import"), |ui| {
                     items!(ui, C::Import, C::ImportExternal, C::Restore);
                 });
                 items!(ui, C::DataSync, C::VisualCompare);
@@ -1118,7 +1130,7 @@ impl Explorer {
                 items!(ui, C::Create(*k), C::Refresh);
             }
             Node::Object(_, ObjectKind::Table, _) => {
-                ui.menu_button("      Paste SQL statement", |ui| {
+                ui.menu_button(crate::icons::indented("Paste SQL statement"), |ui| {
                     for p in [Paste::Insert, Paste::Update, Paste::Delete, Paste::Select] {
                         item(ui, self, s, &mut cmd, C::Paste(p));
                     }
@@ -1126,21 +1138,21 @@ impl Explorer {
                 ui.separator();
                 items!(ui, C::OpenTable, C::OpenTableNewTab, C::Create(ObjectKind::Table), C::Alter);
                 items!(ui, C::ManageIndexes, C::ForeignKeys);
-                ui.menu_button("      More table operations", |ui| {
+                ui.menu_button(crate::icons::indented("More table operations"), |ui| {
                     items!(ui, C::Rename, C::Truncate, C::Drop, C::ReorderColumns, C::Duplicate);
                     items!(ui, C::ViewProperties, C::ChangeType, C::Optimizer, C::DataGen, C::ShowCreate, C::CopyName);
                 });
-                ui.menu_button("      Table diagnostics", |ui| {
+                ui.menu_button(crate::icons::indented("Table diagnostics"), |ui| {
                     for d in Diagnostic::ALL {
                         item(ui, self, s, &mut cmd, C::Diagnostics(d));
                     }
                 });
                 ui.separator();
                 items!(ui, C::CopyTable);
-                ui.menu_button("      Backup / Export", |ui| {
+                ui.menu_button(crate::icons::indented("Backup / Export"), |ui| {
                     items!(ui, C::BackupTable, C::ExportData, C::ScheduledBackup, C::SchemaDoc);
                 });
-                ui.menu_button("      Import", |ui| {
+                ui.menu_button(crate::icons::indented("Import"), |ui| {
                     items!(ui, C::Import, C::ImportExternal, C::Restore);
                 });
                 items!(ui, C::VisualCompare, C::DataSearch);
@@ -1747,7 +1759,7 @@ impl Explorer {
             let r = ui.text_edit_singleline(&mut p.value);
             r.request_focus();
             if let Some(e) = &p.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             ui.horizontal(|ui| {
                 let ok = ui.button("OK").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));

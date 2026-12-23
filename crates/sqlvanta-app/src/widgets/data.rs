@@ -406,7 +406,7 @@ impl DataView {
             bar.search |= enter || ui.button("Find next").on_hover_text("F3").clicked();
             close = ui.button("Close").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)));
             if bar.missed {
-                ui.colored_label(theme::WARNING, "Not found");
+                ui.colored_label(theme::warning(), "Not found");
             }
         });
         if std::mem::take(&mut bar.search) {
@@ -531,7 +531,7 @@ impl DataView {
                 }
             }
             if dirty {
-                ui.label(RichText::new(format!("{} unsaved change(s)", self.edits.count())).small().color(theme::WARNING));
+                ui.label(RichText::new(format!("{} unsaved change(s)", self.edits.count())).small().color(theme::warning()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(p) = o.paging {
@@ -727,7 +727,7 @@ impl DataView {
         let height = ui.available_height() - 28.0;
         egui::ScrollArea::vertical().id_salt(id.with("form")).auto_shrink([false, false]).max_height(height).show(ui, |ui| {
             if deleted {
-                ui.colored_label(theme::DANGER, "This row will be deleted when you save.");
+                ui.colored_label(theme::danger(), "This row will be deleted when you save.");
             }
             egui::Grid::new(id.with("form-grid")).num_columns(3).striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
                 for &c in &shown {
@@ -760,7 +760,7 @@ impl DataView {
                 ("▶", vis + 1, vis + 1 < rows.total, "Next record (PageDown)"),
                 ("⏭", rows.total - 1, vis + 1 < rows.total, "Last record (Ctrl+End)"),
             ] {
-                if ui.add_enabled(on, egui::Button::new(label)).on_hover_text(tip).clicked() {
+                if ui.add_enabled(on, egui::Button::new(label)).on_hover_text(crate::icons::keys(tip)).clicked() {
                     to = Some(target);
                 }
             }
@@ -890,7 +890,7 @@ impl DataView {
             }
         }
         if opts.foreign_key(c).is_some()
-            && ui.add_enabled(ed, egui::Button::new("…")).on_hover_text("Foreign key lookup (Ctrl+Space)").clicked()
+            && ui.add_enabled(ed, egui::Button::new("…")).on_hover_text(crate::icons::keys("Foreign key lookup (Ctrl+Space)")).clicked()
         {
             *local = Some(((r, c), Local::Lookup));
         }
@@ -980,8 +980,8 @@ impl DataView {
                     }
                     let values = columns.iter().map(|&c| text(&self.grid, &self.edits, v, c)).collect();
                     let tint = match () {
-                        _ if self.edits.deleted.contains(&r) => theme::DANGER,
-                        _ if self.edits.touches(r, rs.rows.len()) => theme::WARNING,
+                        _ if self.edits.deleted.contains(&r) => theme::danger(),
+                        _ if self.edits.touches(r, rs.rows.len()) => theme::warning(),
                         _ => color,
                     };
                     let line = fixed_line(values, &widths, &numeric);

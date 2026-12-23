@@ -1007,16 +1007,16 @@ impl ServerUsers {
                 });
             let have = self.held.is_some();
             let fixed = self.fixed();
-            if ui.add_enabled(can_add, egui::Button::new("Add new…")).on_hover_text("Ctrl+U").clicked() {
+            if ui.add_enabled(can_add, egui::Button::new("Add new…")).on_hover_text(crate::icons::keys("Ctrl+U")).clicked() {
                 self.open_add();
             }
-            if ui.add_enabled(can_add && have, egui::Button::new("Edit")).on_hover_text("Ctrl+Alt+U").clicked() {
+            if ui.add_enabled(can_add && have, egui::Button::new("Edit")).on_hover_text(crate::icons::keys("Ctrl+Alt+U")).clicked() {
                 self.node = Node::Account;
             }
             if ui.add_enabled(can_add && have && !fixed, egui::Button::new("Clone…")).clicked() {
                 self.open_clone();
             }
-            let delete = egui::Button::new(RichText::new("Delete").color(theme::DANGER));
+            let delete = egui::Button::new(RichText::new("Delete").color(theme::danger()));
             if ui.add_enabled(can_add && have && !fixed, delete).clicked() {
                 self.open_delete(&egui_ctx);
             }
@@ -1027,21 +1027,21 @@ impl ServerUsers {
                 ui.spinner();
             }
             if read_only {
-                ui.colored_label(theme::WARNING, "Read-only connection");
+                ui.colored_label(theme::warning(), "Read-only connection");
             }
         });
         if let Engine::Ms(s) = &engine {
             match s.logins {
                 Access::Unavailable => {
                     ui.colored_label(
-                        theme::WARNING,
+                        theme::warning(),
                         "This server gives no access to server logins (as on Azure SQL Database). \
                          Database users and roles can be managed; logins are managed in the portal or in master.",
                     );
                 }
                 Access::Limited => {
                     ui.colored_label(
-                        theme::WARNING,
+                        theme::warning(),
                         "This account lacks VIEW ANY DEFINITION: some logins are hidden, and orphaned users are not flagged.",
                     );
                 }
@@ -1096,7 +1096,7 @@ impl ServerUsers {
         if self.engine.is_none() {
             match &self.error {
                 Some(e) => {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                     if ui.button("Retry").clicked() {
                         self.reload(&egui_ctx);
                     }
@@ -1137,7 +1137,7 @@ impl ServerUsers {
                     self.error = None;
                 }
                 if let Some(e) = &self.error {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
             });
             ui.add_space(4.0);

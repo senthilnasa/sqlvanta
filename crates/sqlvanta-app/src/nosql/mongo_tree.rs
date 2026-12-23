@@ -370,7 +370,7 @@ impl MongoTree {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
         self.load_open(&ctx);
-        super::filter_box(ui, &mut self.filter, "Filter collections (Ctrl+Shift+B)", &mut self.focus_filter);
+        super::filter_box(ui, &mut self.filter, &crate::icons::keys("Filter collections (Ctrl+Shift+B)"), &mut self.focus_filter);
         // A finished restore or import changes what there is.
         let mut changed = false;
         self.jobs.retain_mut(|j| {
