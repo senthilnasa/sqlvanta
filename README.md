@@ -130,7 +130,7 @@ Download a build from the [latest release](https://github.com/senthilnasa/sqlvan
 | Fedora x64 | [sqlvanta-linux-x64.rpm](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.rpm) | [sqlvanta-linux-x64.tar.gz](https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-linux-x64.tar.gz) |
 
 - **Windows:** run the setup file. It installs for the current user and needs no administrator rights.
-- **macOS:** open the disk image and drag SQLvanta to Applications.
+- **macOS:** open the disk image and drag SQLvanta to Applications, or use Homebrew: `brew install --cask senthilnasa/tap/sqlvanta`
 - **Debian, Ubuntu:** `sudo apt install ./sqlvanta-linux-x64.deb`
 - **Fedora:** `sudo dnf install ./sqlvanta-linux-x64.rpm`
 

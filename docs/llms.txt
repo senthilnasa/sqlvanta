@@ -66,6 +66,7 @@ Base URL: https://github.com/senthilnasa/sqlvanta/releases/latest/download/
 - Windows x64: sqlvanta-windows-x64-setup.exe (installer) or sqlvanta-windows-x64.zip
 - macOS Apple silicon: sqlvanta-macos-arm64.dmg or sqlvanta-macos-arm64.tar.gz
 - macOS Intel: sqlvanta-macos-x64.dmg or sqlvanta-macos-x64.tar.gz
+- macOS with Homebrew: `brew install --cask senthilnasa/tap/sqlvanta`
 - Linux x64: sqlvanta-linux-x64.deb, sqlvanta-linux-x64.rpm or sqlvanta-linux-x64.tar.gz
 
 Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`. Versions after 2.0.0 show a popup when a newer release is out (can be turned off).
