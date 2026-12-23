@@ -18,7 +18,7 @@
 
 </div>
 
-![Table data view](docs/assets/screenshots/table-data.png)
+![SQLvanta in 20 seconds: write a query with autocomplete, run it, chart the result, edit a row, open the ER diagram](docs/assets/demo.gif)
 
 ## What it is
 
@@ -318,7 +318,8 @@ Features an engine doesn't support are hidden or show a short note, rather than 
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, run:
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and ask questions in
+[Discussions](https://github.com/senthilnasa/sqlvanta/discussions). Before opening a PR, run:
 
 ```bash
 cargo fmt --all
@@ -331,6 +332,18 @@ Integration tests run against real servers when these variables are set (CI sets
 `SQLVANTA_TEST_MSSQL_URL`. `SQLVANTA_TEST_ORACLE_URL`, `SQLVANTA_TEST_MONGODB_URL` and `SQLVANTA_TEST_REDIS_URL` add
 those engines; the SSH, LDAP and Kerberos variables are described at the top of the files in `crates/sqlvanta-core/tests`.
 The tests only create and drop their own objects, whose names start with `sqlvanta_` or `sv_`.
+
+## Code signing policy
+
+Windows builds are not signed yet, so Windows shows "Unknown publisher". SQLvanta plans to apply to the free programme for
+open-source projects of the SignPath Foundation. Signed releases would then carry this note: free code signing provided by
+[SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committer, reviewer and approver: [senthilnasa](https://github.com/senthilnasa)
+- Only files that the public [Build & Release](https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml) workflow
+  builds from this repository are published.
+- Privacy: SQLvanta connects only to the servers you set up. The exception is the update check, which asks GitHub for the latest
+  release and can be turned off. The AI assistant is off by default and sends data only to the service you choose, when you ask.
 
 ## License
 

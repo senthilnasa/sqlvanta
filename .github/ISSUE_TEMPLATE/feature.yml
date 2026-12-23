@@ -1,0 +1,15 @@
+name: Feature request
+description: Something you miss
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The task, more than the button. If another program does it well, name it.
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: For which databases?

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/senthilnasa/sqlvanta/discussions
+    about: Ask how something works, or talk about an idea.
+  - name: Documentation
+    url: https://sqlvanta.senthilnasa.me/docs.html
+    about: Connections, sign-in methods, the editor and the command line.
