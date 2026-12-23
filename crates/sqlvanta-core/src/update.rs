@@ -17,6 +17,91 @@ pub struct Release {
     /// Version without the leading `v`.
     pub version: String,
     pub url: String,
+    /// File names and addresses of the downloads.
+    pub files: Vec<(String, String)>,
+}
+
+/// Where downloads of this project live; anything else is ignored.
+const DOWNLOADS: &str = "https://github.com/senthilnasa/sqlvanta/releases/download/";
+
+/// The kind of package this copy of the program was installed from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Package {
+    WindowsSetup,
+    WindowsZip,
+    MacArm,
+    MacIntel,
+    Deb,
+    Rpm,
+    LinuxTar,
+    /// No ready-made download, for example on another processor.
+    Other,
+}
+
+impl Package {
+    pub fn current() -> Self {
+        let x64 = cfg!(target_arch = "x86_64");
+        if cfg!(windows) && x64 {
+            // The setup leaves its uninstaller next to the program.
+            let installed = std::env::current_exe().is_ok_and(|p| p.with_file_name("uninstall.exe").exists());
+            if installed {
+                Self::WindowsSetup
+            } else {
+                Self::WindowsZip
+            }
+        } else if cfg!(target_os = "macos") {
+            if x64 {
+                Self::MacIntel
+            } else {
+                Self::MacArm
+            }
+        } else if cfg!(target_os = "linux") && x64 {
+            // The packages install to /usr/bin; the archive can be anywhere.
+            let packaged = std::env::current_exe().is_ok_and(|p| p.starts_with("/usr/bin"));
+            let exists = |p: &str| std::path::Path::new(p).exists();
+            match packaged {
+                true if exists("/etc/debian_version") => Self::Deb,
+                true if exists("/etc/redhat-release") => Self::Rpm,
+                _ => Self::LinuxTar,
+            }
+        } else {
+            Self::Other
+        }
+    }
+
+    fn file(self) -> Option<&'static str> {
+        Some(match self {
+            Self::WindowsSetup => "sqlvanta-windows-x64-setup.exe",
+            Self::WindowsZip => "sqlvanta-windows-x64.zip",
+            Self::MacArm => "sqlvanta-macos-arm64.dmg",
+            Self::MacIntel => "sqlvanta-macos-x64.dmg",
+            Self::Deb => "sqlvanta-linux-x64.deb",
+            Self::Rpm => "sqlvanta-linux-x64.rpm",
+            Self::LinuxTar => "sqlvanta-linux-x64.tar.gz",
+            Self::Other => return None,
+        })
+    }
+
+    /// What to do with the downloaded file.
+    pub fn steps(self) -> &'static str {
+        match self {
+            Self::WindowsSetup => "Close SQLvanta, then run the downloaded setup file.",
+            Self::WindowsZip => "Close SQLvanta, then unpack the download over the old files.",
+            Self::MacArm | Self::MacIntel => "Quit SQLvanta, open the disk image and drag SQLvanta to Applications.",
+            Self::Deb => "Close SQLvanta, then run: sudo apt install ./sqlvanta-linux-x64.deb",
+            Self::Rpm => "Close SQLvanta, then run: sudo dnf install ./sqlvanta-linux-x64.rpm",
+            Self::LinuxTar => "Close SQLvanta, then unpack the download over the old files.",
+            Self::Other => "Choose the file for your computer on the release page.",
+        }
+    }
+}
+
+impl Release {
+    /// The download for this package, if the release has it.
+    pub fn download(&self, package: Package) -> Option<&str> {
+        let name = package.file()?;
+        self.files.iter().find(|f| f.0 == name).map(|f| f.1.as_str())
+    }
 }
 
 /// The release newer than `current`, if the latest one is.
@@ -60,10 +145,15 @@ fn parse(response: &[u8]) -> Result<Option<Release>> {
     }
     let v: serde_json::Value = serde_json::from_str(body)?;
     let tag = v["tag_name"].as_str().ok_or_else(|| Error::Config("the release has no tag".into()))?;
+    let files = v["assets"].as_array().into_iter().flatten().filter_map(|a| {
+        let address = a["browser_download_url"].as_str().filter(|u| u.starts_with(DOWNLOADS))?;
+        Some((a["name"].as_str()?.to_string(), address.to_string()))
+    });
     let url = v["html_url"].as_str().filter(|u| u.starts_with("https://github.com/"));
     Ok(Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
         url: url.unwrap_or("https://github.com/senthilnasa/sqlvanta/releases").to_string(),
+        files: files.collect(),
     }))
 }
 
@@ -86,6 +176,21 @@ mod tests {
         assert!(numbers("1.0.3+4") < numbers("2.0.0"));
         assert!(parse(b"HTTP/1.1 404 Not Found\r\n\r\n{}").unwrap().is_none());
         assert!(parse(b"HTTP/1.1 403 Forbidden\r\n\r\n{}").is_err());
+    }
+
+    #[test]
+    fn finds_the_download_for_each_package() {
+        let ok = format!(
+            "HTTP/1.1 200 OK\r\n\r\n{{\"tag_name\":\"v2.1.0\",\"assets\":[\
+             {{\"name\":\"sqlvanta-windows-x64-setup.exe\",\"browser_download_url\":\"{DOWNLOADS}v2.1.0/sqlvanta-windows-x64-setup.exe\"}},\
+             {{\"name\":\"sqlvanta-linux-x64.deb\",\"browser_download_url\":\"https://example.com/sqlvanta-linux-x64.deb\"}}]}}"
+        );
+        let r = parse(ok.as_bytes()).unwrap().unwrap();
+        assert!(r.download(Package::WindowsSetup).unwrap().ends_with("v2.1.0/sqlvanta-windows-x64-setup.exe"));
+        // Not in the release, or not from this project's downloads.
+        assert_eq!(r.download(Package::MacArm), None);
+        assert_eq!(r.download(Package::Deb), None);
+        assert_eq!(r.download(Package::Other), None);
     }
 
     #[tokio::test]

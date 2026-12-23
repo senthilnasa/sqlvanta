@@ -115,6 +115,7 @@ starts in well under a second.
 - The classic three-pane layout of SQLyog: menus, toolbar, object browser on the left, editor above the results, with the same function keys.
 - Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).
 - Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, SSH and read-only state.
+- A popup when a newer version is out, with the right download for your system. It asks GitHub for the latest release at start and once a day, and sends nothing about you; turn it off in the popup or in Tools > Preferences > Others.
 
 ## Install
 

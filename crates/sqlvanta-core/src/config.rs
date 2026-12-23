@@ -133,8 +133,12 @@ pub struct Settings {
     pub refresh_table_on_focus: bool,
     /// Show table data page by page.
     pub auto_paging: bool,
-    /// Ask GitHub for a newer release at start.
+    /// Ask GitHub for a newer release at start and once a day. Stored under
+    /// a new name: 2.0.0 wrote `check_updates = false` without being asked.
+    #[serde(rename = "notify_updates")]
     pub check_updates: bool,
+    /// A version the user does not want to hear about again.
+    pub skipped_version: String,
     /// Signal when a task that ran for a while has finished.
     pub notify_finished: bool,
     /// Object browser background (RGB); `None` = the theme's.
@@ -183,7 +187,8 @@ impl Default for Settings {
             restore_session: true,
             refresh_table_on_focus: false,
             auto_paging: true,
-            check_updates: false,
+            check_updates: true,
+            skipped_version: String::new(),
             notify_finished: true,
             tree_color: None,
             fonts: Fonts::default(),
@@ -254,6 +259,17 @@ mod tests {
     fn missing_file_gives_defaults() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn the_update_check_is_on_after_an_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.toml"), "check_updates = false\n").unwrap();
+        let mut s = Settings::load(dir.path()).unwrap();
+        assert!(s.check_updates);
+        s.check_updates = false;
+        s.save(dir.path()).unwrap();
+        assert!(!Settings::load(dir.path()).unwrap().check_updates);
     }
 
     #[test]

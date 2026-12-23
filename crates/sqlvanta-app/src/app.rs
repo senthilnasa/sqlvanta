@@ -975,9 +975,7 @@ impl SqlVantaApp {
             self.manager.open = false;
         }
         self.session.started = true;
-        if self.settings.check_updates && !tool {
-            self.update.start(ctx, false);
-        }
+        self.update.automatic = !tool || crate::devshot::dev_var("SQLVANTA_DEV_VERSION").is_some();
     }
 
     /// Watch the tasks: signal long ones that ended, and keep idle
@@ -1930,7 +1928,11 @@ impl SqlVantaApp {
             }
         }
         self.transfer.ui(ctx, &mut self.profiles, self.vault.as_mut(), &mut self.toasts);
-        self.update.show(ctx, &mut self.toasts);
+        if self.update.show(ctx, &mut self.settings, &mut self.toasts) {
+            if let Err(e) = self.settings.save(&self.data_dir) {
+                self.toasts.error(format!("Cannot save settings: {e}"));
+            }
+        }
         if let Some(e) = self.error.take() {
             let mut open_log = false;
             if e.show(ctx, &self.data_dir, &mut open_log) {

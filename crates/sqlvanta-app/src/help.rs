@@ -2,9 +2,11 @@
 //! for a newer release.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use egui::RichText;
-use sqlvanta_core::update::{self, Release};
+use sqlvanta_core::config::Settings;
+use sqlvanta_core::update::{self, Package, Release};
 
 use crate::icons::Icon;
 use crate::runtime::{self, Task};
@@ -127,42 +129,108 @@ impl ErrorDialog {
     }
 }
 
-/// A running or finished release check.
+/// How often a program that stays open looks again.
+const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The version of this program; scripted tries in debug builds can pretend
+/// to be an older one.
+fn version() -> String {
+    crate::devshot::dev_var("SQLVANTA_DEV_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
+}
+
+/// The check for a newer release and its popup.
 #[derive(Default)]
 pub struct UpdateCheck {
     task: Task<Result<Option<Release>, String>>,
     /// Asked for from the menu: report "up to date" and failures too.
     manual: bool,
-    pub found: Option<Release>,
+    /// Look without being asked, if the settings allow it.
+    pub automatic: bool,
+    last: Option<Instant>,
+    found: Option<Release>,
 }
 
 impl UpdateCheck {
     pub fn start(&mut self, ctx: &egui::Context, manual: bool) {
+        // Asking while the automatic check runs makes its answer visible.
+        self.manual |= manual;
         if self.task.is_running() {
             return;
         }
         self.manual = manual;
-        self.task = runtime::spawn(ctx, async { update::newer_than(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string()) });
+        self.last = Some(Instant::now());
+        self.task = runtime::spawn(ctx, async { update::newer_than(&version()).await.map_err(|e| e.to_string()) });
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, toasts: &mut crate::toast::Toasts) {
+    /// Start a check when one is due and show its result. True when the
+    /// settings changed.
+    pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings, toasts: &mut crate::toast::Toasts) -> bool {
+        if self.automatic && settings.check_updates {
+            let waited = self.last.map(|t| t.elapsed());
+            if waited.is_none_or(|w| w >= CHECK_EVERY) {
+                self.start(ctx, false);
+            }
+            ctx.request_repaint_after(CHECK_EVERY.saturating_sub(waited.unwrap_or_default()));
+        }
         match self.task.take() {
-            Some(Ok(Some(r))) => self.found = Some(r),
-            Some(Ok(None)) if self.manual => toasts.info(format!("SQLvanta {} is up to date.", env!("CARGO_PKG_VERSION"))),
+            Some(Ok(Some(r))) => {
+                if wanted(&r, self.manual, &settings.skipped_version) {
+                    self.found = Some(r);
+                }
+            }
+            Some(Ok(None)) if self.manual => toasts.info(format!("SQLvanta {} is up to date.", version())),
             Some(Err(e)) if self.manual => toasts.warn(format!("Could not check for updates: {e}")),
             Some(Err(e)) => tracing::info!("update check failed: {e}"),
             _ => {}
         }
-        let Some(r) = self.found.clone() else { return };
-        let mut open = true;
-        egui::Window::new("Update available").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label(format!("SQLvanta {} is available. You have {}.", r.version, env!("CARGO_PKG_VERSION")));
-            ui.hyperlink_to("Open the download page", &r.url);
-        });
-        if !open {
+        let Some(r) = &self.found else { return false };
+        let package = Package::current();
+        let (mut open, mut close, mut changed) = (true, false, false);
+        egui::Window::new("Update available")
+            .open(&mut open)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_width(400.0);
+                ui.label(RichText::new(format!("SQLvanta {} is available", r.version)).size(17.0).strong());
+                ui.label(format!("You have version {}.", version()));
+                ui.add_space(6.0);
+                ui.label(package.steps());
+                ui.label("Your connections and settings are kept.");
+                ui.hyperlink_to("What's new in this version", &r.url);
+                ui.add_space(8.0);
+                changed |= ui.checkbox(&mut settings.check_updates, "Tell me when a newer version is available").changed();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let download = r.download(package);
+                    let label = if download.is_some() { "Download update" } else { "Open release page" };
+                    let button = egui::Button::new(RichText::new(label).color(egui::Color32::WHITE)).fill(theme::ACCENT);
+                    if ui.add(button).on_hover_text("Opens in your browser").clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(download.unwrap_or(&r.url)));
+                        close = true;
+                    }
+                    if ui.button("Later").clicked() {
+                        close = true;
+                    }
+                    if ui.button("Skip this version").on_hover_text("Do not show this again until a newer version is out").clicked() {
+                        settings.skipped_version = r.version.clone();
+                        changed = true;
+                        close = true;
+                    }
+                });
+            });
+        if !open || close {
             self.found = None;
         }
+        changed
     }
+}
+
+/// Whether to show a release: always when asked for, else unless skipped.
+fn wanted(r: &Release, manual: bool, skipped: &str) -> bool {
+    manual || r.version != skipped
 }
 
 #[cfg(test)]
@@ -175,6 +243,16 @@ mod tests {
         assert!(explain("cannot connect to h:1: Connection refused (os error 111)").unwrap().contains("No server"));
         assert!(explain("Table 'x.y' doesn't exist").unwrap().contains("does not exist"));
         assert_eq!(explain("something odd"), None);
+    }
+
+    #[test]
+    fn a_skipped_version_stays_quiet() {
+        let r = Release { version: "2.1.0".into(), url: String::new(), files: Vec::new() };
+        assert!(wanted(&r, false, ""));
+        assert!(!wanted(&r, false, "2.1.0"));
+        // A later release, or asking from the menu, shows it again.
+        assert!(wanted(&r, false, "2.0.9"));
+        assert!(wanted(&r, true, "2.1.0"));
     }
 
     #[test]

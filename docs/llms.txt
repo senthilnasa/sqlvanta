@@ -68,7 +68,7 @@ Base URL: https://github.com/senthilnasa/sqlvanta/releases/latest/download/
 - macOS Intel: sqlvanta-macos-x64.dmg or sqlvanta-macos-x64.tar.gz
 - Linux x64: sqlvanta-linux-x64.deb, sqlvanta-linux-x64.rpm or sqlvanta-linux-x64.tar.gz
 
-Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`.
+Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`. Versions after 2.0.0 show a popup when a newer release is out (can be turned off).
 
 Build from source (stable Rust 1.85 or newer): `cargo run --release -p sqlvanta`
 
