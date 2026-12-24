@@ -58,7 +58,7 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 odbc-api = "30.1.0"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_Storage_Packaging_Appx"] }
 
 # The GSSAPI library of the system is loaded when first needed, not linked.
 [target.'cfg(unix)'.dependencies]

@@ -292,8 +292,10 @@ fn others(ui: &mut Ui, s: &mut Settings) {
         .on_hover_text("Connections with a saved password and their query tabs. Passwords are never written to the session file.");
     ui.checkbox(&mut s.refresh_table_on_focus, "Automatically refresh the Table Data tab when it is opened");
     ui.checkbox(&mut s.auto_paging, "Show table data page by page");
-    ui.checkbox(&mut s.check_updates, "Tell me when a newer version is available")
-        .on_hover_text("Asks GitHub for the latest release at start and once a day. Nothing about you or your connections is sent.");
+    if crate::help::own_updates() {
+        ui.checkbox(&mut s.check_updates, "Tell me when a newer version is available")
+            .on_hover_text("Asks GitHub for the latest release at start and once a day. Nothing about you or your connections is sent.");
+    }
     ui.add_space(8.0);
     grid(ui, "prefs-others", |ui| {
         ui.label("Rows per page");

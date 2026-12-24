@@ -25,6 +25,7 @@ mod krb;
 pub mod kv;
 pub mod mail;
 pub mod mongo;
+pub mod msix;
 mod nosql_url;
 pub mod profile;
 pub mod schedule;

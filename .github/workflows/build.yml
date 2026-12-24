@@ -208,6 +208,37 @@ jobs:
           Start-Process "$dir\uninstall.exe" -ArgumentList "/S","_?=$dir" -Wait
           if (Test-Path "$dir\sqlvanta.exe") { throw "uninstall left files behind" }
 
+      - name: Microsoft Store package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          # From Partner Center, "Product identity"; a test package without them.
+          IDENTITY: ${{ vars.STORE_IDENTITY }}
+          PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+        run: |
+          trap { Write-Output "::error title=Store package::$_"; exit 1 }
+          $layout = "$env:RUNNER_TEMP\store"
+          packaging\windows\store\build-msix.ps1 -Version "${{ steps.version.outputs.version }}" `
+            -Bin "target\${{ matrix.target }}\release" -Out "$PWD\store-package.msix" -Layout $layout `
+            -Identity $env:IDENTITY -Publisher $env:PUBLISHER -PublisherName $env:PUBLISHER_NAME
+          # Install the unpacked package, run its command and remove it again.
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
+          $name = ([xml](Get-Content "$layout\AppxManifest.xml")).Package.Identity.Name
+          powershell -NoProfile -Command "`$ErrorActionPreference='Stop'; Add-AppxPackage -Register '$layout\AppxManifest.xml'"
+          if ($LASTEXITCODE) { throw "the package cannot be installed" }
+          & "$env:LOCALAPPDATA\Microsoft\WindowsApps\sqlvanta-cli.exe" --version
+          if ($LASTEXITCODE) { throw "the packaged program does not start" }
+          powershell -NoProfile -Command "Get-AppxPackage $name | Remove-AppxPackage"
+      - name: Keep the Store package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          # Not "sqlvanta-*": it is for the Store, not for the release page.
+          name: store-package
+          path: store-package.msix
+          if-no-files-found: error
+
       - name: Send the installer to be signed
         id: setup
         if: runner.os == 'Windows' && env.SIGN == 'true'

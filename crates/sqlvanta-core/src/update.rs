@@ -27,6 +27,8 @@ const DOWNLOADS: &str = "https://github.com/senthilnasa/sqlvanta/releases/downlo
 /// The kind of package this copy of the program was installed from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Package {
+    /// The Microsoft Store installs updates itself.
+    MicrosoftStore,
     WindowsSetup,
     WindowsZip,
     MacArm,
@@ -41,7 +43,9 @@ pub enum Package {
 impl Package {
     pub fn current() -> Self {
         let x64 = cfg!(target_arch = "x86_64");
-        if cfg!(windows) && x64 {
+        if crate::msix::StorePackage::current().is_some() {
+            Self::MicrosoftStore
+        } else if cfg!(windows) && x64 {
             // The setup leaves its uninstaller next to the program.
             let installed = std::env::current_exe().is_ok_and(|p| p.with_file_name("uninstall.exe").exists());
             if installed {
@@ -78,13 +82,14 @@ impl Package {
             Self::Deb => "sqlvanta-linux-x64.deb",
             Self::Rpm => "sqlvanta-linux-x64.rpm",
             Self::LinuxTar => "sqlvanta-linux-x64.tar.gz",
-            Self::Other => return None,
+            Self::MicrosoftStore | Self::Other => return None,
         })
     }
 
     /// What to do with the downloaded file.
     pub fn steps(self) -> &'static str {
         match self {
+            Self::MicrosoftStore => "The Microsoft Store installs the update.",
             Self::WindowsSetup => "Close SQLvanta, then run the downloaded setup file.",
             Self::WindowsZip => "Close SQLvanta, then unpack the download over the old files.",
             Self::MacArm | Self::MacIntel => "Quit SQLvanta, open the disk image and drag SQLvanta to Applications.",

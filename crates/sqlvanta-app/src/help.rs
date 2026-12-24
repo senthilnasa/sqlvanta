@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use egui::RichText;
 use sqlvanta_core::config::Settings;
+use sqlvanta_core::msix::StorePackage;
 use sqlvanta_core::update::{self, Package, Release};
 
 use crate::icons::Icon;
@@ -88,6 +89,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
     } else {
         "xdg-open"
     };
+    let dir = &StorePackage::current().map_or_else(|| dir.to_path_buf(), |p| p.outside(dir));
     std::process::Command::new(program).arg(dir).spawn().map(drop).map_err(|e| format!("Cannot open {}: {e}", dir.display()))
 }
 
@@ -138,6 +140,14 @@ fn version() -> String {
     crate::devshot::dev_var("SQLVANTA_DEV_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
 }
 
+/// The Store's own page of updates.
+const STORE_UPDATES: &str = "ms-windows-store://downloadsandupdates";
+
+/// Whether this program looks for updates itself, instead of the Store.
+pub fn own_updates() -> bool {
+    Package::current() != Package::MicrosoftStore
+}
+
 /// The check for a newer release and its popup.
 #[derive(Default)]
 pub struct UpdateCheck {
@@ -152,6 +162,15 @@ pub struct UpdateCheck {
 
 impl UpdateCheck {
     pub fn start(&mut self, ctx: &egui::Context, manual: bool) {
+        if !own_updates() {
+            if manual {
+                // Not a web address, so not for the browser.
+                if let Err(e) = std::process::Command::new("explorer").arg(STORE_UPDATES).spawn() {
+                    tracing::warn!("cannot open the Store: {e}");
+                }
+            }
+            return;
+        }
         // Asking while the automatic check runs makes its answer visible.
         self.manual |= manual;
         if self.task.is_running() {
@@ -165,7 +184,7 @@ impl UpdateCheck {
     /// Start a check when one is due and show its result. True when the
     /// settings changed.
     pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings, toasts: &mut crate::toast::Toasts) -> bool {
-        if self.automatic && settings.check_updates {
+        if self.automatic && settings.check_updates && own_updates() {
             let waited = self.last.map(|t| t.elapsed());
             if waited.is_none_or(|w| w >= CHECK_EVERY) {
                 self.start(ctx, false);
