@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sqlvanta_core::db::ddl::{ForeignKeyDef, TableDesign};
 use sqlvanta_core::db::meta::{ColumnInfo, ForeignKeyInfo, IndexInfo};
 use sqlvanta_core::engine::Dialect;
+use sqlvanta_core::msix::StorePackage;
 use uuid::Uuid;
 
 use self::layout::{Algo, LNode};
@@ -1037,6 +1038,8 @@ impl ErTab {
         let path = dir.join("schema.html");
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, html)) {
             Ok(()) => {
+                // The browser is outside a Store package.
+                let path = StorePackage::current().map_or(path.clone(), |p| p.outside(&path));
                 let url = path.display().to_string().replace('\\', "/").replace(' ', "%20").replace('#', "%23");
                 egui.open_url(egui::OpenUrl::new_tab(format!("file:///{}", url.trim_start_matches('/'))));
                 ctx.toasts.info(format!("Opened {} to print from the browser", path.display()));

@@ -333,6 +333,18 @@ Integration tests run against real servers when these variables are set (CI sets
 those engines; the SSH, LDAP and Kerberos variables are described at the top of the files in `crates/sqlvanta-core/tests`.
 The tests only create and drop their own objects, whose names start with `sqlvanta_` or `sv_`.
 
+## Microsoft Store package
+
+The `Build & Release` workflow also builds `store-package.msix`. It is kept with the workflow run, not on the release page,
+because Windows only installs it after Microsoft has signed it in the Store. Set these repository variables to the values
+that Partner Center shows under "Product identity"; without them the package is a test package:
+
+| Variable | Value in Partner Center |
+| --- | --- |
+| `STORE_IDENTITY` | Package/Identity/Name |
+| `STORE_PUBLISHER` | Package/Identity/Publisher |
+| `STORE_PUBLISHER_NAME` | Package/Properties/PublisherDisplayName |
+
 ## Code signing policy
 
 Releases are not signed yet, so Windows shows "Unknown publisher". To check a download, compare its SHA-256 checksum with

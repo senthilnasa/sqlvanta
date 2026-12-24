@@ -19,6 +19,7 @@ use sqlvanta_core::jobs::{
     self, BackupTask, DataSyncTask, DbSelect, Endpoint, ImportTask, Job, QueryTask, RunBy, Saved, SchemaSyncTask, Task as JobTask,
 };
 use sqlvanta_core::mail::{Mail, MailSettings, NotifyWhen, Security, SubjectDate};
+use sqlvanta_core::msix::StorePackage;
 use sqlvanta_core::profile::{profiles_from_env, EngineKind};
 use sqlvanta_core::schedule::Schedule;
 use sqlvanta_core::store::ProfileStore;
@@ -762,7 +763,7 @@ impl Editor {
     fn prepare_registration(&mut self, ctx: &mut AppCtx, path: &Path, remove: bool) {
         let Some(job) = &self.job else { return };
         let cli = cli_path();
-        if !remove && !cli.is_file() {
+        if !remove && cli.symlink_metadata().is_err() {
             ctx.toasts.error(format!("{} is missing: it runs scheduled jobs", cli.display()));
             return;
         }
@@ -816,9 +817,13 @@ impl Editor {
     }
 }
 
-/// `sqlvanta-cli` beside the application.
+/// `sqlvanta-cli` beside the application. The program folder of a Store
+/// package changes with every update, its command does not.
 fn cli_path() -> PathBuf {
     let name = format!("sqlvanta-cli{}", std::env::consts::EXE_SUFFIX);
+    if let Some(alias) = StorePackage::current().and_then(|p| p.alias(&name)) {
+        return alias;
+    }
     std::env::current_exe().map(|p| p.with_file_name(&name)).unwrap_or_else(|_| name.into())
 }
 
