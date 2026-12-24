@@ -157,7 +157,7 @@ impl DashboardTab {
             ui.label(RichText::new(&self.server.name).strong().size(16.0));
             ui.label(format!("{} {}", info.flavor.name(), info.version));
             ui.label(if info.tls {
-                RichText::new("🔒 TLS").color(theme::SUCCESS)
+                RichText::new("🔒 TLS").color(theme::success())
             } else {
                 RichText::new("no TLS").color(theme::muted(ui))
             });
@@ -166,7 +166,7 @@ impl DashboardTab {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, egui_ctx: &egui::Context) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.view, View::Overview, "Overview");
             ui.selectable_value(&mut self.view, View::Status, format!("Status ({})", self.raw.len()));
             if self.server.session.kind() == EngineKind::MySql {
@@ -289,7 +289,7 @@ impl DashboardTab {
         match &self.vars {
             None => {}
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             Some(Ok(v)) => {
                 let v = v.clone();
@@ -410,9 +410,9 @@ fn fmt_axis(v: f64, unit: Unit) -> String {
 fn series_color(name: &str) -> Color32 {
     match name {
         names::QUERIES_PER_SEC | names::SELECTS_PER_SEC => theme::ACCENT,
-        names::BYTES_IN_PER_SEC | names::INSERTS_PER_SEC | names::COMMITS_PER_SEC => theme::SUCCESS,
-        names::BYTES_OUT_PER_SEC | names::UPDATES_PER_SEC | names::CONNECTIONS => theme::WARNING,
-        names::DELETES_PER_SEC | names::SLOW_QUERIES_PER_MIN => theme::DANGER,
+        names::BYTES_IN_PER_SEC | names::INSERTS_PER_SEC | names::COMMITS_PER_SEC => theme::success(),
+        names::BYTES_OUT_PER_SEC | names::UPDATES_PER_SEC | names::CONNECTIONS => theme::warning(),
+        names::DELETES_PER_SEC | names::SLOW_QUERIES_PER_MIN => theme::danger(),
         _ => Color32::from_rgb(0x8b, 0x5c, 0xf6),
     }
 }
@@ -504,12 +504,12 @@ impl TabView for DashboardTab {
         ui.separator();
         if let Some(m) = &self.unsupported {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("The dashboard is not available: {m}.")).color(theme::WARNING));
+            ui.label(RichText::new(format!("The dashboard is not available: {m}.")).color(theme::warning()));
             return;
         }
         self.controls(ui, &egui_ctx);
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, format!("Last poll failed: {e}"));
+            ui.colored_label(theme::danger(), format!("Last poll failed: {e}"));
         }
         ui.separator();
         match self.view {

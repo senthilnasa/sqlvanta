@@ -164,7 +164,7 @@ fn import_ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, secret: &mut Zeroizin
             }
         }
         if let Some(e) = &import.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
     });
 }

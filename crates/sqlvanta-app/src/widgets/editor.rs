@@ -132,8 +132,8 @@ pub fn kind_icon(kind: &str) -> &'static str {
 fn kind_color(kind: &str) -> egui::Color32 {
     match kind {
         "keyword" => theme::ACCENT,
-        "database" | "table" | "view" => theme::SUCCESS,
-        "column" => theme::WARNING,
+        "database" | "table" | "view" => theme::success(),
+        "column" => theme::warning(),
         _ => egui::Color32::GRAY,
     }
 }
@@ -567,8 +567,11 @@ pub fn code_editor(
             }
         });
     }
-    let sig_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space));
-    let ctrl_space = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space));
+    let sig_key = ui.input_mut(|i| {
+        i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space) || i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Space)
+    });
+    // On a Mac Cmd+Space belongs to Spotlight; Ctrl+Space works there.
+    let ctrl_space = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space) || i.consume_key(Modifiers::CTRL, Key::Space));
     let focused = ui.memory(|m| m.has_focus(id));
     let list_words = focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::J));
 

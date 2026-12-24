@@ -281,7 +281,7 @@ impl ExportJob {
             });
             ui.checkbox(&mut self.open_after, "Open the file when done");
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {

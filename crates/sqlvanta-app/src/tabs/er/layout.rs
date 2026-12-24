@@ -13,6 +13,12 @@ pub const GAP_Y: f32 = 36.0;
 pub const CLUSTER_PAD: f32 = 24.0;
 pub const CLUSTER_LABEL: f32 = 28.0;
 const CLUSTER_GAP: f32 = 48.0;
+/// Pull towards the middle in the force-directed layout.
+const GRAVITY: f32 = 1.2;
+/// Width to height a diagram aims for, close to that of a window.
+const ASPECT: f32 = 1.6;
+/// Layers up to this height are never divided.
+const MIN_FOLD: f32 = 900.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LNode {
@@ -169,7 +175,8 @@ fn layout_group(sizes: &[[f32; 2]], edges: &[(usize, usize)], algo: Algo) -> Vec
     }
     if !iso_idx.is_empty() {
         let isizes: Vec<[f32; 2]> = iso_idx.iter().map(|&i| sizes[i]).collect();
-        let pos = grid_place(&isizes);
+        let width = conn_idx.iter().map(|&i| out[i][0] + sizes[i][0]).fold(0.0, f32::max);
+        let pos = grid_within(&isizes, width);
         let dy = if conn_idx.is_empty() { 0.0 } else { bottom + GAP_Y * 2.0 };
         for (k, &i) in iso_idx.iter().enumerate() {
             out[i] = [pos[k][0], pos[k][1] + dy];
@@ -188,13 +195,26 @@ fn normalise(sizes: &[[f32; 2]], pos: &mut [[f32; 2]]) {
     }
 }
 
-/// Rows and columns of aligned cells, roughly square.
+/// Rows and columns of aligned cells, about as wide as a window is.
 pub fn grid_place(sizes: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    grid_within(sizes, 0.0)
+}
+
+/// Like [`grid_place`], but using all of `width` when that is wider.
+fn grid_within(sizes: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
     let n = sizes.len();
     if n == 0 {
         return Vec::new();
     }
-    let cols = (n as f32).sqrt().ceil() as usize;
+    let area: f32 = sizes.iter().map(|s| (s[0] + GAP_X * 0.5) * (s[1] + GAP_Y)).sum();
+    let widest = sizes.iter().map(|s| s[0]).fold(0.0, f32::max) + GAP_X * 0.5;
+    let target = width.max((area * ASPECT).sqrt());
+    let cols = ((target / widest).round() as usize).clamp(1, n);
+    grid_columns(sizes, cols)
+}
+
+fn grid_columns(sizes: &[[f32; 2]], cols: usize) -> Vec<[f32; 2]> {
+    let n = sizes.len();
     let rows = n.div_ceil(cols);
     let mut col_w = vec![0.0f32; cols];
     let mut row_h = vec![0.0f32; rows];
@@ -355,6 +375,14 @@ pub fn layered(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
         }
     }
 
+    // A database with many tables in one layer would give a tall, thin
+    // strip: divide such layers into columns next to each other.
+    let area: f32 = sizes.iter().map(|s| (s[0] + GAP_X) * (s[1] + GAP_Y)).sum();
+    let tallest = sizes.iter().map(|s| s[1]).fold(0.0, f32::max);
+    let fold = (area / ASPECT).sqrt().max(tallest).max(MIN_FOLD);
+    let layers: Vec<Vec<usize>> = layers.into_iter().flat_map(|l| divide(l, sizes, fold)).collect();
+    let nlayers = layers.len();
+
     // Coordinates: x by layer, y stacked then relaxed towards neighbours.
     let mut pos = vec![[0.0f32; 2]; n];
     let mut x = 0.0f32;
@@ -376,6 +404,7 @@ pub fn layered(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
             pos[v][1] += off;
         }
     }
+    let limit = max_h.max(fold);
     let center = |pos: &Vec<[f32; 2]>, v: usize| pos[v][1] + sizes[v][1] / 2.0;
     for _ in 0..6 {
         for down in [true, false] {
@@ -396,12 +425,16 @@ pub fn layered(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
                 // desired top positions
                 let mut want: Vec<f32> = l.iter().zip(&desired).map(|(&v, d)| d - sizes[v][1] / 2.0).collect();
                 let place = |want: &mut Vec<f32>| {
-                    let mut prev_bottom = f32::MIN;
+                    let mut top = 0.0f32;
                     for (k, &v) in l.iter().enumerate() {
-                        if want[k] < prev_bottom + GAP_Y {
-                            want[k] = prev_bottom + GAP_Y;
-                        }
-                        prev_bottom = want[k] + sizes[v][1];
+                        want[k] = want[k].max(top);
+                        top = want[k] + sizes[v][1] + GAP_Y;
+                    }
+                    // Not past the bottom of the tallest column either.
+                    let mut bottom = limit;
+                    for (k, &v) in l.iter().enumerate().rev() {
+                        want[k] = want[k].min(bottom - sizes[v][1]);
+                        bottom = want[k] - GAP_Y;
                     }
                 };
                 place(&mut want);
@@ -421,6 +454,23 @@ pub fn layered(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
     pos
 }
 
+/// Divide a layer higher than `max` into columns of about the same height.
+fn divide(layer: Vec<usize>, sizes: &[[f32; 2]], max: f32) -> Vec<Vec<usize>> {
+    let height = |l: &[usize]| l.iter().map(|&v| sizes[v][1] + GAP_Y).sum::<f32>();
+    let total = height(&layer);
+    let parts = (total / max).ceil().max(1.0);
+    let mut out: Vec<Vec<usize>> = vec![Vec::new()];
+    for v in layer {
+        let last = out.last_mut().unwrap();
+        if !last.is_empty() && height(last) + (sizes[v][1] + GAP_Y) / 2.0 > total / parts {
+            out.push(vec![v]);
+        } else {
+            last.push(v);
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Force-directed layout
 // ---------------------------------------------------------------------------
@@ -434,7 +484,7 @@ pub fn force(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
     }
     let avg_w = sizes.iter().map(|s| s[0]).sum::<f32>() / n as f32;
     let avg_h = sizes.iter().map(|s| s[1]).sum::<f32>() / n as f32;
-    let k = ((avg_w + GAP_X) * (avg_h + GAP_Y)).sqrt() * 1.3;
+    let k = ((avg_w + GAP_X) * (avg_h + GAP_Y)).sqrt();
     let radius = k * (n as f32).sqrt();
     let mut c: Vec<[f32; 2]> = (0..n)
         .map(|i| {
@@ -480,7 +530,11 @@ pub fn force(sizes: &[[f32; 2]], edges: &[(usize, usize)]) -> Vec<[f32; 2]> {
             disp[b][0] += fx;
             disp[b][1] += fy;
         }
+        // Drawn to the middle, or parts without a relation between them would
+        // push each other away without end.
         for i in 0..n {
+            disp[i][0] -= c[i][0] * GRAVITY / ASPECT;
+            disp[i][1] -= c[i][1] * GRAVITY;
             let d = (disp[i][0] * disp[i][0] + disp[i][1] * disp[i][1]).sqrt().max(1e-3);
             let m = d.min(temp);
             c[i][0] += disp[i][0] / d * m;
@@ -617,6 +671,24 @@ mod tests {
         let connected_bottom = (0..3).map(|i| pos[i][1] + ns[i].h).fold(0.0, f32::max);
         for p in &pos[3..] {
             assert!(p[1] >= connected_bottom);
+        }
+    }
+
+    /// 55 tables, most of them pointing at a few, like a real database.
+    #[test]
+    fn large_diagrams_are_about_as_wide_as_a_window() {
+        let ns: Vec<LNode> =
+            (0..55).map(|i| LNode { w: 200.0 + (i % 5) as f32 * 40.0, h: 150.0 + (i % 7) as f32 * 60.0, group: 0 }).collect();
+        let mut edges: Vec<(usize, usize)> = (8..44).map(|i| (i, i % 8)).collect();
+        edges.extend((20..44).map(|i| (i, 8 + i % 9)));
+        for algo in Algo::ALL {
+            let pos = layout(&ns, &edges, algo, true);
+            assert!(!has_overlap(&sizes(&ns), &pos), "{algo:?}");
+            let w = pos.iter().zip(&ns).map(|(p, n)| p[0] + n.w).fold(0.0, f32::max);
+            let h = pos.iter().zip(&ns).map(|(p, n)| p[1] + n.h).fold(0.0, f32::max);
+            assert!((0.7..4.0).contains(&(w / h)), "{algo:?}: {w} x {h}");
+            let tables: f32 = ns.iter().map(|n| n.w * n.h).sum();
+            assert!(w * h < tables * 6.0, "{algo:?} spreads the tables over {w} x {h}");
         }
     }
 

@@ -224,7 +224,7 @@ impl ServerUsers {
             check_row(ui, "Disabled", &mut l.disabled, "");
             if l.locked {
                 ui.label("Locked out");
-                ui.colored_label(theme::WARNING, "after failed attempts; a new password does not unlock it");
+                ui.colored_label(theme::warning(), "after failed attempts; a new password does not unlock it");
                 ui.end_row();
             }
         });
@@ -279,7 +279,7 @@ impl ServerUsers {
 
     fn remap_row(&mut self, ui: &mut egui::Ui, p: &DbState) {
         ui.add_space(8.0);
-        ui.colored_label(theme::WARNING, "Orphaned: the login this user was made for does not exist on this server.");
+        ui.colored_label(theme::warning(), "Orphaned: the login this user was made for does not exist on this server.");
         let logins: Vec<String> = self.lists.logins.iter().filter(|l| l.kind == LoginKind::Sql).map(|l| l.name.clone()).collect();
         ui.horizontal(|ui| {
             ui.label("Map to login");

@@ -351,7 +351,12 @@ impl RedisTree {
                 reload = true;
             }
         });
-        let r = super::filter_box(ui, &mut self.pattern, "Pattern: user:* or a part of a name (Ctrl+Shift+B)", &mut self.focus_filter);
+        let r = super::filter_box(
+            ui,
+            &mut self.pattern,
+            &crate::icons::keys("Pattern: user:* or a part of a name (Ctrl+Shift+B)"),
+            &mut self.focus_filter,
+        );
         reload |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Separator").small());
@@ -377,7 +382,7 @@ impl RedisTree {
         });
         if let Some(r) = self.server.session.as_redis() {
             if r.cluster {
-                ui.label(RichText::new("Cluster node: only the keys it holds are shown.").small().color(theme::WARNING));
+                ui.label(RichText::new("Cluster node: only the keys it holds are shown.").small().color(theme::warning()));
             }
         }
         super::error_label(ui, &self.error);

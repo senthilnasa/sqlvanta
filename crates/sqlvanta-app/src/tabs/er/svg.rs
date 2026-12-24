@@ -72,9 +72,8 @@ fn f(v: f32) -> String {
 const MARGIN: f32 = 30.0;
 const FONT: &str = "Segoe UI, Helvetica, Arial, sans-serif";
 
-/// Render the scene as a standalone SVG document.
-pub fn render(scene: &Scene) -> String {
-    // Bounds of everything, so the document starts at (0, 0).
+/// Left, top, right and bottom of everything in the scene.
+fn bounds(scene: &Scene) -> [f32; 4] {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     let mut grow = |r: [f32; 4]| {
         x0 = x0.min(r[0]);
@@ -94,8 +93,59 @@ pub fn render(scene: &Scene) -> String {
         }
     }
     if x0 > x1 {
-        (x0, y0, x1, y1) = (0.0, 0.0, 200.0, 100.0);
+        return [0.0, 0.0, 200.0, 100.0];
     }
+    [x0, y0, x1, y1]
+}
+
+/// What is added to diagram coordinates, so the document starts at (0, 0).
+pub fn offset(scene: &Scene) -> [f32; 2] {
+    let [x0, y0, ..] = bounds(scene);
+    [MARGIN - x0, MARGIN - y0]
+}
+
+/// Largest side and largest area of a picture, in pixels.
+const MAX_SIDE: f32 = 16_000.0;
+const MAX_AREA: f32 = 80_000_000.0;
+
+/// Draw a document as a PNG picture, at twice its size where that is possible.
+pub fn picture(doc: &str) -> Result<Vec<u8>, String> {
+    use resvg::{tiny_skia, usvg};
+    let mut options = usvg::Options::default();
+    let fonts = options.fontdb_mut();
+    fonts.load_system_fonts();
+    // For systems that have none of the fonts the document names.
+    let own = egui::FontDefinitions::default();
+    if let Some(f) = own.families.get(&egui::FontFamily::Proportional).and_then(|l| l.first()).and_then(|n| own.font_data.get(n)) {
+        let first = fonts.len();
+        fonts.load_font_data((*f.font).as_ref().to_vec());
+        let name = fonts.faces().nth(first).and_then(|f| f.families.first()).map(|f| f.0.clone());
+        if let Some(name) = name {
+            fonts.set_sans_serif_family(name.clone());
+            fonts.set_serif_family(name);
+        }
+    }
+    let tree = usvg::Tree::from_str(doc, &options).map_err(|e| e.to_string())?;
+    let (w, h) = (tree.size().width(), tree.size().height());
+    let scale = 2f32.min(MAX_SIDE / w.max(h)).min((MAX_AREA / (w * h)).sqrt());
+    let px = |v: f32| ((v * scale).ceil() as u32).max(1);
+    let mut picture = tiny_skia::Pixmap::new(px(w), px(h)).ok_or("the diagram is too large")?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut picture.as_mut());
+    // The background is opaque, so the pixels are plain RGBA.
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, picture.width(), picture.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(picture.data()).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Render the scene as a standalone SVG document.
+pub fn render(scene: &Scene) -> String {
+    let [x0, y0, x1, y1] = bounds(scene);
     let (w, h) = (x1 - x0 + 2.0 * MARGIN, y1 - y0 + 2.0 * MARGIN);
     let (ox, oy) = (MARGIN - x0, MARGIN - y0);
 
@@ -257,6 +307,18 @@ pub fn render(scene: &Scene) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_shows_the_whole_document() {
+        let head = r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="100" font-family="No Such Font, sans-serif">"#;
+        let doc = |w: &str, t: &str| format!("{}<text x=\"5\" y=\"50\">{t}</text></svg>", head.replace("{}", w));
+        let size = |b: &[u8]| [16, 20].map(|i| u32::from_be_bytes(b[i..i + 4].try_into().unwrap()));
+        let a = picture(&doc("300", "customer")).unwrap();
+        assert_eq!(size(&a), [600, 200]);
+        assert_ne!(a, picture(&doc("300", "")).unwrap(), "text is missing");
+        // Very large diagrams are made smaller instead of failing.
+        assert_eq!(size(&picture(&doc("40000", "x")).unwrap())[0], 16_000);
+    }
     use crate::tabs::er::model::{route, EdgeStyle};
 
     /// Minimal well-formedness check: balanced tags, quoted attributes.

@@ -133,6 +133,20 @@ pub fn set_pk(d: &mut TableDesign, col: &str, on: bool) {
     }
 }
 
+/// What a foreign key still lacks, or has twice.
+fn fk_problem(f: &ForeignKeyDef) -> Option<&'static str> {
+    let twice = |l: &[String]| l.iter().enumerate().any(|(i, c)| !c.is_empty() && l[..i].contains(c));
+    if f.ref_table.is_empty() {
+        Some("Choose the referenced table.")
+    } else if f.columns.is_empty() || f.columns.iter().chain(&f.ref_columns).any(String::is_empty) {
+        Some("Choose both columns of every pair, or remove the pair.")
+    } else if twice(&f.columns) || twice(&f.ref_columns) {
+        Some("Each column can be in the key only once.")
+    } else {
+        None
+    }
+}
+
 /// Keep indexes and foreign keys pointing at a renamed column.
 pub fn rename_column_refs(d: &mut TableDesign, old: &str, new: &str) {
     if old == new {
@@ -809,7 +823,7 @@ impl DesignerTab {
             if !users.is_empty() {
                 ui.add_space(6.0);
                 ui.colored_label(
-                    theme::WARNING,
+                    theme::warning(),
                     format!("Used by {}. They will be changed, or removed when no column is left.", users.join(", ")),
                 );
             }
@@ -889,17 +903,18 @@ impl DesignerTab {
         let n = d.columns.len();
 
         ui.horizontal(|ui| {
-            if ui.button("➕").on_hover_text("Add column (Alt+Ins inserts above the current one)").clicked() {
+            if ui.button("➕").on_hover_text(crate::icons::keys("Add column (Alt+Ins inserts above the current one)")).clicked() {
                 self.add_column(d, n);
             }
             let any = !d.columns.is_empty();
-            if ui.add_enabled(any, egui::Button::new("➖")).on_hover_text("Drop selected column(s) (Alt+Del)").clicked() {
+            if ui.add_enabled(any, egui::Button::new("➖")).on_hover_text(crate::icons::keys("Drop selected column(s) (Alt+Del)")).clicked()
+            {
                 self.delete_columns(d);
             }
-            if ui.add_enabled(any, egui::Button::new("⏶")).on_hover_text("Move up (Alt+Up)").clicked() {
+            if ui.add_enabled(any, egui::Button::new("⏶")).on_hover_text(crate::icons::keys("Move up (Alt+Up)")).clicked() {
                 self.move_column(d, false);
             }
-            if ui.add_enabled(any, egui::Button::new("⏷")).on_hover_text("Move down (Alt+Down)").clicked() {
+            if ui.add_enabled(any, egui::Button::new("⏷")).on_hover_text(crate::icons::keys("Move down (Alt+Down)")).clicked() {
                 self.move_column(d, true);
             }
             if mysql {
@@ -911,8 +926,8 @@ impl DesignerTab {
 
         // (heading, width, minimum width)
         let mut heads: Vec<(&str, f32, f32)> =
-            vec![("", 24.0, 24.0), ("Column Name", 180.0, 90.0), ("Data Type", 140.0, 90.0), ("Length", 70.0, 40.0)];
-        heads.extend([("Default", 130.0, 60.0), ("PK?", 34.0, 30.0), ("Not Null?", 66.0, 40.0)]);
+            vec![("", 24.0, 24.0), ("Column Name", 210.0, 90.0), ("Data Type", 140.0, 90.0), ("Length", 70.0, 40.0)];
+        heads.extend([("Default", 130.0, 60.0), ("PK?", 36.0, 30.0), ("Not Null?", 74.0, 40.0)]);
         if mysql {
             heads.push(("Unsigned?", 72.0, 40.0));
         }
@@ -931,6 +946,11 @@ impl DesignerTab {
         }
         heads.extend([("Virtuality", 96.0, 70.0), ("Expression", 200.0, 80.0)]);
 
+        // The widths are for the default text size.
+        let k = (egui::TextStyle::Body.resolve(ui.style()).size / 13.0).max(1.0);
+        for h in &mut heads {
+            h.1 *= k;
+        }
         let height = ui.text_style_height(&egui::TextStyle::Body) + 9.0;
         let mut renames: Vec<(String, String)> = Vec::new();
         let mut pk_toggles: Vec<(String, bool)> = Vec::new();
@@ -995,6 +1015,8 @@ impl DesignerTab {
                         let old = c.name.clone();
                         let r = text(ui, &mut c.name, "name");
                         see(&r);
+                        // All of a name that is wider than its cell.
+                        let r = if old.chars().count() > 20 { r.on_hover_text(&old) } else { r };
                         if r.changed() {
                             renames.push((old, c.name.clone()));
                         }
@@ -1244,7 +1266,7 @@ impl DesignerTab {
                         ui.selectable_value(&mut ix.kind, *k, k.label());
                     }
                 });
-                if ui.add(egui::Button::new(RichText::new("🗑 Remove index").color(theme::DANGER))).clicked() {
+                if ui.add(egui::Button::new(RichText::new("🗑 Remove index").color(theme::danger()))).clicked() {
                     remove = true;
                 }
             });
@@ -1315,7 +1337,7 @@ impl DesignerTab {
                         if ui.add_enabled(pi + 1 < np, egui::Button::new("⏷").small()).clicked() {
                             down = Some(pi);
                         }
-                        if ui.add(egui::Button::new(RichText::new("✖").color(theme::DANGER)).small()).clicked() {
+                        if ui.add(egui::Button::new(RichText::new("✖").color(theme::danger())).small()).clicked() {
                             rm_part = Some(pi);
                         }
                     });
@@ -1354,7 +1376,7 @@ impl DesignerTab {
 
         if self.is_mysql() && !engine_has_foreign_keys(&d.engine) {
             ui.colored_label(
-                theme::WARNING,
+                theme::warning(),
                 format!("The {} engine does not enforce foreign keys: the server ignores them. Change the engine to InnoDB.", d.engine),
             );
         }
@@ -1377,19 +1399,21 @@ impl DesignerTab {
                 return;
             };
             let mut remove = false;
-            ui.horizontal(|ui| {
+            let before = f.clone();
+            let mut schema = if f.ref_schema.is_empty() { current_db.clone() } else { f.ref_schema.clone() };
+            let mut tables = Vec::new();
+            let width = 260.0;
+            egui::Grid::new((self.uid, "fkhead")).num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(200.0));
-                if ui.add(egui::Button::new(RichText::new("🗑 Remove key").color(theme::DANGER))).clicked() {
+                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(width));
+                if ui.add(egui::Button::new(RichText::new("🗑 Remove key").color(theme::danger()))).clicked() {
                     remove = true;
                 }
-            });
-            ui.add_space(6.0);
-            let schema = if f.ref_schema.is_empty() { current_db.clone() } else { f.ref_schema.clone() };
-            ui.horizontal(|ui| {
+                ui.end_row();
+
                 ui.label("Referenced database");
                 let mut chosen = schema.clone();
-                egui::ComboBox::from_id_salt((self.uid, "fkschema")).selected_text(&chosen).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt((self.uid, "fkschema")).width(width).selected_text(&chosen).truncate().show_ui(ui, |ui| {
                     let mut dbs = self.databases.clone();
                     if !dbs.contains(&current_db) {
                         dbs.push(current_db.clone());
@@ -1401,38 +1425,35 @@ impl DesignerTab {
                 if chosen != schema {
                     f.ref_schema = if chosen == current_db { String::new() } else { chosen.clone() };
                     f.ref_table.clear();
-                    for rc in &mut f.ref_columns {
-                        rc.clear();
-                    }
+                    schema = chosen;
                 }
-            });
-            let schema = if f.ref_schema.is_empty() { current_db.clone() } else { f.ref_schema.clone() };
-            self.ensure_tables(ctx, &schema);
-            let self_ref = schema == current_db && f.ref_table == own_name;
-            let mut tables = self.ref_tables.get(&schema).cloned().unwrap_or_default();
-            if schema == current_db && !own_name.is_empty() && !tables.contains(&own_name) {
-                tables.push(own_name.clone());
-            }
-            ui.horizontal(|ui| {
+                ui.end_row();
+
+                self.ensure_tables(ctx, &schema);
+                tables = self.ref_tables.get(&schema).cloned().unwrap_or_default();
+                if schema == current_db && !own_name.is_empty() && !tables.contains(&own_name) {
+                    tables.push(own_name.clone());
+                }
                 ui.label("Referenced table");
-                let before = f.ref_table.clone();
                 egui::ComboBox::from_id_salt((self.uid, "fktable"))
+                    .width(width)
+                    .truncate()
                     .selected_text(if f.ref_table.is_empty() { "choose…" } else { &f.ref_table })
                     .show_ui(ui, |ui| {
                         for t in &tables {
                             ui.selectable_value(&mut f.ref_table, t.clone(), t);
                         }
                     });
-                if before != f.ref_table {
-                    for rc in &mut f.ref_columns {
-                        rc.clear();
-                    }
-                }
                 if !self.ref_tables.contains_key(&schema) {
                     ui.spinner();
                 }
+                ui.end_row();
             });
-            let ref_cols: Vec<String> = if self_ref || (schema == current_db && f.ref_table == own_name) {
+            if (&before.ref_schema, &before.ref_table) != (&f.ref_schema, &f.ref_table) {
+                f.ref_columns.iter_mut().for_each(String::clear);
+            }
+            let self_ref = schema == current_db && f.ref_table == own_name;
+            let ref_cols: Vec<String> = if self_ref {
                 own_cols.clone()
             } else {
                 self.ensure_cols(ctx, &schema, &f.ref_table);
@@ -1445,26 +1466,24 @@ impl DesignerTab {
             f.columns.resize(n, String::new());
             f.ref_columns.resize(n, String::new());
             let mut rm: Option<usize> = None;
-            egui::Grid::new(self.uid.to_string() + "fkcols").striped(true).show(ui, |ui| {
-                ui.label("Column");
-                ui.label("References");
+            let pick = |ui: &mut egui::Ui, id: (Uuid, &str, usize), value: &mut String, all: &[String], used: &[String]| {
+                let shown = if value.is_empty() { "choose…" } else { value.as_str() }.to_string();
+                egui::ComboBox::from_id_salt(id).width(190.0).truncate().selected_text(shown).show_ui(ui, |ui| {
+                    // A column can take part once.
+                    for c in all.iter().filter(|c| *c == value || !used.contains(c)).cloned().collect::<Vec<_>>() {
+                        ui.selectable_value(value, c.clone(), c);
+                    }
+                });
+            };
+            egui::Grid::new(self.uid.to_string() + "fkcols").spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label(format!("Column of {own_name}"));
+                ui.label(if f.ref_table.is_empty() { "Referenced column".to_string() } else { format!("Column of {}", f.ref_table) });
                 ui.label("");
                 ui.end_row();
                 for i in 0..n {
-                    egui::ComboBox::from_id_salt((self.uid, "fklocal", i))
-                        .selected_text(if f.columns[i].is_empty() { "choose…" } else { &f.columns[i] })
-                        .show_ui(ui, |ui| {
-                            for c in &own_cols {
-                                ui.selectable_value(&mut f.columns[i], c.clone(), c);
-                            }
-                        });
-                    egui::ComboBox::from_id_salt((self.uid, "fkref", i))
-                        .selected_text(if f.ref_columns[i].is_empty() { "choose…" } else { &f.ref_columns[i] })
-                        .show_ui(ui, |ui| {
-                            for c in &ref_cols {
-                                ui.selectable_value(&mut f.ref_columns[i], c.clone(), c);
-                            }
-                        });
+                    let (used, ref_used) = (f.columns.clone(), f.ref_columns.clone());
+                    pick(ui, (self.uid, "fklocal", i), &mut f.columns[i], &own_cols, &used);
+                    pick(ui, (self.uid, "fkref", i), &mut f.ref_columns[i], &ref_cols, &ref_used);
                     if ui.add_enabled(n > 1, egui::Button::new("✖").small()).clicked() {
                         rm = Some(i);
                     }
@@ -1480,10 +1499,14 @@ impl DesignerTab {
                 f.ref_columns.remove(i);
             }
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                for (label, val, salt) in [("ON DELETE", &mut f.on_delete, "ondel"), ("ON UPDATE", &mut f.on_update, "onupd")] {
-                    ui.label(label);
+            egui::Grid::new((self.uid, "fkacts")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                for (label, val, salt) in [
+                    ("When a referenced row is deleted", &mut f.on_delete, "ondel"),
+                    ("When its key is changed", &mut f.on_update, "onupd"),
+                ] {
+                    ui.label(label).on_hover_text(if salt == "ondel" { "ON DELETE" } else { "ON UPDATE" });
                     egui::ComboBox::from_id_salt((self.uid, salt))
+                        .width(160.0)
                         .selected_text(if val.is_empty() { "(default)" } else { val.as_str() })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(val, String::new(), "(default)");
@@ -1491,8 +1514,13 @@ impl DesignerTab {
                                 ui.selectable_value(val, a.to_string(), a);
                             }
                         });
+                    ui.end_row();
                 }
             });
+            if let Some(p) = fk_problem(f).filter(|_| !self.baseline.foreign_keys.contains(f)) {
+                ui.add_space(8.0);
+                ui.colored_label(theme::warning(), p);
+            }
             if remove {
                 d.foreign_keys.remove(sel);
                 self.sel_fk = sel.saturating_sub(1);
@@ -1517,7 +1545,7 @@ impl DesignerTab {
                 for (i, c) in d.checks.iter_mut().enumerate() {
                     ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(160.0));
                     ui.add(egui::TextEdit::singleline(&mut c.clause).desired_width(420.0).hint_text("e.g. price > 0"));
-                    if ui.add(egui::Button::new(RichText::new("🗑").color(theme::DANGER)).small()).clicked() {
+                    if ui.add(egui::Button::new(RichText::new("🗑").color(theme::danger())).small()).clicked() {
                         rm = Some(i);
                     }
                     ui.end_row();
@@ -1668,7 +1696,7 @@ impl DesignerTab {
                 ui.label(RichText::new("Calculating…").color(theme::muted(ui)));
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             Some(Ok(_)) if text.is_empty() => {
                 ui.label(RichText::new("No changes").color(theme::muted(ui)));
@@ -1846,7 +1874,7 @@ impl TabView for DesignerTab {
         self.poll_tasks(&ectx, app);
 
         if let Some(e) = self.load_error.clone() {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
             if ui.button("Retry").clicked() {
                 self.load_error = None;
             }
@@ -1891,22 +1919,38 @@ impl TabView for DesignerTab {
 
         let (mut save, mut revert) = (false, false);
         let dirty = d != self.baseline;
+        // A new or changed foreign key that the server would refuse.
+        let problem = d
+            .foreign_keys
+            .iter()
+            .filter(|f| !self.baseline.foreign_keys.contains(f))
+            .find_map(|f| fk_problem(f).map(|p| format!("Foreign key {}: {p}", f.name)));
         egui::Panel::bottom((self.uid, "buttons")).show(ui, |ui| {
             if let Some(e) = &self.save_error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             ui.horizontal(|ui| {
                 if read_only {
-                    ui.label(RichText::new("Read-only connection: saving is disabled").color(theme::WARNING));
+                    ui.label(RichText::new("Read-only connection: saving is disabled").color(theme::warning()));
                 } else if dirty {
-                    ui.label(RichText::new("⏺ unsaved changes").color(theme::WARNING));
+                    ui.label(RichText::new("⏺ Unsaved changes").color(theme::warning()));
+                }
+                if let Some(p) = &problem {
+                    ui.add(egui::Label::new(RichText::new(p).color(theme::danger())).truncate());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let size = egui::vec2(80.0, 24.0);
                     let saving = self.save_task.is_running();
-                    revert = ui.add_enabled(dirty && !saving, egui::Button::new("Revert").min_size(size)).on_hover_text("Alt+R").clicked();
-                    let can = dirty && !read_only && !saving;
-                    save = ui.add_enabled(can, egui::Button::new("Save").min_size(size)).on_hover_text("Alt+S").clicked();
+                    revert = ui
+                        .add_enabled(dirty && !saving, egui::Button::new("Revert").min_size(size))
+                        .on_hover_text(crate::icons::keys("Alt+R"))
+                        .clicked();
+                    let can = dirty && !read_only && !saving && problem.is_none();
+                    save = ui
+                        .add_enabled(can, egui::Button::new("Save").min_size(size))
+                        .on_hover_text(crate::icons::keys("Alt+S"))
+                        .on_disabled_hover_text(problem.as_deref().unwrap_or("Nothing to save"))
+                        .clicked();
                     if saving {
                         ui.spinner();
                     }
@@ -2063,6 +2107,22 @@ mod tests {
         set_pk(&mut d, "owner", true);
         assert_eq!(column_users(&d, &["owner".into()]), ["index PRIMARY", "foreign key fk"]);
         assert!(column_users(&d, &["id".into()]).is_empty());
+    }
+
+    #[test]
+    fn foreign_key_problems() {
+        let mut f = ForeignKeyDef { name: "fk".into(), columns: vec!["a".into()], ref_columns: vec!["id".into()], ..Default::default() };
+        assert!(fk_problem(&f).unwrap().contains("referenced table"));
+        f.ref_table = "t".into();
+        assert_eq!(fk_problem(&f), None);
+        f.columns.push("b".into());
+        f.ref_columns.push(String::new());
+        assert!(fk_problem(&f).unwrap().contains("both columns"));
+        // The pair from a user's screenshot: the same referenced column twice.
+        f.ref_columns[1] = "id".into();
+        assert!(fk_problem(&f).unwrap().contains("only once"));
+        f.ref_columns[1] = "id2".into();
+        assert_eq!(fk_problem(&f), None);
     }
 
     #[test]

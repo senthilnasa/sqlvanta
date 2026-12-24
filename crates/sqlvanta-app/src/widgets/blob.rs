@@ -380,7 +380,7 @@ impl Viewer {
             if ui.checkbox(&mut auto, "Format JSON on open").changed() {
                 prefs::update(|p| p.format_json = auto);
             }
-            if ui.button("Find").on_hover_text("Ctrl+F, then Enter or F3").clicked() {
+            if ui.button("Find").on_hover_text(crate::icons::keys("Ctrl+F, then Enter or F3")).clicked() {
                 self.find(false);
             }
         });
@@ -468,7 +468,7 @@ impl Viewer {
                 });
             }
             Err(e) => {
-                ui.colored_label(theme::DANGER, format!("The image cannot be read: {e}"));
+                ui.colored_label(theme::danger(), format!("The image cannot be read: {e}"));
             }
         }
     }

@@ -67,11 +67,11 @@ impl DeviceSignIn {
             if self.start.is_running() {
                 ui.spinner();
             } else if azure::signed_in(profile) {
-                ui.colored_label(theme::SUCCESS, "Signed in");
+                ui.colored_label(theme::success(), "Signed in");
             }
         });
         if let Some(Err(e)) = &self.result {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
     }
 }
@@ -153,6 +153,6 @@ pub fn footer(ui: &mut egui::Ui, d: &ConnectionProfile, device: &mut DeviceSignI
     }
     if auth.is_token() && d.ssl_mode == sqlvanta_core::profile::SslMode::Preferred {
         let note = "The server's certificate is not verified, so the token could be captured. Choose a Verify mode on the SSL page.";
-        ui.label(RichText::new(note).small().color(theme::WARNING));
+        ui.label(RichText::new(note).small().color(theme::warning()));
     }
 }

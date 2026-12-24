@@ -328,11 +328,10 @@ impl Vault {
         for (name, v) in &plain {
             entries.insert(name.clone(), seal(&key, name.as_bytes(), v.as_bytes())?);
         }
-        self.key = key;
-        self.file.kdf = kdf;
-        self.file.verifier = verifier;
-        self.file.entries = entries;
-        self.persist()
+        let file = VaultFile { version: self.file.version, kdf, verifier, entries };
+        let old = (std::mem::replace(&mut self.key, key), std::mem::replace(&mut self.file, file));
+        // The old password stays when the file cannot be written.
+        self.persist().inspect_err(|_| (self.key, self.file) = old)
     }
 }
 

@@ -11,7 +11,7 @@ pub mod svg;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use serde::{Deserialize, Serialize};
@@ -194,19 +194,6 @@ struct Edge {
     virt: bool,
 }
 
-type Screenshot = Arc<Mutex<Option<Arc<egui::ColorImage>>>>;
-
-enum PngStage {
-    /// The view is being fitted and drawn without overlays.
-    Prepare,
-    Waiting(Screenshot, u32),
-}
-
-struct PngJob {
-    path: PathBuf,
-    stage: PngStage,
-}
-
 enum Deferred {
     Menu(usize, crate::explorer::ObjCmd),
     Designer(usize, DesignerPage),
@@ -328,6 +315,35 @@ fn header_icons(view: bool) -> Vec<(Icon, &'static str, Option<DesignerPage>)> {
     v
 }
 
+/// A name in as many lines as fit `space`, in the largest size that shows all
+/// of it.
+fn name_in(painter: &egui::Painter, name: &str, space: Vec2, color: Color32) -> Arc<egui::Galley> {
+    let mut sizes = [13.0, 11.0, 9.5, 8.0, 7.0, 6.0].into_iter().peekable();
+    loop {
+        let size = sizes.next().unwrap_or(6.0);
+        let mut job = egui::text::LayoutJob::simple(name.to_string(), FontId::proportional(size), color, space.x.max(8.0));
+        job.halign = egui::Align::Center;
+        job.wrap.max_rows = ((space.y / (size * 1.33)) as usize).max(1);
+        let galley = painter.layout_job(job);
+        // A line that ends inside a word reads worse than a smaller size.
+        let broken = galley.rows.iter().rev().skip(1).any(|r| !r.text().ends_with(['_', ' ', '-', '.']));
+        if (!galley.elided && !broken) || sizes.peek().is_none() {
+            return galley;
+        }
+    }
+}
+
+/// Text on one line, vertically centred at `at` and shortened with "…" to
+/// `width`. Returns the width used.
+fn elided(painter: &egui::Painter, at: Pos2, text: String, font: FontId, color: Color32, width: f32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    let galley = painter.layout_job(job);
+    let size = galley.size();
+    painter.galley(at - Vec2::new(0.0, size.y / 2.0), galley, color);
+    size.x
+}
+
 fn icon_rect(node: Rect, zoom: f32, slot: usize) -> Rect {
     let size = 14.0 * zoom;
     let min = Pos2::new(node.max.x - (slot as f32 + 1.0) * (size + 2.0 * zoom) - 2.0 * zoom, node.min.y + 5.0 * zoom);
@@ -355,6 +371,9 @@ pub struct ErTab {
     zoom: f32,
     selected: BTreeSet<usize>,
     want_fit: bool,
+    /// Canvas size the view was last fitted to, while the user has not moved it.
+    fitted: Option<Vec2>,
+    fitted_view: Option<(f32, Vec2)>,
     canvas_rect: Rect,
 
     // options
@@ -376,7 +395,7 @@ pub struct ErTab {
     add_filter: String,
     add_checked: BTreeSet<String>,
 
-    png: Option<PngJob>,
+    exporting: Task<Result<PathBuf, String>>,
     /// Layout file to load on the next frame (a recent file).
     open_file: Option<std::path::PathBuf>,
 
@@ -428,6 +447,8 @@ impl ErTab {
             zoom: 1.0,
             selected: BTreeSet::new(),
             want_fit: true,
+            fitted: None,
+            fitted_view: None,
             canvas_rect: Rect::NOTHING,
             show_types: true,
             keys_only: false,
@@ -440,7 +461,7 @@ impl ErTab {
             add_open: false,
             add_filter: String::new(),
             add_checked: BTreeSet::new(),
-            png: None,
+            exporting: Task::idle(),
             open_file: None,
             drag: None,
             menu_edge: None,
@@ -689,6 +710,7 @@ impl ErTab {
     }
 
     fn fit(&mut self, canvas: Rect, max_zoom: f32) {
+        self.fitted = Some(canvas.size());
         let Some(b) = self.bounds() else { return };
         let avail = canvas.shrink(20.0).size();
         let z = (avail.x / b.width().max(1.0)).min(avail.y / b.height().max(1.0)).clamp(0.05, max_zoom);
@@ -700,7 +722,12 @@ impl ErTab {
         let groups = self.group_ids();
         let ln = self.lnodes();
         let pos: Vec<[f32; 2]> = self.nodes.iter().map(|n| n.pos).collect();
-        layout::cluster_rects(&ln, &pos)
+        let rects = layout::cluster_rects(&ln, &pos);
+        // A frame around everything would say nothing.
+        if rects.len() < 2 {
+            return Vec::new();
+        }
+        rects
             .into_iter()
             .filter_map(|(g, r)| {
                 let n = self.nodes.iter().zip(&groups).find(|(_, &gg)| gg == g).map(|(n, _)| n)?;
@@ -751,25 +778,11 @@ impl ErTab {
 
     fn export_svg(&mut self, ctx: &mut AppCtx) {
         let doc = svg::render(&self.scene(ctx.dark));
-        if let Some(p) = rfd::FileDialog::new().add_filter("SVG", &["svg"]).set_file_name("diagram.svg").save_file() {
+        if let Some(p) = crate::devshot::save_dialog(rfd::FileDialog::new().add_filter("SVG", &["svg"]), "diagram.svg") {
             match std::fs::write(&p, doc) {
                 Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
                 Err(e) => ctx.toasts.error(format!("Could not save SVG: {e}")),
             }
-        }
-    }
-
-    fn finish_png(&mut self, ctx: &mut AppCtx, ppp: f32, img: &egui::ColorImage, path: PathBuf) {
-        let r = self.canvas_rect;
-        let size = img.resolution();
-        let px = |v: f32| (v * ppp).round().max(0.0) as usize;
-        let Some((rgba, w, h)) = crop_rgba(img.as_raw(), size, px(r.min.x), px(r.min.y), px(r.max.x), px(r.max.y)) else {
-            ctx.toasts.error("Could not capture the diagram");
-            return;
-        };
-        match encode_png(&rgba, w, h).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-            Ok(()) => ctx.toasts.success(format!("Saved {}", path.display())),
-            Err(e) => ctx.toasts.error(format!("Could not save PNG: {e}")),
         }
     }
 
@@ -809,7 +822,7 @@ impl ErTab {
             Some(p) => p,
             None => {
                 let dialog = rfd::FileDialog::new().add_filter("Schema design", &["json"]);
-                let Some(p) = dialog.set_file_name("diagram.sqlvanta-er.json").save_file() else { return };
+                let Some(p) = crate::devshot::save_dialog(dialog, "diagram.sqlvanta-er.json") else { return };
                 p
             }
         };
@@ -818,7 +831,7 @@ impl ErTab {
     }
 
     fn open_layout(&mut self, ctx: &mut AppCtx, egui: &egui::Context, path: Option<PathBuf>) {
-        let pick = || rfd::FileDialog::new().add_filter("Schema design", &["json"]).pick_file();
+        let pick = || crate::devshot::open_dialog(rfd::FileDialog::new().add_filter("Schema design", &["json"]));
         if let Some(p) = path.or_else(pick) {
             self.opening = runtime::spawn(egui, file::open(p, self.servers(ctx)));
         }
@@ -1153,7 +1166,7 @@ impl ErTab {
                 }
             }
             if let Some(e) = &sync.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -1240,7 +1253,7 @@ impl ErTab {
             });
             // Preview: the pages with the table boxes on them.
             let (s, nx, ny) = setup.layout(size);
-            ui.label(format!("{} page(s)", nx * ny));
+            ui.label(if nx * ny == 1 { "1 page".to_string() } else { format!("{} pages", nx * ny) });
             let page = setup.page();
             let (rect, _) = ui.allocate_exact_size(Vec2::new(500.0, 280.0), Sense::hover());
             let k = (rect.width() / (page[0] * nx as f32)).min(rect.height() / (page[1] * ny as f32));
@@ -1253,10 +1266,9 @@ impl ErTab {
                     painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::GRAY), StrokeKind::Inside);
                 }
             }
-            // The same offset the SVG renderer applies.
-            let min = self.bounds().map_or(Pos2::ZERO, |b| b.min);
+            let [ox, oy] = svg::offset(&scene);
             for n in &self.nodes {
-                let at = Vec2::new(n.pos[0] - min.x + 30.0, n.pos[1] - min.y + 30.0) * (s * k);
+                let at = Vec2::new(n.pos[0] + ox, n.pos[1] + oy) * (s * k);
                 let r = Rect::from_min_size(rect.min + at, Vec2::new(n.size[0], n.size[1]) * (s * k));
                 painter.rect_filled(r, 1.0, theme::rgb(n.color).gamma_multiply(0.6));
             }
@@ -1285,6 +1297,7 @@ impl ErTab {
                 self.add_open = !self.add_open;
             }
             ui.separator();
+            let before = (self.algo, self.clusters);
             egui::ComboBox::from_id_salt("er_algo").selected_text(self.algo.label()).show_ui(ui, |ui| {
                 for a in Algo::ALL {
                     ui.selectable_value(&mut self.algo, a, a.label());
@@ -1294,34 +1307,40 @@ impl ErTab {
                 self.auto_layout();
             }
             ui.checkbox(&mut self.clusters, "Clusters").on_hover_text("Group tables by connection and database");
+            // A choice shows at once, without pressing Auto layout.
+            if before != (self.algo, self.clusters) {
+                self.auto_layout();
+                self.modified = true;
+            }
             ui.separator();
-            if ui.checkbox(&mut self.show_types, "Types").changed() {
+            let mut resized = ui.checkbox(&mut self.show_types, "Types").changed();
+            if resized {
                 for n in &mut self.nodes {
                     n.types = self.show_types;
                     n.user_size = None;
                 }
             }
-            ui.checkbox(&mut self.keys_only, "Keys only");
-            egui::ComboBox::from_id_salt("er_edges")
-                .selected_text(match self.edge_style {
-                    EdgeStyle::Orthogonal => "Orthogonal",
-                    EdgeStyle::Bezier => "Curved",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.edge_style, EdgeStyle::Orthogonal, "Orthogonal");
-                    ui.selectable_value(&mut self.edge_style, EdgeStyle::Bezier, "Curved");
-                });
-            egui::ComboBox::from_id_salt("er_ends")
-                .selected_text(match self.end_style {
-                    EndStyle::Numbers => "1 / ∞",
-                    EndStyle::CrowsFoot => "Crow's foot",
-                    EndStyle::Arrow => "Arrows",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.end_style, EndStyle::Numbers, "1 / ∞");
-                    ui.selectable_value(&mut self.end_style, EndStyle::CrowsFoot, "Crow's foot");
-                    ui.selectable_value(&mut self.end_style, EndStyle::Arrow, "Arrows");
-                });
+            resized |= ui.checkbox(&mut self.keys_only, "Keys only").on_hover_text("Show only key columns and related columns").changed();
+            if resized {
+                // Tables that grew must not cover their neighbours.
+                self.refresh();
+                let sizes: Vec<[f32; 2]> = self.nodes.iter().map(|n| n.size).collect();
+                let pos: Vec<[f32; 2]> = self.nodes.iter().map(|n| n.pos).collect();
+                if !self.modified || layout::has_overlap(&sizes, &pos) {
+                    self.auto_layout();
+                }
+            }
+            let mut line = (self.edge_style, self.end_style);
+            ui.menu_button("Lines ⏷", |ui| {
+                ui.radio_value(&mut line.0, EdgeStyle::Orthogonal, "Right angles");
+                ui.radio_value(&mut line.0, EdgeStyle::Bezier, "Curved");
+                ui.separator();
+                ui.label("Ends");
+                ui.radio_value(&mut line.1, EndStyle::Numbers, "1 / ∞");
+                ui.radio_value(&mut line.1, EndStyle::CrowsFoot, "Crow's foot");
+                ui.radio_value(&mut line.1, EndStyle::Arrow, "Arrows");
+            });
+            (self.edge_style, self.end_style) = line;
             ui.separator();
             if ui
                 .selectable_label(self.link_mode, "↪ Virtual relation")
@@ -1332,20 +1351,6 @@ impl ErTab {
                 self.link_src = None;
             }
             ui.separator();
-            if ui.small_button("−").clicked() {
-                self.zoom_about_center(1.0 / 1.2);
-            }
-            ui.label(format!("{:.0}%", self.zoom * 100.0));
-            if ui.small_button("+").clicked() {
-                self.zoom_about_center(1.2);
-            }
-            if ui.small_button("100%").clicked() {
-                self.zoom_about_center(1.0 / self.zoom);
-            }
-            if ui.small_button("Fit").clicked() {
-                self.want_fit = true;
-            }
-            ui.separator();
             ui.menu_button("Export ⏷", |ui| {
                 if ui.button("SVG file…").clicked() {
                     ui.close();
@@ -1353,7 +1358,7 @@ impl ErTab {
                 }
                 if ui.button("PNG image…").clicked() {
                     ui.close();
-                    self.save_png(ui.ctx());
+                    self.save_png(ctx.dark, ui.ctx());
                 }
                 if ui.button("Copy as SVG").clicked() {
                     ui.close();
@@ -1361,19 +1366,24 @@ impl ErTab {
                     ui.ctx().copy_text(doc);
                     ctx.toasts.info("SVG copied to the clipboard");
                 }
+                ui.separator();
+                if ui.button("Print…").clicked() {
+                    ui.close();
+                    self.print = Some(print::PageSetup::default());
+                }
             });
-            if ui.button("Print…").clicked() {
-                self.print = Some(print::PageSetup::default());
+            if self.exporting.is_running() {
+                ui.spinner().on_hover_text("Saving the picture…");
             }
-            ui.separator();
-            if ui.button("💾 Save").on_hover_text("Save the layout file (Ctrl+S)").clicked() {
+            if ui.button("💾 Save").on_hover_text(crate::icons::keys("Save the layout file (Ctrl+S)")).clicked() {
                 self.save_layout(ctx, ui.ctx(), false);
             }
-            if ui.button("Save as…").clicked() {
-                self.save_layout(ctx, ui.ctx(), true);
-            }
-            ui.menu_button("📂 Open ⏷", |ui| {
-                if ui.button("Layout file…").clicked() {
+            ui.menu_button("📂 Layout file ⏷", |ui| {
+                if ui.button("Save as…").clicked() {
+                    ui.close();
+                    self.save_layout(ctx, ui.ctx(), true);
+                }
+                if ui.button("Open…").clicked() {
                     ui.close();
                     self.open_layout(ctx, ui.ctx(), None);
                 }
@@ -1393,12 +1403,41 @@ impl ErTab {
         });
     }
 
-    fn save_png(&mut self, egui: &egui::Context) {
-        if let Some(p) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name("diagram.png").save_file() {
-            self.png = Some(PngJob { path: p, stage: PngStage::Prepare });
-            self.want_fit = true;
-            egui.request_repaint();
+    fn save_png(&mut self, dark: bool, egui: &egui::Context) {
+        if let Some(p) = crate::devshot::save_dialog(rfd::FileDialog::new().add_filter("PNG", &["png"]), "diagram.png") {
+            // The whole drawing, not what the window shows of it.
+            let doc = svg::render(&self.scene(dark));
+            self.exporting = runtime::spawn(egui, async move {
+                tokio::task::spawn_blocking(move || {
+                    svg::picture(&doc).and_then(|b| std::fs::write(&p, b).map_err(|e| e.to_string())).map(|()| p)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            });
         }
+    }
+
+    /// Zoom buttons in the lower right corner of the drawing.
+    fn zoom_controls(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let area =
+            Rect::from_min_max(Pos2::new((rect.right() - 230.0).max(rect.left()), rect.bottom() - 34.0), rect.max - Vec2::splat(8.0));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+        egui::Frame::new().fill(ui.visuals().panel_fill).corner_radius(3.0).inner_margin(2.0).show(&mut ui, |ui| {
+            if ui.button("Fit").on_hover_text("Show the whole diagram").clicked() {
+                self.want_fit = true;
+            }
+            if ui.button("100%").on_hover_text("Original size").clicked() {
+                self.zoom_about_center(1.0 / self.zoom);
+            }
+            if ui.button("+").on_hover_text(crate::icons::keys("Zoom in (Ctrl+mouse wheel)")).clicked() {
+                self.zoom_about_center(1.2);
+            }
+            ui.add_sized([38.0, 18.0], egui::Label::new(format!("{:.0}%", self.zoom * 100.0)));
+            if ui.button("−").on_hover_text(crate::icons::keys("Zoom out (Ctrl+mouse wheel)")).clicked() {
+                self.zoom_about_center(1.0 / 1.2);
+            }
+        });
     }
 
     fn zoom_about_center(&mut self, f: f32) {
@@ -1438,7 +1477,7 @@ impl ErTab {
         let err = self.db_lists.get(&sid).and_then(|l| l.error.clone());
         match (&names, err) {
             (_, Some(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             (None, None) => {
                 ui.spinner();
@@ -1469,7 +1508,7 @@ impl ErTab {
             return;
         };
         if let Some(e) = &data.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
             return;
         }
         let present: HashSet<&str> =
@@ -1535,7 +1574,6 @@ impl ErTab {
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        let exporting = self.png.is_some();
         let mut edges = self.refresh();
         let avail = ui.available_size();
         let (rect, bg) = ui.allocate_exact_size(avail, Sense::click_and_drag());
@@ -1563,14 +1601,23 @@ impl ErTab {
             )
         };
 
+        // A view that shows everything keeps doing so when a panel opens or
+        // the window changes; one the user moved stays where it is.
+        self.want_fit |= self.fitted.is_some_and(|s| (s - rect.size()).length() > 1.0);
+        let view = (self.zoom, self.pan);
         if self.want_fit {
             self.want_fit = false;
-            self.fit(rect, if exporting { 2.0 } else { 1.5 });
+            self.fit(rect, 1.5);
+        } else if self.fitted_view != Some(view) {
+            self.fitted = None;
+        }
+        if self.fitted.is_some() {
+            self.fitted_view = Some((self.zoom, self.pan));
         }
 
         // Pan and zoom.
         let hovering = ui.rect_contains_pointer(rect);
-        if hovering && !exporting {
+        if hovering {
             let zd = ui.input(|i| i.zoom_delta());
             if (zd - 1.0).abs() > 1e-4 {
                 if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
@@ -1607,7 +1654,7 @@ impl ErTab {
         let node_screen = |n: &ErNode| Rect::from_min_size(to_screen(n.pos), Vec2::new(n.size[0], n.size[1]) * zoom);
 
         // Node interaction.
-        let ptr = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p) && !exporting);
+        let ptr = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
         let mut hovered: Option<usize> = None;
         if let Some(p) = ptr {
             for (i, n) in self.nodes.iter().enumerate().rev() {
@@ -1620,101 +1667,103 @@ impl ErTab {
         let mut deferred: Option<Deferred> = None;
         let mut open_table: Option<usize> = None;
         let mut link_click: Option<(usize, usize)> = None;
+        let mut zoom_to: Option<usize> = None;
         let mut moved: Option<(usize, Vec2)> = None;
         let mut select_click: Option<(usize, bool)> = None;
-        if !exporting {
-            for i in 0..self.nodes.len() {
-                let r = node_screen(&self.nodes[i]).intersect(rect);
-                if r.width() <= 0.0 || r.height() <= 0.0 {
-                    continue;
+        for i in 0..self.nodes.len() {
+            let r = node_screen(&self.nodes[i]).intersect(rect);
+            if r.width() <= 0.0 || r.height() <= 0.0 {
+                continue;
+            }
+            let resp = ui.interact(r, egui::Id::unique(self.id).with(("er_node", i)), Sense::click_and_drag());
+            // The column row under a point of the node.
+            let row_at = |n: &ErNode, p: Pos2| {
+                let rel = to_world(p)[1] - n.pos[1] - HEADER_H;
+                (rel >= 0.0).then(|| n.visible.get((rel / ROW_H) as usize).copied()).flatten()
+            };
+            // Dragging a column draws a relation; the title moves the table.
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                let press = ui.input(|i| i.pointer.press_origin());
+                if let Some(c) = press.filter(|_| zoom >= 0.4).and_then(|p| row_at(&self.nodes[i], p)) {
+                    self.drag = Some(Drag::Link(i, c));
                 }
-                let resp = ui.interact(r, egui::Id::unique(self.id).with(("er_node", i)), Sense::click_and_drag());
-                // The column row under a point of the node.
-                let row_at = |n: &ErNode, p: Pos2| {
-                    let rel = to_world(p)[1] - n.pos[1] - HEADER_H;
-                    (rel >= 0.0).then(|| n.visible.get((rel / ROW_H) as usize).copied()).flatten()
-                };
-                // Dragging a column draws a relation; the title moves the table.
-                if resp.drag_started_by(egui::PointerButton::Primary) {
-                    let press = ui.input(|i| i.pointer.press_origin());
-                    if let Some(c) = press.filter(|_| zoom >= 0.4).and_then(|p| row_at(&self.nodes[i], p)) {
-                        self.drag = Some(Drag::Link(i, c));
+            }
+            if resp.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() {
+                if resp.drag_started() && !self.selected.contains(&i) {
+                    self.selected.clear();
+                    self.selected.insert(i);
+                }
+                moved = Some((i, resp.drag_delta() / zoom));
+            }
+            if resp.clicked() {
+                if self.link_mode && zoom < 0.4 {
+                    zoom_to = Some(i);
+                } else if self.link_mode {
+                    if let Some(c) = resp.interact_pointer_pos().and_then(|p| row_at(&self.nodes[i], p)) {
+                        link_click = Some((i, c));
                     }
+                } else {
+                    select_click = Some((i, ui.input(|inp| inp.modifiers.shift)));
                 }
-                if resp.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() {
-                    if resp.drag_started() && !self.selected.contains(&i) {
-                        self.selected.clear();
-                        self.selected.insert(i);
-                    }
-                    moved = Some((i, resp.drag_delta() / zoom));
-                }
-                if resp.clicked() {
-                    if self.link_mode {
-                        if let Some(c) = resp.interact_pointer_pos().and_then(|p| row_at(&self.nodes[i], p)) {
-                            link_click = Some((i, c));
-                        }
-                    } else {
-                        select_click = Some((i, ui.input(|inp| inp.modifiers.shift)));
-                    }
-                }
-                if resp.double_clicked() && !self.link_mode {
-                    open_table = Some(i);
-                }
-                let k = &self.nodes[i].key;
-                let handle = self.handle(ctx, k.server);
-                resp.context_menu(|ui| {
-                    if let Some(h) = &handle {
-                        if let Some(c) = crate::explorer::table_menu(ui, h, &k.database, &k.table, self.nodes[i].is_view) {
-                            deferred = Some(Deferred::Menu(i, c));
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("Select related").clicked() {
-                        deferred = Some(Deferred::SelectRelated(i));
+            }
+            if resp.double_clicked() && !self.link_mode {
+                open_table = Some(i);
+            }
+            let resp = if zoom < 0.4 { resp.on_hover_text(self.nodes[i].title()) } else { resp };
+            let k = &self.nodes[i].key;
+            let handle = self.handle(ctx, k.server);
+            resp.context_menu(|ui| {
+                if let Some(h) = &handle {
+                    if let Some(c) = crate::explorer::table_menu(ui, h, &k.database, &k.table, self.nodes[i].is_view) {
+                        deferred = Some(Deferred::Menu(i, c));
                         ui.close();
                     }
-                    if ui.button("Remove from diagram").clicked() {
-                        deferred = Some(Deferred::Remove(i));
-                        ui.close();
-                    }
-                });
+                }
+                ui.separator();
+                if ui.button("Select related").clicked() {
+                    deferred = Some(Deferred::SelectRelated(i));
+                    ui.close();
+                }
+                if ui.button("Remove from diagram").clicked() {
+                    deferred = Some(Deferred::Remove(i));
+                    ui.close();
+                }
+            });
 
-                // Header icons.
-                let nr = node_screen(&self.nodes[i]);
-                if zoom >= 0.6 {
-                    for (slot, (_, tip, what)) in header_icons(self.nodes[i].is_view).into_iter().enumerate() {
-                        let ir = icon_rect(nr, zoom, slot).intersect(rect);
-                        let id = egui::Id::unique(self.id).with(("er_icon", i, slot));
-                        if ir.width() > 0.0 && ui.interact(ir, id, Sense::click()).on_hover_text(tip).clicked() {
-                            match what {
-                                Some(page) => deferred = Some(Deferred::Designer(i, page)),
-                                None => {
-                                    let n = &mut self.nodes[i];
-                                    n.types = !n.types;
-                                    n.user_size = None;
-                                    self.modified = true;
-                                }
+            // Header icons.
+            let nr = node_screen(&self.nodes[i]);
+            if zoom >= 0.6 {
+                for (slot, (_, tip, what)) in header_icons(self.nodes[i].is_view).into_iter().enumerate() {
+                    let ir = icon_rect(nr, zoom, slot).intersect(rect);
+                    let id = egui::Id::unique(self.id).with(("er_icon", i, slot));
+                    if ir.width() > 0.0 && ui.interact(ir, id, Sense::click()).on_hover_text(tip).clicked() {
+                        match what {
+                            Some(page) => deferred = Some(Deferred::Designer(i, page)),
+                            None => {
+                                let n = &mut self.nodes[i];
+                                n.types = !n.types;
+                                n.user_size = None;
+                                self.modified = true;
                             }
                         }
                     }
                 }
-                // Resize corner.
-                let corner = Rect::from_min_max(nr.max - Vec2::splat(12.0), nr.max).intersect(rect);
-                if corner.width() > 0.0 {
-                    let id = egui::Id::unique(self.id).with(("er_size", i));
-                    let resize = ui.interact(corner, id, Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
-                    if resize.drag_started() {
-                        self.drag = Some(Drag::Resize);
-                        self.nodes[i].user_size = Some(self.nodes[i].size);
+            }
+            // Resize corner.
+            let corner = Rect::from_min_max(nr.max - Vec2::splat(12.0), nr.max).intersect(rect);
+            if corner.width() > 0.0 {
+                let id = egui::Id::unique(self.id).with(("er_size", i));
+                let resize = ui.interact(corner, id, Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+                if resize.drag_started() {
+                    self.drag = Some(Drag::Resize);
+                    self.nodes[i].user_size = Some(self.nodes[i].size);
+                }
+                if resize.dragged() {
+                    let d = resize.drag_delta() / zoom;
+                    if let Some(s) = &mut self.nodes[i].user_size {
+                        *s = [(s[0] + d.x).max(MIN_W), (s[1] + d.y).max(HEADER_H + ROW_H)];
                     }
-                    if resize.dragged() {
-                        let d = resize.drag_delta() / zoom;
-                        if let Some(s) = &mut self.nodes[i].user_size {
-                            *s = [(s[0] + d.x).max(MIN_W), (s[1] + d.y).max(HEADER_H + ROW_H)];
-                        }
-                        self.modified = true;
-                    }
+                    self.modified = true;
                 }
             }
         }
@@ -1756,6 +1805,12 @@ impl ErTab {
                 self.nodes[s].pos[1] += d.y;
             }
             self.modified |= d != Vec2::ZERO;
+        }
+        if let Some(i) = zoom_to {
+            // Close enough to pick a column.
+            let r = self.nodes[i].rect();
+            self.zoom = 0.8;
+            self.pan = rect.size() / 2.0 - Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) * self.zoom;
         }
         if let Some((n, c)) = link_click {
             match self.link_src.take() {
@@ -1853,33 +1908,31 @@ impl ErTab {
             }
             if ui.button("Save picture…").clicked() {
                 ui.close();
-                self.save_png(ui.ctx());
+                self.save_png(ctx.dark, ui.ctx());
             }
             if ui.button("Print…").clicked() {
                 self.print = Some(print::PageSetup::default());
                 ui.close();
             }
         });
-        let hovered = if exporting { None } else { hovered.filter(|&h| h < self.nodes.len()) };
+        let hovered = hovered.filter(|&h| h < self.nodes.len());
 
         // Painting.
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, bg_col);
-        if !exporting {
-            // Dotted grid for orientation.
-            let step = 40.0 * zoom;
-            if step > 12.0 {
-                let ox = (origin.x - rect.min.x).rem_euclid(step);
-                let oy = (origin.y - rect.min.y).rem_euclid(step);
-                let mut x = rect.min.x + ox;
-                while x < rect.max.x {
-                    let mut y = rect.min.y + oy;
-                    while y < rect.max.y {
-                        painter.circle_filled(Pos2::new(x, y), 1.0, grid_col);
-                        y += step;
-                    }
-                    x += step;
+        // Dotted grid for orientation.
+        let step = 40.0 * zoom;
+        if step > 12.0 {
+            let ox = (origin.x - rect.min.x).rem_euclid(step);
+            let oy = (origin.y - rect.min.y).rem_euclid(step);
+            let mut x = rect.min.x + ox;
+            while x < rect.max.x {
+                let mut y = rect.min.y + oy;
+                while y < rect.max.y {
+                    painter.circle_filled(Pos2::new(x, y), 1.0, grid_col);
+                    y += step;
                 }
+                x += step;
             }
         }
 
@@ -1902,7 +1955,7 @@ impl ErTab {
             }
         }
 
-        let active: BTreeSet<usize> = if exporting { BTreeSet::new() } else { self.selected.iter().copied().chain(hovered).collect() };
+        let active: BTreeSet<usize> = self.selected.iter().copied().chain(hovered).collect();
         let arrow = self.end_style == EndStyle::Arrow;
         for e in &edges {
             let r = self.route(e);
@@ -1930,6 +1983,9 @@ impl ErTab {
                 ));
             } else {
                 painter.add(Shape::line(pts, stroke));
+            }
+            if zoom < 0.35 {
+                continue; // too small to read
             }
             let (a_one, b_one) = self.ones(e);
             for (p, dir, one) in [(r.start(), r.a_dir, a_one), (r.end(), r.b_dir, b_one)] {
@@ -1962,7 +2018,7 @@ impl ErTab {
             painter.rect_filled(r, radius, body_col);
             let hdr = Rect::from_min_size(r.min, Vec2::new(r.width(), HEADER_H * zoom));
             painter.rect_filled(hdr, top_radius, theme::rgb(n.color));
-            let sel = !exporting && self.selected.contains(&i);
+            let sel = self.selected.contains(&i);
             let stroke = if sel {
                 Stroke::new(2.0, theme::ACCENT)
             } else if Some(i) == hovered {
@@ -1971,24 +2027,37 @@ impl ErTab {
                 Stroke::new(1.0, border_col)
             };
             painter.rect_stroke(r, radius, stroke, StrokeKind::Inside);
-            if zoom < 0.25 {
+            if zoom < 0.4 {
+                // Too small for columns: the name alone, below the title bar or,
+                // in a low box, instead of it.
+                let below = r.with_min_y(hdr.max.y);
+                let low = below.height() < 13.0;
+                let (space, color) = if low {
+                    painter.rect_filled(r, radius, theme::rgb(n.color));
+                    (r, Color32::WHITE)
+                } else {
+                    (below, text_col)
+                };
+                let galley = name_in(&painter, &n.title(), space.size() - Vec2::new(6.0, 2.0), color);
+                let at = Pos2::new(space.center().x, space.center().y - galley.size().y / 2.0);
+                painter.with_clip_rect(r.intersect(rect)).galley(at, galley, color);
                 continue;
             }
             let clip = painter.with_clip_rect(r.intersect(rect));
-            if !exporting {
-                // Resize corner.
-                for d in [4.0, 8.0] {
-                    clip.line_segment([r.max - Vec2::new(d, 1.0), r.max - Vec2::new(1.0, d)], Stroke::new(1.0, muted_col));
-                }
+            // Resize corner.
+            for d in [4.0, 8.0] {
+                clip.line_segment([r.max - Vec2::new(d, 1.0), r.max - Vec2::new(1.0, d)], Stroke::new(1.0, muted_col));
             }
-            clip.text(
+            let icons_w = if zoom >= 0.6 { 66.0 } else { 6.0 };
+            elided(
+                &clip,
                 r.min + Vec2::new(10.0, 14.0) * zoom,
-                Align2::LEFT_CENTER,
                 n.title(),
                 FontId::proportional(13.0 * zoom),
                 Color32::WHITE,
+                r.width() - (10.0 + icons_w) * zoom,
             );
-            if zoom >= 0.6 && !exporting {
+            if zoom >= 0.6 {
                 for (slot, (icon, ..)) in header_icons(n.is_view).into_iter().enumerate() {
                     icons::paint(&clip, icon_rect(r, zoom, slot), icon, dark, Some(Color32::WHITE));
                 }
@@ -2031,40 +2100,48 @@ impl ErTab {
                 if let Some((b, col)) = badge {
                     clip.text(Pos2::new(r.min.x + 8.0 * zoom, cy), Align2::LEFT_CENTER, b, FontId::proportional(9.0 * zoom), col);
                 }
-                clip.text(Pos2::new(r.min.x + 30.0 * zoom, cy), Align2::LEFT_CENTER, &c.name, FontId::proportional(12.0 * zoom), text_col);
-                if n.types {
-                    clip.text(
-                        Pos2::new(r.max.x - 8.0 * zoom, cy),
-                        Align2::RIGHT_CENTER,
-                        &c.ty,
-                        FontId::proportional(11.0 * zoom),
-                        muted_col,
-                    );
+                let room = r.width() - 38.0 * zoom;
+                let left = Pos2::new(r.min.x + 30.0 * zoom, cy);
+                let used = elided(&clip, left, c.name.clone(), FontId::proportional(12.0 * zoom), text_col, room);
+                let room = room - used - 10.0 * zoom;
+                if n.types && room > 20.0 * zoom {
+                    let font = FontId::proportional(11.0 * zoom);
+                    let w = clip.layout_no_wrap(c.ty.clone(), font.clone(), muted_col).size().x.min(room);
+                    elided(&clip, Pos2::new(r.max.x - 8.0 * zoom - w, cy), c.ty.clone(), font, muted_col, w + 0.5);
                 }
             }
         }
 
-        if !exporting {
-            if self.link_mode {
-                let msg = if self.link_src.is_some() {
-                    "Now click the target column (Esc cancels)"
-                } else {
-                    "Click the source (foreign key) column"
-                };
-                painter.text(rect.min + Vec2::new(12.0, 14.0), Align2::LEFT_CENTER, msg, FontId::proportional(13.0), theme::ACCENT);
-            }
-            if self.nodes.is_empty() {
-                let msg = if self.loads.is_empty() && self.pending.is_empty() {
-                    "Drag tables here from the object browser, or use “Add tables…”"
-                } else {
-                    "Loading…"
-                };
-                painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), muted_col);
-            }
-            let status =
-                format!("{} tables · {} relations ({} virtual)", self.nodes.len(), edges.len(), edges.iter().filter(|e| e.virt).count());
-            painter.text(rect.left_bottom() + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, status, FontId::proportional(11.0), muted_col);
+        if self.link_mode {
+            let msg = if zoom < 0.4 {
+                "Click a table to zoom in on its columns (Esc cancels)"
+            } else if self.link_src.is_some() {
+                "Now click the target column (Esc cancels)"
+            } else {
+                "Click the source (foreign key) column (Esc cancels)"
+            };
+            painter.text(rect.min + Vec2::new(12.0, 14.0), Align2::LEFT_CENTER, msg, FontId::proportional(13.0), theme::ACCENT);
         }
+        self.zoom_controls(ui, rect);
+        if self.nodes.is_empty() {
+            let msg = if self.loads.is_empty() && self.pending.is_empty() {
+                "Drag tables here from the object browser, or use “Add tables…”"
+            } else {
+                "Loading…"
+            };
+            painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), muted_col);
+        }
+        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let mut status = format!("{} · {}", count(self.nodes.len(), "table"), count(edges.len(), "relation"));
+        let virt = edges.iter().filter(|e| e.virt).count();
+        if virt > 0 {
+            status.push_str(&format!(" ({virt} virtual)"));
+        }
+        // On a plate of its own: tables can lie under it.
+        let galley = painter.layout_no_wrap(status, FontId::proportional(11.0), muted_col);
+        let plate = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -galley.size().y - 14.0), galley.size() + Vec2::new(12.0, 6.0));
+        painter.rect(plate, 3.0, bg_col, Stroke::new(1.0, border_col), StrokeKind::Inside);
+        painter.galley(plate.min + Vec2::new(6.0, 3.0), galley, muted_col);
     }
 }
 
@@ -2105,14 +2182,12 @@ impl TabView for ErTab {
             egui_ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
 
-        if self.png.is_none() {
-            self.toolbar(ui, ctx);
-            ui.separator();
-            if self.add_open {
-                egui::Panel::right("er_add_panel").resizable(true).default_size(280.0).show(ui, |ui| {
-                    self.add_panel(ui, ctx);
-                });
-            }
+        self.toolbar(ui, ctx);
+        ui.separator();
+        if self.add_open {
+            egui::Panel::right("er_add_panel").resizable(true).default_size(280.0).show(ui, |ui| {
+                self.add_panel(ui, ctx);
+            });
         }
         self.canvas(ui, ctx);
         if let Some(mut d) = self.rel.take() {
@@ -2128,36 +2203,10 @@ impl TabView for ErTab {
         self.sync_dialog(ctx, &egui_ctx);
         self.print_dialog(ctx, &egui_ctx);
 
-        // PNG capture state machine.
-        if let Some(mut job) = self.png.take() {
-            egui_ctx.request_repaint();
-            match job.stage {
-                PngStage::Prepare => {
-                    let slot: Screenshot = Arc::new(Mutex::new(None));
-                    let s2 = slot.clone();
-                    egui_ctx.request_screenshot(move |img| {
-                        if let Ok(mut g) = s2.lock() {
-                            *g = Some(img);
-                        }
-                    });
-                    job.stage = PngStage::Waiting(slot, 0);
-                    self.png = Some(job);
-                }
-                PngStage::Waiting(slot, frames) => {
-                    let img = slot.lock().ok().and_then(|mut g| g.take());
-                    match img {
-                        Some(img) => {
-                            let ppp = egui_ctx.pixels_per_point();
-                            self.finish_png(ctx, ppp, &img, job.path);
-                        }
-                        None if frames > 300 => ctx.toasts.error("Timed out while capturing the diagram"),
-                        None => {
-                            job.stage = PngStage::Waiting(slot, frames + 1);
-                            self.png = Some(job);
-                        }
-                    }
-                }
-            }
+        match self.exporting.take() {
+            Some(Ok(p)) => ctx.toasts.success(format!("Saved {}", p.display())),
+            Some(Err(e)) => ctx.toasts.error(format!("Could not save the picture: {e}")),
+            None => {}
         }
     }
 }

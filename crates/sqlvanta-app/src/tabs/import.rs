@@ -1032,7 +1032,7 @@ impl ImportTab {
                     (item.mapping, item.sql) = (Vec::new(), None);
                 }
             } else {
-                ui.label(RichText::new("new table").color(theme::SUCCESS));
+                ui.label(RichText::new("new table").color(theme::success()));
             }
             ui.checkbox(&mut item.structure_only, "Structure only");
         });
@@ -1060,7 +1060,7 @@ impl ImportTab {
         let loaded = match &item.loaded {
             Some(Ok(l)) => l.clone(),
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
                 return;
             }
             None => return,
@@ -1081,7 +1081,7 @@ impl ImportTab {
             match self.columns.get(&target) {
                 Some(Ok(cols)) => item.mapping = auto_mapping(&loaded.columns, cols, by_position),
                 Some(Err(e)) => {
-                    ui.colored_label(theme::DANGER, e);
+                    ui.colored_label(theme::danger(), e);
                 }
                 None => {
                     if self.columns_task.is_none() {
@@ -1369,7 +1369,7 @@ fn report_ui(ui: &mut egui::Ui, report: &[(String, Result<ImportReport, String>)
         for (table, r) in report {
             match r {
                 Err(e) => {
-                    ui.colored_label(theme::DANGER, format!("{table}: {e}"));
+                    ui.colored_label(theme::danger(), format!("{table}: {e}"));
                 }
                 Ok(r) => {
                     let state = if r.cancelled {
@@ -1381,7 +1381,7 @@ fn report_ui(ui: &mut egui::Ui, report: &[(String, Result<ImportReport, String>)
                     } else {
                         ""
                     };
-                    let colour = if r.ok() { theme::SUCCESS } else { theme::WARNING };
+                    let colour = if r.ok() { theme::success() } else { theme::warning() };
                     let created = if r.created { "created, " } else { "" };
                     ui.colored_label(
                         colour,
@@ -1391,7 +1391,7 @@ fn report_ui(ui: &mut egui::Ui, report: &[(String, Result<ImportReport, String>)
                         ),
                     );
                     for e in &r.errors {
-                        ui.colored_label(theme::DANGER, format!("    line {}: {}", e.line, e.message));
+                        ui.colored_label(theme::danger(), format!("    line {}: {}", e.line, e.message));
                     }
                 }
             }
@@ -1436,7 +1436,7 @@ impl TabView for ImportTab {
                 self.source_ui(ui, ctx);
             });
             if let Some(e) = &self.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             ui.add_space(2.0);
         });
@@ -1455,7 +1455,7 @@ impl TabView for ImportTab {
                 ui.heading("Run the import?");
                 ui.label(self.warning());
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Import").color(theme::DANGER)).clicked() {
+                    if ui.button(RichText::new("Import").color(theme::danger())).clicked() {
                         decision = Some(true);
                     }
                     if ui.button("Cancel").clicked() {

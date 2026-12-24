@@ -229,7 +229,7 @@ impl TabView for ProcessTab {
                 self.confirm = id.map(|id| PendingKill { id, query_only: false });
             }
             if read_only {
-                ui.label(RichText::new("Read-only connection").color(theme::WARNING));
+                ui.label(RichText::new("Read-only connection").color(theme::warning()));
             } else if id.is_none() {
                 ui.label(RichText::new("Select a process").color(theme::muted(ui)));
             }
@@ -238,7 +238,7 @@ impl TabView for ProcessTab {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         ui.separator();
 
@@ -311,7 +311,7 @@ impl TabView for ProcessTab {
                             egui::Button::new(
                                 RichText::new(if k.query_only { "Kill query" } else { "Kill connection" }).color(egui::Color32::WHITE),
                             )
-                            .fill(theme::DANGER),
+                            .fill(theme::danger()),
                         )
                         .clicked()
                     {

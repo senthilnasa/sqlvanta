@@ -162,7 +162,7 @@ fn node_ui(ui: &mut egui::Ui, n: &PlanNode, depth: usize, max: f64, path: &mut V
     let id = ui.make_persistent_id(("plan", path.clone()));
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, depth < 6)
         .show_header(ui, |ui| {
-            let color = if n.warning.is_some() { theme::WARNING } else { ui.visuals().text_color() };
+            let color = if n.warning.is_some() { theme::warning() } else { ui.visuals().text_color() };
             ui.label(RichText::new(&n.label).strong().color(color));
             if let Some(c) = n.cost {
                 let frac = if max > 0.0 { (c / max) as f32 } else { 0.0 };
@@ -177,7 +177,7 @@ fn node_ui(ui: &mut egui::Ui, n: &PlanNode, depth: usize, max: f64, path: &mut V
                 ui.label(RichText::new(format!("rows {r:.0}")).small().color(theme::muted(ui)));
             }
             if let Some(w) = &n.warning {
-                ui.label(RichText::new(format!("⚠ {w}")).small().color(theme::WARNING));
+                ui.label(RichText::new(format!("⚠ {w}")).small().color(theme::warning()));
             }
         })
         .body(|ui| {

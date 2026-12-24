@@ -213,13 +213,13 @@ impl CopyTab {
         match &self.result {
             Some(Ok(s)) => {
                 let (colour, state) = if s.cancelled {
-                    (theme::WARNING, "Stopped. What was copied stays in the target.")
+                    (theme::warning(), "Stopped. What was copied stays in the target.")
                 } else if s.aborted {
-                    (theme::DANGER, "Aborted at the first error. What was copied stays in the target.")
+                    (theme::danger(), "Aborted at the first error. What was copied stays in the target.")
                 } else if s.failed.is_empty() {
-                    (theme::SUCCESS, "Copy finished")
+                    (theme::success(), "Copy finished")
                 } else {
-                    (theme::WARNING, "Copy finished with errors")
+                    (theme::warning(), "Copy finished with errors")
                 };
                 ui.colored_label(colour, state);
                 if !s.cancelled {
@@ -235,14 +235,14 @@ impl CopyTab {
                     ));
                 }
                 for w in &s.warnings {
-                    ui.colored_label(theme::WARNING, w);
+                    ui.colored_label(theme::warning(), w);
                 }
                 for f in &s.failed {
-                    ui.colored_label(theme::DANGER, format!("{}\n    {}", f.error, f.sql));
+                    ui.colored_label(theme::danger(), format!("{}\n    {}", f.error, f.sql));
                 }
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             None => {}
         }
@@ -328,7 +328,7 @@ impl TabView for CopyTab {
                     target.name
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Drop and copy").color(theme::DANGER)).clicked() {
+                    if ui.button(RichText::new("Drop and copy").color(theme::danger())).clicked() {
                         decision = Some(true);
                     }
                     if ui.button("Cancel").clicked() {

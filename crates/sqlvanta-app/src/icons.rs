@@ -363,7 +363,8 @@ pub fn button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool, on: bool, tip: 
         let tint = (!enabled).then(|| v.weak_text_color().gamma_multiply(0.45));
         paint(ui.painter(), rect.shrink(pad), icon, v.dark_mode, tint);
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
+    let tip = keys(tip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
     resp.on_hover_text(tip)
 }
 
@@ -373,15 +374,45 @@ pub fn show(ui: &mut Ui, icon: Icon, size: f32) {
     paint(ui.painter(), rect, icon, ui.visuals().dark_mode, None);
 }
 
+/// The space of a menu entry's icon, with the icon when there is one. It has a
+/// size of its own, so the text starts at the same place in every font.
+fn icon_atom<'a>(icon: Option<Icon>, enabled: bool) -> egui::Atom<'a> {
+    egui::Atom::paint(vec2(18.0, 15.0), move |ui, args| {
+        if let Some(i) = icon {
+            let rect = Rect::from_min_size(args.rect.min, vec2(15.0, 15.0));
+            let tint = (!enabled).then(|| ui.visuals().weak_text_color().gamma_multiply(0.5));
+            paint(ui.painter(), rect, i, ui.visuals().dark_mode, tint);
+        }
+    })
+}
+
+/// Label of a submenu or plain button, in line with the entries that have icons.
+pub fn indented<'a>(label: impl Into<String>) -> (egui::Atom<'a>, String) {
+    (icon_atom(None, true), label.into())
+}
+
+/// Shortcuts as the keyboard of this computer names them: a Mac has Cmd and
+/// Option where the others have Ctrl and Alt.
+pub fn keys(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        mac_keys(text)
+    } else {
+        text.to_string()
+    }
+}
+
+fn mac_keys(text: &str) -> String {
+    // Cmd+Space opens Spotlight, so these two stay on Ctrl.
+    text.replace("Ctrl+", "Cmd+")
+        .replace("Alt+", "Option+")
+        .replace("Cmd+Space", "Ctrl+Space")
+        .replace("Cmd+Shift+Space", "Ctrl+Shift+Space")
+}
+
 /// A menu entry with an icon and its shortcut on the right.
 pub fn menu_item(ui: &mut Ui, enabled: bool, icon: Option<Icon>, label: &str, shortcut: &str) -> bool {
-    let text = format!("      {label}");
-    let r = ui.add_enabled(enabled, egui::Button::new(text).shortcut_text(shortcut).min_size(vec2(230.0, 0.0)));
-    if let Some(i) = icon {
-        let rect = Rect::from_center_size(pos2(r.rect.left() + 14.0, r.rect.center().y), vec2(15.0, 15.0));
-        let tint = (!enabled).then(|| ui.visuals().weak_text_color().gamma_multiply(0.5));
-        paint(ui.painter(), rect, i, ui.visuals().dark_mode, tint);
-    }
+    let atoms = (icon_atom(icon, enabled), label);
+    let r = ui.add_enabled(enabled, egui::Button::new(atoms).shortcut_text(keys(shortcut)).min_size(vec2(230.0, 0.0)));
     if r.clicked() {
         ui.close();
         return true;

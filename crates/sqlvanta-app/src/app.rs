@@ -1270,12 +1270,12 @@ impl SqlVantaApp {
                 add(ui, is_query, None, "Open in current tab…", Do::Tab(Cmd::OpenHere));
                 add(ui, on, Some(Icon::Save), "Save", Do::Tab(Cmd::Save));
                 add(ui, is_query, None, "Save as…", Do::Tab(Cmd::SaveAs));
-                ui.menu_button("      Recent SQL files", |ui| {
+                ui.menu_button(crate::icons::indented("Recent SQL files"), |ui| {
                     for p in recent_menu(ui, Recent::load(&self.data_dir).sql) {
                         add(ui, true, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
                     }
                 });
-                ui.menu_button("      Recent schema design files", |ui| {
+                ui.menu_button(crate::icons::indented("Recent schema design files"), |ui| {
                     for p in recent_menu(ui, Recent::load(&self.data_dir).designs) {
                         add(ui, on, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
                     }
@@ -1289,7 +1289,7 @@ impl SqlVantaApp {
                 ui.separator();
                 add(ui, on, None, "Disconnect", Do::Disconnect);
                 add(ui, on, None, "Disconnect all", Do::DisconnectAll);
-                add(ui, true, None, "Lock (disconnect and close the vault)", Do::Lock);
+                add(ui, true, None, "Lock (disconnect and ask for the master password)", Do::Lock);
                 ui.separator();
                 add(ui, true, None, "Exit", Do::Quit);
             });
@@ -1313,12 +1313,12 @@ impl SqlVantaApp {
                 add(ui, is_query, None, "Replace…", t(Cmd::Replace));
                 add(ui, is_query, None, "Go to line…", t(Cmd::Goto));
                 ui.separator();
-                ui.menu_button("      SQL formatter", |ui| {
+                ui.menu_button(crate::icons::indented("SQL formatter"), |ui| {
                     add(ui, is_query, Some(Icon::Format), "Format current query", t(Cmd::FormatCurrent));
                     add(ui, is_query, None, "Format selected query", t(Cmd::FormatSelected));
                     add(ui, is_query, None, "Format all queries", t(Cmd::FormatAll));
                 });
-                ui.menu_button("      Advanced", |ui| {
+                ui.menu_button(crate::icons::indented("Advanced"), |ui| {
                     add(ui, is_query, None, "Make selection upper case", t(Cmd::Upper));
                     add(ui, is_query, None, "Make selection lower case", t(Cmd::Lower));
                     add(ui, is_query, None, "Comment lines", t(Cmd::Comment));
@@ -1350,7 +1350,7 @@ impl SqlVantaApp {
                 for c in [ObjCmd::CreateDatabase, ObjCmd::AlterDatabase] {
                     obj(ui, c);
                 }
-                ui.menu_button("      Create", |ui| {
+                ui.menu_button(crate::icons::indented("Create"), |ui| {
                     for k in [
                         ObjectKind::Table,
                         ObjectKind::View,
@@ -1362,7 +1362,7 @@ impl SqlVantaApp {
                         obj(ui, ObjCmd::Create(k));
                     }
                 });
-                ui.menu_button("      More database operations", |ui| {
+                ui.menu_button(crate::icons::indented("More database operations"), |ui| {
                     for c in [ObjCmd::DropDatabase, ObjCmd::TruncateDatabase, ObjCmd::EmptyDatabase, ObjCmd::RenameDatabase] {
                         obj(ui, c);
                     }
@@ -1377,7 +1377,7 @@ impl SqlVantaApp {
                 }
             });
             ui.menu_button("Table", |ui| {
-                ui.menu_button("      Paste SQL statement", |ui| {
+                ui.menu_button(crate::icons::indented("Paste SQL statement"), |ui| {
                     for p in [Paste::Insert, Paste::Update, Paste::Delete, Paste::Select] {
                         obj(ui, ObjCmd::Paste(p));
                     }
@@ -1393,7 +1393,7 @@ impl SqlVantaApp {
                 ] {
                     obj(ui, c);
                 }
-                ui.menu_button("      More table operations", |ui| {
+                ui.menu_button(crate::icons::indented("More table operations"), |ui| {
                     for c in [
                         ObjCmd::Rename,
                         ObjCmd::Truncate,
@@ -1408,7 +1408,7 @@ impl SqlVantaApp {
                         obj(ui, c);
                     }
                 });
-                ui.menu_button("      Table diagnostics", |ui| {
+                ui.menu_button(crate::icons::indented("Table diagnostics"), |ui| {
                     for d in Diagnostic::ALL {
                         obj(ui, ObjCmd::Diagnostics(d));
                     }
@@ -1434,7 +1434,7 @@ impl SqlVantaApp {
                         ObjectKind::Trigger => "Trigger",
                         _ => "Event",
                     };
-                    ui.menu_button(format!("      {word}"), |ui| {
+                    ui.menu_button(crate::icons::indented(word), |ui| {
                         obj(ui, ObjCmd::Create(k));
                         if mine {
                             for c in [ObjCmd::Alter, ObjCmd::Rename, ObjCmd::Drop, ObjCmd::ShowCreate, ObjCmd::CopyName] {
@@ -1450,7 +1450,7 @@ impl SqlVantaApp {
                     _ => None,
                 };
                 if let Some(word) = part {
-                    ui.menu_button(format!("      {word}"), |ui| {
+                    ui.menu_button(crate::icons::indented(word), |ui| {
                         for c in [ObjCmd::Add, ObjCmd::Alter, ObjCmd::Drop, ObjCmd::CopyName] {
                             obj(ui, c);
                         }
@@ -1462,7 +1462,7 @@ impl SqlVantaApp {
                 obj(ui, ObjCmd::Flush);
                 obj(ui, ObjCmd::Diagnostics(Diagnostic::Analyze));
                 obj(ui, ObjCmd::Restore);
-                ui.menu_button("      Users", |ui| {
+                ui.menu_button(crate::icons::indented("Users"), |ui| {
                     for c in [ObjCmd::AddUser, ObjCmd::EditUser, ObjCmd::Privileges] {
                         obj(ui, c);
                     }
@@ -1475,7 +1475,7 @@ impl SqlVantaApp {
                 obj(ui, ObjCmd::Processes);
                 obj(ui, ObjCmd::Dashboard);
                 ui.separator();
-                ui.menu_button("      Theme", |ui| {
+                ui.menu_button(crate::icons::indented("Theme"), |ui| {
                     for (t, l) in [(Theme::Light, "Light"), (Theme::Dark, "Dark"), (Theme::System, "Same as the system")] {
                         if ui.radio(self.settings.theme == t, l).clicked() {
                             picked_theme(ui, t);
@@ -1764,7 +1764,7 @@ impl SqlVantaApp {
                 } else if let Some(s) = w.and_then(|w| w.server.as_ref()) {
                     let info = s.session.info();
                     if s.session.profile().read_only {
-                        ui.label(RichText::new("READ-ONLY").strong().color(theme::WARNING));
+                        ui.label(RichText::new("READ-ONLY").strong().color(theme::warning()));
                         ui.separator();
                     }
                     if let Some((_, t)) = w.and_then(|w| w.tabs.get(w.active)).and_then(|t| t.transaction()) {
@@ -1778,7 +1778,7 @@ impl SqlVantaApp {
                         if !state.is_empty() {
                             let isolation = t.isolation.map_or("Server default", |i| i.label());
                             let points = if t.savepoints.is_empty() { "none".to_string() } else { t.savepoints.join(", ") };
-                            ui.label(RichText::new(state.join(" · ")).strong().color(theme::WARNING))
+                            ui.label(RichText::new(state.join(" · ")).strong().color(theme::warning()))
                                 .on_hover_text(format!("Isolation level: {isolation}\nSavepoints: {points}"));
                             ui.separator();
                         }
@@ -1862,8 +1862,8 @@ impl SqlVantaApp {
 
     fn dialogs(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         if let Some(c) = &self.confirm {
-            let label = if c.danger { RichText::new(&c.confirm_label).color(theme::DANGER) } else { RichText::new(&c.confirm_label) };
-            let title = if c.danger { RichText::new(format!("⚠ {}", c.title)).color(theme::DANGER) } else { RichText::new(&c.title) };
+            let label = if c.danger { RichText::new(&c.confirm_label).color(theme::danger()) } else { RichText::new(&c.confirm_label) };
+            let title = if c.danger { RichText::new(format!("⚠ {}", c.title)).color(theme::danger()) } else { RichText::new(&c.title) };
             match ask(ctx, "confirm", title, &c.message, label) {
                 Some(true) => {
                     if let Some(c) = self.confirm.take() {
@@ -1884,7 +1884,7 @@ impl SqlVantaApp {
                 _ => "Some of these tabs have unsaved changes or queries.".into(),
             };
             let what = if self.closing_transaction(c) { format!("{what} A transaction is open and will be rolled back.") } else { what };
-            let discard = RichText::new("Discard and close").color(theme::DANGER);
+            let discard = RichText::new("Discard and close").color(theme::danger());
             match ask(ctx, "close", RichText::new("Unsaved changes"), &format!("{what} Close anyway?"), discard) {
                 Some(true) => {
                     self.closing = None;
@@ -1982,7 +1982,7 @@ impl SqlVantaApp {
                             ] {
                                 // The keys of grids and of the SQL object browser.
                                 if self.nosql_kind().is_none() || matches!(k, "Esc" | "Ctrl+C" | "Ctrl+A") {
-                                    rows.push((k.into(), d.into()));
+                                    rows.push((crate::icons::keys(k), d.into()));
                                 }
                             }
                             rows.sort_by(|a, b| a.1.cmp(&b.1));
@@ -2240,6 +2240,9 @@ impl eframe::App for SqlVantaApp {
         if let Some(d) = self.devshot.as_mut().filter(|_| self.script.is_none()) {
             d.frame(&ctx);
         }
+        if let Some(size) = self.script.as_mut().and_then(|s| s.font.take()) {
+            self.settings.font_size = size;
+        }
         let key = (self.settings.theme, (self.settings.font_size * 10.0) as u32);
         if self.applied_theme != Some(key) {
             theme::apply(&ctx, self.settings.theme, self.settings.font_size);
@@ -2281,7 +2284,7 @@ impl eframe::App for SqlVantaApp {
             && !self.closing_transaction(Closing::Quit)
         {
             self.lock();
-            self.toasts.info("The vault was locked after inactivity.");
+            self.toasts.info("SQLvanta was locked after inactivity.");
             return;
         }
 
@@ -2406,7 +2409,7 @@ impl eframe::App for SqlVantaApp {
                 None => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.35);
-                        if ui.button("New query editor  (Ctrl+T)").clicked() {
+                        if ui.button(crate::icons::keys("New query editor  (Ctrl+T)")).clicked() {
                             todo.push(Do::NewQuery);
                         }
                     });

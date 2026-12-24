@@ -8,9 +8,31 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals
 use sqlvanta_core::config::{Fonts, Settings, Theme};
 
 pub const ACCENT: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6);
-pub const SUCCESS: Color32 = Color32::from_rgb(0x22, 0xa0, 0x6b);
-pub const WARNING: Color32 = Color32::from_rgb(0xe0, 0x9b, 0x1a);
-pub const DANGER: Color32 = Color32::from_rgb(0xe0, 0x4f, 0x4f);
+
+/// Whether the dark theme is applied.
+static DARK: AtomicBool = AtomicBool::new(false);
+
+/// Colours of messages. They are used for text, so each theme has its own:
+/// one that reads on white is too dim on black and the other way round.
+pub fn success() -> Color32 {
+    message(Color32::from_rgb(0x15, 0x78, 0x4b), Color32::from_rgb(0x3f, 0xc1, 0x88))
+}
+
+pub fn warning() -> Color32 {
+    message(Color32::from_rgb(0x95, 0x58, 0x00), Color32::from_rgb(0xe8, 0xa9, 0x3a))
+}
+
+pub fn danger() -> Color32 {
+    message(Color32::from_rgb(0xc4, 0x2b, 0x2b), Color32::from_rgb(0xf2, 0x78, 0x78))
+}
+
+fn message(light: Color32, dark: Color32) -> Color32 {
+    if DARK.load(Ordering::Relaxed) {
+        dark
+    } else {
+        light
+    }
+}
 
 /// Coloured strip behind the query and result tabs.
 pub fn strip(dark: bool) -> Color32 {
@@ -217,6 +239,7 @@ pub fn is_dark(theme: Theme, ctx: &egui::Context) -> bool {
 /// Apply the theme and font size to the context.
 pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
     let dark = is_dark(theme, ctx);
+    DARK.store(dark, Ordering::Relaxed);
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
     if dark {
         v.panel_fill = Color32::from_rgb(0x1b, 0x1e, 0x24);
@@ -233,7 +256,8 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
     // Also the colour of selected text, so it must stand out from the fill.
     let selected = if dark { Color32::from_rgb(0xe6, 0xef, 0xff) } else { Color32::from_rgb(0x0f, 0x2f, 0x5c) };
     v.selection.stroke = Stroke::new(1.0, selected);
-    v.hyperlink_color = ACCENT;
+    v.hyperlink_color = if dark { Color32::from_rgb(0x7d, 0xae, 0xfb) } else { Color32::from_rgb(0x1f, 0x5f, 0xd0) };
+    v.weak_text_color = Some(if dark { Color32::from_rgb(0x9f, 0xa8, 0xb7) } else { Color32::from_rgb(0x5a, 0x63, 0x70) });
     v.window_corner_radius = CornerRadius::same(4);
     v.menu_corner_radius = CornerRadius::same(3);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
@@ -318,7 +342,13 @@ pub fn install_fonts(ctx: &egui::Context, areas: &Fonts) {
     let load = |list: &[&str]| list.iter().find_map(|p| std::fs::read(p).ok());
     let mut fonts = FontDefinitions::default();
     if let Some(bytes) = load(UI) {
-        fonts.font_data.insert("system-ui".into(), Arc::new(FontData::from_owned(bytes)));
+        let mut data = FontData::from_owned(bytes);
+        // The Mac's font defaults to its drawing for large headings, whose
+        // letters are too close together at the size of an interface.
+        if cfg!(target_os = "macos") {
+            data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"opsz", 17.0)]);
+        }
+        fonts.font_data.insert("system-ui".into(), Arc::new(data));
         fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system-ui".into());
     }
     if let Some(bytes) = load(MONO) {

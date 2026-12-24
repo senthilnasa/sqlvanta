@@ -342,7 +342,7 @@ impl Calendar {
             }
         });
         if !self.error.is_empty() {
-            ui.colored_label(theme::DANGER, &self.error);
+            ui.colored_label(theme::danger(), &self.error);
         }
         ui.separator();
         ui.horizontal(|ui| {

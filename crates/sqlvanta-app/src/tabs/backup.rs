@@ -108,7 +108,7 @@ impl ObjectTree {
             return;
         }
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
             return;
         }
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter objects").desired_width(f32::INFINITY));
@@ -232,7 +232,7 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineK
         let (label, what) = if postgres { ("Include \"DROP SCHEMA\"", "schema") } else { ("Include \"DROP DATABASE\"", "database") };
         ui.checkbox(&mut o.drop_database, label);
         if o.drop_database {
-            ui.colored_label(theme::DANGER, format!("Running the script deletes the whole {what} first, with everything in it."));
+            ui.colored_label(theme::danger(), format!("Running the script deletes the whole {what} first, with everything in it."));
         }
     }
 
@@ -559,7 +559,7 @@ impl BackupTab {
                         }
                     });
                     if let Some(e) = &self.db_error {
-                        ui.colored_label(theme::DANGER, e);
+                        ui.colored_label(theme::danger(), e);
                     }
                     egui::ScrollArea::vertical().id_salt("bk_dbs").max_height(120.0).auto_shrink([false, true]).show(ui, |ui| {
                         for (name, on) in &mut self.dbs {
@@ -655,7 +655,7 @@ impl BackupTab {
                 // Only MySQL has events.
                 let events = if kind == EngineKind::MySql { format!("{} events, ", s.events) } else { String::new() };
                 ui.colored_label(
-                    theme::SUCCESS,
+                    theme::success(),
                     format!(
                         "Backup written to {}: {} {what}, {} tables, {} rows, {} views, {} routines, {} triggers, {events}{} in {:.1}s",
                         s.path.display(),
@@ -670,15 +670,15 @@ impl BackupTab {
                     ),
                 );
                 if !s.warnings.is_empty() {
-                    ui.label(RichText::new("Warnings").color(theme::WARNING).strong());
+                    ui.label(RichText::new("Warnings").color(theme::warning()).strong());
                     for w in &s.warnings {
-                        ui.label(RichText::new(w).color(theme::WARNING));
+                        ui.label(RichText::new(w).color(theme::warning()));
                     }
                 }
             }
             Some(Err(e)) => {
                 ui.add_space(6.0);
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             None => {}
         }
@@ -704,7 +704,7 @@ impl BackupTab {
         let read_only = self.server.session.profile().read_only;
         let busy = self.restore_run.is_some();
         if read_only {
-            ui.colored_label(theme::WARNING, "This connection is read-only; executing a script is disabled.");
+            ui.colored_label(theme::warning(), "This connection is read-only; executing a script is disabled.");
         }
         ui.add_enabled_ui(!busy && !read_only, |ui| {
             egui::Grid::new("rs_fields").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
@@ -792,7 +792,7 @@ impl BackupTab {
         match &self.restore_result {
             Some(Ok(s)) => {
                 ui.add_space(6.0);
-                let colour = if s.ok() { theme::SUCCESS } else { theme::WARNING };
+                let colour = if s.ok() { theme::success() } else { theme::warning() };
                 let state = if s.cancelled {
                     "Stopped"
                 } else if s.aborted {
@@ -801,7 +801,7 @@ impl BackupTab {
                     "Finished"
                 };
                 if s.rolled_back {
-                    ui.colored_label(theme::WARNING, "The script's transaction was rolled back: nothing was changed.");
+                    ui.colored_label(theme::warning(), "The script's transaction was rolled back: nothing was changed.");
                 }
                 ui.colored_label(
                     colour,
@@ -825,7 +825,7 @@ impl BackupTab {
                             for f in &s.failed {
                                 ui.label(f.index.to_string());
                                 ui.label(RichText::new(&f.sql).monospace());
-                                ui.colored_label(theme::DANGER, &f.error);
+                                ui.colored_label(theme::danger(), &f.error);
                                 ui.end_row();
                             }
                         });
@@ -834,7 +834,7 @@ impl BackupTab {
             }
             Some(Err(e)) => {
                 ui.add_space(6.0);
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             None => {}
         }
@@ -858,7 +858,7 @@ impl BackupTab {
                     target
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Execute").color(theme::DANGER)).clicked() {
+                    if ui.button(RichText::new("Execute").color(theme::danger())).clicked() {
                         decision = Some(true);
                     }
                     if ui.button("Cancel").clicked() {
@@ -896,7 +896,9 @@ impl BackupTab {
                     });
                 }
             }
-            if ui.add_enabled(!busy && !read_only, egui::Button::new(RichText::new("♻ Restore from file…").color(theme::DANGER))).clicked()
+            if ui
+                .add_enabled(!busy && !read_only, egui::Button::new(RichText::new("♻ Restore from file…").color(theme::danger())))
+                .clicked()
             {
                 if let Some(p) = rfd::FileDialog::new().add_filter("SQLite", &["sqlite", "sqlite3", "db", "bak"]).pick_file() {
                     self.confirm_lite_restore = Some(p);
@@ -904,17 +906,17 @@ impl BackupTab {
             }
         });
         if read_only {
-            ui.colored_label(theme::WARNING, "This connection is read-only; restoring is disabled.");
+            ui.colored_label(theme::warning(), "This connection is read-only; restoring is disabled.");
         }
         if busy {
             ui.add(egui::ProgressBar::new(0.0).animate(true));
         }
         match &self.lite_message {
             Some(Ok(m)) => {
-                ui.colored_label(theme::SUCCESS, m);
+                ui.colored_label(theme::success(), m);
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             None => {}
         }
@@ -928,7 +930,7 @@ impl BackupTab {
                     p.display()
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Restore").color(theme::DANGER)).clicked() {
+                    if ui.button(RichText::new("Restore").color(theme::danger())).clicked() {
                         decision = Some(true);
                     }
                     if ui.button("Cancel").clicked() {

@@ -257,12 +257,12 @@ pub fn confirm<T>(ctx: &egui::Context, id: egui::Id, pending: &mut Option<Ask<T>
     let mut answer = None;
     egui::Modal::new(id.with("ask")).show(ctx, |ui| {
         ui.set_max_width(480.0);
-        ui.heading(RichText::new(format!("⚠ {}", ask.title)).color(theme::DANGER));
+        ui.heading(RichText::new(format!("⚠ {}", ask.title)).color(theme::danger()));
         ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.label(&ask.message));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button(RichText::new(&ask.ok).color(theme::DANGER)).clicked() {
+            if ui.button(RichText::new(&ask.ok).color(theme::danger())).clicked() {
                 answer = Some(true);
             }
             if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -327,7 +327,7 @@ impl Job {
 /// A line of error text, when there is one.
 pub fn error_label(ui: &mut egui::Ui, error: &str) {
     if !error.is_empty() {
-        ui.label(RichText::new(error).color(theme::DANGER));
+        ui.label(RichText::new(error).color(theme::danger()));
     }
 }
 

@@ -45,12 +45,12 @@ pub fn transaction_menu(ui: &mut egui::Ui, txn: Option<&(Dialect, TxnState)>) ->
             }
         } else {
             let why = "This database engine has no such statement.";
-            ui.add_enabled(false, egui::Button::new(format!("      {label}"))).on_disabled_hover_text(why);
+            ui.add_enabled(false, egui::Button::new(crate::icons::indented(label))).on_disabled_hover_text(why);
         }
     };
     let open = state.open;
     add(ui, !open, Some(Icon::TxnStart), "Start transaction", "", TxnCommand::Start(StartMode::Plain));
-    ui.menu_button("      Start with…", |ui| {
+    ui.menu_button(crate::icons::indented("Start with…"), |ui| {
         add(ui, !open, None, "Consistent snapshot", "", TxnCommand::Start(StartMode::ConsistentSnapshot));
         add(ui, !open, None, "Read only", "", TxnCommand::Start(StartMode::ReadOnly));
         add(ui, !open, None, "Read write", "", TxnCommand::Start(StartMode::ReadWrite));
@@ -59,13 +59,13 @@ pub fn transaction_menu(ui: &mut egui::Ui, txn: Option<&(Dialect, TxnState)>) ->
     let pending = open || !state.autocommit;
     add(ui, pending, Some(Icon::Commit), "Commit", "", TxnCommand::Commit(End::Plain));
     add(ui, pending, Some(Icon::Rollback), "Rollback", "", TxnCommand::Rollback(End::Plain));
-    ui.menu_button("      Commit with…", |ui| {
+    ui.menu_button(crate::icons::indented("Commit with…"), |ui| {
         for (l, e) in [("And chain", End::Chain), ("And no chain", End::NoChain), ("Release", End::Release), ("No release", End::NoRelease)]
         {
             add(ui, pending, None, l, "", TxnCommand::Commit(e));
         }
     });
-    ui.menu_button("      Rollback with…", |ui| {
+    ui.menu_button(crate::icons::indented("Rollback with…"), |ui| {
         for (l, e) in [("And chain", End::Chain), ("And no chain", End::NoChain), ("Release", End::Release), ("No release", End::NoRelease)]
         {
             add(ui, pending, None, l, "", TxnCommand::Rollback(e));
@@ -75,12 +75,12 @@ pub fn transaction_menu(ui: &mut egui::Ui, txn: Option<&(Dialect, TxnState)>) ->
     add(ui, open, None, "Create savepoint…", "", TxnCommand::Savepoint(String::new()));
     let names: Vec<&String> = state.savepoints.iter().rev().collect();
     ui.add_enabled_ui(on && !names.is_empty(), |ui| {
-        ui.menu_button("      Rollback to savepoint", |ui| {
+        ui.menu_button(crate::icons::indented("Rollback to savepoint"), |ui| {
             for n in &names {
                 add(ui, true, None, n, "", TxnCommand::RollbackTo(n.to_string()));
             }
         });
-        ui.menu_button("      Release savepoint", |ui| {
+        ui.menu_button(crate::icons::indented("Release savepoint"), |ui| {
             for n in &names {
                 add(ui, true, None, n, "", TxnCommand::ReleaseSavepoint(n.to_string()));
             }
@@ -93,7 +93,7 @@ pub fn transaction_menu(ui: &mut egui::Ui, txn: Option<&(Dialect, TxnState)>) ->
         .add_enabled(on && supported, egui::Checkbox::new(&mut auto, "Autocommit"))
         .on_disabled_hover_text("This database engine has no autocommit setting.");
     let toggled = r.changed();
-    ui.menu_button("      Isolation level", |ui| {
+    ui.menu_button(crate::icons::indented("Isolation level"), |ui| {
         for level in Isolation::ALL {
             let c = TxnCommand::Isolation(level);
             let enabled = on && c.sql(*dialect).is_some();

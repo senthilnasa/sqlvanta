@@ -431,7 +431,7 @@ impl SearchTab {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(theme::DANGER, e);
+            ui.colored_label(theme::danger(), e);
         }
         let _ = ctx;
     }
@@ -459,10 +459,10 @@ impl SearchTab {
             let limit = if p.hits.len() >= MAX_HITS { " (the limit; narrow the search)" } else { "" };
             ui.label(RichText::new(format!("{} match(es){limit}", p.hits.len())).strong());
             if !p.errors.is_empty() {
-                ui.colored_label(theme::DANGER, format!("{} table(s) failed", p.errors.len())).on_hover_text(p.errors.join("\n"));
+                ui.colored_label(theme::danger(), format!("{} table(s) failed", p.errors.len())).on_hover_text(p.errors.join("\n"));
             }
             if !p.notes.is_empty() {
-                ui.colored_label(theme::WARNING, "Some tables have more matches").on_hover_text(p.notes.join("\n"));
+                ui.colored_label(theme::warning(), "Some tables have more matches").on_hover_text(p.notes.join("\n"));
             }
         });
         if p.hits.is_empty() {

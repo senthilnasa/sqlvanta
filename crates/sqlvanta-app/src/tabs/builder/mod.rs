@@ -620,7 +620,7 @@ impl QueryBuilderTab {
             if ui.button("Open…").clicked() {
                 self.open(ui.ctx());
             }
-            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("Save")).on_hover_text("Ctrl+S").clicked() {
+            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("Save")).on_hover_text(crate::icons::keys("Ctrl+S")).clicked() {
                 self.save(ui.ctx(), false);
             }
             if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("Save as…")).clicked() {
@@ -644,7 +644,7 @@ impl QueryBuilderTab {
         });
         if let Some(n) = self.notice.clone() {
             ui.horizontal(|ui| {
-                ui.colored_label(theme::WARNING, n);
+                ui.colored_label(theme::warning(), n);
                 if ui.small_button("✖").clicked() {
                     self.notice = None;
                 }
@@ -701,7 +701,7 @@ impl QueryBuilderTab {
         ui.separator();
         let Some(cat) = &self.catalog else {
             if let Some(e) = &self.load_err {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             } else {
                 ui.spinner();
             }
@@ -712,7 +712,7 @@ impl QueryBuilderTab {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (name, is_view) in cat.tables.iter().filter(|(n, _)| f.is_empty() || n.to_lowercase().contains(&f)) {
                 let text = if *is_view { format!("👁 {name}") } else { format!("⊞ {name}") };
-                let r = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click_and_drag()));
+                let r = ui.add(egui::Label::new(text).truncate().selectable(false).sense(Sense::click_and_drag()));
                 if r.double_clicked() {
                     add = Some(name.clone());
                 }
@@ -796,7 +796,7 @@ impl QueryBuilderTab {
                             j.pairs.push((a_cols.first().cloned().unwrap_or_default(), b_cols.first().cloned().unwrap_or_default()));
                         }
                         ui.separator();
-                        if ui.button(RichText::new("Delete join").color(theme::DANGER)).clicked() {
+                        if ui.button(RichText::new("Delete join").color(theme::danger())).clicked() {
                             delete = true;
                         }
                     });
@@ -850,7 +850,7 @@ impl QueryBuilderTab {
                 }
             }
             for w in sqlgen::warnings(spec) {
-                ui.colored_label(theme::WARNING, format!("⚠ {w}"));
+                ui.colored_label(theme::warning(), format!("⚠ {w}"));
             }
         });
         match self.bottom {
@@ -879,7 +879,7 @@ impl QueryBuilderTab {
                 ui.weak("Press Run to execute the query.");
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(), e);
             }
             Some(Ok(rs)) => {
                 ui.weak(format!(
