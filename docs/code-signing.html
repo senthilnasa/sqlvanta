@@ -4,19 +4,19 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Code Signing Policy &amp; Privacy — SQLvanta</title>
-  <meta name="description" content="How SQLvanta releases are built, approved and signed with the SignPath Foundation, and what data the program sends.">
+  <meta name="description" content="How SQLvanta releases are built, checked and published, and what data the program sends.">
   <meta name="author" content="Senthilnasa">
   <link rel="canonical" href="https://sqlvanta.senthilnasa.me/code-signing.html">
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sqlvanta.senthilnasa.me/code-signing.html">
   <meta property="og:title" content="SQLvanta code signing policy">
-  <meta property="og:description" content="How SQLvanta releases are built, approved and signed with the SignPath Foundation, and what data the program sends.">
+  <meta property="og:description" content="How SQLvanta releases are built, checked and published, and what data the program sends.">
   <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="SQLvanta code signing policy">
-  <meta name="twitter:description" content="How SQLvanta releases are built, approved and signed with the SignPath Foundation, and what data the program sends.">
+  <meta name="twitter:description" content="How SQLvanta releases are built, checked and published, and what data the program sends.">
   <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -170,20 +170,19 @@
 
     <section class="page-hero">
       <h1>Code signing policy</h1>
-      <p>How SQLvanta releases are built, approved and signed, and what data the program sends.</p>
+      <p>How SQLvanta releases are built, checked and published, and what data the program sends.</p>
     </section>
 
     <section class="policy">
       <h2>Signing</h2>
-      <p>SQLvanta uses the <a href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a> for code signing. <strong>This is being set up: releases are not signed yet</strong>, so Windows shows "Unknown publisher". For signed releases:</p>
-      <p>Free code signing provided by <a href="https://signpath.io" target="_blank" rel="noopener">SignPath.io</a>, certificate by <a href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a>.</p>
-      <p>Windows then shows "SignPath Foundation" as the publisher. macOS and Linux packages are not signed with this certificate.</p>
+      <p><strong>Releases are not signed yet.</strong> Windows shows "Unknown publisher" when you start the installer, and macOS may ask you to allow the app because Apple has not notarized it.</p>
+      <p>To check a download, compare its SHA-256 checksum with the one shown next to the file on <a href="https://github.com/senthilnasa/sqlvanta/releases" target="_blank" rel="noopener">GitHub Releases</a>.</p>
 
       <h2>How a release is made</h2>
       <ul>
         <li>Everything is built from the <a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">public source code</a> by the <a href="https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml" target="_blank" rel="noopener">Build &amp; Release</a> workflow on GitHub's own machines. Nothing built on a private computer is published.</li>
         <li>The tests have to pass on Windows, macOS and Linux first.</li>
-        <li>Each release is approved for signing by hand.</li>
+        <li>Each release is started by hand by the approver named below.</li>
       </ul>
 
       <h2>Team roles</h2>
@@ -212,7 +211,6 @@
   <!-- Footer -->
   <footer style="text-align:center;padding:2rem;color:var(--text-secondary);font-size:0.85rem;border-top:1px solid rgba(255,255,255,0.07);margin-top:2rem;">
     <p>© 2026 SQLvanta by <a href="https://senthilnasa.me" style="color:var(--brand-primary);text-decoration:none;">Senthilnasa</a> · <a href="https://github.com/senthilnasa/sqlvanta" style="color:var(--brand-primary);text-decoration:none;">GitHub</a> · <a href="code-signing.html" style="color:var(--text-secondary);text-decoration:none;">Code signing policy</a> · <a href="code-signing.html#privacy" style="color:var(--text-secondary);text-decoration:none;">Privacy</a> · <a href="sitemap.xml" style="color:var(--text-secondary);text-decoration:none;">Sitemap</a></p>
-    <p style="margin-top:0.4rem;">Code signing through the <a href="https://signpath.org" target="_blank" rel="noopener" style="color:var(--brand-primary);text-decoration:none;">SignPath Foundation</a> is being set up.</p>
   </footer>
 </body>
 </html>
