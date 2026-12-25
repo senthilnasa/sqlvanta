@@ -386,6 +386,52 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
     assert_eq!(prepared.tables, (1, 1));
 }
 
+#[tokio::test]
+async fn other_servers_shapes_are_understood() {
+    let url_of = |reply: Reply| async move { serve(reply).await.0 };
+    for (body, want) in [
+        (r#"[{"error":{"code":400,"message":"API key not valid"}}]"#, "API key not valid"),
+        (r#"{"detail":"Unsupported model"}"#, "Unsupported model"),
+        (r#"{"detail":[{"loc":["body"],"msg":"field required"}]}"#, "field required"),
+        (r#"{"code":7,"why":"quota"}"#, r#"{"code":7,"why":"quota"}"#),
+    ] {
+        let url = url_of(status("418 Teapot", "", body)).await;
+        let want = AssistError::Server { status: 418, message: want.into() };
+        assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await.0, Err(want));
+    }
+    // A redirect is named, not followed.
+    let url = url_of(status("307 Temporary Redirect", "Location: https://elsewhere.example/v1?t=1\r\n", "")).await;
+    let shown = ask(ProviderKind::OpenAiCompatible, &url, Some("k")).await.0.unwrap_err().to_string();
+    assert!(shown.contains("moved to https://elsewhere.example/v1.") && !shown.contains("t=1"), "{shown}");
+    // A server that does not stream.
+    let json = "Content-Type: application/json\r\n";
+    let body = r#"{"choices":[{"message":{"role":"assistant","content":"<think>hm</think>whole"},"finish_reason":"stop"}]}"#;
+    let url = url_of(status("200 OK", json, body)).await;
+    assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await, (Ok(Finish::Complete), "whole".into()));
+    let body = r#"{"content":[{"type":"text","text":"whole"}],"stop_reason":"max_tokens"}"#;
+    let url = url_of(status("200 OK", json, body)).await;
+    assert_eq!(ask(ProviderKind::Anthropic, &url, Some("k")).await, (Ok(Finish::Truncated), "whole".into()));
+    // A refusal in its own field.
+    let body = "data: {\"choices\":[{\"delta\":{\"refusal\":\"I will not.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let url = url_of(streamed(body, 64)).await;
+    assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await, (Ok(Finish::Refused), "I will not.".into()));
+}
+
+#[tokio::test]
+async fn inline_reasoning_is_not_shown() {
+    let event = |t: &str| format!("data: {}\n\n", serde_json::json!({"choices": [{"delta": {"content": t}}]}));
+    for (pieces, want) in [
+        (vec!["<th", "ink>a <b> c</thi", "nk>\n\nSELECT", " 1"], "SELECT 1"),
+        (vec!["<", "p> is html"], "<p> is html"),
+        (vec!["x <think>kept</think>"], "x <think>kept</think>"),
+        (vec!["<thi"], "<thi"),
+    ] {
+        let body: String = pieces.iter().map(|p| event(p)).collect();
+        let (url, _) = serve(streamed(&format!("{body}data: [DONE]\n\n"), 4096)).await;
+        assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await, (Ok(Finish::Complete), want.into()), "{pieces:?}");
+    }
+}
+
 /// An Ollama server with a model that reads `context` tokens.
 async fn ollama(context: u32, answer: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
     serve_by(move |request| {

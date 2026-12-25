@@ -97,6 +97,9 @@ enum Body {
 pub struct Response {
     pub status: u16,
     pub retry_after: Option<u64>,
+    /// `Content-Type` in lower case, and where a redirect points.
+    pub content_type: String,
+    pub location: Option<String>,
     io: Box<dyn Stream>,
     /// Read past the head, not yet handed out.
     pending: Vec<u8>,
@@ -328,6 +331,7 @@ async fn exchange(
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| AssistError::Protocol("this is not an HTTP server".into()))?;
     let (mut length, mut chunked, mut retry_after) = (None, false, None);
+    let (mut content_type, mut location) = (String::new(), None);
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
@@ -335,6 +339,9 @@ async fn exchange(
             "content-length" => length = value.parse().ok(),
             "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
             "retry-after" => retry_after = value.parse().ok(),
+            "content-type" => content_type = value.to_ascii_lowercase(),
+            // Without its query, which may hold a token.
+            "location" => location = value.split('?').next().map(|v| v.chars().take(200).collect()),
             _ => {}
         }
     }
@@ -344,7 +351,7 @@ async fn exchange(
         (false, None) => Body::UntilClose,
     };
     let pending = got.split_off(end + 4);
-    Ok(Response { status, retry_after, io, pending, body, idle, host })
+    Ok(Response { status, retry_after, content_type, location, io, pending, body, idle, host })
 }
 
 impl Response {

@@ -94,6 +94,16 @@ fn plain(name: &str) -> String {
     name.chars().map(|c| if c.is_control() { ' ' } else { c }).take(128).collect()
 }
 
+/// A name as it has to be written in SQL.
+fn name(n: &str, style: &Style) -> String {
+    let n = plain(n);
+    let folded = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$';
+    match style.quote_mixed_case && !n.chars().all(folded) {
+        true => format!("\"{}\"", n.replace('"', "\"\"")),
+        false => n,
+    }
+}
+
 /// A database comment as a short quoted note.
 fn note(comment: &str, clean: &dyn Fn(&str) -> String) -> String {
     if comment.is_empty() {
@@ -112,14 +122,14 @@ fn mentioned(words: &std::collections::HashSet<String>, name: &str) -> bool {
 }
 
 fn describe(t: &TableInfo, style: &Style) -> String {
-    let mut out = format!("{} {} (", if t.is_view { "view" } else { "table" }, plain(&t.name));
+    let mut out = format!("{} {} (", if t.is_view { "view" } else { "table" }, name(&t.name, style));
     let columns: Vec<String> = t
         .columns
         .iter()
         .take(MAX_COLUMNS)
         .map(|(n, ty, pk)| {
             let comment = note(t.column_comments.get(n).map_or("", String::as_str), style.clean);
-            format!("{} {}{}{comment}", plain(n), plain(ty), if *pk { " pk" } else { "" })
+            format!("{} {}{}{comment}", name(n, style), plain(ty), if *pk { " pk" } else { "" })
         })
         .collect();
     out.push_str(&columns.join(", "));
@@ -133,8 +143,8 @@ fn describe(t: &TableInfo, style: &Style) -> String {
         out.push_str(&format!("  {}\n", plain(i)));
     }
     for f in &t.foreign_keys {
-        let list = |v: &[String]| v.iter().map(|s| plain(s)).collect::<Vec<_>>().join(", ");
-        out.push_str(&format!("  fk ({}) -> {}({})\n", list(&f.columns), plain(&f.ref_table), list(&f.ref_columns)));
+        let list = |v: &[String]| v.iter().map(|s| name(s, style)).collect::<Vec<_>>().join(", ");
+        out.push_str(&format!("  fk ({}) -> {}({})\n", list(&f.columns), name(&f.ref_table, style), list(&f.ref_columns)));
     }
     out
 }
@@ -153,11 +163,13 @@ pub(super) struct Style<'a> {
     pub picked: &'a [String],
     /// Applied to comments, which are free text.
     pub clean: &'a dyn Fn(&str) -> String,
+    /// Write names that are not plain lower case in double quotes.
+    pub quote_mixed_case: bool,
 }
 
 impl Default for Style<'_> {
     fn default() -> Self {
-        Self { picked: &[], clean: &|s| s.to_string() }
+        Self { picked: &[], clean: &|s| s.to_string(), quote_mixed_case: false }
     }
 }
 
@@ -210,7 +222,7 @@ pub(super) fn build_styled(schema: &Schema, mentions: &[&str], focus: Option<&st
                 out.relevant.push(t.name.clone());
             }
         } else {
-            left_out.push(plain(&t.name));
+            left_out.push(name(&t.name, style));
         }
     }
     if !left_out.is_empty() {
@@ -330,6 +342,17 @@ mod tests {
         let c = build_styled(&s, &[], None, 5000, &Style { clean: &hide, ..Default::default() });
         let want = "table t (id int pk, a int not null \"net 'total' of <hidden>\", b int) \"Ledger\"\n  unique index t_a (a, b)\n";
         assert_eq!(c.text, want);
+    }
+
+    #[test]
+    fn mixed_case_names_are_quoted_for_postgres() {
+        let mut t = table("OrderLine", &["Customer"]);
+        t.columns[1].0 = "Unit Price".into();
+        let s = Schema { tables: vec![t, table("plain_one", &[])] };
+        let c = build_styled(&s, &[], None, 5000, &Style { quote_mixed_case: true, ..Default::default() });
+        assert!(c.text.contains("table \"OrderLine\" (id int pk, \"Unit Price\" varchar(200))"), "{}", c.text);
+        assert!(c.text.contains("fk (\"Customer_id\") -> \"Customer\"(id)") && c.text.contains("table plain_one (id int pk"));
+        assert!(build_schema(&s, &[], None, 5000).text.contains("table OrderLine ("));
     }
 
     #[test]

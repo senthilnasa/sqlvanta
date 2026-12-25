@@ -116,6 +116,8 @@ pub enum Finish {
 struct State {
     finish: Option<Finish>,
     done: bool,
+    /// The model said it will not, in the field for that.
+    refused: bool,
     /// Tokens of the request, as the server counted them.
     read: Option<u64>,
 }
@@ -221,7 +223,13 @@ impl Provider for OpenAi {
             state.read = Some(n);
         }
         let choice = &data["choices"][0];
-        text.push_str(choice["delta"]["content"].as_str().unwrap_or_default());
+        // A server that does not stream sends a `message` instead.
+        let said = if choice["delta"].is_null() { &choice["message"] } else { &choice["delta"] };
+        text.push_str(said["content"].as_str().unwrap_or_default());
+        if let Some(refusal) = said["refusal"].as_str().filter(|r| !r.is_empty()) {
+            text.push_str(refusal);
+            state.refused = true;
+        }
         match choice["finish_reason"].as_str() {
             Some("length") => state.finish = Some(Finish::Truncated),
             Some("content_filter") => state.finish = Some(Finish::Refused),
@@ -264,9 +272,74 @@ impl Ollama {
 
 /// The message of an error body, in any of the shapes servers use.
 fn message_of(v: &Value) -> String {
+    // Gemini wraps the error in a list.
+    let v = v.get(0).unwrap_or(v);
     let e = &v["error"];
-    let text = e["message"].as_str().or(e.as_str()).or(v["message"].as_str()).unwrap_or("no details");
+    let detail = &v["detail"];
+    let known = e["message"].as_str().or(e.as_str()).or(v["message"].as_str());
+    let text = known.or(detail.as_str()).or(detail[0]["msg"].as_str()).map(str::to_string);
+    let text =
+        text.unwrap_or_else(
+            || if v.is_null() || v.as_object().is_some_and(|o| o.is_empty()) { "no details".into() } else { v.to_string() },
+        );
     text.chars().take(300).collect()
+}
+
+/// Drops the reasoning some servers put at the start of an answer, between
+/// `<think>` and `</think>`, however it is cut into pieces.
+#[derive(Default)]
+struct Thinking {
+    held: String,
+    state: Think,
+}
+
+#[derive(Default, PartialEq)]
+enum Think {
+    #[default]
+    Start,
+    Inside,
+    Over,
+}
+
+impl Thinking {
+    const OPEN: &'static str = "<think>";
+    const CLOSE: &'static str = "</think>";
+
+    /// What of `piece` belongs to the answer.
+    fn feed(&mut self, piece: String) -> String {
+        if self.state == Think::Over {
+            return piece;
+        }
+        self.held.push_str(&piece);
+        if self.state == Think::Start {
+            let start = self.held.trim_start();
+            if start.starts_with(Self::OPEN) {
+                self.state = Think::Inside;
+            } else if Self::OPEN.starts_with(start) {
+                return String::new();
+            } else {
+                self.state = Think::Over;
+                return std::mem::take(&mut self.held);
+            }
+        }
+        match self.held.find(Self::CLOSE) {
+            Some(i) => {
+                self.state = Think::Over;
+                let rest = self.held[i + Self::CLOSE.len()..].trim_start().to_string();
+                self.held.clear();
+                rest
+            }
+            None => String::new(),
+        }
+    }
+
+    /// Text held back that turned out to be no reasoning.
+    fn finish(&mut self) -> String {
+        match self.state {
+            Think::Start => std::mem::take(&mut self.held),
+            _ => String::new(),
+        }
+    }
 }
 
 /// Send `chat` and pass the answer to `on_text` as it arrives. Cancelling
@@ -350,10 +423,15 @@ async fn run(
     if response.status != 200 {
         return Err(failure(&mut response, key.is_some()).await);
     }
+    // A server that ignores `stream` sends the whole answer as one body.
+    if response.content_type.starts_with("application/json") && request.path != "/api/chat" {
+        return whole(&mut response, provider, endpoint.kind, on_text).await;
+    }
 
     let lines = request.path == "/api/chat";
     let mut events = if lines { sse::Decoder::lines() } else { sse::Decoder::default() };
     let mut state = State::default();
+    let mut thinking = Thinking::default();
     let mut ended = false;
     while !state.done && !ended {
         let (batch, cut) = match response.chunk().await {
@@ -381,6 +459,12 @@ async fn run(
             }
             read?;
         }
+        if endpoint.kind == ProviderKind::OpenAiCompatible {
+            text = thinking.feed(text);
+        }
+        if state.done || ended {
+            text.push_str(&thinking.finish());
+        }
         if !text.is_empty() {
             on_text(&text);
         }
@@ -391,10 +475,63 @@ async fn run(
     if let Some(note) = state.read.and_then(|read| cut_short(chat, read)) {
         on_note(note);
     }
+    // A server that finishes without `[DONE]` or a closing line.
+    let held = thinking.finish();
+    if !held.is_empty() {
+        on_text(&held);
+    }
     match state.finish {
+        _ if state.refused => Ok(Finish::Refused),
         Some(f) => Ok(f),
         // `[DONE]` without a reason is how a few servers finish.
         None if state.done && endpoint.kind == ProviderKind::OpenAiCompatible => Ok(Finish::Complete),
+        None => Err(AssistError::Cut),
+    }
+}
+
+async fn read_body(response: &mut http::Response, most: usize) -> Vec<u8> {
+    let mut body = Vec::new();
+    while body.len() < most {
+        match response.chunk().await {
+            Ok(Some(b)) => body.extend(b),
+            _ => break,
+        }
+    }
+    body
+}
+
+/// An answer that came in one piece.
+async fn whole(
+    response: &mut http::Response,
+    provider: &dyn Provider,
+    kind: ProviderKind,
+    on_text: &mut (impl FnMut(&str) + Send),
+) -> Result<Finish, AssistError> {
+    let body = read_body(response, 4 * 1024 * 1024).await;
+    let value: Value = serde_json::from_slice(&body).map_err(|e| AssistError::Protocol(e.to_string()))?;
+    let mut state = State::default();
+    let mut text = String::new();
+    match kind {
+        ProviderKind::OpenAiCompatible => {
+            provider.event(&value, &mut state, &mut text)?;
+            let mut thinking = Thinking::default();
+            text = thinking.feed(text);
+            text.push_str(&thinking.finish());
+        }
+        ProviderKind::Anthropic => {
+            if !value["error"].is_null() {
+                return Err(AssistError::Server { status: 200, message: message_of(&value) });
+            }
+            let blocks = value["content"].as_array().into_iter().flatten();
+            text = blocks.filter_map(|b| b["text"].as_str()).collect();
+            let data = json!({"type": "message_delta", "delta": {"stop_reason": value["stop_reason"]}});
+            provider.event(&data, &mut state, &mut String::new())?;
+        }
+    }
+    on_text(&text);
+    match state.finish {
+        _ if state.refused => Ok(Finish::Refused),
+        Some(f) => Ok(f),
         None => Err(AssistError::Cut),
     }
 }
@@ -418,13 +555,12 @@ fn cut_short(chat: &Chat, read: u64) -> Option<String> {
 
 /// What a status other than 200 means.
 async fn failure(response: &mut http::Response, had_key: bool) -> AssistError {
-    let mut body = Vec::new();
-    while body.len() < 64 * 1024 {
-        match response.chunk().await {
-            Ok(Some(b)) => body.extend(b),
-            _ => break,
-        }
+    if let (300..=399, Some(to)) = (response.status, &response.location) {
+        // Not followed: the key belongs to the address it was saved for.
+        let message = format!("the address moved to {to}. If that is right, put it in Preferences, Assistant.");
+        return AssistError::Server { status: response.status, message };
     }
+    let body = read_body(response, 64 * 1024).await;
     let message = match serde_json::from_slice::<Value>(&body) {
         Ok(v) => message_of(&v),
         Err(_) => String::from_utf8_lossy(&body).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(),

@@ -83,16 +83,18 @@ pub fn user_message(action: Action, input: &Inputs, redactor: &Redactor) -> Resu
             if prompt.is_empty() {
                 return Err(if action == Action::Write { "Describe what the SQL should do." } else { "Type a question." });
             }
-            let mut out = if action == Action::Write {
+            let out = if action == Action::Write {
                 format!("Write SQL for this, with a short explanation:\n{prompt}\n")
             } else {
                 format!("{prompt}\n")
             };
+            // Cut before the SQL is wrapped, so that its closing tag stays.
+            let mut out = format!("{}\n", clip(&out));
             if !sql.is_empty() {
                 out.push_str("\nIn my editor:\n");
                 out.push_str(&part("sql", sql));
             }
-            return Ok(clip(&out));
+            return Ok(out);
         }
         Action::Explain => {
             need_sql()?;
@@ -187,7 +189,8 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
     let most = config.schema_limit();
     let schema_limit = left.map_or(most, |l| most.min(l.saturating_sub(used)));
     let clean = |s: &str| m.redactor.clean(s);
-    let style = Style { picked: m.picked, clean: &clean };
+    // PostgreSQL folds unquoted names to lower case.
+    let style = Style { picked: m.picked, clean: &clean, quote_mixed_case: m.dialect == "PostgreSQL" };
     let mentions = [m.inputs.prompt, m.inputs.sql, m.inputs.error];
     let context = m.schema.filter(|_| config.share_schema).map(|s| build_styled(s, &mentions, table, schema_limit, &style));
     let mut notes = recent(m.history, history_limit).1;
@@ -366,6 +369,14 @@ mod tests {
         assert!(notes[0].contains("shortened") && notes[1].starts_with("1 earlier exchange"));
         let short = Turn { sent: "q".into(), answer: "a".into() };
         assert!(recent(&[short.clone(), short], MAX_HISTORY_CHARS).1.is_empty());
+    }
+
+    #[test]
+    fn a_long_question_keeps_the_sql_whole() {
+        let long = "w".repeat(MAX_PART_CHARS * 2);
+        let i = Inputs { prompt: &long, sql: &long, ..Default::default() };
+        let out = user_message(Action::Chat, &i, &Redactor::default()).unwrap();
+        assert!(out.trim_end().ends_with("</sql>") && out.len() < 2 * MAX_PART_CHARS + 200);
     }
 
     #[test]
