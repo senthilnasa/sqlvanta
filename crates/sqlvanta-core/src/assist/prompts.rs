@@ -169,7 +169,7 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
     // Bytes the model can take, leaving it room for an answer.
     let room = m.fit.window.map(|w| (w as usize).saturating_sub(super::provider::LEAST_ANSWER_TOKENS) * BYTES_PER_TOKEN);
     let bare = chat_request(m.dialect, m.server_version, None, "", &[], 0, message.clone());
-    let left = room.map(|r| r.checked_sub(bare.system.len() + bare.messages.iter().map(|x| x.text.len()).sum::<usize>() + 100));
+    let left = room.map(|r| r.checked_sub(bare.system.len() + bare.messages.iter().map(|x| x.text.len()).sum::<usize>() + 200));
     let left = match left {
         Some(None) => return Err("This is too long for the model's context window. Send less, or choose a model with a longer context."),
         other => other.flatten(),
@@ -182,7 +182,7 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
         .schema
         .filter(|_| config.share_schema)
         .map(|s| build_schema(s, &[m.inputs.prompt, m.inputs.sql, m.inputs.error], table, schema_limit));
-    let mut notes = Vec::new();
+    let mut notes = recent(m.history, history_limit).1;
     if let (Some(window), Some(c)) = (m.fit.window, &context) {
         if schema_limit < MAX_SCHEMA_CHARS && c.included < c.total {
             notes.push(format!(
@@ -209,6 +209,49 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
     let tables = context.as_ref().map(|c| (c.included, c.total)).unwrap_or_default();
     let chat = chat_request(m.dialect, m.server_version, context.as_ref(), &samples, m.history, history_limit, message.clone());
     Ok(Prepared { chat, message, tables, missing_samples, notes })
+}
+
+/// The first `limit` bytes of `text`, saying that it was cut.
+fn shortened(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let end = (0..=limit).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    format!("{}\n… (cut off here)", &text[..end])
+}
+
+/// The earlier turns that go along, oldest first, and what to tell the user
+/// about the others. The last turn always goes, shortened if need be: without
+/// it "change that to last month" means nothing. A turn without an answer is
+/// not sent.
+fn recent(history: &[Turn], limit: usize) -> (Vec<Message>, Vec<String>) {
+    let mut turns = history.iter().rev().filter(|t| !t.answer.is_empty());
+    let (mut messages, mut notes) = (Vec::new(), Vec::new());
+    let Some(last) = turns.next() else { return (messages, notes) };
+    let (mut sent, mut answer) = (last.sent.clone(), last.answer.clone());
+    if sent.len() + answer.len() > limit {
+        sent = shortened(&sent, limit / 3);
+        answer = shortened(&answer, limit.saturating_sub(sent.len()));
+        notes.push("The last exchange is long and is sent shortened.".to_string());
+    }
+    let mut size = sent.len() + answer.len();
+    messages.push(Message { role: Role::Assistant, text: answer });
+    messages.push(Message { role: Role::User, text: sent });
+    let mut left_out = 0;
+    for t in turns {
+        size += t.sent.len() + t.answer.len();
+        if left_out > 0 || size > limit {
+            left_out += 1;
+            continue;
+        }
+        messages.push(Message { role: Role::Assistant, text: t.answer.clone() });
+        messages.push(Message { role: Role::User, text: t.sent.clone() });
+    }
+    if left_out > 0 {
+        notes.push(format!("{left_out} earlier exchange(s) are too long together and are not sent."));
+    }
+    messages.reverse();
+    (messages, notes)
 }
 
 /// The whole request: instructions with the schema, earlier turns that fit,
@@ -238,18 +281,7 @@ fn chat_request(
     if !samples.is_empty() {
         system.push_str(&format!("\n\n<samples>\n{samples}</samples>"));
     }
-    let mut messages = Vec::new();
-    let mut size = 0;
-    // Newest first, while they fit; a turn without an answer is not sent.
-    for t in history.iter().rev().filter(|t| !t.answer.is_empty()) {
-        size += t.sent.len() + t.answer.len();
-        if size > history_limit {
-            break;
-        }
-        messages.push(Message { role: Role::Assistant, text: t.answer.clone() });
-        messages.push(Message { role: Role::User, text: t.sent.clone() });
-    }
-    messages.reverse();
+    let mut messages = recent(history, history_limit).0;
     messages.push(Message { role: Role::User, text: message });
     Chat { system, messages }
 }
@@ -302,6 +334,19 @@ mod tests {
         assert!(!user_message(Action::Explain, &i, &r).unwrap().contains("boom"));
         let long = "x".repeat(MAX_PART_CHARS * 2);
         assert!(user_message(Action::Explain, &Inputs { sql: &long, ..none }, &r).unwrap().len() < MAX_PART_CHARS + 500);
+    }
+
+    #[test]
+    fn the_last_turn_always_goes_along() {
+        let turn = |n: usize| Turn { sent: format!("q{n}"), answer: "é".repeat(20_000) };
+        let (messages, notes) = recent(&[turn(1), turn(2)], MAX_HISTORY_CHARS);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text, "q2");
+        assert!(messages[1].text.ends_with("(cut off here)") && messages[1].text.len() <= MAX_HISTORY_CHARS + 30);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("shortened") && notes[1].starts_with("1 earlier exchange"));
+        let short = Turn { sent: "q".into(), answer: "a".into() };
+        assert!(recent(&[short.clone(), short], MAX_HISTORY_CHARS).1.is_empty());
     }
 
     #[test]
