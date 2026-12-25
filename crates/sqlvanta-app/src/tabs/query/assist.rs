@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, KeyboardShortcut, Modifiers, RichText};
 use sqlvanta_core::assist::{
-    self, compose, explainable, read_plan, read_samples, read_schema, Action, AssistConfig, AssistError, CancellationToken, Finish, Inputs,
-    Materials, Prepared, Redactor, Schema, Turn,
+    self, compose, explainable, read_plan, read_samples, read_schema, Action, AssistConfig, AssistError, CancellationToken, Finish, Fit,
+    Inputs, Materials, Prepared, ProviderKind, Redactor, Schema, ServerInfo, Turn,
 };
 
 use super::QueryTab;
@@ -33,6 +33,8 @@ struct Streaming {
     text: Arc<std::sync::Mutex<String>>,
     task: Task<Result<Finish, AssistError>>,
     cancel: CancellationToken,
+    /// Something the user should know about how the request was handled.
+    notice: Arc<std::sync::Mutex<String>>,
 }
 
 type Loaded<T> = Option<(String, Result<T, String>)>;
@@ -58,6 +60,9 @@ pub(super) struct Panel {
     plan: Loaded<String>,
     plan_task: Task<(String, Result<String, String>)>,
     plan_wanted: Option<(String, Instant)>,
+    /// What the compatible server and model are, by address and model.
+    server: Option<(String, ServerInfo)>,
+    server_task: Task<(String, ServerInfo)>,
     /// The request as it would be sent, and what it was made of.
     prepared: Option<(u64, Result<Prepared, String>)>,
     focus_input: bool,
@@ -112,11 +117,20 @@ impl Panel {
                     if matches!(result, Ok(Finish::Refused)) {
                         said.turn.sent.clear();
                     }
+                    let notice = s.notice.lock().unwrap().clone();
+                    if !notice.is_empty() {
+                        let note = said.note.take().map_or(notice.clone(), |(n, _)| format!("{n} {notice}"));
+                        said.note = Some((note, true));
+                    }
                 }
             }
             if done.is_some() {
                 self.stream = None;
             }
+        }
+        if let Some(found) = self.server_task.take() {
+            self.server = Some(found);
+            self.prepared = None;
         }
         if let Some((db, r)) = self.schema_task.take() {
             self.samples.clear();
@@ -135,6 +149,12 @@ impl Panel {
             self.prepared = None;
         }
     }
+}
+
+/// What a probe's answer belongs to.
+fn server_key(config: &AssistConfig) -> String {
+    let endpoint = config.endpoint();
+    format!("{}\n{}", endpoint.url, endpoint.model)
 }
 
 /// A part of an answer.
@@ -293,6 +313,7 @@ impl QueryTab {
             return;
         }
         self.assistant_load(ui.ctx(), &config);
+        self.assistant_probe(ui.ctx(), ctx, &config);
         let id = egui::Id::unique(self.id).with("assist-compose");
         egui::Panel::bottom(id).frame(egui::Frame::new()).resizable(false).show(ui, |ui| self.compose_ui(ui, ctx, &config));
         self.talk_ui(ui, ctx);
@@ -365,6 +386,29 @@ impl QueryTab {
                 (db, r)
             });
         }
+    }
+
+    /// Ask a compatible server what it is and how much its model reads. Only
+    /// the address the key is saved for gets the key, and nothing about the
+    /// database is sent.
+    fn assistant_probe(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig) {
+        let wanted = server_key(config);
+        let known = self.assist.server.as_ref().is_some_and(|s| s.0 == wanted);
+        if config.provider != ProviderKind::OpenAiCompatible || known || self.assist.server_task.is_running() {
+            return;
+        }
+        let key = ctx.vault.and_then(|v| v.get(&config.vault_entry()).ok().flatten());
+        let endpoint = config.endpoint();
+        self.assist.server_task = runtime::spawn(egui, async move {
+            let info = assist::probe(&endpoint, key.as_ref().map(|k| k.as_str())).await;
+            (wanted, info)
+        });
+    }
+
+    /// The server's answer to the probe, when it is for the present settings.
+    fn server_info(&self, config: &AssistConfig) -> Option<&ServerInfo> {
+        let wanted = server_key(config);
+        self.assist.server.as_ref().filter(|s| s.0 == wanted).map(|s| &s.1)
     }
 
     /// The statement and the error of the first statement that failed.
@@ -449,13 +493,17 @@ impl QueryTab {
             sql = one;
         }
         let table = if action == Action::Table { self.assist.table.clone() } else { String::new() };
+        if config.provider == ProviderKind::OpenAiCompatible && self.server_info(config).is_none() {
+            return wait("Asking the server about the model…");
+        }
+        let window = self.server_info(config).and_then(|i| i.context);
 
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (action, &self.assist.input, &sql, &error, &plan, &table, &self.database).hash(&mut h);
             (config.share_schema, config.share_samples, self.assist.samples.len(), self.assist.talk.len()).hash(&mut h);
-            (schema.tables.len(), self.assist.stream.is_some()).hash(&mut h);
+            (schema.tables.len(), self.assist.stream.is_some(), window).hash(&mut h);
             h.finish()
         };
         if self.assist.prepared.as_ref().is_none_or(|p| p.0 != key) {
@@ -470,6 +518,7 @@ impl QueryTab {
                     samples: &self.assist.samples,
                     redactor: &Redactor::for_profile(session.profile()),
                     history: &history,
+                    fit: Fit { window },
                     action,
                     inputs: Inputs { prompt: &self.assist.input, sql: &sql, error: &error, plan: &plan, table: &table },
                 },
@@ -574,6 +623,11 @@ impl QueryTab {
         if config.share_samples {
             ui.add(egui::Label::new(RichText::new("⚠ Sample rows of your tables are sent.").small().color(theme::warning())).wrap());
         }
+        if let Ok(p) = &prepared {
+            for note in &p.notes {
+                ui.add(egui::Label::new(RichText::new(note).small().color(theme::warning())).wrap());
+            }
+        }
         egui::CollapsingHeader::new("Context: what will be sent").id_salt(("assist-context", self.id)).show(ui, |ui| match &prepared {
             Ok(p) => {
                 let to = config.host().unwrap_or_default();
@@ -625,20 +679,24 @@ impl QueryTab {
                 format!("{}{about}{extra}", a.label())
             }
         };
-        let endpoint = config.endpoint();
+        let mut endpoint = config.endpoint();
+        // "Not Ollama" is asked again: the server may not have been up yet.
+        endpoint.server = self.server_info(config).filter(|i| i.ollama).cloned();
+        let notice = Arc::new(std::sync::Mutex::new(String::new()));
+        let said = notice.clone();
         let text = Arc::new(std::sync::Mutex::new(String::new()));
         let cancel = assist::CancellationToken::new();
         let (sink, stop, repaint, chat) = (text.clone(), cancel.clone(), egui.clone(), prepared.chat);
         let task = runtime::spawn(egui, async move {
             let key = key.as_ref().map(|k| k.as_str());
-            assist::stream(&endpoint, key, &chat, &stop, |piece| {
+            let piece = |piece: &str| {
                 sink.lock().unwrap().push_str(piece);
                 repaint.request_repaint();
-            })
-            .await
+            };
+            assist::stream_noted(&endpoint, key, &chat, &stop, piece, |note| *said.lock().unwrap() = note).await
         });
         self.assist.talk.push(Said { asked, turn: Turn { sent: prepared.message, answer: String::new() }, note: None });
-        self.assist.stream = Some(Streaming { text, task, cancel });
+        self.assist.stream = Some(Streaming { text, task, cancel, notice });
         self.assist.input.clear();
         self.assist.prepared = None;
     }

@@ -23,15 +23,26 @@ struct Reply {
 }
 
 /// A server answering every connection with `reply`; returns its address and
-/// the requests it got.
+/// the requests it got. It is not an Ollama server: that question gets 404.
 async fn serve(reply: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_by(move |request| match request.starts_with("GET ") && request.contains("/api/version ") {
+        true => (status("404 Not Found", "", "{}"), false),
+        false => (reply.clone(), true),
+    })
+    .await
+}
+
+/// A server whose answer depends on the request; `false` keeps a request out
+/// of the list of those it got.
+async fn serve_by(route: impl Fn(&str) -> (Reply, bool) + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
+    let route = Arc::new(route);
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
-            let (reply, log) = (reply.clone(), log.clone());
+            let (route, log) = (route.clone(), log.clone());
             tokio::spawn(async move {
                 let mut got = Vec::new();
                 let mut buf = [0u8; 4096];
@@ -50,7 +61,11 @@ async fn serve(reply: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
                         return;
                     }
                 }
-                log.lock().unwrap().push(String::from_utf8_lossy(&got).into_owned());
+                let request = String::from_utf8_lossy(&got).into_owned();
+                let (reply, kept) = route(&request);
+                if kept {
+                    log.lock().unwrap().push(request);
+                }
                 let _ = sock.set_nodelay(true);
                 for (i, piece) in reply.pieces.iter().enumerate() {
                     let _ = sock.write_all(piece).await;
@@ -327,6 +342,7 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
         samples: &samples,
         redactor: &redactor,
         history: &history,
+        fit: Fit::default(),
         action: Action::Fix,
         inputs: Inputs {
             sql: "GRANT SELECT ON orders TO 'acme_admin'@'10.0.0.7' IDENTIFIED BY 'pa55word';",
@@ -367,6 +383,129 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
     let prepared = compose(&config, &Materials { samples: &none, ..materials }).unwrap();
     assert_eq!(prepared.missing_samples, ["orders"]);
     assert_eq!(prepared.tables, (1, 1));
+}
+
+/// An Ollama server with a model that reads `context` tokens.
+async fn ollama(context: u32, answer: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_by(move |request| {
+        let line = request.lines().next().unwrap_or_default();
+        let reply = match line {
+            "GET /api/version HTTP/1.1" => status("200 OK", "", r#"{"version":"0.40.0"}"#),
+            "POST /api/show HTTP/1.1" => {
+                status("200 OK", "", &format!(r#"{{"model_info":{{"general.architecture":"qwen2","qwen2.context_length":{context}}}}}"#))
+            }
+            "POST /api/chat HTTP/1.1" => answer.clone(),
+            _ => status("404 Not Found", "", r#"{"error":"the compatible API would cut the request"}"#),
+        };
+        (reply, true)
+    })
+    .await
+}
+
+fn ndjson(reason: &str) -> String {
+    format!(
+        "{}\n{}\n{}\n",
+        r#"{"message":{"role":"assistant","content":"","thinking":"hidden"},"done":false}"#,
+        r#"{"message":{"role":"assistant","content":"Héllo 😀\n```sql\nSELECT 1;\n```"},"done":false}"#,
+        format_args!(r#"{{"message":{{"role":"assistant","content":""}},"done":true,"done_reason":"{reason}","prompt_eval_count":3}}"#),
+    )
+}
+
+fn long(bytes: usize) -> Chat {
+    Chat { system: "x".repeat(bytes), ..hello() }
+}
+
+async fn ask_with(url: &str, key: Option<&str>, chat: &Chat) -> (Result<Finish, AssistError>, String, String) {
+    let endpoint = Endpoint::new(ProviderKind::OpenAiCompatible, &format!("{url}/v1"), "qwen2.5:3b");
+    let (mut text, mut notes) = (String::new(), String::new());
+    let result = stream_noted(&endpoint, key, chat, &CancellationToken::new(), |t| text.push_str(t), |n| notes.push_str(&n)).await;
+    (result, text, notes)
+}
+
+#[tokio::test]
+async fn ollama_is_told_how_much_to_read() {
+    for (size, reason, want) in [(1, "stop", Finish::Complete), (37, "length", Finish::Truncated), (4096, "stop", Finish::Complete)] {
+        let (url, seen) = ollama(32_768, streamed(&ndjson(reason), size)).await;
+        let (result, text, notes) = ask_with(&url, Some("test-key"), &long(30_000)).await;
+        assert_eq!((result, text.as_str(), notes.as_str()), (Ok(want), ANSWER, ""), "size {size}");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|r| r.contains("Authorization: Bearer test-key")));
+        let body = body_of(seen.last().unwrap());
+        // Room for all of it and an answer: (30000 / 3 + 4096) in steps of 2048.
+        assert_eq!(body["options"]["num_ctx"], 14_336);
+        assert_eq!((&body["truncate"], &body["shift"]), (&serde_json::json!(false), &serde_json::json!(false)));
+        assert_eq!(body["messages"][0]["content"].as_str().unwrap().len(), 30_000);
+    }
+    // No more than the model has.
+    let (url, seen) = ollama(12_000, streamed(&ndjson("stop"), 64)).await;
+    assert_eq!(ask_with(&url, None, &long(30_000)).await.0, Ok(Finish::Complete));
+    assert_eq!(body_of(seen.lock().unwrap().last().unwrap())["options"]["num_ctx"], 12_000);
+    // What cannot fit is not sent at all.
+    let (url, seen) = ollama(4096, streamed(&ndjson("stop"), 64)).await;
+    let (result, _, _) = ask_with(&url, None, &long(30_000)).await;
+    assert!(matches!(&result, Err(AssistError::Invalid(m)) if m.contains("4096")), "{result:?}");
+    assert!(!seen.lock().unwrap().iter().any(|r| r.starts_with("POST /api/chat")));
+}
+
+#[tokio::test]
+async fn a_server_that_reads_only_part_of_a_request_is_reported() {
+    let body = |read: u32| {
+        format!(
+            "{}data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{read}}}}}\n\ndata: [DONE]\n\n",
+            openai_body("stop").replace("data: [DONE]\r\n\r\n", "")
+        )
+    };
+    let (url, seen) = serve(streamed(&body(2050), 512)).await;
+    let (result, text, notes) = ask_with(&url, None, &long(25_000)).await;
+    assert_eq!((result, text.as_str()), (Ok(Finish::Complete), ANSWER));
+    assert!(notes.contains("read only 2050 tokens"), "{notes}");
+    assert_eq!(body_of(&seen.lock().unwrap()[0])["stream_options"]["include_usage"], true);
+    let (url, _) = serve(streamed(&body(7000), 512)).await;
+    assert_eq!(ask_with(&url, None, &long(25_000)).await.2, "");
+    // A server that refuses to be asked for the count is asked without.
+    let (url, seen) = serve_by(|request| {
+        let reply = match request {
+            r if r.starts_with("GET ") => status("404 Not Found", "", "{}"),
+            r if r.contains("stream_options") => status("400 Bad Request", "", r#"{"error":{"message":"unknown field stream_options"}}"#),
+            _ => streamed(&openai_body("stop"), 64),
+        };
+        (reply, request.starts_with("POST "))
+    })
+    .await;
+    assert_eq!(ask_with(&url, None, &hello()).await.0, Ok(Finish::Complete));
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn the_schema_shrinks_to_fit_a_small_model() {
+    let tables = (0..400).map(|i| TableInfo {
+        name: format!("table_number_{i}"),
+        columns: (0..10).map(|c| (format!("column_{c}"), "varchar(200)".into(), c == 0)).collect(),
+        ..Default::default()
+    });
+    let schema = Schema { tables: tables.collect() };
+    let config = AssistConfig { enabled: true, ..Default::default() };
+    let none = BTreeMap::new();
+    let redactor = Redactor::default();
+    let history = [Turn { sent: "q".repeat(5000), answer: "a".repeat(5000) }];
+    let materials = |window| Materials {
+        dialect: "MySQL",
+        server_version: "8.4.0",
+        schema: Some(&schema),
+        samples: &none,
+        redactor: &redactor,
+        history: &history,
+        fit: Fit { window },
+        action: Action::Chat,
+        inputs: Inputs { prompt: "count table_number_7", ..Default::default() },
+    };
+    let full = compose(&config, &materials(None)).unwrap();
+    assert!(full.notes.is_empty() && full.chat.estimated_tokens() > 4096);
+    let fitted = compose(&config, &materials(Some(4096))).unwrap();
+    assert!(fitted.chat.estimated_tokens() + 1024 <= 4096, "{}", fitted.chat.estimated_tokens());
+    assert!(fitted.tables.0 < full.tables.0 && fitted.chat.system.contains("table table_number_7 ("));
+    assert!(fitted.notes.iter().any(|n| n.contains("the schema is shortened")), "{:?}", fitted.notes);
+    assert!(compose(&config, &materials(Some(1100))).is_err());
 }
 
 fn server_profile(var: &str) -> Option<(ConnectionProfile, String)> {

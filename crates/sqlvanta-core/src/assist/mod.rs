@@ -10,13 +10,15 @@ mod http;
 mod prompts;
 mod provider;
 mod redact;
+mod server;
 mod sse;
 
 pub use context::{build_schema, render_samples, Schema, SchemaContext, TableFk, TableInfo, MAX_SCHEMA_CHARS};
 pub use gather::{read_plan, read_samples, read_schema};
-pub use prompts::{compose, explainable, plan_text, user_message, Action, Inputs, Materials, Prepared, Turn, MAX_PART_CHARS};
-pub use provider::{stream, Chat, Endpoint, Finish, Message, Role};
+pub use prompts::{compose, explainable, plan_text, user_message, Action, Fit, Inputs, Materials, Prepared, Turn, MAX_PART_CHARS};
+pub use provider::{stream, stream_noted, Chat, Endpoint, Finish, Message, Role};
 pub use redact::Redactor;
+pub use server::{probe, ServerInfo};
 pub use tokio_util::sync::CancellationToken;
 
 use serde::{Deserialize, Serialize};

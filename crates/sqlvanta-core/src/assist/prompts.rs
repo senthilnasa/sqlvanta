@@ -14,6 +14,8 @@ const MAX_HISTORY_CHARS: usize = 30_000;
 const MAX_PLAN_ROWS: usize = 100;
 /// Most tables whose rows are sent, when that is allowed.
 const MAX_SAMPLED: usize = 5;
+/// Bytes a token is taken to be worth when fitting a request into a model.
+const BYTES_PER_TOKEN: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Action {
@@ -137,6 +139,14 @@ pub struct Materials<'a> {
     pub history: &'a [Turn],
     pub action: Action,
     pub inputs: Inputs<'a>,
+    pub fit: Fit,
+}
+
+/// What limits the size of a request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Fit {
+    /// Most tokens the model reads, when known (see [`super::probe`]).
+    pub window: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,16 +158,39 @@ pub struct Prepared {
     pub tables: (usize, usize),
     /// Tables whose sample rows belong to this request but are not read yet.
     pub missing_samples: Vec<String>,
+    /// What was shortened or left out, for the user.
+    pub notes: Vec<String>,
 }
 
 /// Put a request together.
 pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'static str> {
     let message = user_message(m.action, &m.inputs, m.redactor)?;
     let table = (m.action == Action::Table).then_some(m.inputs.table);
+    // Bytes the model can take, leaving it room for an answer.
+    let room = m.fit.window.map(|w| (w as usize).saturating_sub(super::provider::LEAST_ANSWER_TOKENS) * BYTES_PER_TOKEN);
+    let bare = chat_request(m.dialect, m.server_version, None, "", &[], 0, message.clone());
+    let left = room.map(|r| r.checked_sub(bare.system.len() + bare.messages.iter().map(|x| x.text.len()).sum::<usize>() + 100));
+    let left = match left {
+        Some(None) => return Err("This is too long for the model's context window. Send less, or choose a model with a longer context."),
+        other => other.flatten(),
+    };
+    let history_limit = left.map_or(MAX_HISTORY_CHARS, |l| MAX_HISTORY_CHARS.min(l / 2));
+    let history = chat_request(m.dialect, m.server_version, None, "", m.history, history_limit, message.clone());
+    let used = history.messages.iter().map(|x| x.text.len()).sum::<usize>() - message.len();
+    let schema_limit = left.map_or(MAX_SCHEMA_CHARS, |l| MAX_SCHEMA_CHARS.min(l.saturating_sub(used)));
     let context = m
         .schema
         .filter(|_| config.share_schema)
-        .map(|s| build_schema(s, &[m.inputs.prompt, m.inputs.sql, m.inputs.error], table, MAX_SCHEMA_CHARS));
+        .map(|s| build_schema(s, &[m.inputs.prompt, m.inputs.sql, m.inputs.error], table, schema_limit));
+    let mut notes = Vec::new();
+    if let (Some(window), Some(c)) = (m.fit.window, &context) {
+        if schema_limit < MAX_SCHEMA_CHARS && c.included < c.total {
+            notes.push(format!(
+                "To fit the model's {window} token context, the schema is shortened: {} of {} tables described.",
+                c.included, c.total
+            ));
+        }
+    }
     let mut samples = String::new();
     let mut missing_samples = Vec::new();
     // Rows go only with the schema they belong to.
@@ -169,9 +202,13 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
             }
         }
     }
+    if left.is_some_and(|l| samples.len() + used + context.as_ref().map_or(0, |c| c.text.len()) > l) {
+        samples.clear();
+        notes.push("The sample rows do not fit the model's context window and are not sent.".into());
+    }
     let tables = context.as_ref().map(|c| (c.included, c.total)).unwrap_or_default();
-    let chat = chat_request(m.dialect, m.server_version, context.as_ref(), &samples, m.history, message.clone());
-    Ok(Prepared { chat, message, tables, missing_samples })
+    let chat = chat_request(m.dialect, m.server_version, context.as_ref(), &samples, m.history, history_limit, message.clone());
+    Ok(Prepared { chat, message, tables, missing_samples, notes })
 }
 
 /// The whole request: instructions with the schema, earlier turns that fit,
@@ -182,6 +219,7 @@ fn chat_request(
     schema: Option<&SchemaContext>,
     samples: &str,
     history: &[Turn],
+    history_limit: usize,
     message: String,
 ) -> Chat {
     let version: String = server_version.chars().filter(|c| !c.is_control()).take(100).collect();
@@ -205,7 +243,7 @@ fn chat_request(
     // Newest first, while they fit; a turn without an answer is not sent.
     for t in history.iter().rev().filter(|t| !t.answer.is_empty()) {
         size += t.sent.len() + t.answer.len();
-        if size > MAX_HISTORY_CHARS {
+        if size > history_limit {
             break;
         }
         messages.push(Message { role: Role::Assistant, text: t.answer.clone() });
@@ -269,7 +307,7 @@ mod tests {
     #[test]
     fn history_is_limited_and_alternates() {
         let turns: Vec<Turn> = (0..100).map(|i| Turn { sent: format!("q{i}"), answer: "a".repeat(1000) }).collect();
-        let c = chat_request("MySQL", "8.4", None, "", &turns, "now".into());
+        let c = chat_request("MySQL", "8.4", None, "", &turns, MAX_HISTORY_CHARS, "now".into());
         assert!(c.messages.iter().map(|m| m.text.len()).sum::<usize>() < MAX_HISTORY_CHARS + 100);
         assert!(c.messages.iter().enumerate().all(|(i, m)| (m.role == Role::User) == (i % 2 == 0)));
         assert_eq!(c.messages.last().unwrap().text, "now");
