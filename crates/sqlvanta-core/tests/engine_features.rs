@@ -102,6 +102,21 @@ async fn sql_server_upsert() {
         assert!(r.ok(), "{:?}", r.errors);
     }
     assert_eq!(rows(&mut admin, &format!("SELECT seq, note FROM {k}")).await, [["5", "new"]]);
+    // Every mode counts its rows, with identity values given as well.
+    let job_t = TargetTable { name: "t".into(), ..Default::default() };
+    let all: Vec<String> = ["id", "name"].map(String::from).to_vec();
+    let data: &[&[&str]] = &[&["20", "x"], &["21", "y"], &["22", "z"]];
+    for (mode, expected) in [(ImportMode::Insert, 3), (ImportMode::InsertIgnore, 0), (ImportMode::Upsert, 3)] {
+        let opts = ImportOptions { mode, ..Default::default() };
+        let r = import_table(&mut admin, &db, &job_t, &all, records(data), &opts, &cancel, &mut |_| {}).await.unwrap();
+        assert!(r.ok(), "{mode:?}: {:?}", r.errors);
+        assert_eq!(r.rows_affected, expected, "{mode:?}");
+    }
+    let data: &[&[&str]] = &[&["22", "z"], &["23", "a"], &["24", "b"], &["20", "x"]];
+    let ignore = ImportOptions { mode: ImportMode::InsertIgnore, ..Default::default() };
+    let r = import_table(&mut admin, &db, &job_t, &all, records(data), &ignore, &cancel, &mut |_| {}).await.unwrap();
+    assert_eq!(r.rows_affected, 2, "{:?}", r.errors);
+
     // Without the key among the columns there is nothing to match on.
     let data: &[&[&str]] = &[&["1"]];
     let only = vec!["note".to_string()];
