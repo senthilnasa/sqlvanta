@@ -152,11 +152,20 @@ fn ssl_opts(profile: &ConnectionProfile) -> Option<SslOpts> {
         (!cert.is_empty() && !key.is_empty()).then(|| ClientIdentity::new(PathBuf::from(cert).into(), PathBuf::from(key).into()));
     let opts = match profile.ssl_mode {
         SslMode::Disabled => None,
-        SslMode::Preferred => Some(SslOpts::default().with_danger_accept_invalid_certs(true).with_danger_skip_domain_validation(true)),
-        SslMode::VerifyCa => Some(SslOpts::default().with_root_certs(ca()).with_danger_skip_domain_validation(true)),
-        SslMode::VerifyIdentity => Some(SslOpts::default().with_root_certs(ca())),
+        SslMode::Preferred | SslMode::Required => {
+            Some(SslOpts::default().with_danger_accept_invalid_certs(true).with_danger_skip_domain_validation(true))
+        }
+        SslMode::VerifyCa | SslMode::VerifyIdentity => Some(
+            SslOpts::default()
+                .with_root_certs(ca())
+                // With a CA file, only that one is trusted.
+                .with_disable_built_in_roots(!profile.ssl_ca_path.trim().is_empty())
+                .with_danger_skip_domain_validation(!profile.checks_host_name()),
+        ),
     };
-    opts.map(|o| o.with_client_identity(identity))
+    // Through a tunnel the certificate names the real server, not 127.0.0.1.
+    let name = profile.via_tunnel.as_ref().map(|(host, _)| host.clone());
+    opts.map(|o| o.with_client_identity(identity).with_danger_tls_hostname_override(name))
 }
 
 /// Statements run on every new session and again after the pool resets one,

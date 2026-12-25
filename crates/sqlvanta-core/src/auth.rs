@@ -98,7 +98,7 @@ impl AuthKind {
                 "For pg_hba.conf methods ldap, pam and radius. The password itself is sent, only inside TLS or an SSH tunnel."
             }
             AuthKind::Ldap => {
-                "Uses mysql_clear_password. The password itself is sent, only inside TLS or an SSH tunnel. Use Verify CA to be sure who receives it."
+                "Uses mysql_clear_password. The password itself is sent, only inside TLS or an SSH tunnel. The server's certificate must be checked (a Verify mode), except on this computer."
             }
             AuthKind::Kerberos if cfg!(windows) => "Uses your Windows domain logon (SSPI). The user name is the database role.",
             AuthKind::Kerberos => "Uses your Kerberos ticket (kinit) and the system's GSSAPI library. The user name is the database role.",
@@ -132,7 +132,7 @@ pub fn tls_required(profile: &ConnectionProfile) -> bool {
 
 /// Check the sign-in method of a networked profile.
 pub fn validate(profile: &ConnectionProfile) -> Result<()> {
-    let auth = profile.auth;
+    let auth = profile.auth_kind();
     if auth == AuthKind::Password {
         return Ok(());
     }
@@ -142,6 +142,17 @@ pub fn validate(profile: &ConnectionProfile) -> Result<()> {
     }
     if !methods(profile.engine).contains(&auth) {
         return Err(Error::invalid(format!("{} does not offer {label} sign-in", profile.engine.label())));
+    }
+    // Whoever answers gets the token or the password, so who answers must be
+    // checked. On this computer there is no one in between, and an SSH tunnel
+    // protects a password (a token always needs TLS).
+    let reaches_server = auth.is_token() || (auth == AuthKind::Ldap && !profile.ssh.enabled);
+    if reaches_server && !profile.on_this_computer() && !profile.ssl_mode.verifies() {
+        let what = if auth.is_token() { "a token" } else { "your password" };
+        return Err(Error::invalid(format!(
+            "{label} sends {what} to the server, so its certificate must be checked: on the SSL page set Encryption to \"Verify CA\" \
+             or \"Verify CA + host name\" (in a URL: ssl=verify_identity)"
+        )));
     }
     if tls_required(profile) {
         if profile.ssl_mode == SslMode::Disabled {
@@ -189,6 +200,34 @@ mod tests {
         let p: ConnectionProfile = serde_json::from_str(r#"{"cleartext_plugin":true}"#).unwrap();
         assert_eq!(p.auth_kind(), AuthKind::Ldap);
         assert!(p.validate().is_ok());
+    }
+
+    #[test]
+    fn tokens_and_directory_passwords_need_a_checked_certificate() {
+        for auth in [AuthKind::EntraCli, AuthKind::AwsIam, AuthKind::Ldap] {
+            let mut p = ConnectionProfile { host: "db.example.com".into(), ..Default::default() };
+            p.set_auth(auth);
+            for mode in [SslMode::Preferred, SslMode::Required] {
+                p.ssl_mode = mode;
+                let e = p.validate().unwrap_err().to_string();
+                assert!(e.contains("Verify CA"), "{auth:?} {mode:?}: {e}");
+            }
+            for mode in [SslMode::VerifyCa, SslMode::VerifyIdentity] {
+                p.ssl_mode = mode;
+                assert!(p.validate().is_ok(), "{auth:?} {mode:?}");
+            }
+            p.ssl_mode = SslMode::Preferred;
+            p.host = "localhost".into();
+            assert!(p.validate().is_ok(), "this computer");
+            // Through a tunnel as connected: the driver sees 127.0.0.1.
+            p.ssh = SshConfig { enabled: true, host: "h".into(), username: "u".into(), ..Default::default() };
+            p.host = "127.0.0.1".into();
+            p.via_tunnel = Some(("db.example.com".into(), 3306));
+            assert_eq!(p.validate().is_ok(), auth == AuthKind::Ldap, "{auth:?}");
+        }
+        // The old switch without the method counts too.
+        let p: ConnectionProfile = serde_json::from_str(r#"{"cleartext_plugin":true,"host":"db"}"#).unwrap();
+        assert!(p.validate().is_err());
     }
 
     #[test]

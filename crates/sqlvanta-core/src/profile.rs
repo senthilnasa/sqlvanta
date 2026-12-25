@@ -196,26 +196,44 @@ impl Default for SshConfig {
 pub enum SslMode {
     /// Plain TCP.
     Disabled,
-    /// Encrypt, but accept any server certificate.
+    /// Encrypt if the server can, else plain TCP (MySQL, PostgreSQL, SQL
+    /// Server). Any server certificate is accepted.
     #[default]
     Preferred,
-    /// Encrypt and verify the certificate chain (system roots or the CA
-    /// file), without checking the host name.
+    /// Encrypt or fail, but accept any server certificate.
+    Required,
+    /// Encrypt and verify the certificate chain against the CA file, without
+    /// checking the host name. Without a CA file the host name is checked too.
     VerifyCa,
     /// Encrypt and verify both the chain and the host name.
     VerifyIdentity,
 }
 
 impl SslMode {
-    pub const ALL: [SslMode; 4] = [SslMode::Disabled, SslMode::Preferred, SslMode::VerifyCa, SslMode::VerifyIdentity];
+    pub const ALL: [SslMode; 5] = [SslMode::Disabled, SslMode::Preferred, SslMode::Required, SslMode::VerifyCa, SslMode::VerifyIdentity];
 
     pub fn label(self) -> &'static str {
         match self {
             SslMode::Disabled => "Disabled",
-            SslMode::Preferred => "Required (no verification)",
+            SslMode::Preferred => "Preferred - encrypts if the server can",
+            SslMode::Required => "Required (no verification)",
             SslMode::VerifyCa => "Verify CA",
             SslMode::VerifyIdentity => "Verify CA + host name",
         }
+    }
+
+    /// The label for one engine: the MongoDB and Redis drivers never fall
+    /// back to plain TCP, so there "Preferred" is in fact required.
+    pub fn label_for(self, engine: EngineKind) -> &'static str {
+        match self {
+            SslMode::Preferred if !engine.is_sql() => SslMode::Required.label(),
+            m => m.label(),
+        }
+    }
+
+    /// Whether the server's certificate is checked.
+    pub fn verifies(self) -> bool {
+        matches!(self, SslMode::VerifyCa | SslMode::VerifyIdentity)
     }
 }
 
@@ -413,6 +431,34 @@ impl ConnectionProfile {
         }
     }
 
+    /// Whether the server's certificate must name the host. "Verify CA"
+    /// without a CA file would otherwise accept any publicly issued one.
+    pub fn checks_host_name(&self) -> bool {
+        self.ssl_mode == SslMode::VerifyIdentity || (self.ssl_mode == SslMode::VerifyCa && self.ssl_ca_path.trim().is_empty())
+    }
+
+    /// Whether the server is this computer itself. A host behind an SSH tunnel
+    /// is not: "localhost" there names the SSH server's side.
+    pub fn on_this_computer(&self) -> bool {
+        !self.ssh.enabled && self.endpoint().0.split(',').all(is_loopback)
+    }
+
+    /// Whether an open connection sends data unprotected over a network.
+    /// `tls` is what the server reported.
+    pub fn exposed(&self, tls: bool) -> bool {
+        let local_socket = cfg!(unix) && !self.socket.trim().is_empty();
+        self.engine.is_networked() && !tls && !self.ssh.enabled && !local_socket && !self.on_this_computer()
+    }
+
+    /// The keys this connection may have in the operating system's credential
+    /// store (see [`crate::jobs::secret_key`]).
+    pub fn credential_store_keys(&self) -> Vec<String> {
+        let id = self.id;
+        let mut v = vec![format!("db:{id}"), format!("ssh:{id}")];
+        v.extend(self.ssh.jumps.iter().map(|j| format!("ssh:{id}:ssh:{}", j.id)));
+        v
+    }
+
     /// The vault keys a connection may have, as suffixes of its id.
     pub fn secret_suffixes(&self) -> Vec<String> {
         let mut v = vec![String::new(), ":ssh".to_string()];
@@ -510,10 +556,10 @@ impl ConnectionProfile {
         if self.engine != EngineKind::MongoDb && self.ssl_cert_path.trim().is_empty() != self.ssl_key_path.trim().is_empty() {
             return Err(Error::invalid("A client certificate and its key must be given together"));
         }
-        if matches!(self.ssl_mode, SslMode::VerifyCa | SslMode::VerifyIdentity)
-            && !self.ssl_ca_path.trim().is_empty()
-            && !std::path::Path::new(self.ssl_ca_path.trim()).exists()
-        {
+        if self.engine == EngineKind::Oracle && self.ssl_mode == SslMode::Required {
+            return Err(Error::invalid("Oracle cannot encrypt without checking the certificate: choose \"Verify CA\" on the SSL page"));
+        }
+        if self.ssl_mode.verifies() && !self.ssl_ca_path.trim().is_empty() && !std::path::Path::new(self.ssl_ca_path.trim()).exists() {
             return Err(Error::invalid(format!("CA certificate file not found: {}", self.ssl_ca_path)));
         }
         Ok(())
@@ -527,7 +573,10 @@ impl ConnectionProfile {
         // Through a tunnel the server is reached as 127.0.0.1, which its
         // certificate does not name.
         if self.ssh.enabled && self.ssl_mode == SslMode::VerifyIdentity {
-            return Err(Error::invalid("Through an SSH tunnel the host name cannot be checked: use \"Required\" encryption"));
+            return Err(Error::invalid(
+                "Through an SSH tunnel the MongoDB and Redis drivers cannot check the server's host name: use \"Required (no \
+                 verification)\" encryption",
+            ));
         }
         match self.engine {
             EngineKind::Redis => {
@@ -549,7 +598,7 @@ impl ConnectionProfile {
         Ok(())
     }
 
-    /// Parse `mysql://user[:password]@host[:port][/database][?ssl=disabled|preferred|verify_ca|verify_identity]`.
+    /// Parse `mysql://user[:password]@host[:port][/database][?ssl=disabled|preferred|required|verify_ca|verify_identity]`.
     /// Returns the profile and the password, if one was given.
     pub fn from_url(name: &str, url: &str) -> Result<(Self, Option<String>)> {
         if let Some(parsed) = crate::nosql_url::parse(name, url) {
@@ -649,7 +698,8 @@ impl ConnectionProfile {
                                 "disabled" | "false" | "0" => SslMode::Disabled,
                                 // Oracle cannot encrypt without checking the chain: asking for TLS means TCPS.
                                 "required" | "true" | "1" if engine == EngineKind::Oracle => SslMode::VerifyCa,
-                                "preferred" | "required" | "true" | "1" => SslMode::Preferred,
+                                "preferred" => SslMode::Preferred,
+                                "required" | "true" | "1" => SslMode::Required,
                                 "verify_ca" => SslMode::VerifyCa,
                                 "verify_identity" => SslMode::VerifyIdentity,
                                 other => return Err(Error::invalid(format!("Unknown ssl mode '{other}'"))),
@@ -675,6 +725,14 @@ impl ConnectionProfile {
         p.validate()?;
         Ok((p, password))
     }
+}
+
+fn is_loopback(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    // "." and "(local)" are SQL Server's names for this computer.
+    matches!(h.as_str(), "localhost" | "." | "(local)")
+        || h.ends_with(".localhost")
+        || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
 }
 
 pub(crate) fn percent_decode(s: &str) -> String {
@@ -745,6 +803,45 @@ mod tests {
             p.ssl_mode = SslMode::VerifyIdentity;
             p.validate().unwrap_or_else(|e| panic!("verify identity: {engine:?}: {e}"));
         }
+    }
+
+    #[test]
+    fn tls_modes_keep_their_meaning() {
+        let mode = |json: &str| serde_json::from_str::<SslMode>(json).unwrap();
+        assert_eq!(mode("\"preferred\""), SslMode::Preferred, "as written by 2.2.0");
+        assert_eq!(mode("\"required\""), SslMode::Required);
+        assert_eq!(ConnectionProfile::default().ssl_mode, SslMode::Preferred);
+        for (value, want) in [("required", SslMode::Required), ("true", SslMode::Required), ("preferred", SslMode::Preferred)] {
+            let (p, _) = ConnectionProfile::from_url("x", &format!("mysql://u@db?ssl-mode={value}")).unwrap();
+            assert_eq!(p.ssl_mode, want, "{value}");
+        }
+        let oracle =
+            ConnectionProfile { engine: EngineKind::Oracle, database: "X".into(), ssl_mode: SslMode::Required, ..Default::default() };
+        assert!(oracle.validate().is_err(), "it would be plain TCP");
+        let mut p = ConnectionProfile { ssl_mode: SslMode::VerifyCa, ..Default::default() };
+        assert!(p.checks_host_name(), "no CA file");
+        p.ssl_ca_path = "ca.pem".into();
+        assert!(!p.checks_host_name());
+    }
+
+    #[test]
+    fn exposed_connections() {
+        let mut p = ConnectionProfile { host: "db.example.com".into(), ..Default::default() };
+        assert!(p.exposed(false) && !p.exposed(true));
+        for local in ["127.0.0.1", "localhost", "[::1]", "db.localhost"] {
+            p.host = local.into();
+            assert!(!p.exposed(false) && p.on_this_computer(), "{local}");
+        }
+        p.ssh.enabled = true;
+        assert!(!p.exposed(false), "the tunnel encrypts");
+        assert!(!p.on_this_computer(), "localhost of the SSH server");
+    }
+
+    #[test]
+    fn credential_store_keys_match_the_job_keys() {
+        let p = ConnectionProfile { ssh: SshConfig { jumps: vec![JumpHost::default()], ..Default::default() }, ..Default::default() };
+        let (id, hop) = (p.id, p.ssh.jumps[0].id);
+        assert_eq!(p.credential_store_keys(), [crate::jobs::secret_key(&p), format!("ssh:{id}"), format!("ssh:{id}:ssh:{hop}")]);
     }
 
     #[test]
@@ -872,7 +969,9 @@ mod tests {
 
     #[test]
     fn sign_in_from_a_url() {
-        let (p, _) = ConnectionProfile::from_url("x", "postgres://u@db/x?auth=aws_iam&aws-region=eu-west-1&aws-profile=dev").unwrap();
+        let (p, _) =
+            ConnectionProfile::from_url("x", "postgres://u@db/x?auth=aws_iam&aws-region=eu-west-1&aws-profile=dev&ssl=verify_identity")
+                .unwrap();
         assert_eq!((p.auth_kind(), p.auth_options.aws_region.as_str()), (AuthKind::AwsIam, "eu-west-1"));
         assert!(ConnectionProfile::from_url("x", "postgres://u@db?auth=magic").is_err());
     }

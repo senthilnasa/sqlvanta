@@ -1791,6 +1791,12 @@ impl SqlVantaApp {
                         (_, true, _) => "Encrypted connection (TLS)",
                         _ => "The connection is not encrypted",
                     };
+                    // In words, not by colour alone, and before the name so that
+                    // a narrow window does not cut it off.
+                    if s.session.profile().exposed(info.tls) {
+                        ui.label(RichText::new("⚠ Not encrypted").strong().color(theme::warning()))
+                            .on_hover_text("Queries and data cross the network unprotected. See Encryption on the SSL page.");
+                    }
                     ui.add(egui::Label::new(text).truncate()).on_hover_text(format!("{}\n{enc}", s.session.profile().display_target()));
                 } else {
                     ui.label(RichText::new("Not connected").color(theme::muted(ui)));

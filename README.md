@@ -37,7 +37,7 @@ starts in well under a second.
 
 **Connections**
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Oracle needs the free [Oracle Instant Client](#oracle).
-- TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file.
+- TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file.
 - SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from `~/.ssh/config`.
 - Sign-in beyond passwords: see [Sign-in methods](#sign-in-methods).
 - Team connections in a shared file (a network or synchronized folder). Passwords stay personal, or are encrypted with a team passphrase.

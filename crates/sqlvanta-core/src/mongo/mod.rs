@@ -118,11 +118,11 @@ async fn options(profile: &ConnectionProfile, password: &str) -> Result<ClientOp
         SslMode::Disabled => Some(Tls::Disabled),
         mode => {
             let mut t = TlsOptions::default();
-            if mode == SslMode::Preferred {
+            if !mode.verifies() {
                 t.allow_invalid_certificates = Some(true);
             }
             let ca = profile.ssl_ca_path.trim();
-            if !ca.is_empty() && mode != SslMode::Preferred {
+            if !ca.is_empty() && mode.verifies() {
                 t.ca_file_path = Some(PathBuf::from(ca));
             }
             let cert = profile.ssl_cert_path.trim();

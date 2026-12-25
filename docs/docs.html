@@ -213,7 +213,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
-          <li><strong>TLS modes</strong> — disabled, preferred, verify CA or verify identity, with a custom CA file.</li>
+          <li><strong>TLS modes</strong> — disabled, preferred (may fall back to plain text), required, verify CA or verify identity, with a custom CA file. Token and LDAP sign-in need one of the verify modes, except on this computer.</li>
           <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from <code>~/.ssh/config</code>.</li>
           <li><strong>Sign-in methods</strong> — LDAP/PAM, Kerberos (PostgreSQL), Windows accounts and NTLM (SQL Server, on Windows), AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</li>
           <li><strong>Team connections</strong> — share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</li>
