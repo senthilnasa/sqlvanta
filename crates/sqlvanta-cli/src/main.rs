@@ -18,12 +18,12 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use sqlvanta_core::backup::{self, DumpOptions, RestoreOptions};
 use sqlvanta_core::compare::compare_databases;
-use sqlvanta_core::compare::data::{compare_table, DataApplyOptions, DataCompareOptions, DataOp};
+use sqlvanta_core::compare::data::{apply_both, chunk_inserts, compare_table_any, DataApplyOptions, DataCompareOptions, DataDiff, DataOp};
 use sqlvanta_core::compare::schema::SchemaCompareOptions;
 use sqlvanta_core::config;
 use sqlvanta_core::db::meta::is_system_schema;
 use sqlvanta_core::db::{CancelToken, ExecOptions};
-use sqlvanta_core::engine::Session;
+use sqlvanta_core::engine::{Dialect, Session};
 use sqlvanta_core::io::export::{export_result, ExportFormat, ExportOptions};
 use sqlvanta_core::jobs::{self, run::RunOptions};
 use sqlvanta_core::profile::{profiles_from_env, EngineKind};
@@ -57,19 +57,29 @@ enum Command {
     /// List saved and environment connections.
     List,
     /// Connect, report the server version, TLS and latency.
-    Test { target: String },
+    Test {
+        /// Connection URL or saved connection.
+        target: String,
+    },
     /// List databases (schemas).
     Databases {
+        /// Connection URL or saved connection.
         target: String,
         /// Include system schemas.
         #[arg(long)]
         all: bool,
     },
     /// List tables and views of a database.
-    Tables { target: String, database: String },
+    Tables {
+        /// Connection URL or saved connection.
+        target: String,
+        /// Database, or schema on PostgreSQL and Oracle.
+        database: String,
+    },
     /// Run SQL from -e, a file, or standard input (MongoDB: mongosh-like
     /// statements; Redis: one command per line).
     Query {
+        /// Connection URL or saved connection.
         target: String,
         /// SQL text.
         #[arg(short, long, conflicts_with = "file")]
@@ -80,8 +90,10 @@ enum Command {
         /// Default database.
         #[arg(short, long)]
         database: Option<String>,
-        #[arg(long, value_enum, default_value = "table")]
-        format: OutFormat,
+        /// How rows are written (default: table). MongoDB writes one JSON
+        /// document per line (jsonl); Redis has one form only.
+        #[arg(long, value_enum)]
+        format: Option<OutFormat>,
         /// Maximum rows per result set (0 = unlimited).
         #[arg(long, default_value_t = 0)]
         limit: usize,
@@ -94,6 +106,7 @@ enum Command {
     },
     /// SQL dump of databases (schemas on PostgreSQL and Oracle).
     Dump {
+        /// Connection URL or saved connection.
         target: String,
         /// Databases (PostgreSQL, Oracle: schemas) to dump. SQLite: none needed.
         databases: Vec<String>,
@@ -103,14 +116,19 @@ enum Command {
         /// Only these tables (single database only).
         #[arg(long, value_delimiter = ',')]
         tables: Option<Vec<String>>,
+        /// Structure only, no rows.
         #[arg(long)]
         no_data: bool,
+        /// Rows only, no table definitions.
         #[arg(long)]
         no_structure: bool,
+        /// Leave out procedures and functions.
         #[arg(long)]
         no_routines: bool,
+        /// Leave out triggers.
         #[arg(long)]
         no_triggers: bool,
+        /// Leave out events (MySQL, MariaDB).
         #[arg(long)]
         no_events: bool,
         /// Compress with gzip.
@@ -142,12 +160,15 @@ enum Command {
     },
     /// Replay a .sql, .sql.gz or .zip dump, or restore an SQLite database file.
     Restore {
+        /// Connection URL or saved connection.
         target: String,
+        /// Dump file, or an SQLite database file.
         input: PathBuf,
         /// Restore into this database, or schema (one-database dumps). An Oracle
         /// schema must exist.
         #[arg(short, long)]
         database: Option<String>,
+        /// Keep going after a failing statement.
         #[arg(long)]
         continue_on_error: bool,
         /// Append failing statements and their errors to this file.
@@ -161,9 +182,13 @@ enum Command {
     /// Both connections must use the same engine; on PostgreSQL the database
     /// arguments are schema names.
     SchemaDiff {
+        /// Connection with the wanted structure.
         source: String,
+        /// Database (PostgreSQL, Oracle: schema) of the source.
         source_db: String,
+        /// Connection to bring up to date.
         target: String,
+        /// Database or schema of the target.
         target_db: String,
         /// Also drop objects that exist only in the target.
         #[arg(long)]
@@ -171,14 +196,22 @@ enum Command {
         /// Run the script on the target.
         #[arg(long)]
         apply: bool,
+        /// Do not ask for confirmation.
         #[arg(short, long)]
         yes: bool,
+        /// Exit with 1 when there are differences and 2 on an error.
+        #[arg(long)]
+        exit_code: bool,
     },
     /// Compare table rows and print (or apply) a synchronisation script.
     DataDiff {
+        /// Connection with the wanted rows.
         source: String,
+        /// Database (PostgreSQL, Oracle: schema) of the source.
         source_db: String,
+        /// Connection to bring up to date; the same kind of server.
         target: String,
+        /// Database or schema of the target.
         target_db: String,
         /// Tables to compare.
         #[arg(required_unless_present = "all")]
@@ -198,8 +231,12 @@ enum Command {
         /// Rows per INSERT statement.
         #[arg(short = 'r', long, default_value_t = 1)]
         chunk: usize,
+        /// Do not ask for confirmation.
         #[arg(short, long)]
         yes: bool,
+        /// Exit with 1 when there are differences and 2 on an error.
+        #[arg(long)]
+        exit_code: bool,
     },
 }
 
@@ -207,6 +244,7 @@ enum Command {
 enum JobCommand {
     /// Run a job file, or a saved job by name.
     Run {
+        /// Job file or saved job.
         job: String,
         /// Log to this file instead of the job's.
         #[arg(short, long)]
@@ -227,10 +265,15 @@ enum JobCommand {
         ssh: bool,
     },
     /// Store the SMTP password of a job's mail settings.
-    SetMailPassword { job: String },
+    SetMailPassword {
+        /// Job file or saved job.
+        job: String,
+    },
     /// Forget a stored password.
     ForgetPassword {
+        /// Saved connection (or URL).
         connection: String,
+        /// Forget the SSH secret instead.
         #[arg(long)]
         ssh: bool,
     },
@@ -266,16 +309,59 @@ fn start() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // With --exit-code, 1 means "different", so an error needs its own code.
+    let failure = match cli.command {
+        Command::SchemaDiff { exit_code: true, .. } | Command::DataDiff { exit_code: true, .. } => ExitCode::from(2),
+        _ => ExitCode::FAILURE,
+    };
     match rt.block_on(run(cli.command)) {
-        Ok(code) => code,
+        Ok(Done::Ok) => ExitCode::SUCCESS,
+        Ok(Done::Different) => ExitCode::FAILURE,
+        Ok(Done::Failed) => failure,
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::FAILURE
+            failure
         }
     }
 }
 
-async fn run(cmd: Command) -> Result<ExitCode> {
+/// How a command ended.
+enum Done {
+    Ok,
+    /// A comparison asked for `--exit-code` found differences.
+    Different,
+    Failed,
+}
+
+impl Done {
+    fn when(ok: bool) -> Done {
+        if ok {
+            Done::Ok
+        } else {
+            Done::Failed
+        }
+    }
+
+    fn compared(exit_code: bool, different: bool) -> Done {
+        if exit_code && different {
+            Done::Different
+        } else {
+            Done::Ok
+        }
+    }
+}
+
+/// MongoDB and Redis write their replies in one form, so another one asked for
+/// is refused rather than ignored.
+fn check_nosql_format(kind: EngineKind, format: Option<OutFormat>) -> Result<()> {
+    match (kind, format) {
+        (_, None) | (EngineKind::MongoDb, Some(OutFormat::Jsonl)) => Ok(()),
+        (EngineKind::MongoDb, _) => bail!("MongoDB results are written as one JSON document per line; use --format jsonl or leave it out"),
+        _ => bail!("--format is not available for {}: leave it out", kind.label()),
+    }
+}
+
+async fn run(cmd: Command) -> Result<Done> {
     match cmd {
         Command::List => {
             let dir = config::data_dir()?;
@@ -298,7 +384,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     Err(e) => eprintln!("warning: team file {}: {e}", a.path.display()),
                 }
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::Ok)
         }
         Command::Test { target } => {
             let t = resolve(&target)?;
@@ -310,13 +396,13 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             println!("  tls      {}", if r.info.tls { "yes" } else { "no" });
             println!("  connect  {:.1} ms", r.connect_time.as_secs_f64() * 1000.0);
             println!("  ping     {:.1} ms", r.ping_time.as_secs_f64() * 1000.0);
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::Ok)
         }
         Command::Databases { target, all } => {
             let s = connect(&target).await?;
             if !s.kind().is_sql() {
                 nosql::databases(&s, all).await?;
-                return Ok(ExitCode::SUCCESS);
+                return Ok(Done::Ok);
             }
             let mut c = s.conn().await?;
             for d in c.list_databases().await? {
@@ -324,13 +410,13 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     println!("{}", d.name);
                 }
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::Ok)
         }
         Command::Tables { target, database } => {
             let s = connect(&target).await?;
             if !s.kind().is_sql() {
                 nosql::tables(&s, &database).await?;
-                return Ok(ExitCode::SUCCESS);
+                return Ok(Done::Ok);
             }
             let mut c = s.conn().await?;
             let o = c.list_objects(&database).await?;
@@ -340,7 +426,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             for v in &o.views {
                 println!("{v:<40} view");
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::Ok)
         }
         Command::Query { target, execute, file, database, format, limit, continue_on_error, read_only } => {
             let sql = match (execute, file) {
@@ -355,10 +441,13 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             };
             let mut t = resolve(&target)?;
             t.profile.read_only |= read_only;
+            if !t.profile.engine.is_sql() {
+                check_nosql_format(t.profile.engine, format)?;
+            }
             let s = t.connect().await?;
             if !s.kind().is_sql() {
                 let ok = nosql::query(&s, &sql, database.as_deref(), limit, continue_on_error).await?;
-                return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+                return Ok(Done::when(ok));
             }
             let mut c = s.conn().await?;
             if let Some(db) = &database {
@@ -366,6 +455,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             }
             let opts = ExecOptions { row_limit: limit, stop_on_error: !continue_on_error, read_only: read_only || s.profile().read_only };
             let outcomes = c.execute_script(&sql, &opts, &CancelToken::default(), |_, _| {}).await;
+            let format = format.unwrap_or(OutFormat::Table);
             let mut failed = false;
             let mut out = io::stdout();
             for o in &outcomes {
@@ -405,7 +495,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 }
             }
             out.flush()?;
-            Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+            Ok(Done::when(!failed))
         }
         Command::Dump {
             target,
@@ -428,7 +518,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             let s = connect(&target).await?;
             if !s.kind().is_sql() {
                 nosql::dump(&s, &databases, tables, output).await?;
-                return Ok(ExitCode::SUCCESS);
+                return Ok(Done::Ok);
             }
             let mut databases = databases;
             if databases.is_empty() {
@@ -490,7 +580,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 stats.bytes,
                 stats.duration.as_secs_f64()
             );
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::Ok)
         }
         Command::Restore { target, input, database, continue_on_error, error_log, yes } => {
             let s = connect(&target).await?;
@@ -501,14 +591,14 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             confirm(yes, &format!("Restore {} into {what}{}?", input.display(), s.profile().display_target()))?;
             if !s.kind().is_sql() {
                 nosql::restore(&s, &input, database.as_deref()).await?;
-                return Ok(ExitCode::SUCCESS);
+                return Ok(Done::Ok);
             }
             // A SQLite database file replaces the database; anything else is a script.
             if let Some(lite) = s.as_sqlite() {
                 if is_sqlite_file(&input) {
                     lite.restore_from(&input).await?;
                     println!("Restored {}", input.display());
-                    return Ok(ExitCode::SUCCESS);
+                    return Ok(Done::Ok);
                 }
             }
             let opts = RestoreOptions { target_database: database, continue_on_error, error_log, ..Default::default() };
@@ -526,9 +616,9 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             if stats.rolled_back {
                 println!("The script's transaction was rolled back: nothing was changed.");
             }
-            Ok(if stats.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(Done::when(stats.ok()))
         }
-        Command::SchemaDiff { source, source_db, target, target_db, drops, apply, yes } => {
+        Command::SchemaDiff { source, source_db, target, target_db, drops, apply, yes, exit_code } => {
             let a = connect(&source).await?;
             let b = connect(&target).await?;
             let diff = compare_databases(&a, &source_db, &b, &target_db, &SchemaCompareOptions::default()).await?;
@@ -537,7 +627,7 @@ async fn run(cmd: Command) -> Result<ExitCode> {
             }
             if diff.is_identical() {
                 eprintln!("Schemas are identical.");
-                return Ok(ExitCode::SUCCESS);
+                return Ok(Done::Ok);
             }
             print!("{}", diff.sync_script(drops));
             if apply {
@@ -561,15 +651,18 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                     if b.kind() == EngineKind::Oracle {
                         eprintln!("Oracle commits each statement: what ran before the failure stays applied.");
                     }
-                    return Ok(ExitCode::FAILURE);
+                    return Ok(Done::Failed);
                 }
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::compared(exit_code, true))
         }
-        Command::Job { command } => job(command).await,
-        Command::DataDiff { source, source_db, target, target_db, tables, all, key, apply, no_deletes, chunk, yes } => {
+        Command::Job { command } => job(command).await.map(Done::when),
+        Command::DataDiff { source, source_db, target, target_db, tables, all, key, apply, no_deletes, chunk, yes, exit_code } => {
             let a = connect(&source).await?;
             let b = connect(&target).await?;
+            if !a.kind().is_sql() || !b.kind().is_sql() {
+                bail!("data-diff compares the tables of SQL databases; MongoDB and Redis are not supported");
+            }
             if key.is_some() && (all || tables.len() != 1) {
                 bail!("--key works with exactly one table");
             }
@@ -579,7 +672,6 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 }
                 confirm(yes, &format!("Change the data of {target_db} on {}?", b.profile().display_target()))?;
             }
-            let (src, dst) = (backup::mysql_session(&a)?, backup::mysql_session(&b)?);
             let tables = if all {
                 let mut c = a.conn().await?;
                 c.list_objects(&source_db).await?.tables.into_iter().map(|t| t.name).collect()
@@ -587,9 +679,9 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 tables
             };
             let opts = DataCompareOptions { key_columns: key, max_statements: 5_000_000, ..Default::default() };
-            let mut failed = false;
+            let (mut failed, mut different) = (false, false);
             for table in tables {
-                let mut d = match compare_table(src, &source_db, dst, &target_db, &table, &opts, &CancelToken::default()).await {
+                let mut d = match compare_table_any(&a, &source_db, &b, &target_db, &table, &opts, &CancelToken::default()).await {
                     Ok(d) => d,
                     Err(e) => {
                         eprintln!("{table}: {e}");
@@ -603,30 +695,54 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 );
                 if no_deletes {
                     d.statements.retain(|s| s.op != DataOp::Delete);
+                    different |= d.inserts + d.updates > 0;
+                } else {
+                    different |= !d.is_identical();
                 }
                 if d.statements.is_empty() {
                     continue;
                 }
-                d.statements = sqlvanta_core::compare::data::chunk_inserts(std::mem::take(&mut d.statements), chunk);
+                // Oracle takes one row per VALUES, SQL Server at most 1000.
+                let chunk = match d.dialect {
+                    Dialect::Oracle => 1,
+                    Dialect::SqlServer => chunk.min(1000),
+                    _ => chunk,
+                };
+                d.statements = chunk_inserts(std::mem::take(&mut d.statements), chunk);
                 print!("{}", d.script());
                 if apply {
-                    let o = DataApplyOptions { include_deletes: !no_deletes, ..Default::default() };
-                    let r = d.apply(dst, o, &CancelToken::default()).await?;
-                    match r.failures.first() {
+                    match apply_diff(&a, &b, &d, !no_deletes).await? {
                         None => eprintln!("{table}: synchronized"),
-                        Some((_, e)) => {
+                        Some(e) => {
                             eprintln!("{table}: rolled back: {e}");
                             failed = true;
                         }
                     }
                 }
             }
-            Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+            Ok(if failed { Done::Failed } else { Done::compared(exit_code, different) })
         }
     }
 }
 
-async fn job(command: JobCommand) -> Result<ExitCode> {
+/// Run a table's statements on the target in one transaction. `Some` = why
+/// nothing was changed.
+async fn apply_diff(source: &Session, target: &Session, diff: &DataDiff, include_deletes: bool) -> Result<Option<String>> {
+    if let Some(mysql) = target.as_mysql() {
+        let options = DataApplyOptions { include_deletes, ..Default::default() };
+        let report = diff.apply(mysql, options, &CancelToken::default()).await?;
+        return Ok(report.failures.into_iter().next().map(|f| f.1));
+    }
+    if diff.truncated {
+        bail!("The comparison produced more statements than were kept, so it cannot be applied");
+    }
+    let mut statements: Vec<_> = diff.statements.iter().collect();
+    statements.sort_by_key(|s| s.op);
+    let statements: Vec<String> = statements.into_iter().map(|s| s.sql.clone()).collect();
+    Ok(apply_both(source, target, &statements, &[]).await.err().map(|e| e.to_string()))
+}
+
+async fn job(command: JobCommand) -> Result<bool> {
     let dir = config::data_dir()?;
     match command {
         JobCommand::Run { job, log, quiet } => {
@@ -634,7 +750,7 @@ async fn job(command: JobCommand) -> Result<ExitCode> {
             let opts = RunOptions { log_file: log, echo: !quiet, ..Default::default() };
             let report = jobs::run::run_file(&path, &dir, opts).await?;
             println!("{}", report.summary);
-            Ok(if report.ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(report.ok)
         }
         JobCommand::List => {
             let (list, problems) = jobs::list(&dir)?;
@@ -645,7 +761,7 @@ async fn job(command: JobCommand) -> Result<ExitCode> {
                 let schedule = j.job.schedule.map(|s| s.describe()).unwrap_or_else(|| "manual".into());
                 println!("{:<28} {:<22} {:<24} {}", j.job.name, j.job.task.label(), schedule, j.path.display());
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(true)
         }
         JobCommand::SetPassword { connection, ssh } => {
             let (p, _) = jobs::profile(&dir, &connection)?;
@@ -653,7 +769,7 @@ async fn job(command: JobCommand) -> Result<ExitCode> {
             let key = if ssh { format!("ssh:{}", p.id) } else { jobs::secret_key(&p) };
             jobs::secret::set(&key, &value)?;
             println!("Stored in the credential store.");
-            Ok(ExitCode::SUCCESS)
+            Ok(true)
         }
         JobCommand::SetMailPassword { job } => {
             let mail = jobs::load(&jobs::find(&dir, &job)?)?.mail;
@@ -663,13 +779,13 @@ async fn job(command: JobCommand) -> Result<ExitCode> {
             let value = read_secret(&format!("SMTP password of {} on {}: ", mail.user, mail.host))?;
             jobs::secret::set(&mail.secret_key(), &value)?;
             println!("Stored in the credential store.");
-            Ok(ExitCode::SUCCESS)
+            Ok(true)
         }
         JobCommand::ForgetPassword { connection, ssh } => {
             let (p, _) = jobs::profile(&dir, &connection)?;
             jobs::secret::delete(&if ssh { format!("ssh:{}", p.id) } else { jobs::secret_key(&p) })?;
             println!("Removed.");
-            Ok(ExitCode::SUCCESS)
+            Ok(true)
         }
     }
 }
