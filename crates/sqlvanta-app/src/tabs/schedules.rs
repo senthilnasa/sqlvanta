@@ -486,6 +486,11 @@ impl Editor {
                 }
             });
             ui.end_row();
+            if let Some(note) = t.options.mode.limit_note() {
+                ui.label("");
+                ui.label(note);
+                ui.end_row();
+            }
             match t.source.format {
                 ImportFormat::Csv => {
                     ui.label("Fields separated by");

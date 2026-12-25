@@ -294,11 +294,41 @@ pub enum Backend {
 
 /// One live connection: a query tab, a browse view or a background job.
 pub enum Connection {
-    MySql(mysql_async::Conn),
+    MySql(MyConn),
     Postgres(postgres::PgConn),
     SqlServer(mssql::MsConn),
     Sqlite(sqlite::LiteConn),
     Oracle(oracle::OraConn),
+}
+
+/// A MySQL / MariaDB connection and the time its statements may take.
+pub struct MyConn {
+    conn: mysql_async::Conn,
+    timeout: Option<std::time::Duration>,
+}
+
+impl From<mysql_async::Conn> for MyConn {
+    fn from(conn: mysql_async::Conn) -> Self {
+        MyConn { conn, timeout: None }
+    }
+}
+
+impl std::ops::Deref for MyConn {
+    type Target = mysql_async::Conn;
+
+    fn deref(&self) -> &Self::Target {
+        &self.conn
+    }
+}
+
+impl std::ops::DerefMut for MyConn {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.conn
+    }
+}
+
+fn time_limit(secs: u64) -> Option<std::time::Duration> {
+    (secs > 0).then(|| std::time::Duration::from_secs(secs))
 }
 
 impl Session {
@@ -443,7 +473,7 @@ impl Session {
     /// A short-lived connection for metadata and background work.
     pub async fn conn(&self) -> Result<Connection> {
         Ok(match &self.backend {
-            Backend::MySql(s) => Connection::MySql(s.conn().await?),
+            Backend::MySql(s) => Connection::MySql(s.conn().await?.into()),
             Backend::Postgres(s) => Connection::Postgres(s.conn().await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.conn().await?),
             Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
@@ -459,11 +489,11 @@ impl Session {
             Backend::MySql(s) => {
                 let mut c = s.dedicated().await?;
                 crate::db::session::prepare_tab_conn(&mut c, &s.info, timeout_secs).await?;
-                Connection::MySql(c)
+                Connection::MySql(MyConn { conn: c, timeout: time_limit(timeout_secs) })
             }
             Backend::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
-            Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?.with_timeout(time_limit(timeout_secs))),
             Backend::Oracle(s) => Connection::Oracle(s.dedicated(timeout_secs).await?),
             Backend::Mongo(_) | Backend::Redis(_) => return Err(unsupported(self.kind(), "SQL")),
         })
@@ -529,7 +559,10 @@ impl Connection {
         on_progress: impl FnMut(usize, usize) + Send,
     ) -> Vec<StatementOutcome> {
         match self {
-            Connection::MySql(c) => crate::db::query::execute_script(c, script, opts, cancel, on_progress).await,
+            Connection::MySql(c) => {
+                let timeout = c.timeout;
+                crate::db::query::execute_script_within(c, timeout, script, opts, cancel, on_progress).await
+            }
             Connection::Postgres(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::SqlServer(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::Sqlite(c) => c.execute_script(script, opts, cancel, on_progress).await,
@@ -687,7 +720,7 @@ impl Connection {
     /// Round trip to the server, to keep an idle connection open.
     pub async fn ping(&mut self) -> Result<()> {
         match self {
-            Connection::MySql(c) => mysql_async::prelude::Queryable::ping(c).await.map_err(Error::from),
+            Connection::MySql(c) => mysql_async::prelude::Queryable::ping(&mut **c).await.map_err(Error::from),
             Connection::Sqlite(_) => Ok(()),
             Connection::Oracle(c) => c.ping().await,
             _ => self.current_database().await.map(drop),
@@ -768,6 +801,18 @@ impl Connection {
     }
 
     /// Server status counters for dashboards, as `(name, value)`.
+    /// Server settings as `(name, value)`, to read. `global` (rather than
+    /// this session's values) is a distinction of MySQL and MariaDB.
+    pub async fn variables(&mut self, global: bool) -> Result<Vec<(String, String)>> {
+        match self {
+            Connection::MySql(c) => crate::db::admin::variables(c, global).await,
+            Connection::Postgres(c) => c.variables().await,
+            Connection::SqlServer(c) => c.variables().await,
+            Connection::Sqlite(c) => c.variables().await,
+            Connection::Oracle(c) => c.variables().await,
+        }
+    }
+
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         match self {
             Connection::MySql(c) => crate::db::admin::status(c).await,

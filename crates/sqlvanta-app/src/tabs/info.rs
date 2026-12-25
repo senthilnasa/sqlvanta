@@ -369,10 +369,11 @@ impl InfoPane {
                         ],
                     )];
                     v.push(Section::pairs("Status", c.status().await.map_err(e)?));
-                    if mysql {
-                        let vars = rows(&mut c, "SHOW GLOBAL VARIABLES").await;
-                        v.push(Section::new("Variables", &["Variable", "Value"], vars));
-                    }
+                    // A missing privilege hides the settings, not the page.
+                    v.push(match c.variables(true).await {
+                        Ok(vars) => Section::new("Variables", &["Variable", "Value"], vars.into_iter().map(|(k, v)| vec![k, v]).collect()),
+                        Err(err) => Section::pairs("Variables", vec![("Not available".to_string(), err.to_string())]),
+                    });
                     Ok(Info::Server(v))
                 }
             }

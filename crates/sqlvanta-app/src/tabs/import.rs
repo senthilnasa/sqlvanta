@@ -1216,7 +1216,12 @@ impl ImportTab {
             ui.label("Rows");
             egui::ComboBox::from_id_salt("imp_mode").selected_text(o.mode.label()).show_ui(ui, |ui| {
                 for m in ImportMode::ALL {
-                    ui.add_enabled_ui(m.supported(dialect), |ui| ui.selectable_value(&mut o.mode, m, m.label()));
+                    ui.add_enabled_ui(m.supported(dialect), |ui| {
+                        let item = ui.selectable_value(&mut o.mode, m, m.label());
+                        if let Some(note) = m.limit_note() {
+                            item.on_disabled_hover_text(note);
+                        }
+                    });
                 }
             });
             ui.label("Batch");

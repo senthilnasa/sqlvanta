@@ -737,6 +737,9 @@ pub struct DataStatement {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataDiff {
+    /// The kind of server, for how the script is written.
+    #[serde(default)]
+    pub dialect: Dialect,
     pub target_db: String,
     pub table: String,
     pub key_columns: Vec<String>,
@@ -766,8 +769,9 @@ impl DataDiff {
     pub fn script(&self) -> String {
         let mut stmts: Vec<&DataStatement> = self.statements.iter().collect();
         stmts.sort_by_key(|s| s.op);
-        let mut out =
-            format!("-- Data synchronisation for {}\n", crate::sql::comment_text(&Dialect::MySql.qualified(&self.target_db, &self.table)));
+        let table = self.dialect.qualified(&self.target_db, &self.table);
+        let mut out = format!("-- Data synchronisation for {}
+", crate::sql::comment_text(&table));
         if self.truncated {
             out.push_str("-- WARNING: statement list truncated\n");
         }
@@ -814,8 +818,34 @@ pub async fn compare_table(
     opts: &DataCompareOptions,
     cancel: &CancelToken,
 ) -> Result<DataDiff> {
-    let mut sconn = Connection::MySql(src.dedicated().await?);
-    let mut dconn = Connection::MySql(dst.dedicated().await?);
+    let sconn = Connection::MySql(src.dedicated().await?.into());
+    let dconn = Connection::MySql(dst.dedicated().await?.into());
+    compare_on(sconn, src_db, dconn, dst_db, table, opts, cancel).await
+}
+
+/// [`compare_table`] between two servers of the same kind, for every SQL
+/// engine.
+pub async fn compare_table_any(
+    src: &AnySession,
+    src_db: &str,
+    dst: &AnySession,
+    dst_db: &str,
+    table: &str,
+    opts: &DataCompareOptions,
+    cancel: &CancelToken,
+) -> Result<DataDiff> {
+    compare_on(src.dedicated(0).await?, src_db, dst.dedicated(0).await?, dst_db, table, opts, cancel).await
+}
+
+async fn compare_on(
+    mut sconn: Connection,
+    src_db: &str,
+    mut dconn: Connection,
+    dst_db: &str,
+    table: &str,
+    opts: &DataCompareOptions,
+    cancel: &CancelToken,
+) -> Result<DataDiff> {
     prepare(&mut sconn).await?;
     prepare(&mut dconn).await?;
     let columns = opts.columns.clone().unwrap_or_default();
@@ -828,6 +858,7 @@ pub async fn compare_table(
     };
     let plan = TablePlan::load(&mut sconn, src_db, &mut dconn, dst_db, &spec).await?;
     let mut diff = DataDiff {
+        dialect: plan.dialect,
         target_db: dst_db.to_string(),
         table: table.to_string(),
         key_columns: plan.key_names(),
@@ -943,14 +974,18 @@ pub fn chunk_inserts(statements: Vec<DataStatement>, rows: usize) -> Vec<DataSta
     let mut out: Vec<DataStatement> = Vec::with_capacity(statements.len());
     let (mut head, mut count) = (String::new(), 0);
     for s in statements {
+        // SQL Server: what switches identity inserts off again stays last.
+        let tail = match s.sql.starts_with("SET IDENTITY_INSERT ") {
+            true => s.sql.rfind("; SET IDENTITY_INSERT ").map_or(0, |p| s.sql.len() - p),
+            false => 0,
+        };
         let split = s.sql.find(") VALUES (").map(|p| p + ") VALUES ".len());
         match split {
             Some(at) if s.op == DataOp::Insert => {
-                let (h, values) = s.sql.split_at(at);
+                let (h, values) = s.sql[..s.sql.len() - tail].split_at(at);
                 match out.last_mut() {
                     Some(last) if last.op == DataOp::Insert && head == h && count < rows && last.sql.len() < 1 << 20 => {
-                        last.sql.push_str(", ");
-                        last.sql.push_str(values);
+                        last.sql.insert_str(last.sql.len() - tail, &format!(", {values}"));
                         count += 1;
                     }
                     _ => {

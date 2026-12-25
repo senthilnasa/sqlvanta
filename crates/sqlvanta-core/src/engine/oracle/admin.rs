@@ -196,6 +196,15 @@ impl OraConn {
         .await
     }
 
+    /// The instance parameters, which needs the `V$` views.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        self.call(|c| {
+            let rows = query(c, "SELECT name, value FROM v$parameter ORDER BY name", &[]).map_err(permission)?;
+            Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
+        })
+        .await
+    }
+
     /// Counters under the names the dashboard knows.
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         self.call(|c| {
