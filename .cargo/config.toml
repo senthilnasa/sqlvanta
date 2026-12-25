@@ -1,0 +1,3 @@
+# The threads of `cargo test`: the SQL Server driver needs more than the default 2 MB in an unoptimised build.
+[env]
+RUST_MIN_STACK = "8388608"

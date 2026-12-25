@@ -16,6 +16,8 @@ pub fn init() {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .thread_name("sqlvanta-worker")
+            // The futures of the SQL Server driver do not fit in the default 2 MB of an unoptimised build.
+            .thread_stack_size(8 << 20)
             .enable_all()
             .build()
             .expect("failed to start the async runtime")
