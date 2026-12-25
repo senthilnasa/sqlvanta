@@ -104,6 +104,8 @@ pub struct DataOpts<'a> {
     /// Tables a result can be saved to; empty hides the picker.
     pub sources: &'a [String],
     pub source: Option<usize>,
+    /// Why a table of the result is not offered.
+    pub locked: Option<&'a str>,
     /// Sort and filters are done by the server with these values.
     pub server: Option<ServerState<'a>>,
     pub paging: Option<Paging>,
@@ -484,7 +486,7 @@ impl DataView {
             ui.menu_button("Copy ⏷", |ui| copy_menu(ui, &self.grid));
             if !o.sources.is_empty() && self.mode != ViewMode::Chart {
                 let label = o.source.and_then(|i| o.sources.get(i)).map(String::as_str).unwrap_or("(Read only)");
-                egui::ComboBox::from_id_salt(o.id.with("source")).selected_text(label).width(150.0).show_ui(ui, |ui| {
+                let list = egui::ComboBox::from_id_salt(o.id.with("source")).selected_text(label).width(150.0).show_ui(ui, |ui| {
                     if ui.selectable_label(o.source.is_none(), "(Read only)").clicked() {
                         acts.push(DataAct::PickSource(None));
                     }
@@ -494,6 +496,11 @@ impl DataView {
                         }
                     }
                 });
+                if let Some(why) = o.locked {
+                    list.response.on_hover_text(why);
+                }
+            } else if let Some(why) = o.locked.filter(|_| self.mode != ViewMode::Chart) {
+                ui.add_enabled(false, egui::Button::new("(Read only)")).on_disabled_hover_text(why);
             }
             // Row editing belongs to the views that show rows.
             if self.mode != ViewMode::Chart {

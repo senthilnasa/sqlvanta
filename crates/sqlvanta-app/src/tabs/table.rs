@@ -336,6 +336,7 @@ impl TableTab {
         let (order, filters) = (self.req.order_by.clone(), self.req.filters.clone());
         let opts = DataOpts {
             paging_off: None,
+            locked: None,
             id: egui::Id::unique(self.id).with("data"),
             font_size: ctx.settings.font_size,
             editable: &editable,
