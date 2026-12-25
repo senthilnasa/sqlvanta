@@ -215,7 +215,8 @@ fn compile_errors(c: &Client, sql: &str) -> Result<String> {
 
 /// Statements a read-only connection may run.
 pub(super) fn allowed_read_only(sql: &str) -> bool {
-    let w = words(sql);
+    // Comments, q'[…]' strings and quoted names are not keywords.
+    let w = crate::sql::classify::oracle_words(sql);
     let at = |i: usize| w.get(i).map(String::as_str).unwrap_or("");
     let has = |x: &str| w.iter().any(|y| y == x);
     match at(0) {
@@ -337,8 +338,15 @@ impl OraConn {
         let commit = self.autocommit && !self.explicit;
         let (sql, limit) = (sql.to_string(), opts.row_limit);
         let plsql = super::split::is_plsql(&sql, 0);
+        // A query of a read-only connection gets a read-only transaction, so
+        // that the server refuses what a function in it tries to write.
+        let guard = opts.read_only && !self.explicit && matches!(first.as_str(), "SELECT" | "WITH");
         let result = self
             .call(move |c| {
+                if guard {
+                    c.rollback().map_err(map_err)?;
+                    super::execute(c, "SET TRANSACTION READ ONLY", &[])?;
+                }
                 let result = fetch(c, &sql, limit);
                 let writes = result.as_ref().ok().and_then(|r| r.kind).is_some_and(changes_data) || result.is_err();
                 if commit && writes {
@@ -351,6 +359,9 @@ impl OraConn {
                     Ok(r) if plsql && r.warning.is_some() => compile_errors(c, &sql)?,
                     _ => String::new(),
                 };
+                if guard {
+                    c.rollback().map_err(map_err)?;
+                }
                 Ok((result, printed, problems))
             })
             .await

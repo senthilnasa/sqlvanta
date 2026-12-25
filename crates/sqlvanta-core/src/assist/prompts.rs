@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use super::{build_schema, AssistConfig, Chat, Message, Redactor, Role, Schema, SchemaContext, MAX_SCHEMA_CHARS};
 use crate::db::ResultSet;
-use crate::sql::{split_statements, text::words};
+use crate::engine::Dialect;
+use crate::sql::classify::is_plan_only;
 
 /// Longest SQL, error or plan put into a request.
 pub const MAX_PART_CHARS: usize = 16_000;
@@ -69,7 +70,8 @@ fn clip(s: &str) -> String {
 
 /// The user's message, or why the action cannot be sent yet.
 pub fn user_message(action: Action, input: &Inputs, redactor: &Redactor) -> Result<String, &'static str> {
-    let prompt = input.prompt.trim();
+    // What the user typed is cleaned like everything else that is sent.
+    let prompt = redactor.clean(input.prompt.trim());
     let part = |tag: &str, text: &str| format!("<{tag}>\n{}\n</{tag}>\n", clip(&redactor.clean(text)));
     let sql = input.sql.trim();
     let need_sql = || if sql.is_empty() { Err("Write or select a statement in the editor first.") } else { Ok(()) };
@@ -218,12 +220,10 @@ fn chat_request(
 
 /// The statement to ask the server to explain: a single query or data change.
 /// Anything else is refused, so that asking for a plan cannot run anything.
-pub fn explainable(sql: &str) -> Option<String> {
-    let list = split_statements(sql);
+pub fn explainable(sql: &str, dialect: Dialect) -> Option<String> {
+    let list = dialect.split_statements(sql);
     let [one] = list.as_slice() else { return None };
-    let w = words(&one.sql);
-    matches!(w.first().map(String::as_str), Some("SELECT" | "WITH" | "INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "("))
-        .then(|| one.sql.trim().trim_end_matches(';').to_string())
+    is_plan_only(&one.sql, dialect).then(|| one.sql.trim().trim_end_matches(';').to_string())
 }
 
 /// An execution plan as text.
@@ -244,10 +244,25 @@ mod tests {
 
     #[test]
     fn only_single_queries_and_changes_are_explained() {
+        let explainable = |sql: &str| explainable(sql, Dialect::Postgres);
         assert_eq!(explainable("-- c\nSELECT 1;").map(|s| s.ends_with("SELECT 1")), Some(true));
         assert!(explainable("update t set a = 1").is_some());
+        assert!(explainable("select 'a\\'; delete from t; --'").is_none());
         for q in ["select 1; drop table t", "drop table t", "analyze select 1", "set @a = 1", "call p()", ""] {
             assert!(explainable(q).is_none(), "{q}");
+        }
+    }
+
+    #[test]
+    fn the_typed_question_is_redacted() {
+        let r = Redactor::new(&["db.internal", "shop_admin"]);
+        for action in [Action::Chat, Action::Write, Action::Explain] {
+            let prompt = "why can shop_admin on db.internal not run IDENTIFIED BY 'hunter2'?";
+            let input = Inputs { prompt, sql: "select 1", ..Default::default() };
+            let out = user_message(action, &input, &r).unwrap();
+            for secret in ["db.internal", "shop_admin", "hunter2"] {
+                assert!(!out.contains(secret), "{action:?}: {out}");
+            }
         }
     }
 

@@ -415,7 +415,7 @@ async fn check(session: Arc<Session>, db: &str) {
 
     let mut c = session.conn().await.expect("connection");
     c.use_database(db).await.expect("use");
-    let sql = explainable("SELECT * FROM sv_parent WHERE name = 'a';").expect("explainable");
+    let sql = explainable("SELECT * FROM sv_parent WHERE name = 'a';", session.dialect()).expect("explainable");
     let sql = if session.kind() == EngineKind::Postgres { sql.replace("sv_parent", &format!("{db}.sv_parent")) } else { sql };
     let plan = read_plan(&mut c, &sql).await.expect("plan");
     assert!(plan.lines().count() >= 2, "{plan}");

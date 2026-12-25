@@ -141,7 +141,7 @@ impl AssistantPage {
         let to = host.unwrap_or_default();
         let whence = if config.is_local() { " (on this computer)" } else { "" };
         note(ui, &format!(
-            "Where it goes: {to}{whence}. With each request: your text, the statement it is about, the server's error or plan when you ask about those, the database type and version, what is allowed above, and this tab's earlier conversation. Passwords, hosts, user names and connection names are removed. The panel shows the exact text before you send it."
+            "Where it goes: {to}{whence}. With each request: your text, the statement it is about, the server's error or plan when you ask about those, the database type and version, what is allowed above, and this tab's earlier conversation. Passwords, hosts, user names and connection names are removed; sample rows are sent as they are. The panel shows the exact text before you send it."
         ));
     }
 }

@@ -379,7 +379,7 @@ async fn run(cmd: Command) -> Result<Done> {
     match cmd {
         Command::Mcp { command } => {
             mcp::run(command).await?;
-            Ok(ExitCode::SUCCESS)
+            Ok(Done::Ok)
         }
         Command::List => {
             let dir = config::data_dir()?;

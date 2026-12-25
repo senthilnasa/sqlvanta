@@ -3,20 +3,9 @@
 use sqlvanta_core::db::query::{explain_sections, profile_finish, profile_start, ProfileSection};
 use sqlvanta_core::db::{CancelToken, ExecOptions, StatementOutcome};
 use sqlvanta_core::engine::{Connection, Dialect};
-use sqlvanta_core::sql::text::words;
-use sqlvanta_core::sql::{classify, split_statements, StatementKind};
+pub(super) use sqlvanta_core::sql::classify::single_query as single_select;
 
 use crate::plan_view::Profile;
-
-/// The single SELECT of `sql`, without its semicolon.
-pub(super) fn single_select(sql: &str) -> Option<String> {
-    let list = split_statements(sql);
-    let [one] = list.as_slice() else { return None };
-    let w = words(&one.sql);
-    // INTO writes somewhere (a new table on PostgreSQL and SQL Server).
-    let select = matches!(w.first().map(String::as_str), Some("SELECT" | "WITH" | "(")) && !w.iter().any(|x| x == "INTO");
-    (select && classify(&one.sql).0 == StatementKind::Query).then(|| one.sql.trim().trim_end_matches(';').to_string())
-}
 
 /// Plan sections for a statement that is not run here. `analyze` adds the
 /// measured plan on PostgreSQL, which executes the statement.
@@ -27,7 +16,8 @@ async fn plan_sections(c: &mut Connection, sql: &str, analyze: bool) -> Vec<Prof
     let mut out = Vec::new();
     if analyze && matches!(c, Connection::Postgres(_)) {
         let title = "EXPLAIN ANALYZE";
-        let opts = ExecOptions { row_limit: 0, stop_on_error: true, read_only: false };
+        // ANALYZE runs the statement: in a transaction that is rolled back.
+        let opts = ExecOptions { row_limit: 0, stop_on_error: true, read_only: true };
         let explain = format!("EXPLAIN (ANALYZE, BUFFERS) {sql}");
         let done = c.execute_script(&explain, &opts, &CancelToken::new(), |_, _| {}).await;
         match done.into_iter().next() {
@@ -85,19 +75,5 @@ pub(super) async fn before_run(c: &mut Connection) -> Option<sqlvanta_core::db::
     match c {
         Connection::MySql(m) => Some(profile_start(m).await),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_single_selects_are_profiled() {
-        assert_eq!(single_select("-- c\nselect 1;").as_deref().map(|s| s.ends_with("select 1")), Some(true));
-        assert!(single_select("with a as (select 1) select * from a").is_some());
-        for q in ["select 1; select 2", "update t set a = 1", "show tables", "select 1 into @x from t"] {
-            assert!(single_select(q).is_none(), "{q}");
-        }
     }
 }

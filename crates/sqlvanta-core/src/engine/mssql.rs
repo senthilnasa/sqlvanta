@@ -1115,6 +1115,18 @@ impl MsConn {
         }
     }
 
+    /// SQL Server has no read-only session, so what a read-only connection
+    /// sends runs in a transaction that is rolled back.
+    async fn run_rolled_back(&mut self, sql: &str, row_limit: usize, cancel: &CancelToken) -> (Vec<ResultSet>, u64, Option<Error>) {
+        if let Err(e) = self.exec("BEGIN TRANSACTION").await {
+            return (Vec::new(), 0, Some(e));
+        }
+        let (sets, affected, err) = self.run_batch(sql, row_limit, cancel).await;
+        // A failed batch may have ended the transaction already.
+        let ended = if self.broken { Ok(()) } else { self.exec("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await };
+        (sets, affected, err.or(ended.err()))
+    }
+
     /// Execute a script: batches separated by `GO` lines, each sent as one
     /// batch with all of its result sets collected.
     pub async fn execute_script(
@@ -1156,6 +1168,8 @@ impl MsConn {
                         0,
                         Some(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed")),
                     )
+                } else if opts.read_only {
+                    self.run_rolled_back(&b.sql, opts.row_limit, cancel).await
                 } else {
                     self.run_batch(&b.sql, opts.row_limit, cancel).await
                 };
@@ -1495,6 +1509,10 @@ impl MsConn {
     pub async fn browse(&mut self, req: &BrowseRequest) -> Result<Page> {
         let key_columns = self.primary_key(&req.db, &req.table).await?;
         let (sql, params) = browse_select_sql(req, &key_columns);
+        // The typed filter is SQL, and this server takes several statements.
+        if self.link.profile.read_only && !is_batch_read_only(&sql) {
+            return Err(Error::invalid("This connection is read-only: the filter may not change data"));
+        }
         let mut result = self.query_set(&sql, &params, 0).await?;
         let (w, p) = browse_where(req);
         let count_sql = format!("SELECT COUNT_BIG(*) FROM {}{w}", qualified(&req.db, &req.table));

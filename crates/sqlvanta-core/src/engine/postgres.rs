@@ -36,7 +36,7 @@ use crate::db::meta::{
 use crate::db::value::looks_numeric;
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
 use crate::profile::{ConnectionProfile, EngineKind, SslMode};
-use crate::sql::classify::is_allowed_read_only;
+use crate::sql::classify::{is_allowed_read_only, leading_keywords};
 use crate::{Error, Result};
 
 // ---------------------------------------------------------------------------
@@ -284,6 +284,9 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
 /// Connect and run the profile's init SQL.
 async fn open(profile: &ConnectionProfile, password: &str) -> Result<Client> {
     let client = connect_client(profile, password).await?;
+    if profile.read_only {
+        client.batch_execute("SET default_transaction_read_only = on").await.map_err(map_err)?;
+    }
     let init = profile.init_sql.trim();
     if !init.is_empty() {
         client.batch_execute(init).await.map_err(map_err)?;
@@ -525,7 +528,7 @@ pub(crate) fn split_pg(script: &str) -> Vec<PgStatement> {
         let c = b[i];
         match c {
             b'-' if i + 1 < n && b[i + 1] == b'-' => {
-                while i < n && b[i] != b'\n' {
+                while i < n && b[i] != b'\n' && b[i] != b'\r' {
                     i += 1;
                 }
                 continue;
@@ -753,6 +756,36 @@ impl PgConn {
         Ok(RunResult { sets, affected })
     }
 
+    /// Have the server itself keep `sql` from writing: it has to parse as one
+    /// statement, and runs in a read-only transaction that is rolled back.
+    async fn run_read_only(&self, sql: &str, row_limit: usize) -> Result<RunResult> {
+        // Parsing refuses a string that holds several statements.
+        self.client.prepare(sql).await.map_err(map_err)?;
+        let first = leading_keywords(sql, 1).into_iter().next().unwrap_or_default();
+        // Rolling these back would undo them; the classifier has checked them.
+        if matches!(first.as_str(), "SET" | "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE") {
+            let done = self.run(sql, row_limit).await?;
+            if matches!(first.as_str(), "BEGIN" | "START") {
+                self.batch("SET TRANSACTION READ ONLY").await?;
+            }
+            return Ok(done);
+        }
+        // Inside the user's own transaction only this statement is undone.
+        // The two times are equal only outside one, over the simple protocol.
+        let nested = self.run("SELECT transaction_timestamp() <> statement_timestamp()", 0).await?;
+        let nested = nested.sets.first().and_then(|r| r.rows.first()).and_then(|r| r[0].as_text());
+        let (begin, end) = if nested.as_deref() == Some("t") {
+            ("SAVEPOINT sqlvanta_ro; SET TRANSACTION READ ONLY", "ROLLBACK TO SAVEPOINT sqlvanta_ro; RELEASE SAVEPOINT sqlvanta_ro")
+        } else {
+            ("BEGIN READ ONLY", "ROLLBACK")
+        };
+        self.batch(begin).await?;
+        let done = self.run(sql, row_limit).await;
+        let ended = self.batch(end).await;
+        let done = done?;
+        ended.map(|()| done)
+    }
+
     /// Fill type, numeric flag and source table of result columns using a
     /// prepared description of `sql` (best effort).
     async fn describe(&self, sql: &str, set: &mut ResultSet) {
@@ -839,10 +872,12 @@ impl PgConn {
                 warning_list: Vec::new(),
                 transfer: Duration::ZERO,
             };
-            let res = if opts.read_only && !is_allowed_read_only(&st.sql, false) {
-                Err(Error::invalid("This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed"))
-            } else {
+            let res = if !opts.read_only {
                 self.run(&st.sql, opts.row_limit).await
+            } else if is_allowed_read_only(&st.sql, Dialect::Postgres) {
+                self.run_read_only(&st.sql, opts.row_limit).await
+            } else {
+                Err(Error::invalid("This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed"))
             };
             match res {
                 Ok(mut r) => {
@@ -1456,14 +1491,20 @@ impl PgConn {
         Ok(r.first().and_then(|r| r[0].clone()))
     }
 
+    /// Run `EXPLAIN …`, which the server must parse as a single statement.
+    async fn run_explain(&self, sql: String) -> Result<RunResult> {
+        self.client.prepare(&sql).await.map_err(map_err)?;
+        self.run(&sql, 0).await
+    }
+
     pub async fn explain(&mut self, sql: &str) -> Result<ResultSet> {
-        let mut r = self.run(&format!("EXPLAIN {sql}"), 0).await?;
+        let mut r = self.run_explain(format!("EXPLAIN {sql}")).await?;
         Ok(r.sets.pop().unwrap_or_default())
     }
 
     /// `EXPLAIN (FORMAT JSON)` plan text (the statement is not executed).
     pub async fn explain_json(&mut self, sql: &str) -> Result<String> {
-        let r = self.run(&format!("EXPLAIN (FORMAT JSON) {sql}"), 0).await?;
+        let r = self.run_explain(format!("EXPLAIN (FORMAT JSON) {sql}")).await?;
         r.sets
             .first()
             .and_then(|s| s.rows.first())

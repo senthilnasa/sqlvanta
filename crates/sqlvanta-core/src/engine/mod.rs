@@ -207,7 +207,10 @@ impl Dialect {
             Dialect::Oracle => oracle::statement_at(script, cursor),
             // A procedure or trigger body has semicolons of its own: its batch is one statement.
             Dialect::SqlServer => mssql::module_batch_at(script, cursor).or_else(|| crate::sql::splitter::statement_at(script, cursor)),
-            _ => self.split_statements(script).into_iter().take_while(|s| s.start <= cursor).last(),
+            // The one the cursor is in, or else the one before it.
+            _ => {
+                self.split_statements(script).into_iter().enumerate().take_while(|(i, s)| *i == 0 || s.start <= cursor).last().map(|x| x.1)
+            }
         }
     }
 
@@ -290,6 +293,14 @@ pub enum Backend {
     Oracle(oracle::OraSession),
     Mongo(crate::mongo::MongoSession),
     Redis(crate::kv::RedisSession),
+}
+
+/// Asking for a plan must not be a way to run something.
+pub(crate) fn check_plan_only(sql: &str, d: Dialect) -> Result<()> {
+    if crate::sql::classify::is_plan_only(sql, d) {
+        return Ok(());
+    }
+    Err(Error::invalid("Only a single query or data change can be explained"))
 }
 
 /// One live connection: a query tab, a browse view or a background job.
@@ -757,6 +768,7 @@ impl Connection {
 
     /// Execution plan as a tabular result.
     pub async fn explain(&mut self, sql: &str) -> Result<ResultSet> {
+        check_plan_only(sql, self.dialect())?;
         match self {
             Connection::MySql(c) => crate::db::query::explain(c, sql).await,
             Connection::Postgres(c) => c.explain(sql).await,
@@ -769,6 +781,7 @@ impl Connection {
     /// Execution plan as JSON text (`EXPLAIN FORMAT=JSON` / `EXPLAIN (FORMAT JSON)`)
     /// for the visual plan view.
     pub async fn explain_json(&mut self, sql: &str) -> Result<String> {
+        check_plan_only(sql, self.dialect())?;
         match self {
             Connection::MySql(c) => {
                 let rs = crate::db::query::explain_json(c, sql).await?;

@@ -770,8 +770,11 @@ impl DataDiff {
         let mut stmts: Vec<&DataStatement> = self.statements.iter().collect();
         stmts.sort_by_key(|s| s.op);
         let table = self.dialect.qualified(&self.target_db, &self.table);
-        let mut out = format!("-- Data synchronisation for {}
-", crate::sql::comment_text(&table));
+        let mut out = format!(
+            "-- Data synchronisation for {}
+",
+            crate::sql::comment_text(&table)
+        );
         if self.truncated {
             out.push_str("-- WARNING: statement list truncated\n");
         }

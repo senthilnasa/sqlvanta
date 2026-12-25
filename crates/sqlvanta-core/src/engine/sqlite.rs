@@ -1986,7 +1986,7 @@ impl LiteConn {
             let (row_limit, read_only) = (opts.row_limit, opts.read_only);
             let timeout = self.timeout;
             let res = tokio::task::spawn_blocking(move || {
-                if read_only && !is_read_only(&sql) {
+                if read_only && !is_read_only(&sql, Dialect::Sqlite) {
                     return Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"));
                 }
                 let g = lock(&db);

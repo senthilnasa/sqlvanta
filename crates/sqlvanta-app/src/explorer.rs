@@ -2032,9 +2032,7 @@ fn why_not(dialect: Dialect, cmd: ObjCmd) -> &'static str {
         (C::RenameDatabase | C::TruncateDatabase | C::EmptyDatabase, Dialect::Sqlite) => " (not for SQLite files)",
         (C::RenameDatabase | C::TruncateDatabase | C::EmptyDatabase, Dialect::Oracle) => " (not on Oracle)",
         (C::Create(K::Procedure | K::Function), Dialect::Sqlite) => " (not on SQLite)",
-        (C::AlterDatabase | C::ReorderColumns | C::ChangeType | C::Optimizer | C::Flush | C::Create(K::Event), _) => {
-            " (MySQL only)"
-        }
+        (C::AlterDatabase | C::ReorderColumns | C::ChangeType | C::Optimizer | C::Flush | C::Create(K::Event), _) => " (MySQL only)",
         _ => "",
     }
 }
