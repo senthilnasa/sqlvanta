@@ -382,7 +382,8 @@ fn time_limit_cancel_progress_and_end_of_input() {
 
     let started = Instant::now();
     let e = s.call("query", json!({ "connection": "shop", "sql": ENDLESS, "timeout_seconds": 1 })).unwrap_err();
-    assert!(e.contains("time limit of 1 s"), "{e}");
+    // The server's own limit and the connection's end together; either may be first.
+    assert!(e.contains("time limit of 1 s") || e.contains("timed out after 1 s"), "{e}");
     assert!(started.elapsed() < Duration::from_secs(20));
 
     // Progress for those who ask, then a cancel: no response, and the server goes on.
