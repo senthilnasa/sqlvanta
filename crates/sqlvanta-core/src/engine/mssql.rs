@@ -265,6 +265,7 @@ fn make_link(profile: &ConnectionProfile, password: Option<&str>) -> Link {
 
 impl MsSession {
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         profile.validate()?;
         let link = make_link(profile, password);
         let started = Instant::now();
@@ -279,6 +280,7 @@ impl MsSession {
     }
 
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Self> {
+        crate::init_tls();
         profile.validate()?;
         let link = make_link(&profile, password);
         let (mut client, tls) = open(&link).await?;
