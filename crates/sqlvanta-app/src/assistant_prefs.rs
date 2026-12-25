@@ -103,7 +103,7 @@ impl AssistantPage {
             ui.add(egui::Label::new(RichText::new(t).small().color(theme::muted(ui))).wrap());
         };
         ui.checkbox(&mut config.enabled, "Use an AI assistant in query tabs");
-        note(ui, "Off until you turn it on. It uses your own API key or your own model server. SQLvanta sends a request only when you press Send or Test, and never runs what comes back.");
+        note(ui, "Off until you turn it on. It uses your own API key or your own model server. SQLvanta sends a request only when you press Send or Test, or open the list of models, and never runs what comes back.");
         if !config.enabled {
             return;
         }

@@ -319,7 +319,22 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="assistant">
         <h2>AI Assistant</h2>
         <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL and suggests indexes.</p>
-        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names of the tables and columns involved. Sample rows are sent only if you allow it. The assistant never runs SQL by itself.</p>
+        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs SQL by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
+        <h3>Provider and model</h3>
+        <ul>
+          <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer only. A key is sent only to the address it was saved for.</li>
+          <li>The list beside <strong>Model</strong> is read from the server; you can also type a name.</li>
+          <li>Ollama is used through its own API, with a context sized to the request and no larger than the model's. When a request does not fit, the schema is shortened and the panel says so. Other servers are asked how many tokens they read, and you are warned when that is far too few.</li>
+          <li>Set <code>HTTPS_PROXY</code> and <code>NO_PROXY</code> to use a proxy (<code>http://</code> proxies). Certificates from the operating system's store are trusted, as for an internal gateway.</li>
+        </ul>
+        <h3>In the panel</h3>
+        <ul>
+          <li><strong>Fix with AI</strong> beside a failed statement in Messages, and <strong>Explain table with AI</strong> in the object browser, open the panel ready to send.</li>
+          <li><strong>Tables</strong> lets you pick tables to describe whatever you ask. The size of the schema that goes along is set in the preferences.</li>
+          <li>The last exchange always goes along, shortened if it is very long; older ones while they fit.</li>
+          <li>A failed question stays in the box. <strong>Retry</strong> sends the same request again, <strong>Regenerate</strong> asks for another answer.</li>
+          <li>Each query tab keeps its conversation across restarts, in the session file next to the tab's SQL (it may contain data; never the key). It is not put in a session you save elsewhere. <strong>New chat</strong> forgets it.</li>
+        </ul>
       </section>
 
       <!-- CLI -->
