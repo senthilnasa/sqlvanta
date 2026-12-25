@@ -70,7 +70,8 @@ fn clip(s: &str) -> String {
 
 /// The user's message, or why the action cannot be sent yet.
 pub fn user_message(action: Action, input: &Inputs, redactor: &Redactor) -> Result<String, &'static str> {
-    let prompt = input.prompt.trim();
+    // What the user typed is cleaned like everything else that is sent.
+    let prompt = redactor.clean(input.prompt.trim());
     let part = |tag: &str, text: &str| format!("<{tag}>\n{}\n</{tag}>\n", clip(&redactor.clean(text)));
     let sql = input.sql.trim();
     let need_sql = || if sql.is_empty() { Err("Write or select a statement in the editor first.") } else { Ok(()) };
@@ -249,6 +250,19 @@ mod tests {
         assert!(explainable("select 'a\\'; delete from t; --'").is_none());
         for q in ["select 1; drop table t", "drop table t", "analyze select 1", "set @a = 1", "call p()", ""] {
             assert!(explainable(q).is_none(), "{q}");
+        }
+    }
+
+    #[test]
+    fn the_typed_question_is_redacted() {
+        let r = Redactor::new(&["db.internal", "shop_admin"]);
+        for action in [Action::Chat, Action::Write, Action::Explain] {
+            let prompt = "why can shop_admin on db.internal not run IDENTIFIED BY 'hunter2'?";
+            let input = Inputs { prompt, sql: "select 1", ..Default::default() };
+            let out = user_message(action, &input, &r).unwrap();
+            for secret in ["db.internal", "shop_admin", "hunter2"] {
+                assert!(!out.contains(secret), "{action:?}: {out}");
+            }
         }
     }
 
