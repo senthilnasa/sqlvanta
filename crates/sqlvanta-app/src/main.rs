@@ -15,6 +15,7 @@ mod export;
 mod help;
 mod icons;
 mod login;
+mod maintenance;
 mod nosql;
 mod objects;
 mod plan_view;

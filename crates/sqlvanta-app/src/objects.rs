@@ -72,7 +72,7 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 }
 
 /// A modal window with a title; returns `false` after Escape.
-fn modal(ctx: &egui::Context, id: &str, title: &str, width: f32, body: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
+pub fn modal(ctx: &egui::Context, id: &str, title: &str, width: f32, body: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
     let mut keep = true;
     egui::Modal::new(egui::Id::unique(("object-dialog", id))).show(ctx, |ui| {
         ui.set_width(width.min(ui.ctx().content_rect().width() - 40.0));
