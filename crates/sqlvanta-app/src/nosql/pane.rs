@@ -114,6 +114,7 @@ impl ScriptPane {
                 self.editor.find = Some(f);
             }
             Cmd::FindNext => self.editor.find_from_cursor(text),
+            Cmd::FindPrevious => self.editor.find_backwards(text),
             Cmd::Goto => self.editor.goto = Some(String::new()),
             Cmd::Insert(s) => self.editor.insert(text, s),
             Cmd::FocusEditor => self.editor.focus(egui),

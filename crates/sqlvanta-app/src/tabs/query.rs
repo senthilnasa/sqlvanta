@@ -304,6 +304,8 @@ pub struct QueryTab {
     msg_search: String,
     routines: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
     history_filter: String,
+    /// "Clear history" waits for a yes.
+    confirm_clear_history: bool,
     split: f32,
     catalog: Arc<std::sync::Mutex<SchemaCatalog>>,
     catalog_task: Task<()>,
@@ -365,6 +367,7 @@ impl QueryTab {
             msg_search: String::new(),
             routines: Arc::default(),
             history_filter: String::new(),
+            confirm_clear_history: false,
             split: 0.45,
             catalog: Arc::default(),
             catalog_task: Task::idle(),
@@ -993,6 +996,7 @@ impl QueryTab {
         if insert {
             self.editor.insert(&mut self.sql, &t);
         } else {
+            self.editor.bookmarks.clear();
             self.sql = t.clone();
             self.saved_sql = t;
             self.encoding = encoding;
@@ -1342,10 +1346,11 @@ impl QueryTab {
             let search = egui::TextEdit::singleline(&mut self.history_filter).hint_text("Search history");
             ui.add(search.id(search_id).desired_width(260.0));
             if ui.button("Clear history").clicked() {
-                let _ = ctx.history.clear();
+                self.confirm_clear_history = true;
             }
             ui.label(RichText::new("Double-click to insert into the editor").small().color(theme::muted(ui)));
         });
+        self.clear_history_ui(ui.ctx(), ctx);
         let mut insert = None;
         let entries: Vec<&HistoryEntry> = ctx.history.search(&self.history_filter).take(2000).collect();
         let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
@@ -1383,6 +1388,34 @@ impl QueryTab {
         });
         if let Some(s) = insert {
             self.editor.insert(&mut self.sql, &format!("{s};\n"));
+        }
+    }
+
+    fn clear_history_ui(&mut self, egui_ctx: &egui::Context, ctx: &mut AppCtx) {
+        if !self.confirm_clear_history {
+            return;
+        }
+        let mut decision = None;
+        egui::Modal::new(egui::Id::unique(self.id).with("clear-history")).show(egui_ctx, |ui| {
+            ui.heading("Clear history");
+            ui.label("Delete the history of all connections? This cannot be undone.");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Clear history").color(theme::danger())).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    decision = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = decision {
+            self.confirm_clear_history = false;
+            if yes {
+                if let Err(e) = ctx.history.clear() {
+                    ctx.toasts.error(format!("Cannot clear the history: {e}"));
+                }
+            }
         }
     }
 
@@ -1459,8 +1492,13 @@ impl QueryTab {
         ui.separator();
         add(ui, true, Some(Icon::Search), "Find…", "Ctrl+F", Cmd::Find);
         add(ui, true, None, "Find next", "F3", Cmd::FindNext);
+        add(ui, true, None, "Find previous", "Shift+F3", Cmd::FindPrevious);
         add(ui, true, None, "Replace…", "Ctrl+H", Cmd::Replace);
         add(ui, true, None, "Go to line…", "Ctrl+G", Cmd::Goto);
+        add(ui, true, None, "Set or remove bookmark", "Ctrl+F2", Cmd::ToggleBookmark);
+        add(ui, true, None, "Next bookmark", "Ctrl+F3", Cmd::NextBookmark);
+        add(ui, true, None, "Previous bookmark", "Ctrl+Shift+F3", Cmd::PreviousBookmark);
+        add(ui, true, None, "Remove all bookmarks", "Ctrl+Shift+F2", Cmd::ClearBookmarks);
         ui.separator();
         add(ui, true, None, "Insert from file…", "", Cmd::InsertFile);
         add(ui, true, Some(Icon::Save), "Save", "Ctrl+S", Cmd::Save);
@@ -1668,6 +1706,11 @@ impl TabView for QueryTab {
                 self.editor.find = Some(f);
             }
             Cmd::FindNext => self.editor.find_from_cursor(sql),
+            Cmd::FindPrevious => self.editor.find_backwards(sql),
+            Cmd::ToggleBookmark => self.editor.toggle_bookmark(sql),
+            Cmd::NextBookmark => self.editor.jump_to_bookmark(sql, false),
+            Cmd::PreviousBookmark => self.editor.jump_to_bookmark(sql, true),
+            Cmd::ClearBookmarks => self.editor.bookmarks.clear(),
             Cmd::Goto => self.editor.goto = Some(String::new()),
             Cmd::Insert(s) => self.editor.insert(sql, s),
             Cmd::FocusEditor => self.editor.focus(egui),

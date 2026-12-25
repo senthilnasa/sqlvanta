@@ -37,6 +37,7 @@ impl SqlVantaApp {
                 | Cmd::Uncomment
                 | Cmd::Find
                 | Cmd::FindNext
+                | Cmd::FindPrevious
                 | Cmd::Replace
                 | Cmd::Goto
                 | Cmd::NextView
@@ -162,6 +163,7 @@ impl SqlVantaApp {
                     ui.separator();
                     add(ui, shell, Some(Icon::Search), "Find…", t(Cmd::Find));
                     add(ui, shell, None, "Find next", t(Cmd::FindNext));
+                    add(ui, shell, None, "Find previous", t(Cmd::FindPrevious));
                     add(ui, shell, None, "Replace…", t(Cmd::Replace));
                     add(ui, shell, None, "Go to line…", t(Cmd::Goto));
                     ui.menu_button(crate::icons::indented("Advanced"), |ui| {

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{FontId, Key, Modifiers, RichText, TextEdit};
+use regex::{Regex, RegexBuilder};
 use sqlvanta_core::complete::{builtin_signature, call_at};
 use sqlvanta_core::config::Settings;
 use sqlvanta_core::sql::format::{format_sql_with, KeywordCase};
@@ -171,6 +172,7 @@ pub struct EditorState {
     hint_open: bool,
     /// First lines of the folded blocks.
     folded: BTreeSet<usize>,
+    pub bookmarks: Bookmarks,
     lines: usize,
 }
 
@@ -249,37 +251,127 @@ pub struct FindBar {
     pub replacement: String,
     pub replace: bool,
     pub case: bool,
+    /// Match whole words only.
+    pub word: bool,
+    /// The text to find is a regular expression.
+    pub regex: bool,
     pub focus: bool,
     pub message: String,
 }
 
-/// Next occurrence of `needle` at or after `from`, wrapping around.
-pub fn find_next(text: &str, needle: &str, from: usize, case: bool) -> Option<std::ops::Range<usize>> {
-    if needle.is_empty() {
-        return None;
+impl FindBar {
+    /// The search as an expression; the error says what is wrong with it.
+    fn pattern(&self) -> Result<Regex, String> {
+        let mut source = if self.regex { self.needle.clone() } else { regex::escape(&self.needle) };
+        if self.word {
+            source = format!(r"\b{{start-half}}(?:{source})\b{{end-half}}");
+        }
+        // `^` and `$` are the ends of a line.
+        RegexBuilder::new(&source).case_insensitive(!self.case).multi_line(true).build().map_err(|e| {
+            let e = e.to_string();
+            format!("Invalid expression: {}", e.lines().last().unwrap_or_default().trim_start_matches("error: "))
+        })
     }
-    // ASCII lower-casing keeps byte offsets valid.
-    let (t, n) = if case { (text.to_string(), needle.to_string()) } else { (text.to_ascii_lowercase(), needle.to_ascii_lowercase()) };
-    let from = (from.min(t.len())..=t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(t.len());
-    let i = t[from..].find(&n).map(|i| i + from).or_else(|| t.find(&n))?;
-    Some(i..i + n.len())
+
+    /// The match at or after `from`, or going `back` the last one before it;
+    /// both wrap around.
+    pub fn find(&self, text: &str, from: usize, back: bool) -> Result<Option<Range<usize>>, String> {
+        if self.needle.is_empty() {
+            return Ok(None);
+        }
+        let re = self.pattern()?;
+        // An empty match cannot be shown.
+        let mut all = re.find_iter(text).filter(|m| !m.is_empty()).map(|m| m.range());
+        Ok(if back {
+            let all: Vec<_> = all.collect();
+            all.iter().rev().find(|r| r.start < from).or(all.last()).cloned()
+        } else {
+            let first = all.next();
+            first.clone().filter(|r| r.start >= from).or_else(|| all.find(|r| r.start >= from)).or(first)
+        })
+    }
+
+    /// The replacement for the matches inside `scope`: the new text, the range
+    /// that took the place of `scope` and how many were replaced.
+    pub fn replaced(&self, text: &str, scope: Range<usize>) -> Result<(String, Range<usize>, usize), String> {
+        if self.needle.is_empty() {
+            return Ok((text.to_string(), scope, 0));
+        }
+        let re = self.pattern()?;
+        let (mut out, mut pos, mut count) = (String::with_capacity(text.len()), 0, 0);
+        for c in re.captures_iter(text) {
+            let m = c.get(0).map_or(0..0, |m| m.range());
+            if m.start < scope.start || m.end > scope.end {
+                continue;
+            }
+            out.push_str(&text[pos..m.start]);
+            // `$1` stands for a group only in an expression.
+            match self.regex {
+                true => c.expand(&self.replacement, &mut out),
+                false => out.push_str(&self.replacement),
+            }
+            pos = m.end;
+            count += 1;
+        }
+        // Everything behind the scope is as it was.
+        out.push_str(&text[pos..]);
+        let end = out.len() - (text.len() - scope.end);
+        Ok((out, scope.start..end, count))
+    }
 }
 
-/// Replace every occurrence; returns the new text and the count.
-pub fn replace_all(text: &str, needle: &str, with: &str, case: bool) -> (String, usize) {
-    let mut out = String::with_capacity(text.len());
-    let (mut pos, mut count) = (0, 0);
-    while let Some(r) = find_next(text, needle, pos, case) {
-        if r.start < pos {
-            break;
+/// Marked lines of the editor, from 0, that move with the text.
+#[derive(Default)]
+pub struct Bookmarks {
+    lines: BTreeSet<usize>,
+    /// The text the line numbers belong to; kept only while there are marks.
+    text: String,
+}
+
+impl Bookmarks {
+    /// Move the marks to where their lines are in `text`.
+    fn follow(&mut self, text: &str) {
+        if self.lines.is_empty() || self.text == text {
+            return;
         }
-        out.push_str(&text[pos..r.start]);
-        out.push_str(with);
-        pos = r.end;
-        count += 1;
+        let old: Vec<&str> = self.text.split('\n').collect();
+        let new: Vec<&str> = text.split('\n').collect();
+        let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let rest = old.len().min(new.len()) - head;
+        let tail = old.iter().rev().zip(new.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
+        let (old_end, new_end) = (old.len() - tail, new.len() - tail);
+        self.lines = std::mem::take(&mut self.lines)
+            .into_iter()
+            .filter_map(|l| match l {
+                l if l < head => Some(l),
+                l if l >= old_end => Some(l - old_end + new_end),
+                // In the changed lines: stay there, unless all are gone.
+                l => (new_end > head).then(|| l.min(new_end - 1)),
+            })
+            .collect();
+        self.text = text.to_string();
     }
-    out.push_str(&text[pos..]);
-    (out, count)
+
+    fn toggle(&mut self, text: &str, line: usize) {
+        self.follow(text);
+        if !self.lines.remove(&line) {
+            self.lines.insert(line);
+        }
+        self.text = text.to_string();
+    }
+
+    /// The marked line after `line`, or `back` before it, wrapping around.
+    fn next(&self, line: usize, back: bool) -> Option<usize> {
+        let found = match back {
+            true => self.lines.range(..line).next_back().or_else(|| self.lines.last()),
+            false => self.lines.range(line + 1..).next().or_else(|| self.lines.first()),
+        };
+        found.copied()
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
 }
 
 #[allow(dead_code)] // part of the widget API; callers read what they need
@@ -369,16 +461,56 @@ impl EditorState {
     }
 
     pub fn find_from_cursor(&mut self, text: &str) {
-        let from = self.selection.as_ref().map(|s| s.end).unwrap_or(self.cursor);
+        self.find_and_select(text, false);
+    }
+
+    pub fn find_backwards(&mut self, text: &str) {
+        self.find_and_select(text, true);
+    }
+
+    fn find_and_select(&mut self, text: &str, back: bool) {
+        let cursor = self.cursor..self.cursor;
+        let at = self.selection.clone().unwrap_or(cursor);
         let Some(f) = &mut self.find else { return };
-        match find_next(text, &f.needle, from, f.case) {
-            Some(r) => {
+        match f.find(text, if back { at.start } else { at.end }, back) {
+            Ok(Some(r)) => {
                 f.message.clear();
                 self.selection = Some(r.clone());
                 self.select(r);
             }
-            None => f.message = "Not found".into(),
+            Ok(None) => f.message = "Not found".into(),
+            Err(e) => f.message = e,
         }
+    }
+
+    /// Mark or unmark the line of the cursor.
+    pub fn toggle_bookmark(&mut self, text: &str) {
+        let line = self.line_col(text).0 - 1;
+        self.bookmarks.toggle(text, line);
+    }
+
+    /// Put the cursor on the next marked line, or `back` on the previous one.
+    pub fn jump_to_bookmark(&mut self, text: &str, back: bool) {
+        self.bookmarks.follow(text);
+        if let Some(line) = self.bookmarks.next(self.line_col(text).0 - 1, back) {
+            self.cursor = text.split_inclusive('\n').take(line).map(str::len).sum();
+            self.selection = None;
+            self.set_cursor(self.cursor);
+        }
+    }
+
+    /// Put `new` in place of the text so that one Undo brings the old back.
+    fn set_text(&mut self, ctx: &egui::Context, text: &mut String, new: String) {
+        let state = self.id.and_then(|id| Some((id, egui::TextEdit::load_state(ctx, id)?)));
+        if let Some((id, mut st)) = state {
+            let at = |b: usize| CCursor::new(byte_to_char(text, b));
+            let r = self.selection.clone().unwrap_or(self.cursor..self.cursor);
+            let mut undoer = st.undoer();
+            undoer.add_undo(&(CCursorRange::two(at(r.start), at(r.end)), text.clone()));
+            st.set_undoer(undoer);
+            st.store(ctx, id);
+        }
+        *text = new;
     }
 
     /// Tab, Shift+Tab and Enter, handled before the text field sees them.
@@ -450,8 +582,9 @@ impl EditorState {
         let esc = ui.input(|i| i.key_pressed(Key::Escape));
         let enter = ui.input(|i| i.key_pressed(Key::Enter));
         if let Some(mut f) = self.find.take() {
-            let (mut close, mut next, mut one, mut all) = (false, false, false, false);
-            ui.horizontal(|ui| {
+            let (mut close, mut next, mut back, mut one, mut all, mut selected) = (false, false, false, false, false, false);
+            let has_selection = self.selection.is_some();
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Find");
                 let r = ui.add(TextEdit::singleline(&mut f.needle).desired_width(180.0));
                 if std::mem::take(&mut f.focus) {
@@ -464,35 +597,47 @@ impl EditorState {
                     ui.add(TextEdit::singleline(&mut f.replacement).desired_width(180.0));
                 }
                 ui.checkbox(&mut f.case, "Match case");
+                ui.checkbox(&mut f.word, "Whole word");
+                ui.checkbox(&mut f.regex, "Regular expression").on_hover_text("$1 in the replacement is the first group");
                 next |= ui.button("Find next").on_hover_text("F3").clicked();
+                back = ui.button("Find previous").on_hover_text("Shift+F3").clicked();
                 if f.replace {
                     one = ui.button("Replace").clicked();
                     all = ui.button("Replace all").clicked();
+                    selected = ui.add_enabled(has_selection, egui::Button::new("Replace in selection")).clicked();
                 }
                 close |= ui.button("Close").clicked();
                 ui.label(RichText::new(&f.message).color(theme::muted(ui)));
             });
-            if one {
-                if let Some(r) = self
-                    .selection
-                    .clone()
-                    .filter(|r| text.get(r.clone()).is_some_and(|s| if f.case { s == f.needle } else { s.eq_ignore_ascii_case(&f.needle) }))
-                {
-                    text.replace_range(r.clone(), &f.replacement);
-                    self.cursor = r.start + f.replacement.len();
-                    self.selection = None;
+            let scope = match (all, selected, one) {
+                (true, ..) => Some(0..text.len()),
+                (_, true, _) => self.selection.clone(),
+                // Only a selection that is a match itself.
+                (.., true) => self.selection.clone().filter(|s| f.find(text, s.start, false).ok().flatten().as_ref() == Some(s)),
+                _ => None,
+            };
+            if let Some(scope) = scope.filter(|s| text.get(s.clone()).is_some()) {
+                match f.replaced(text, scope) {
+                    Ok((new, range, n)) => {
+                        if n > 0 {
+                            self.set_text(ui.ctx(), text, new);
+                        }
+                        self.cursor = range.end;
+                        self.selection = (selected && !range.is_empty()).then_some(range);
+                        if !one {
+                            f.message = format!("{n} replaced");
+                        }
+                    }
+                    Err(e) => f.message = e,
                 }
-                next = true;
             }
-            if all {
-                let (t, n) = replace_all(text, &f.needle, &f.replacement, f.case);
-                *text = t;
-                self.selection = None;
-                f.message = format!("{n} replaced");
-            }
+            next |= one;
             self.find = Some(f);
             if next {
                 self.find_from_cursor(text);
+            }
+            if back {
+                self.find_backwards(text);
             }
             if close {
                 self.find = None;
@@ -630,7 +775,9 @@ pub fn code_editor(
     let mut changed = false;
     let rows = starts.len();
     let number_width = if show_line_numbers { (rows.to_string().len().max(2) as f32) * space } else { 0.0 };
-    let gutter = number_width + 16.0;
+    // A strip for the bookmarks, then the numbers and the fold markers.
+    let gutter = number_width + 24.0;
+    state.bookmarks.follow(text);
     let mut toggle = None;
     let out = egui::ScrollArea::both()
         .id_salt(id.with("scroll"))
@@ -656,14 +803,18 @@ pub fn code_editor(
                     let top = out.galley_pos.y + row.pos.y;
                     let height = row.row.size.y;
                     if first && height > 1.0 {
+                        if state.bookmarks.lines.contains(&line) {
+                            let at = egui::pos2(gutter_rect.left() + 4.0, top + height / 2.0);
+                            ui.painter().circle_filled(at, 3.5, theme::ACCENT);
+                        }
                         if show_line_numbers {
-                            let at = egui::pos2(gutter_rect.left() + number_width, top);
+                            let at = egui::pos2(gutter_rect.left() + 8.0 + number_width, top);
                             ui.painter().text(at, egui::Align2::RIGHT_TOP, line + 1, font.clone(), muted);
                         }
                         if regions.iter().any(|r| r.0 == line) {
                             let folded = state.folded.contains(&line);
                             let cell = egui::Rect::from_min_size(
-                                egui::pos2(gutter_rect.left() + number_width + 2.0, top),
+                                egui::pos2(gutter_rect.left() + number_width + 10.0, top),
                                 egui::vec2(12.0, height),
                             );
                             let r = ui.interact(cell, id.with(("fold", line)), egui::Sense::click());
@@ -832,6 +983,7 @@ pub fn code_editor(
         }
     }
 
+    state.bookmarks.follow(text);
     EditorOutput { response: out.response.response, changed }
 }
 
@@ -841,12 +993,49 @@ mod tests {
 
     #[test]
     fn find_and_replace() {
-        let t = "é Foo foo";
-        assert_eq!(find_next(t, "foo", 0, false), Some(3..6));
-        assert_eq!(find_next(t, "foo", 0, true), Some(7..10));
-        assert_eq!(find_next(t, "foo", 8, false), Some(3..6));
-        assert_eq!(replace_all(t, "foo", "xfoo", false), ("é xfoo xfoo".into(), 2));
-        assert_eq!(replace_all(t, "", "x", false).1, 0);
+        let t = "é Foo foo food @a";
+        let bar = |needle: &str| FindBar { needle: needle.into(), ..Default::default() };
+        let at = |f: &FindBar, from, back| f.find(t, from, back).unwrap();
+        assert_eq!(at(&bar("foo"), 0, false), Some(3..6));
+        assert_eq!(at(&FindBar { case: true, ..bar("foo") }, 0, false), Some(7..10));
+        assert_eq!(at(&bar("foo"), 12, false), Some(3..6), "wraps");
+        assert_eq!(at(&bar("foo"), 11, true), Some(7..10));
+        assert_eq!(at(&bar("foo"), 3, true), Some(11..14), "wraps backwards");
+        assert_eq!(at(&FindBar { word: true, ..bar("foo") }, 8, false), Some(3..6));
+        assert_eq!(at(&FindBar { word: true, ..bar("@a") }, 0, false), Some(16..18));
+        assert_eq!(at(&bar("fo+d"), 0, false), None, "plain text");
+        assert_eq!(at(&FindBar { regex: true, ..bar("fo+d") }, 0, false), Some(11..15));
+        let message = FindBar { regex: true, ..bar("(") }.find(t, 0, false).unwrap_err();
+        assert!(message.starts_with("Invalid expression: unclosed group"), "{message}");
+
+        let all = 0..t.len();
+        let replace = |f: FindBar, scope| f.replaced(t, scope).unwrap();
+        assert_eq!(replace(FindBar { replacement: "$1".into(), ..bar("foo") }, all.clone()).0, "é $1 $1 $1d @a");
+        let groups = FindBar { regex: true, replacement: "${2}$1".into(), ..bar("(f)(oo)") };
+        assert_eq!(replace(groups, all.clone()).0, "é ooF oof oofd @a");
+        let (new, range, n) = replace(FindBar { replacement: "x".into(), ..bar("foo") }, 7..15);
+        assert_eq!((new.as_str(), &new[range], n), ("é Foo x xd @a", "x xd", 2));
+        assert_eq!(replace(bar(""), all).2, 0);
+    }
+
+    #[test]
+    fn bookmarks_move_with_their_lines() {
+        let mut b = Bookmarks::default();
+        b.toggle("a\nb\nc", 1);
+        let mut follow = |text: &str| {
+            b.follow(text);
+            b.lines.iter().copied().collect::<Vec<_>>()
+        };
+        assert_eq!(follow("new\na\nb\nc"), [2], "a line inserted above");
+        assert_eq!(follow("new\na\nb, typed\nc"), [2], "typing on the line");
+        assert_eq!(follow("new\na\n\nb, typed\nc"), [3], "Enter before it");
+        assert_eq!(follow("new\nb, typed\nc"), [1], "lines removed above");
+        assert_eq!(follow("new\nc"), [0; 0], "the line removed");
+        b.toggle("a\nb\nc", 0);
+        b.toggle("a\nb\nc", 2);
+        assert_eq!((b.next(0, false), b.next(2, false), b.next(0, true)), (Some(2), Some(0), Some(2)));
+        b.toggle("a\nb\nc", 2);
+        assert_eq!(b.next(1, false), Some(0));
     }
 
     #[test]
@@ -921,6 +1110,30 @@ mod tests {
         state.set_cursor(8);
         frame(&mut text, &mut state, vec![]);
         assert!(state.folded.is_empty(), "moving into a fold opens it");
+    }
+
+    #[test]
+    fn replacing_everything_is_one_undo_step() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("editor-undo");
+        let mut state = EditorState::default();
+        let mut text = "a a a".to_string();
+        let frame = |text: &mut String, state: &mut EditorState, events: Vec<egui::Event>| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+            let input = egui::RawInput { events, screen_rect: Some(rect), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                code_editor(ui, id, text, state, 14.0, true, false, &mut |_, _| Completions::default());
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut text, &mut state, vec![]);
+        state.focus(&ctx);
+        frame(&mut text, &mut state, vec![]);
+        state.set_text(&ctx, &mut text, "b b b".into());
+        frame(&mut text, &mut state, vec![]);
+        let undo = egui::Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+        frame(&mut text, &mut state, vec![undo]);
+        assert_eq!(text, "a a a");
     }
 
     #[test]
