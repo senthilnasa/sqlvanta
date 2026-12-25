@@ -343,6 +343,7 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
         redactor: &redactor,
         history: &history,
         fit: Fit::default(),
+        picked: &[],
         action: Action::Fix,
         inputs: Inputs {
             sql: "GRANT SELECT ON orders TO 'acme_admin'@'10.0.0.7' IDENTIFIED BY 'pa55word';",
@@ -531,6 +532,7 @@ fn the_schema_shrinks_to_fit_a_small_model() {
         redactor: &redactor,
         history: &history,
         fit: Fit { window },
+        picked: &[],
         action: Action::Chat,
         inputs: Inputs { prompt: "count table_number_7", ..Default::default() },
     };
@@ -581,6 +583,10 @@ async fn check(session: Arc<Session>, db: &str) {
     assert_eq!(child.foreign_keys.iter().map(|f| f.ref_table.as_str()).collect::<Vec<_>>(), ["sv_parent"]);
     let context = build_schema(&schema, &["rows of sv_child"], None, MAX_SCHEMA_CHARS);
     assert_eq!(context.relevant, ["sv_child", "sv_parent"]);
+    let parent = schema.tables.iter().find(|t| t.name == "sv_parent").expect("the table");
+    assert!(parent.columns.iter().any(|c| c.0 == "name" && c.1.ends_with(" not null")), "{:?}", parent.columns);
+    let indexes = read_indexes(session.clone(), db.to_string(), vec!["sv_parent".into()]).await;
+    assert!(indexes[0].1.iter().any(|i| i.contains("sv_parent_name (name)")), "{indexes:?}");
 
     let rows = read_samples(session.clone(), db.to_string(), vec!["sv_parent".into(), "sv_child".into(), "sv_missing".into()]).await;
     assert!(rows[0].1.starts_with("sample rows of sv_parent:\nid | name\n"), "{rows:?}");
@@ -601,13 +607,14 @@ async fn check(session: Arc<Session>, db: &str) {
     assert_eq!(again[0].1.lines().count(), 5);
 }
 
-fn fill(prefix: &str) -> [String; 3] {
+fn fill(prefix: &str) -> [String; 4] {
     [
-        format!("CREATE TABLE {prefix}sv_parent (id INT PRIMARY KEY, name VARCHAR(20))"),
+        format!("CREATE TABLE {prefix}sv_parent (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL)"),
         format!(
             "CREATE TABLE {prefix}sv_child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES {prefix}sv_parent(id))"
         ),
         format!("INSERT INTO {prefix}sv_parent VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')"),
+        format!("CREATE INDEX sv_parent_name ON {prefix}sv_parent (name)"),
     ]
 }
 

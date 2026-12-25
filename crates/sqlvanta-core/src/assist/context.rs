@@ -10,6 +10,7 @@ pub const MAX_SCHEMA_CHARS: usize = 12_000;
 const MAX_TABLES: usize = 60;
 const MAX_COLUMNS: usize = 80;
 const MAX_VALUE: usize = 60;
+const MAX_COMMENT: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableFk {
@@ -22,9 +23,14 @@ pub struct TableFk {
 pub struct TableInfo {
     pub name: String,
     pub is_view: bool,
-    /// Name, type and whether it is part of the primary key.
+    /// Name, type (with NOT NULL) and whether it is part of the primary key.
     pub columns: Vec<(String, String, bool)>,
     pub foreign_keys: Vec<TableFk>,
+    pub comment: String,
+    /// Comments of the columns that have one.
+    pub column_comments: BTreeMap<String, String>,
+    /// The indexes besides the primary key, when they have been read.
+    pub indexes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,8 +39,8 @@ pub struct Schema {
 }
 
 impl Schema {
-    /// Put together what the engines report. Comments, defaults and view
-    /// definitions are left out.
+    /// Put together what the engines report. Defaults and view definitions
+    /// are left out.
     pub fn new(tables: &[String], views: &[String], columns: &BTreeMap<String, Vec<ColumnInfo>>, foreign_keys: &[ForeignKeyInfo]) -> Self {
         let named = tables.iter().map(|n| (n, false)).chain(views.iter().map(|n| (n, true)));
         let tables = named
@@ -43,13 +49,29 @@ impl Schema {
                 is_view,
                 columns: columns
                     .get(name)
-                    .map(|c| c.iter().map(|c| (c.name.clone(), c.column_type.clone(), c.key == "PRI")).collect())
+                    .map(|c| {
+                        c.iter()
+                            .map(|c| {
+                                let required = !c.nullable && c.key != "PRI";
+                                let ty = format!("{}{}", c.column_type, if required { " not null" } else { "" });
+                                (c.name.clone(), ty, c.key == "PRI")
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
+                column_comments: columns
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| !c.comment.is_empty())
+                    .map(|c| (c.name.clone(), c.comment.clone()))
+                    .collect(),
                 foreign_keys: foreign_keys
                     .iter()
                     .filter(|f| &f.table == name)
                     .map(|f| TableFk { columns: f.columns.clone(), ref_table: f.ref_table.clone(), ref_columns: f.ref_columns.clone() })
                     .collect(),
+                ..Default::default()
             })
             .collect();
         Self { tables }
@@ -72,25 +94,44 @@ fn plain(name: &str) -> String {
     name.chars().map(|c| if c.is_control() { ' ' } else { c }).take(128).collect()
 }
 
+/// A database comment as a short quoted note.
+fn note(comment: &str, clean: &dyn Fn(&str) -> String) -> String {
+    if comment.is_empty() {
+        return String::new();
+    }
+    let text = plain(&clean(comment)).replace('"', "'");
+    let short: String = text.chars().take(MAX_COMMENT).collect();
+    format!(" \"{short}{}\"", if short.len() < text.len() { "…" } else { "" })
+}
+
+/// Whether a table is named, with or without its schema (`sales.orders`).
 fn mentioned(words: &std::collections::HashSet<String>, name: &str) -> bool {
-    let n = name.to_lowercase();
+    let n = name.rsplit('.').next().unwrap_or(name).to_lowercase();
     let singular = n.strip_suffix("ies").map(|s| format!("{s}y")).or_else(|| n.strip_suffix('s').map(str::to_string));
     words.contains(&n) || words.contains(&format!("{n}s")) || singular.is_some_and(|s| words.contains(&s))
 }
 
-fn describe(t: &TableInfo) -> String {
+fn describe(t: &TableInfo, style: &Style) -> String {
     let mut out = format!("{} {} (", if t.is_view { "view" } else { "table" }, plain(&t.name));
     let columns: Vec<String> = t
         .columns
         .iter()
         .take(MAX_COLUMNS)
-        .map(|(n, ty, pk)| format!("{} {}{}", plain(n), plain(ty), if *pk { " pk" } else { "" }))
+        .map(|(n, ty, pk)| {
+            let comment = note(t.column_comments.get(n).map_or("", String::as_str), style.clean);
+            format!("{} {}{}{comment}", plain(n), plain(ty), if *pk { " pk" } else { "" })
+        })
         .collect();
     out.push_str(&columns.join(", "));
     if t.columns.len() > MAX_COLUMNS {
         out.push_str(&format!(", … {} more columns", t.columns.len() - MAX_COLUMNS));
     }
-    out.push_str(")\n");
+    out.push(')');
+    out.push_str(&note(&t.comment, style.clean));
+    out.push('\n');
+    for i in t.indexes.iter().flatten() {
+        out.push_str(&format!("  {}\n", plain(i)));
+    }
     for f in &t.foreign_keys {
         let list = |v: &[String]| v.iter().map(|s| plain(s)).collect::<Vec<_>>().join(", ");
         out.push_str(&format!("  fk ({}) -> {}({})\n", list(&f.columns), plain(&f.ref_table), list(&f.ref_columns)));
@@ -103,6 +144,24 @@ fn describe(t: &TableInfo) -> String {
 /// neighbours, then the rest while there is room. `text` never exceeds
 /// `limit` bytes.
 pub fn build_schema(schema: &Schema, mentions: &[&str], focus: Option<&str>, limit: usize) -> SchemaContext {
+    build_styled(schema, mentions, focus, limit, &Style::default())
+}
+
+/// What else decides how tables are chosen and described.
+pub(super) struct Style<'a> {
+    /// Tables the user picked: they go first.
+    pub picked: &'a [String],
+    /// Applied to comments, which are free text.
+    pub clean: &'a dyn Fn(&str) -> String,
+}
+
+impl Default for Style<'_> {
+    fn default() -> Self {
+        Self { picked: &[], clean: &|s| s.to_string() }
+    }
+}
+
+pub(super) fn build_styled(schema: &Schema, mentions: &[&str], focus: Option<&str>, limit: usize, style: &Style) -> SchemaContext {
     let words: std::collections::HashSet<String> = mentions
         .iter()
         .flat_map(|m| m.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$'))
@@ -113,7 +172,7 @@ pub fn build_schema(schema: &Schema, mentions: &[&str], focus: Option<&str>, lim
         .tables
         .iter()
         .map(|t| {
-            if focus == Some(t.name.as_str()) {
+            if focus == Some(t.name.as_str()) || style.picked.contains(&t.name) {
                 0
             } else if mentioned(&words, &t.name) {
                 1
@@ -142,8 +201,9 @@ pub fn build_schema(schema: &Schema, mentions: &[&str], focus: Option<&str>, lim
     let mut left_out = Vec::new();
     for i in order {
         let t = &schema.tables[i];
-        let text = describe(t);
-        if out.included < MAX_TABLES && out.text.len() + text.len() <= room {
+        let text = describe(t, style);
+        // A larger budget takes more tables.
+        if out.included < MAX_TABLES.max(limit / 200) && out.text.len() + text.len() <= room {
             out.text.push_str(&text);
             out.included += 1;
             if rank[i] < 3 {
@@ -214,6 +274,7 @@ mod tests {
                 .iter()
                 .map(|r| TableFk { columns: vec![format!("{r}_id")], ref_table: r.to_string(), ref_columns: vec!["id".into()] })
                 .collect(),
+            ..Default::default()
         }
     }
 
@@ -230,6 +291,45 @@ mod tests {
         // Singular and plural, and the table being asked about.
         assert_eq!(build_schema(&s, &["SELECT * FROM x -- the order"], None, 5000).relevant[0], "orders");
         assert_eq!(build_schema(&s, &[], Some("audit"), 5000).relevant, ["audit"]);
+    }
+
+    #[test]
+    fn a_table_is_found_without_its_schema_and_picked_ones_go_first() {
+        let mut tables: Vec<TableInfo> = (0..80).map(|i| table(&format!("dbo_{i:02}"), &[])).collect();
+        tables.push(table("sales.orders", &[]));
+        let s = Schema { tables };
+        for sql in ["SELECT * FROM orders", "SELECT * FROM sales.orders", "SELECT * FROM [sales].[orders]"] {
+            let c = build_schema(&s, &[sql], None, MAX_SCHEMA_CHARS);
+            assert_eq!(c.relevant, ["sales.orders"], "{sql}");
+            assert!(c.text.starts_with("table sales.orders ("));
+        }
+        let picked = ["dbo_79".to_string()];
+        let c = build_styled(&s, &[], None, 2000, &Style { picked: &picked, ..Default::default() });
+        assert!(c.text.starts_with("table dbo_79 (") && c.relevant == ["dbo_79"]);
+        assert!(build_schema(&s, &[], None, 40_000).included > MAX_TABLES);
+    }
+
+    #[test]
+    fn nullability_comments_and_indexes_are_described() {
+        let column = |name: &str, nullable, key: &str, comment: &str| ColumnInfo {
+            name: name.into(),
+            column_type: "int".into(),
+            nullable,
+            key: key.into(),
+            comment: comment.into(),
+            ..Default::default()
+        };
+        let columns = BTreeMap::from([(
+            "t".to_string(),
+            vec![column("id", false, "PRI", ""), column("a", false, "", "net \"total\" of acme_admin"), column("b", true, "", "")],
+        )]);
+        let mut s = Schema::new(&["t".into()], &[], &columns, &[]);
+        s.tables[0].comment = "Ledger".into();
+        s.tables[0].indexes = Some(vec!["unique index t_a (a, b)".into()]);
+        let hide = |c: &str| c.replace("acme_admin", "<hidden>");
+        let c = build_styled(&s, &[], None, 5000, &Style { clean: &hide, ..Default::default() });
+        let want = "table t (id int pk, a int not null \"net 'total' of <hidden>\", b int) \"Ledger\"\n  unique index t_a (a, b)\n";
+        assert_eq!(c.text, want);
     }
 
     #[test]

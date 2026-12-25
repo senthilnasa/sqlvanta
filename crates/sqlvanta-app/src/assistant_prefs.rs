@@ -110,7 +110,7 @@ impl AssistantPage {
         ui.add_space(8.0);
         let mut vault = vault;
         // A server on this computer is asked right away: nothing leaves it.
-        let typing = ui.memory(|m| m.has_focus(egui::Id::new("assist-url")));
+        let typing = ui.memory(|m| m.has_focus(egui::Id::unique("assist-url")));
         let asked = self.models.as_ref().is_some_and(|m| m.0 == models_of(config));
         if config.provider == ProviderKind::OpenAiCompatible && config.is_local() && !typing && !asked {
             self.load_models(ui.ctx(), config, vault.as_deref(), false);
@@ -129,7 +129,7 @@ impl AssistantPage {
             if config.provider == ProviderKind::OpenAiCompatible {
                 ui.label("Base URL");
                 ui.horizontal(|ui| {
-                    let url = egui::TextEdit::singleline(&mut config.openai_url).id(egui::Id::new("assist-url"));
+                    let url = egui::TextEdit::singleline(&mut config.openai_url).id(egui::Id::unique("assist-url"));
                     ui.add(url.hint_text(assist::OPENAI_URL).desired_width(270.0));
                     ui.menu_button("Presets", |ui| {
                         for (name, url) in assist::ADDRESS_PRESETS {
@@ -210,7 +210,21 @@ impl AssistantPage {
         ui.separator();
         ui.label(RichText::new("What may be shared").strong());
         ui.checkbox(&mut config.share_schema, "Table and column names");
-        note(ui, "Names, types, primary and foreign keys of the tables a request is about, limited in size.");
+        note(ui, "Names, types, keys, indexes and comments of the tables, those a request is about first, limited in size.");
+        if config.share_schema {
+            ui.horizontal(|ui| {
+                let mut automatic = config.schema_chars == 0;
+                if ui.checkbox(&mut automatic, "Automatic size").changed() {
+                    config.schema_chars = if automatic { 0 } else { config.schema_limit() };
+                }
+                if automatic {
+                    ui.label(RichText::new(format!("{} characters", config.schema_limit())).color(theme::muted(ui)));
+                } else {
+                    let drag = egui::DragValue::new(&mut config.schema_chars).range(2_000..=400_000).speed(500.0);
+                    ui.add(drag.suffix(" characters"));
+                }
+            });
+        }
         ui.checkbox(&mut config.share_samples, "Sample rows");
         ui.add(
             egui::Label::new(

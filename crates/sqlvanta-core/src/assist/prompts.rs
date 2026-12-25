@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{build_schema, AssistConfig, Chat, Message, Redactor, Role, Schema, SchemaContext, MAX_SCHEMA_CHARS};
+use super::context::{build_styled, Style};
+use super::{AssistConfig, Chat, Message, Redactor, Role, Schema, SchemaContext};
 use crate::db::ResultSet;
 use crate::sql::{split_statements, text::words};
 
@@ -14,6 +15,8 @@ const MAX_HISTORY_CHARS: usize = 30_000;
 const MAX_PLAN_ROWS: usize = 100;
 /// Most tables whose rows are sent, when that is allowed.
 const MAX_SAMPLED: usize = 5;
+/// Most tables whose indexes are read for a request.
+const MAX_INDEXED: usize = 20;
 /// Bytes a token is taken to be worth when fitting a request into a model.
 const BYTES_PER_TOKEN: usize = 3;
 
@@ -140,6 +143,8 @@ pub struct Materials<'a> {
     pub action: Action,
     pub inputs: Inputs<'a>,
     pub fit: Fit,
+    /// Tables the user picked to be described.
+    pub picked: &'a [String],
 }
 
 /// What limits the size of a request.
@@ -158,6 +163,8 @@ pub struct Prepared {
     pub tables: (usize, usize),
     /// Tables whose sample rows belong to this request but are not read yet.
     pub missing_samples: Vec<String>,
+    /// Tables described without their indexes, which are not read yet.
+    pub missing_indexes: Vec<String>,
     /// What was shortened or left out, for the user.
     pub notes: Vec<String>,
 }
@@ -177,20 +184,32 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
     let history_limit = left.map_or(MAX_HISTORY_CHARS, |l| MAX_HISTORY_CHARS.min(l / 2));
     let history = chat_request(m.dialect, m.server_version, None, "", m.history, history_limit, message.clone());
     let used = history.messages.iter().map(|x| x.text.len()).sum::<usize>() - message.len();
-    let schema_limit = left.map_or(MAX_SCHEMA_CHARS, |l| MAX_SCHEMA_CHARS.min(l.saturating_sub(used)));
-    let context = m
-        .schema
-        .filter(|_| config.share_schema)
-        .map(|s| build_schema(s, &[m.inputs.prompt, m.inputs.sql, m.inputs.error], table, schema_limit));
+    let most = config.schema_limit();
+    let schema_limit = left.map_or(most, |l| most.min(l.saturating_sub(used)));
+    let clean = |s: &str| m.redactor.clean(s);
+    let style = Style { picked: m.picked, clean: &clean };
+    let mentions = [m.inputs.prompt, m.inputs.sql, m.inputs.error];
+    let context = m.schema.filter(|_| config.share_schema).map(|s| build_styled(s, &mentions, table, schema_limit, &style));
     let mut notes = recent(m.history, history_limit).1;
     if let (Some(window), Some(c)) = (m.fit.window, &context) {
-        if schema_limit < MAX_SCHEMA_CHARS && c.included < c.total {
+        if schema_limit < most && c.included < c.total {
             notes.push(format!(
                 "To fit the model's {window} token context, the schema is shortened: {} of {} tables described.",
                 c.included, c.total
             ));
         }
     }
+    // Indexes are read only for the tables a request is about.
+    let missing_indexes = match (&context, m.schema) {
+        (Some(c), Some(s)) => c
+            .relevant
+            .iter()
+            .filter(|name| s.tables.iter().any(|t| t.name == **name && !t.is_view && t.indexes.is_none()))
+            .take(MAX_INDEXED)
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
     let mut samples = String::new();
     let mut missing_samples = Vec::new();
     // Rows go only with the schema they belong to.
@@ -208,7 +227,7 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
     }
     let tables = context.as_ref().map(|c| (c.included, c.total)).unwrap_or_default();
     let chat = chat_request(m.dialect, m.server_version, context.as_ref(), &samples, m.history, history_limit, message.clone());
-    Ok(Prepared { chat, message, tables, missing_samples, notes })
+    Ok(Prepared { chat, message, tables, missing_samples, missing_indexes, notes })
 }
 
 /// The first `limit` bytes of `text`, saying that it was cut.

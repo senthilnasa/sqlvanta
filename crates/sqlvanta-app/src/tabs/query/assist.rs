@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, KeyboardShortcut, Modifiers, RichText};
 use sqlvanta_core::assist::{
-    self, compose, explainable, read_plan, read_samples, read_schema, Action, AssistConfig, AssistError, CancellationToken, Finish, Fit,
-    Inputs, Materials, Prepared, ProviderKind, Redactor, Schema, ServerInfo, Turn,
+    self, compose, explainable, read_indexes, read_plan, read_samples, read_schema, Action, AssistConfig, AssistError, CancellationToken,
+    Finish, Fit, Inputs, Materials, Prepared, ProviderKind, Redactor, Schema, ServerInfo, Turn,
 };
 
 use super::QueryTab;
@@ -56,6 +56,10 @@ pub(super) struct Panel {
     /// Sample rows by table, of the database named in the schema.
     samples: BTreeMap<String, String>,
     samples_task: Task<(String, Vec<(String, String)>)>,
+    indexes_task: Task<(String, Vec<(String, Vec<String>)>)>,
+    /// Tables the user picked to be described, and the filter of that list.
+    picked: Vec<String>,
+    filter: String,
     /// The execution plan, by database and statement.
     plan: Loaded<String>,
     plan_task: Task<(String, Result<String, String>)>,
@@ -141,6 +145,19 @@ impl Panel {
             // Rows of a database that is no longer the current one are dropped.
             if self.schema.as_ref().is_some_and(|s| s.0 == db) {
                 self.samples.extend(rows);
+            }
+            self.prepared = None;
+        }
+        if let Some((db, found)) = self.indexes_task.take() {
+            if let Some((of, Ok(schema))) = &mut self.schema {
+                if *of == db {
+                    let tables = &mut Arc::make_mut(schema).tables;
+                    for (name, indexes) in found {
+                        if let Some(t) = tables.iter_mut().find(|t| t.name == name) {
+                            t.indexes = Some(indexes);
+                        }
+                    }
+                }
             }
             self.prepared = None;
         }
@@ -504,6 +521,7 @@ impl QueryTab {
             (action, &self.assist.input, &sql, &error, &plan, &table, &self.database).hash(&mut h);
             (config.share_schema, config.share_samples, self.assist.samples.len(), self.assist.talk.len()).hash(&mut h);
             (schema.tables.len(), self.assist.stream.is_some(), window).hash(&mut h);
+            (&self.assist.picked, config.schema_chars).hash(&mut h);
             h.finish()
         };
         if self.assist.prepared.as_ref().is_none_or(|p| p.0 != key) {
@@ -519,6 +537,7 @@ impl QueryTab {
                     redactor: &Redactor::for_profile(session.profile()),
                     history: &history,
                     fit: Fit { window },
+                    picked: &self.assist.picked,
                     action,
                     inputs: Inputs { prompt: &self.assist.input, sql: &sql, error: &error, plan: &plan, table: &table },
                 },
@@ -537,7 +556,50 @@ impl QueryTab {
             }
             return wait("Reading sample rows…");
         }
+        if !made.missing_indexes.is_empty() {
+            if let (Some(db), false) = (self.database.clone(), self.assist.indexes_task.is_running()) {
+                let session = self.server.session.clone();
+                let tables = made.missing_indexes.clone();
+                self.assist.indexes_task = runtime::spawn(egui, async move {
+                    let found = read_indexes(session, db.clone(), tables).await;
+                    (db, found)
+                });
+            }
+            return wait("Reading indexes…");
+        }
         Ok(made)
+    }
+
+    /// Choose tables to be described whether or not the request names them.
+    fn pick_tables_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(Ok(schema)) = self.assist.schema.as_ref().map(|s| s.1.clone()) else { return };
+        self.assist.picked.retain(|p| schema.tables.iter().any(|t| t.name == *p));
+        let title = match self.assist.picked.len() {
+            0 => "Tables: chosen by what you ask".to_string(),
+            n => format!("Tables: {n} picked, then what you ask"),
+        };
+        egui::CollapsingHeader::new(title).id_salt(("assist-tables", self.id)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.assist.filter).hint_text("Filter").desired_width(160.0));
+                if ui.add_enabled(!self.assist.picked.is_empty(), egui::Button::new("None").small()).clicked() {
+                    self.assist.picked.clear();
+                }
+            });
+            let filter = self.assist.filter.to_lowercase();
+            let shown: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).filter(|n| n.to_lowercase().contains(&filter)).collect();
+            let height = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().id_salt("assist-table-list").max_height(140.0).show_rows(ui, height, shown.len(), |ui, rows| {
+                for name in &shown[rows] {
+                    let mut on = self.assist.picked.iter().any(|p| p == name);
+                    if ui.checkbox(&mut on, *name).changed() {
+                        match on {
+                            true => self.assist.picked.push(name.to_string()),
+                            false => self.assist.picked.retain(|p| p != name),
+                        }
+                    }
+                }
+            });
+        });
     }
 
     fn compose_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, config: &AssistConfig) {
@@ -590,6 +652,9 @@ impl QueryTab {
                     );
                 }
             }
+        }
+        if config.share_schema {
+            self.pick_tables_ui(ui);
         }
         let input_id = egui::Id::unique(self.id).with("assist-input");
         let example = match action {
