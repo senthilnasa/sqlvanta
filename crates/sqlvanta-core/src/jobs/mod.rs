@@ -10,6 +10,7 @@ pub mod os;
 pub mod run;
 pub mod secret;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, Utc};
@@ -23,8 +24,9 @@ use crate::io::import::{FileOptions, ImportOptions};
 use crate::mail::MailSettings;
 use crate::profile::{profiles_from_env, ConnectionProfile};
 use crate::schedule::{job_slug, next_scheduled, Schedule};
+use crate::shared::{self, Attachment, Attachments, Entry};
 use crate::store::{write_atomic, ProfileStore};
-use crate::vault::{self, Vault};
+use crate::vault::{self, TeamKey, Vault};
 use crate::{Error, Result};
 
 pub const EXTENSION: &str = "sqljob";
@@ -530,8 +532,63 @@ pub fn profile(data_dir: &Path, connection: &str) -> Result<(ConnectionProfile, 
     if let Some(found) = profiles_from_env().into_iter().find(|(p, _)| p.name.eq_ignore_ascii_case(connection)) {
         return Ok(found);
     }
-    let p = ProfileStore::load(data_dir)?.profiles.into_iter().find(|p| p.name.eq_ignore_ascii_case(connection));
-    p.map(|p| (p, None)).ok_or_else(|| Error::invalid(format!("There is no saved connection called '{connection}'")))
+    let own = ProfileStore::load(data_dir)?.profiles.into_iter().find(|p| p.name.eq_ignore_ascii_case(connection));
+    if let Some(p) = own {
+        return Ok((p, None));
+    }
+    // A team connection, once the person has agreed to it in the app.
+    let team = Attachments::load(data_dir)?.find(connection)?.map(|(_, _, p)| (p, None));
+    team.ok_or_else(|| Error::invalid(format!("There is no saved connection called '{connection}'")))
+}
+
+/// The attached team file and entry that the connection `id` comes from.
+fn team_entry(data_dir: &Path, id: uuid::Uuid) -> Option<(Attachment, shared::SharedFile, Entry)> {
+    Attachments::load(data_dir).ok()?.files.into_iter().find_map(|a| {
+        let file = shared::read(&a.path).ok()?;
+        let entry = file.connections.iter().find(|e| shared::local_id(a.id, e.connection.id) == id && a.accepted(e))?.clone();
+        Some((a, file, entry))
+    })
+}
+
+/// The passwords a team file shares for connection `id`, by secret suffix.
+/// They open with the team passphrase the person remembered in the vault.
+fn team_secrets(data_dir: &Path, id: uuid::Uuid, vault: &Vault) -> BTreeMap<String, Zeroizing<String>> {
+    let open = || {
+        let (a, file, entry) = team_entry(data_dir, id).filter(|(_, _, e)| !e.secrets.is_empty())?;
+        let phrase = vault.get(&a.passphrase_key()).ok().flatten()?;
+        let key = TeamKey::unlock(&phrase, file.team.as_ref()?).ok()?;
+        shared::open_secrets(&key, &entry).ok()
+    };
+    open().unwrap_or_default()
+}
+
+/// Refuse a scheduled job on a team connection whose password could not be had
+/// without somebody there to type it.
+pub fn check_unattended(data_dir: &Path, job: &Job) -> Result<()> {
+    if job.schedule.is_none() {
+        return Ok(());
+    }
+    for e in job.task.endpoints() {
+        // Anything else unknown is left to the run to report, as before.
+        let (p, _) = match profile(data_dir, &e.connection) {
+            Ok(found) => found,
+            Err(_) => {
+                Attachments::load(data_dir)?.find(&e.connection)?;
+                continue;
+            }
+        };
+        if team_entry(data_dir, p.id).is_none() || !p.needs_password() || !e.password_env.trim().is_empty() {
+            continue;
+        }
+        if resolve(data_dir, e)?.password.is_none() {
+            return Err(Error::invalid(format!(
+                "The password of the team connection '{}' is not stored for unattended runs. Under \"Unattended passwords\", \
+                 save it in the credential store or name an environment variable that holds it, then save the job again.",
+                p.name
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Everything needed to connect without asking: the password comes from the
@@ -544,7 +601,13 @@ pub fn resolve(data_dir: &Path, endpoint: &Endpoint) -> Result<Resolved> {
         Ok(m) if vault::exists(data_dir) => Some(Vault::unlock(data_dir, &Zeroizing::new(m))?),
         _ => None,
     };
-    let from_vault = |key: String| vault.as_ref().and_then(|v| v.get(&key).ok().flatten());
+    let theirs = vault.as_ref().map(|v| team_secrets(data_dir, profile.id, v)).unwrap_or_default();
+    // The person's own vault entry, then what their team shares.
+    let id = profile.id.to_string();
+    let from_vault = |key: String| {
+        let own = vault.as_ref().and_then(|v| v.get(&key).ok().flatten());
+        own.or_else(|| theirs.get(key.strip_prefix(&id)?).cloned())
+    };
     let named = endpoint.password_env.trim();
     let password = if !named.is_empty() {
         let v = std::env::var(named).map_err(|_| Error::invalid(format!("The environment variable {named} is not set")))?;

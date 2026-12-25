@@ -15,15 +15,18 @@ pub enum NotifyWhen {
     Never,
     OnError,
     Always,
+    /// For queries: when they return rows. A failed run is mailed too.
+    OnRows,
 }
 
 impl NotifyWhen {
-    pub const ALL: [NotifyWhen; 3] = [NotifyWhen::Never, NotifyWhen::OnError, NotifyWhen::Always];
+    pub const ALL: [NotifyWhen; 4] = [NotifyWhen::Never, NotifyWhen::OnError, NotifyWhen::Always, NotifyWhen::OnRows];
     pub fn label(self) -> &'static str {
         match self {
             NotifyWhen::Never => "Never",
             NotifyWhen::OnError => "Only on error",
             NotifyWhen::Always => "Always",
+            NotifyWhen::OnRows => "Only when the query returns rows",
         }
     }
 }
@@ -116,12 +119,14 @@ impl Default for MailSettings {
 }
 
 impl MailSettings {
-    /// Is a mail due for a run that did or did not fail?
-    pub fn wants(&self, failed: bool) -> bool {
+    /// Is a mail due for a run that did or did not fail, and whose queries
+    /// returned this many rows?
+    pub fn wants(&self, failed: bool, rows: usize) -> bool {
         match self.when {
             NotifyWhen::Never => false,
             NotifyWhen::OnError => failed,
             NotifyWhen::Always => true,
+            NotifyWhen::OnRows => failed || rows > 0,
         }
     }
 
@@ -247,10 +252,12 @@ mod tests {
     #[test]
     fn when_to_send() {
         let mut s = MailSettings::default();
-        assert!(!s.wants(true));
+        assert!(!s.wants(true, 1));
         s.when = NotifyWhen::OnError;
-        assert!(s.wants(true) && !s.wants(false));
+        assert!(s.wants(true, 0) && !s.wants(false, 1));
         s.when = NotifyWhen::Always;
-        assert!(s.wants(false));
+        assert!(s.wants(false, 0));
+        s.when = NotifyWhen::OnRows;
+        assert!(s.wants(false, 1) && s.wants(true, 0) && !s.wants(false, 0));
     }
 }
