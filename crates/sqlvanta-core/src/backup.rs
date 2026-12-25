@@ -37,7 +37,7 @@ use crate::engine::Session as AnySession;
 use crate::profile::EngineKind;
 use crate::sql::classify::leading_keywords;
 use crate::sql::classify::strip_leading_comments;
-use crate::sql::splitter::{check_statement_size, comment_text, read_line_capped, StreamSplitter, MAX_STATEMENT_BYTES};
+use crate::sql::splitter::{before_delimiter, check_statement_size, comment_text, read_line_capped, StreamSplitter, MAX_STATEMENT_BYTES};
 use crate::sql::{qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
@@ -1002,9 +1002,7 @@ fn write_program(
         sink.w(&format!("DROP {} IF EXISTS {} ;;\n", kind.keyword(), quote_ident(name)))?;
     }
     sink.w(&text)?;
-    // A body that ends in a `--` or `#` comment would hide the delimiter.
-    let last = text.lines().last().unwrap_or_default();
-    sink.w(if last.contains("--") || last.contains('#') { "\n;;\n" } else { " ;;\n" })?;
+    sink.w(&format!("{};;\n", before_delimiter(&text)))?;
     if sql_mode.is_some() {
         sink.w("SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO' ;;\n")?;
     }

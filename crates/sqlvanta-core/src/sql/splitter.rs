@@ -14,6 +14,18 @@ pub fn comment_text(text: &str) -> String {
     text.replace(['\n', '\r', '\0', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'], " ")
 }
 
+/// What goes between a stored program and the delimiter that ends it: a body
+/// whose last line has a `--` or `#` comment would hide a delimiter written
+/// behind it.
+pub(crate) fn before_delimiter(body: &str) -> char {
+    let last = body.lines().last().unwrap_or_default();
+    if last.contains("--") || last.contains('#') {
+        '\n'
+    } else {
+        ' '
+    }
+}
+
 /// The longest line or statement a restore reads: 1 GiB, the largest packet a
 /// MySQL server takes. It stops a compressed file without line ends from
 /// filling the memory.

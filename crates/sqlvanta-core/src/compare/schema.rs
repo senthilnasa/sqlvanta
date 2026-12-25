@@ -13,6 +13,7 @@ use crate::backup::{collapse_whitespace, show_create_full, strip_auto_increment_
 use crate::db::ddl::{alter_table_sql, TableDesign};
 use crate::db::meta::{self, ObjectKind};
 use crate::db::{CancelToken, Session};
+use crate::sql::splitter::before_delimiter;
 use crate::sql::{comment_text, qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
@@ -306,7 +307,8 @@ impl SchemaDiff {
                 s.push_str("DELIMITER ;;\n");
                 for st in it.sql(include_drops) {
                     s.push_str(st);
-                    s.push_str(" ;;\n");
+                    s.push(before_delimiter(st));
+                    s.push_str(";;\n");
                 }
                 s.push_str("DELIMITER ;\n");
             } else {
