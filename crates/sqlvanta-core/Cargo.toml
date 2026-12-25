@@ -38,17 +38,17 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 webpki-roots = "1"
-rusqlite = { version = "0.37", features = ["bundled", "backup", "column_decltype", "column_metadata"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "column_decltype", "column_metadata"] }
 # Oracle: ODPI-C, which loads Oracle Instant Client at run time.
 oracle = "0.6.3"
-tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls", "chrono", "winauth"] }
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls", "chrono", "winauth"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = "0.3"
 flate2 = "1.1"
 regex = "1"
 rust_xlsxwriter = "0.107"
-calamine = "0.35.0"
-quick-xml = "0.39"
+calamine = "0.40"
+quick-xml = "0.43"
 # HMAC-SHA256 and RSA signing for cloud sign-in tokens (already used by TLS).
 ring = "0.17"
 zip = { version = "9", default-features = false, features = ["deflate"] }

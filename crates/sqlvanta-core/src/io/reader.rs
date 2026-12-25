@@ -463,8 +463,8 @@ fn attributes(e: &BytesStart) -> Result<Vec<(String, String)>> {
     e.attributes()
         .map(|a| {
             let a = a.map_err(xml_error)?;
-            let name = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-            let value = String::from_utf8_lossy(&a.value);
+            let name = a.key.as_ref().to_string();
+            let value = a.value;
             let value = quick_xml::escape::unescape(&value).map_err(xml_error)?.into_owned();
             Ok((name, value))
         })
@@ -501,7 +501,7 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
         match event {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let empty = matches!(event, Event::Empty(_));
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
                 if row.is_none() && name == tag {
                     let at = (reader.buffer_position() as usize).min(text.len());
                     counted.1 += text.as_bytes()[counted.0..at].iter().filter(|b| **b == b'\n').count() as u64;
@@ -532,17 +532,17 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
             }
             Event::Text(t) => {
                 if let Some(f) = &mut field {
-                    f.2.push_str(&t.decode().map_err(xml_error)?);
+                    f.2.push_str(&t);
                 }
             }
             Event::CData(t) => {
                 if let Some(f) = &mut field {
-                    f.2.push_str(&String::from_utf8_lossy(&t));
+                    f.2.push_str(&t);
                 }
             }
             Event::GeneralRef(r) => {
                 if let Some(f) = &mut field {
-                    let name = r.decode().map_err(xml_error)?;
+                    let name: &str = &r;
                     let entity = format!("&{name};");
                     f.2.push_str(&quick_xml::escape::unescape(&entity).map_err(xml_error)?);
                 }
@@ -557,7 +557,7 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
                     } else {
                         f.1 -= 1;
                     }
-                } else if e.name().as_ref() == tag.as_bytes() {
+                } else if e.name().as_ref() == tag {
                     rows.extend(row.take());
                 }
             }
