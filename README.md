@@ -63,7 +63,7 @@ starts in well under a second.
 - Inline editing, adding and deleting rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.
 - **Charts** of any result or table page (Ctrl+Shift+G): column, bar, line, area, scatter, pie, donut and single values, chosen automatically and adjustable. Hover, zoom and filter by the legend; export to PNG or SVG.
 - Copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL `INSERT`, Markdown, HTML or XLSX.
-- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert/ignore/replace/upsert modes.
+- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite.
 - Data search across databases, tables and columns.
 - Test-data generator: names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.
 
@@ -101,9 +101,9 @@ starts in well under a second.
 - Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke.
 - Users, roles and permissions on PostgreSQL (role attributes, memberships, default privileges, safe drop of roles that own objects), SQL Server (logins, database users and roles, GRANT/DENY, orphaned users) and Oracle (users, quotas, roles, system, object and column privileges), with the SQL shown before it runs.
 - Process list with auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).
-- Server dashboard: live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.
+- Server dashboard: live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
-- Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports. They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
+- Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows). They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
 - Copy tables or a database to another server.
 - Table diagnostics, flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
@@ -192,6 +192,9 @@ sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 1
 sqlvanta-cli query  "redis://db:6379/0" -e "hgetall user:1"
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
+sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
+sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password of the job's mail
+sqlvanta-cli job forget-password "Production"
 ```
 
 URLs start with `mysql://`, `postgres://`, `sqlserver://`, `sqlite://`, `oracle://` (`?sid=NAME` for a SID), `mongodb://`,
@@ -200,6 +203,10 @@ SQLite. `schema-diff` needs the same engine on both sides, and compares schemas 
 
 Passwords come from the URL, `SQLVANTA_PASSWORD`, an environment profile, the vault
 (`SQLVANTA_MASTER_PASSWORD` or a prompt), or an interactive prompt. They are never printed.
+
+A job that runs without you takes each password from the operating system's credential store (the `set-password`
+commands, or "Unattended passwords" in the job editor) or from an environment variable named in the job. This is also
+needed for a scheduled job on a team connection, which the app otherwise refuses to save.
 Destructive commands ask for confirmation unless you pass `--yes`.
 
 ## Docker

@@ -30,6 +30,7 @@
 - ER diagram across databases and connections (layered, force-directed or grid layout; crow's-foot edges; virtual relations; export to SVG and PNG)
 - Visual query builder with join suggestions from foreign keys and per-engine SQL dialects
 - Administration (MySQL/MariaDB unless noted): users and privileges, process list (also PostgreSQL, SQL Server and Oracle), server dashboard (all engines), backup/restore to .sql/.sql.gz, scheduled jobs; users, backup, schema and data synchronization on every SQL engine (no users on SQLite)
+- Jobs can mail query results always, on error, or only when the query returns rows. For unattended runs `sqlvanta-cli job set-password` and `job set-mail-password` store passwords in the operating system's credential store
 - Charts of results; team connections; LDAP, Kerberos, Windows, AWS, Google and Entra sign-in where the engine has them
 - MongoDB and Redis / Valkey have their own browsers, editors and consoles
 - Optional AI assistant, off by default, with the user's own key or a local model; it never runs SQL
