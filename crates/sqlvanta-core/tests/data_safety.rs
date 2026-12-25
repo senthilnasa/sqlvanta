@@ -333,5 +333,5 @@ async fn sql_server_text_keeps_its_letters() {
     let d = Dialect::SqlServer;
     run_sql(&mut c, &format!("EXEC sys.sp_rename {}, {}", d.text_literal("u"), d.text_literal(&name))).await;
     assert_eq!(rows(&mut c, "SELECT name FROM sys.tables WHERE name <> 't'").await, [[name]]);
-    run_sql(&mut c, &format!("USE master; DROP DATABASE {db}")).await;
+    run_sql(&mut c, &format!("USE master; ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {db}")).await;
 }

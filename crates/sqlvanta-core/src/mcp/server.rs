@@ -119,8 +119,16 @@ impl Server {
             Ok(m) => m,
             Err(e) => return self.send(error(Value::Null, PARSE_ERROR, format!("Parse error: {e}"), None)),
         };
+        match message {
+            // Revision 2025-03-26 allows batches; each request is answered on its own.
+            Value::Array(batch) if !batch.is_empty() => batch.into_iter().for_each(|m| self.message(m)),
+            one => self.message(one),
+        }
+    }
+
+    fn message(&mut self, message: Value) {
         let Value::Object(message) = message else {
-            return self.send(error(Value::Null, INVALID_REQUEST, "A message has to be one JSON object", None));
+            return self.send(error(Value::Null, INVALID_REQUEST, "A message has to be a JSON object", None));
         };
         let id = message.get("id").cloned();
         let Some(method) = message.get("method").and_then(Value::as_str) else {

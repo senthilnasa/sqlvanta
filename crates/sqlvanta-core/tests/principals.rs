@@ -542,7 +542,7 @@ async fn ms_cases(x: &Ms) {
     let held = &state.databases[&db];
     assert_eq!((&held.owned_schemas[..], &held.owned_roles[..]), (&["owned".to_string()][..], &["sv_users_owned".to_string()][..]));
     run(&x.admin, ms::drop_login(&state, &owned, true)).await;
-    exec(&mut c, &format!("DROP DATABASE [{owned_db}]")).await;
+    exec(&mut c, &format!("ALTER DATABASE [{owned_db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{owned_db}]")).await;
     for name in [&x.copy, &x.other] {
         let state = ms_login(x, &s, name).await;
         run(&x.admin, ms::drop_login(&state, &[], true)).await;

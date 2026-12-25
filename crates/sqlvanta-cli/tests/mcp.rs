@@ -193,6 +193,10 @@ fn handshake_and_mistakes() {
     assert_eq!((&e["error"]["code"], &e["id"]), (&json!(-32700), &Value::Null));
     s.raw("[]");
     assert_eq!(s.read()["error"]["code"], -32600);
+    // Revision 2025-03-26 has batches.
+    s.raw(r#"[{"jsonrpc":"2.0","id":71,"method":"ping"},7,{"jsonrpc":"2.0","id":72,"method":"ping"}]"#);
+    let answers = [s.read(), s.read(), s.read()];
+    assert_eq!((&answers[0]["id"], &answers[1]["error"]["code"], &answers[2]["id"]), (&json!(71), &json!(-32600), &json!(72)));
     s.raw(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#);
     assert_eq!(s.read()["error"]["code"], -32600);
     // Notifications and stray responses get no answer: the ping is next.
@@ -547,6 +551,7 @@ const MYSQL_BYPASS: &[&str] = &[
     "select load_file('/etc/passwd')",
     "lock tables {db}.t write",
     "call mysql.rds_kill(1)",
+    "select 2 --\u{3000}, get_lock('mcp', 1) as f from (select 1 as \u{3000}) as t",
 ];
 
 fn mysql(variable: &'static str) -> Flavor {
@@ -585,6 +590,9 @@ fn postgres_server() {
             "select pg_terminate_backend(1)",
             "do $$ begin delete from {db}.t; end $$",
             "select 'a\\'; delete from {db}.t; --'",
+            // A name to the server, a space to a careless reader: what follows is then code or text.
+            "select 1 as\u{3000}$$, set_config('a.b', 'c', false), 2 as\u{3000}$$",
+            "select 1 as\u{1f600}$$, pg_stat_reset(), 2 as\u{1f600}$$",
         ],
     };
     against(flavor, "pg");
@@ -609,6 +617,7 @@ fn sql_server() {
             "commit",
             "select 1 rollback drop table {db}.t",
             "select * from openrowset('x', 'y', 'z')",
+            "select 1 raiserror('x', 10, 1) with log",
         ],
     };
     // Tables of other schemas are named "schema.table" there.

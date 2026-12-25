@@ -591,7 +591,7 @@ async fn sql_server_schema_sync() {
         assert_eq!(scalar(&mut c, "SELECT CONCAT(v, N' ', added) FROM dbo.numbered WHERE id = 7").await, "seven 9");
 
         // An empty database gets everything.
-        run(&mut c, &format!("USE master; DROP DATABASE [{same}]")).await;
+        run(&mut c, &format!("USE master; ALTER DATABASE [{same}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{same}]")).await;
         run(&mut c, &format!("CREATE DATABASE [{same}]")).await;
         let d = compare(s, src, s, same).await;
         apply(&d, s, false).await;

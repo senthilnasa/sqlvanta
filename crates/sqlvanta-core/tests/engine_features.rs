@@ -139,7 +139,7 @@ async fn sql_server_upsert() {
     };
     tokio::join!(writer(1), writer(2), writer(3));
     assert_eq!(rows(&mut admin, &format!("SELECT COUNT(*) FROM {k} WHERE code LIKE 'k%'")).await, [["60"]]);
-    run_sql(&mut admin, &format!("DROP DATABASE [{db}]")).await;
+    run_sql(&mut admin, &format!("ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}]")).await;
 }
 
 #[test]
@@ -290,6 +290,9 @@ async fn data_diff_postgres_and_sql_server() {
         for db in [&a, &b] {
             let sql = match d {
                 Dialect::Postgres => format!("DROP SCHEMA {} CASCADE", d.quote_ident(db)),
+                Dialect::SqlServer => {
+                    format!("ALTER DATABASE {0} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {0}", d.quote_ident(db))
+                }
                 _ => format!("DROP DATABASE {}", d.quote_ident(db)),
             };
             run_sql(&mut c, &sql).await;

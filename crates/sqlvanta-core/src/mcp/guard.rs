@@ -27,6 +27,9 @@ struct Reading {
     cr_ends_comment: bool,
 }
 
+/// Longer texts are refused before they are read.
+const LONGEST: usize = 100_000;
+
 fn refused(why: impl std::fmt::Display) -> Error {
     Error::invalid(format!("Refused: {why}"))
 }
@@ -41,9 +44,17 @@ fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
     let mut i = 0;
     while i < c.len() {
         let (x, y) = (c[i], at(i + 1));
-        let dashes = x == '-' && y == '-' && (!mysql || at(i + 2).is_whitespace() || at(i + 2).is_control());
+        // The servers disagree about other characters: a space for one is part of
+        // a name for another, and what follows is then read differently.
+        if !x.is_ascii() && (r.dialect == Dialect::SqlServer || !x.is_alphanumeric()) {
+            return Err(refused(format!("put names with characters like U+{:04X} in quotes", u32::from(x))));
+        }
+        let dashes = x == '-' && y == '-' && (!mysql || at(i + 2) <= ' ' || at(i + 2) == '\x7f');
         if dashes || mysql && x == '#' {
             while i < c.len() && c[i] != '\n' && !(r.cr_ends_comment && c[i] == '\r') {
+                if matches!(c[i], '\u{85}' | '\u{2028}' | '\u{2029}') {
+                    return Err(refused("a comment holds an unusual line break"));
+                }
                 i += 1;
             }
         } else if x == '/' && y == '*' {
@@ -69,10 +80,10 @@ fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
             }
         } else if x == '$' && r.dialect == Dialect::Postgres && dollar_tag(&c[i..]).is_some() {
             let tag = dollar_tag(&c[i..]).unwrap_or_default();
-            let n = tag.chars().count();
-            let rest: String = c[i + n..].iter().collect();
-            let end = rest.find(&tag).ok_or_else(unfinished)?;
-            i += n + rest[..end].chars().count() + n;
+            let tag: Vec<char> = tag.chars().collect();
+            let n = tag.len();
+            let end = c[i + n..].windows(n).position(|w| w == tag).ok_or_else(unfinished)?;
+            i += n + end + n;
             out.push(Token::Other);
         } else if r.dialect == Dialect::Oracle && matches!(x, 'q' | 'Q') && y == '\'' {
             let close = match at(i + 2) {
@@ -134,7 +145,7 @@ fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
                 '(' => out.push(Token::Open),
                 ';' => out.push(Token::Semicolon),
                 '\0' => return Err(refused("the statement holds a null character")),
-                x if x.is_whitespace() || x.is_control() => {}
+                x if x <= ' ' || x == '\x7f' => {}
                 _ => out.push(Token::Other),
             }
             i += 1;
@@ -203,17 +214,41 @@ fn forbidden_function(name: &str) -> bool {
         "PG_START_BACKUP",
         "PG_EXPORT_SNAPSHOT",
     ];
-    const PREFIXES: [&str; 8] =
-        ["DBLINK", "PG_LS_", "PG_FILE_", "PG_CREATE_", "PG_DROP_", "PG_ADVISORY_", "PG_TRY_ADVISORY_", "PG_LOGICAL_"];
+    const PREFIXES: [&str; 14] = [
+        "DBLINK",
+        "PG_LS_",
+        "PG_FILE_",
+        "PG_CREATE_",
+        "PG_DROP_",
+        "PG_ADVISORY_",
+        "PG_TRY_ADVISORY_",
+        "PG_LOGICAL_",
+        "PG_STAT_RESET",
+        "PG_STAT_STATEMENTS_RESET",
+        "PG_LOG_",
+        "PG_WAL_",
+        "PG_REPLICATION_",
+        "PG_SYNC_",
+    ];
     NAMES.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 /// Words that run programs, reach files or other servers, in any statement.
 fn forbidden_anywhere(word: &str, dialect: Dialect) -> bool {
+    // The others show or change settings, or name files.
+    const TABLE_PRAGMAS: [&str; 6] = [
+        "PRAGMA_TABLE_INFO",
+        "PRAGMA_TABLE_XINFO",
+        "PRAGMA_TABLE_LIST",
+        "PRAGMA_INDEX_LIST",
+        "PRAGMA_INDEX_INFO",
+        "PRAGMA_FOREIGN_KEY_LIST",
+    ];
     const ALWAYS: [&str; 10] =
         ["OUTFILE", "DUMPFILE", "COPY", "ATTACH", "DETACH", "OPENROWSET", "OPENQUERY", "OPENDATASOURCE", "SONAME", "SP_EXECUTESQL"];
     ALWAYS.contains(&word)
         || dialect == Dialect::SqlServer && (word.starts_with("XP_") || word.starts_with("SP_OA") || word == "SP_CONFIGURE")
+        || dialect == Dialect::Sqlite && word.starts_with("PRAGMA_") && !TABLE_PRAGMAS.contains(&word)
         || dialect == Dialect::Oracle && (word.starts_with("DBMS_") || word.starts_with("UTL_"))
 }
 
@@ -261,7 +296,16 @@ fn common(tokens: &[Token], dialect: Dialect) -> Result<&str> {
 const CHANGES: [&str; 9] = ["INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "COMMIT", "ROLLBACK", "BEGIN", "TRUNCATE"];
 
 /// T-SQL needs no `;` between statements, so the list is longer there.
-const TSQL_CHANGES: [&str; 26] = [
+const TSQL_CHANGES: [&str; 35] = [
+    "RAISERROR",
+    "THROW",
+    "CHECKPOINT",
+    "WAITFOR",
+    "WHILE",
+    "REVERT",
+    "SETUSER",
+    "OPEN",
+    "PRINT",
     "CREATE",
     "ALTER",
     "DROP",
@@ -319,6 +363,39 @@ fn read_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
     Ok(())
 }
 
+/// Users, rights and the server itself are not for AI apps to change: which of
+/// them `CREATE`, `ALTER`, `DROP` or `RENAME` is about.
+fn managed<'a>(first: &str, tokens: &'a [Token]) -> Option<&'a str> {
+    const WHAT: [&str; 17] = [
+        "USER",
+        "ROLE",
+        "LOGIN",
+        "GROUP",
+        "PROFILE",
+        "SYSTEM",
+        "SERVER",
+        "INSTANCE",
+        "DEFAULT",
+        "AUTHORIZATION",
+        "CREDENTIAL",
+        "ENDPOINT",
+        "EXTENSION",
+        "SUBSCRIPTION",
+        "PUBLICATION",
+        "LANGUAGE",
+        "DIRECTORY",
+    ];
+    if !matches!(first, "CREATE" | "ALTER" | "DROP" | "RENAME") {
+        return None;
+    }
+    let words = tokens.iter().filter_map(|t| match t {
+        Token::Word(w) => Some(w.as_str()),
+        _ => None,
+    });
+    let what = words.skip(1).find(|w| !matches!(*w, "OR" | "REPLACE" | "IF" | "NOT" | "EXISTS" | "TRUSTED" | "PROCEDURAL" | "APPLICATION"));
+    what.filter(|w| WHAT.contains(w))
+}
+
 fn write_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
     let first = common(tokens, dialect)?;
     // Session and transaction statements mean nothing here; the others hide
@@ -350,6 +427,9 @@ fn write_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
     if FIRST.contains(&first) {
         return Err(refused(format!("{first} is not available to AI apps")));
     }
+    if let Some(what) = managed(first, tokens) {
+        return Err(refused(format!("{first} {what} is not available to AI apps")));
+    }
     for t in tokens {
         let Token::Word(word) = t else { continue };
         for w in keywords(word, dialect) {
@@ -365,6 +445,9 @@ fn write_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
 }
 
 fn check(sql: &str, dialect: Dialect, one: fn(&[Token], Dialect) -> Result<()>) -> Result<()> {
+    if sql.len() > LONGEST {
+        return Err(refused(format!("the statement is longer than {LONGEST} characters")));
+    }
     for r in readings(dialect) {
         one(&lex(sql, r)?, dialect)?;
     }
@@ -491,6 +574,69 @@ mod tests {
         assert!(check_read("select 1 exec xp_cmdshell 'dir'", SqlServer).is_err());
         assert!(check_read("select [dbo].[xp_cmdshell]", SqlServer).is_err());
         assert!(check_read("select dbms_xmlgen.getxml('delete from t') from dual", Oracle).is_err());
+    }
+
+    #[test]
+    fn characters_the_servers_read_differently_are_refused() {
+        for space in ['\u{3000}', '\u{a0}', '\u{feff}', '\u{85}', '\u{1f600}', '\u{200b}'] {
+            let q = format!("select 1 as{space}$$, dblink_exec('x', 'y'), 2 as{space}$$");
+            assert!(check_read(&q, Postgres).is_err(), "{space:?}");
+            let q = format!("select 2 --{space}, load_file('/etc/hostname') as f from (select 1 as {space}) as t");
+            for d in ALL {
+                assert!(check_read(&q, d).is_err() || d != MySql, "{d:?} {space:?}");
+                assert!(check_read(&format!("select 1{space}, 2"), d).is_err(), "{d:?} {space:?}");
+            }
+        }
+        assert!(check_read("select 1 -- x\u{2028} delete from t", SqlServer).is_err());
+        // Inside quotes they are text, and letters may be part of a name.
+        for d in ALL {
+            check_read("select 'அன்பு\u{3000}😀'", d).unwrap();
+            check_read("select 1 -- தமிழ்", d).unwrap();
+        }
+        check_read("select größe from straße", Postgres).unwrap();
+        check_read("select [größe] from [அட்டவணை]", SqlServer).unwrap();
+    }
+
+    #[test]
+    fn effects_outside_the_transaction_are_refused() {
+        for q in ["select pg_stat_reset()", "select pg_stat_reset_shared('bgwriter')", "select pg_log_backend_memory_contexts(1)"] {
+            assert!(check_read(q, Postgres).is_err(), "{q}");
+        }
+        for q in ["select 1 raiserror('x', 10, 1) with log", "select 1 checkpoint", "select 1 waitfor delay '1:00'"] {
+            assert!(check_read(q, SqlServer).is_err(), "{q}");
+        }
+        assert!(check_read("select * from pragma_database_list", Sqlite).is_err());
+        check_read("select * from pragma_table_info('t')", Sqlite).unwrap();
+    }
+
+    #[test]
+    fn users_and_the_server_are_not_changed() {
+        for q in [
+            "create role r superuser login",
+            "alter role r createdb",
+            "create user 'x'@'%'",
+            "drop user if exists x",
+            "rename user a to b",
+            "alter system set x = 1",
+            "create or replace trusted language l",
+            "alter default privileges grant select on tables to x",
+        ] {
+            for d in ALL {
+                assert!(check_write(q, d).is_err(), "{d:?}: {q}");
+            }
+        }
+        for q in ["create table user_x (role int)", "alter table t add login int", "drop table if exists users"] {
+            check_write(q, Postgres).unwrap();
+        }
+    }
+
+    #[test]
+    fn long_statements_are_read_quickly() {
+        let started = std::time::Instant::now();
+        let q = |n| format!("select 1 {}", "$$x$$ ".repeat(n));
+        let _ = check_read(&q(15_000), Postgres);
+        assert!(check_read(&q(50_000), Postgres).is_err());
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     #[test]

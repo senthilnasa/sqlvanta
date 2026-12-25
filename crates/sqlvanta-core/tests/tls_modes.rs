@@ -95,6 +95,13 @@ async fn attempt(engine: EngineKind, mode: SslMode) -> (String, Vec<Vec<u8>>) {
     let (port, sent) = server(engine).await;
     let p = ConnectionProfile { engine, port, username: "app".into(), ssl_mode: mode, connect_timeout_secs: 3, ..Default::default() };
     let error = Session::test(&p, Some("not-a-real-password")).await.err().map(|e| e.to_string()).unwrap_or_default();
+    // The server may note what it read a moment after the client gave up.
+    for _ in 0..50 {
+        if !sent.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     let sent = sent.lock().unwrap();
     (error, sent.clone())
 }
