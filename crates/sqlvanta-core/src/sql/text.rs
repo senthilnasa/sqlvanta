@@ -88,6 +88,53 @@ pub fn pieces(sql: &str) -> Vec<Piece> {
     out
 }
 
+/// The T-SQL words and `;` that are outside parentheses, comments, strings and
+/// quoted names, upper-cased, each with its byte offset. Unlike [`pieces`] this
+/// knows that `#t` is a temporary table and that `\` does not escape.
+pub fn tsql_outer(sql: &str) -> Vec<(String, usize)> {
+    let b = sql.as_bytes();
+    let word = |c: u8| is_word_byte(c) || c == b'#';
+    let mut out = Vec::new();
+    let (mut i, mut depth, mut comment) = (0, 0usize, 0usize);
+    while i < b.len() {
+        let (c, next) = (b[i], b.get(i + 1).copied());
+        if c == b'/' && next == Some(b'*') {
+            // T-SQL block comments nest.
+            comment += 1;
+            i += 2;
+        } else if comment > 0 {
+            if c == b'*' && next == Some(b'/') {
+                comment -= 1;
+                i += 1;
+            }
+            i += 1;
+        } else if c == b'-' && next == Some(b'-') {
+            i += b[i..].iter().position(|&x| x == b'\n').unwrap_or(b.len() - i);
+        } else if matches!(c, b'\'' | b'"' | b'[') {
+            // A doubled closing quote just opens the next piece.
+            let close = if c == b'[' { b']' } else { c };
+            i += 1 + b[i + 1..].iter().position(|&x| x == close).map_or(b.len(), |p| p + 1);
+        } else if word(c) {
+            let start = i;
+            while i < b.len() && word(b[i]) {
+                i += 1;
+            }
+            if depth == 0 {
+                out.push((sql[start..i].to_uppercase(), start));
+            }
+        } else {
+            match c {
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b';' if depth == 0 => out.push((";".into(), i)),
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 /// Upper-cased words and punctuation of a statement; comments and literals are
 /// left out, so keywords can be matched safely.
 pub fn words(sql: &str) -> Vec<String> {
@@ -202,6 +249,13 @@ mod tests {
     #[test]
     fn words_skip_comments_and_strings() {
         assert_eq!(words("/* drop */ select 'x y', `a b` -- c\nfrom t"), ["SELECT", ",", "FROM", "T"]);
+    }
+
+    #[test]
+    fn tsql_outer_words() {
+        let words: Vec<String> =
+            tsql_outer("select 'a;\\' x, [b;] from #t where (y in (select 1)) --;\n /* /* */ ; */ ; go").into_iter().map(|w| w.0).collect();
+        assert_eq!(words, ["SELECT", "X", "FROM", "#T", "WHERE", ";", "GO"]);
     }
 
     #[test]

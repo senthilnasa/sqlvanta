@@ -335,6 +335,7 @@ impl TableTab {
         let editable: Vec<bool> = rs.columns.iter().map(|_| !ro).collect();
         let (order, filters) = (self.req.order_by.clone(), self.req.filters.clone());
         let opts = DataOpts {
+            paging_off: None,
             id: egui::Id::unique(self.id).with("data"),
             font_size: ctx.settings.font_size,
             editable: &editable,

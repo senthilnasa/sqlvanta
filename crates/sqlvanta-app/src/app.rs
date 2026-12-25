@@ -265,6 +265,11 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
         (cs, Key::R, t(Cmd::Uncomment), "Remove comment"),
         (CTRL, Key::F, t(Cmd::Find), "Find"),
         (NONE, Key::F3, t(Cmd::FindNext), "Find next"),
+        (SHIFT, Key::F3, t(Cmd::FindPrevious), "Find previous"),
+        (CTRL, Key::F2, t(Cmd::ToggleBookmark), "Set or remove a bookmark"),
+        (CTRL, Key::F3, t(Cmd::NextBookmark), "Next bookmark"),
+        (cs, Key::F3, t(Cmd::PreviousBookmark), "Previous bookmark"),
+        (cs, Key::F2, t(Cmd::ClearBookmarks), "Remove all bookmarks"),
         (CTRL, Key::H, t(Cmd::Replace), "Replace"),
         (CTRL, Key::G, t(Cmd::Goto), "Go to line"),
         (cs, Key::T, t(Cmd::Template), "Insert a SQL template"),
@@ -1310,8 +1315,15 @@ impl SqlVantaApp {
                 ui.separator();
                 add(ui, is_query, Some(Icon::Search), "Find…", t(Cmd::Find));
                 add(ui, is_query, None, "Find next", t(Cmd::FindNext));
+                add(ui, is_query, None, "Find previous", t(Cmd::FindPrevious));
                 add(ui, is_query, None, "Replace…", t(Cmd::Replace));
                 add(ui, is_query, None, "Go to line…", t(Cmd::Goto));
+                ui.menu_button(crate::icons::indented("Bookmarks"), |ui| {
+                    add(ui, is_query, None, "Set or remove bookmark", t(Cmd::ToggleBookmark));
+                    add(ui, is_query, None, "Next bookmark", t(Cmd::NextBookmark));
+                    add(ui, is_query, None, "Previous bookmark", t(Cmd::PreviousBookmark));
+                    add(ui, is_query, None, "Remove all bookmarks", t(Cmd::ClearBookmarks));
+                });
                 ui.separator();
                 ui.menu_button(crate::icons::indented("SQL formatter"), |ui| {
                     add(ui, is_query, Some(Icon::Format), "Format current query", t(Cmd::FormatCurrent));

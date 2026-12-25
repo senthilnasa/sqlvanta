@@ -56,6 +56,7 @@ use crate::profile::{ConnectionProfile, EngineKind, SslMode};
 use crate::sql::classify::{is_batch_read_only, leading_keywords};
 use crate::sql::ident::{validate_data_type, validate_ident};
 use crate::sql::split_statements;
+use crate::sql::text::tsql_outer;
 use crate::{Error, Result};
 
 pub(crate) type MsClient = Client<Compat<TcpStream>>;
@@ -299,6 +300,7 @@ impl MsSession {
             link: self.link.clone(),
             timeout: (timeout_secs > 0).then(|| Duration::from_secs(timeout_secs)),
             broken: false,
+            describe_results: false,
         })
     }
 
@@ -333,6 +335,8 @@ pub struct MsConn {
     link: Arc<Link>,
     timeout: Option<Duration>,
     broken: bool,
+    /// Look up which table columns query results come from.
+    pub(crate) describe_results: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1137,6 +1141,12 @@ impl MsConn {
                 } else {
                     self.run_batch(&b.sql, opts.row_limit, cancel).await
                 };
+                let mut sets = sets;
+                if self.describe_results && err.is_none() {
+                    if let Some(first) = sets.first_mut() {
+                        self.describe(&b.sql, first).await;
+                    }
+                }
                 outcome.duration = started.elapsed();
                 outcome.result_sets = sets;
                 outcome.affected_rows = affected;
@@ -1160,6 +1170,61 @@ impl MsConn {
             }
         }
         out
+    }
+
+    /// Fill the source table and key of the result columns of `sql`, so the
+    /// result can be edited. Best effort: what the server cannot describe
+    /// (temporary tables, dynamic SQL) stays read-only. Only tables whose
+    /// whole key is in the result get the information.
+    async fn describe(&mut self, sql: &str, set: &mut ResultSet) {
+        // After a `USE` the names could resolve in another database.
+        if tsql_outer(sql).iter().any(|w| w.0 == "USE") {
+            return;
+        }
+        // The function reports errors as rows; the procedure would raise them
+        // and could end the user's transaction.
+        let query = "SELECT is_hidden, name, source_database, source_schema, source_table, source_column, \
+                     is_computed_column, is_identity_column, is_nullable, error_number, source_server \
+                     FROM sys.dm_exec_describe_first_result_set(@P1, NULL, 1) ORDER BY is_hidden, column_ordinal";
+        let Ok(rows) = self.fetch(query, &[Param::Text(sql.to_string())]).await else { return };
+        let visible = rows.iter().take_while(|r| !flag(r, 0)).count();
+        let same_shape = visible == set.columns.len() && set.columns.iter().zip(&rows).all(|(c, r)| c.name == s(r, 1));
+        if !same_shape || rows.iter().any(|r| opt(r, 9).is_some()) {
+            return;
+        }
+        // (database, schema, table) of a local table column.
+        let table_of = |r: &[Cell]| (opt(r, 10).is_none() && opt(r, 5).is_some()).then(|| (s(r, 2), s(r, 3), s(r, 4)));
+        let mut tables: Vec<(String, String, String)> = rows[..visible].iter().filter_map(|r| table_of(r)).collect();
+        tables.sort();
+        tables.dedup();
+        for table in tables {
+            let of_table: Vec<usize> = (0..rows.len()).filter(|&i| table_of(&rows[i]).as_ref() == Some(&table)).collect();
+            // A column that occurs twice (the server adds the keys as hidden
+            // columns) means the table is joined to itself: no telling which
+            // row a value belongs to.
+            let mut names: Vec<String> = of_table.iter().map(|&i| s(&rows[i], 5)).collect();
+            names.sort();
+            if names.windows(2).any(|w| w[0] == w[1]) {
+                continue;
+            }
+            let (db, schema, name) = table;
+            let api_name = display_name(&schema, &name);
+            let Ok(keys) = self.primary_key(&db, &api_name).await else { continue };
+            let columns: Vec<usize> = of_table.into_iter().filter(|&i| i < visible && !flag(&rows[i], 6)).collect();
+            if keys.is_empty() || !keys.iter().all(|k| columns.iter().any(|&i| s(&rows[i], 5) == *k)) {
+                continue;
+            }
+            for i in columns {
+                let (r, m) = (&rows[i], &mut set.columns[i]);
+                m.schema = db.clone();
+                m.table = name.clone();
+                m.org_table = api_name.clone();
+                m.org_name = s(r, 5);
+                m.primary_key = keys.contains(&m.org_name);
+                m.auto_increment = flag(r, 7);
+                m.not_null = !flag(r, 8);
+            }
+        }
     }
 
     pub async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {

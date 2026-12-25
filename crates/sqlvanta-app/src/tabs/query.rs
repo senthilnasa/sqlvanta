@@ -17,14 +17,15 @@ use sqlvanta_core::complete::{complete, SchemaCatalog, SuggestionKind};
 use sqlvanta_core::config::StartTab;
 use sqlvanta_core::db::data::RowChange;
 use sqlvanta_core::db::query::ProfileSection;
-use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet, StatementOutcome};
+use sqlvanta_core::db::{CancelToken, Cell, ExecOptions, ResultSet, StatementOutcome};
 use sqlvanta_core::engine::Connection;
 use sqlvanta_core::engine::Dialect;
 use sqlvanta_core::profile::EngineKind;
 use sqlvanta_core::snippets::{self, SnippetStore};
+use sqlvanta_core::sql::classify::{is_batch_read_only, is_read_only};
 use sqlvanta_core::sql::encoding::{decode, encode, Encoding};
 use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
-use sqlvanta_core::sql::text::one_line;
+use sqlvanta_core::sql::text::{one_line, tsql_outer};
 use sqlvanta_core::sql::txn::{implicit_commit, TxnState};
 use sqlvanta_core::sql::{classify, StatementKind};
 use sqlvanta_core::store::{HistoryEntry, Recent, SavedTab};
@@ -42,6 +43,7 @@ use crate::runtime::{self, Task};
 use crate::theme;
 use crate::widgets::data::{self, DataAct, DataOpts, DataView, Paging, ViewMode};
 use crate::widgets::editor::{self, CompletionItem, Completions, EditorOptions, EditorState};
+use crate::widgets::grid::GridEdits;
 use crate::widgets::highlight;
 use crate::widgets::strip::{strip, StripEvent, StripTab};
 pub use txn::transaction_menu;
@@ -106,6 +108,8 @@ struct ResultItem {
     sources: Vec<Source>,
     source: Option<usize>,
     paging: Paging,
+    /// The rows were fetched with a page or row limit chosen in the grid.
+    paged: bool,
     page_task: Task<Result<ResultSet, String>>,
     save_task: Task<Result<String, String>>,
 }
@@ -120,6 +124,7 @@ impl ResultItem {
             view: DataView::default(),
             source: None,
             paging: Paging { limit: true, first: 0, rows },
+            paged: false,
             page_task: Task::idle(),
             save_task: Task::idle(),
         }
@@ -141,7 +146,13 @@ impl ResultItem {
     }
 }
 
+/// Tables of the result that can be saved to. One that appears under two
+/// aliases (joined to itself) is left out: a value could belong to either row.
 fn sources_of(rs: &ResultSet) -> Vec<Source> {
+    let two_aliases = |s: &Source| {
+        let mut of_table = rs.columns.iter().filter(|c| c.org_table == s.table && c.schema == s.schema).map(|c| &c.table);
+        of_table.next().is_some_and(|first| of_table.any(|alias| alias != first))
+    };
     let mut out: Vec<Source> = Vec::new();
     for c in rs.columns.iter().filter(|c| c.primary_key && !c.org_table.is_empty() && !c.org_name.is_empty()) {
         match out.iter_mut().find(|s| s.table == c.org_table && s.schema == c.schema) {
@@ -150,15 +161,89 @@ fn sources_of(rs: &ResultSet) -> Vec<Source> {
             None => out.push(Source { schema: c.schema.clone(), table: c.org_table.clone(), keys: vec![c.org_name.clone()] }),
         }
     }
+    out.retain(|s| !two_aliases(s));
     out
+}
+
+/// Why a SQL Server query cannot be paged.
+const NO_PAGING: &str =
+    "SQL Server can page a query only when it is a single SELECT with its own ORDER BY and without TOP, OFFSET, FOR or OPTION.";
+
+/// Where a SQL Server batch that is one query ends, and whether it has an
+/// ORDER BY of its own; `None` for anything else.
+fn single_tsql_query(sql: &str) -> Option<(usize, bool)> {
+    let w = tsql_outer(sql);
+    let end = w.iter().position(|w| w.0 == ";").unwrap_or(w.len());
+    // Nothing but `;` may follow the first statement.
+    if w[end..].iter().any(|w| w.0 != ";") || !matches!(w.first()?.0.as_str(), "SELECT" | "WITH") {
+        return None;
+    }
+    let count = |any: &[&str]| w.iter().filter(|w| any.contains(&w.0.as_str())).count();
+    // Statements need no `;` between them.
+    let others = ["DECLARE", "SET", "PRINT", "IF", "WHILE", "BEGIN", "EXEC", "EXECUTE", "USE", "WAITFOR", "RAISERROR", "THROW"];
+    if count(&["SELECT"]) != 1 + count(&["UNION", "EXCEPT", "INTERSECT"]) || count(&others) > 0 || !is_batch_read_only(sql) {
+        return None;
+    }
+    let ordered = w.windows(2).any(|w| w[0].0 == "ORDER" && w[1].0 == "BY");
+    Some((w.get(end).map_or(sql.len(), |w| w.1), ordered))
+}
+
+/// Whether running `sql` again only reads, and gives the same result set.
+fn rerunnable(sql: &str, dialect: Dialect) -> bool {
+    match dialect {
+        Dialect::SqlServer => single_tsql_query(sql).is_some(),
+        _ => classify(sql).0 == StatementKind::Query && is_read_only(sql),
+    }
+}
+
+/// The SQL and row limit that fetch a result again, with page `p`; `None` when
+/// that is not possible. `shown` is the paging in use and `paged` whether the
+/// rows on screen were fetched with it.
+fn reload_query(sql: &str, shown: Paging, paged: bool, p: Paging, dialect: Dialect, result_limit: usize) -> Option<(String, usize)> {
+    // A refresh of rows as the query gave them keeps the limit of that run.
+    if !paged && p == shown {
+        return rerunnable(sql, dialect).then(|| (sql.to_string(), result_limit));
+    }
+    let limit = if p.limit { p.rows as usize } else { 0 };
+    if let Some(s) = paged_sql(sql, p, dialect) {
+        return Some((s, limit));
+    }
+    let first_page = p.limit && p.first == 0 && shown.first == 0;
+    (first_page && dialect != Dialect::SqlServer && rerunnable(sql, dialect)).then(|| (sql.to_string(), limit))
+}
+
+/// Show saved edits in the rows, for a result that cannot be fetched again.
+fn apply_edits(rs: &mut ResultSet, edits: &GridEdits) {
+    for (&(row, col), value) in &edits.changed {
+        if let Some(cell) = rs.rows.get_mut(row).and_then(|r| r.get_mut(col)) {
+            *cell = value.clone();
+        }
+    }
+    for &row in edits.deleted.iter().rev() {
+        if row < rs.rows.len() {
+            rs.rows.remove(row);
+            rs.total_rows = rs.total_rows.saturating_sub(1);
+        }
+    }
+    for new in &edits.new_rows {
+        rs.rows.push(new.iter().map(|c| c.clone().unwrap_or(Cell::Null)).collect());
+        rs.total_rows += 1;
+    }
 }
 
 /// `sql` with a page appended, when it is a plain SELECT without its own
 /// LIMIT; `None` when paging it is not safe.
 pub fn paged_sql(sql: &str, p: Paging, dialect: Dialect) -> Option<String> {
     let body = sql.trim().trim_end_matches(';').trim_end();
-    if matches!(dialect, Dialect::SqlServer) {
-        return None;
+    if dialect == Dialect::SqlServer {
+        let (end, ordered) = single_tsql_query(sql)?;
+        let w = tsql_outer(sql);
+        let bad = ["TOP", "OFFSET", "FETCH", "FOR", "OPTION"];
+        if !ordered || w.iter().any(|w| bad.contains(&w.0.as_str())) {
+            return None;
+        }
+        let body = sql[..end].trim();
+        return Some(if p.limit { format!("{body}\nOFFSET {} ROWS FETCH NEXT {} ROWS ONLY", p.first, p.rows) } else { body.to_string() });
     }
     let words: Vec<String> =
         body.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty()).map(|w| w.to_ascii_uppercase()).collect();
@@ -219,6 +304,8 @@ pub struct QueryTab {
     msg_search: String,
     routines: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
     history_filter: String,
+    /// "Clear history" waits for a yes.
+    confirm_clear_history: bool,
     split: f32,
     catalog: Arc<std::sync::Mutex<SchemaCatalog>>,
     catalog_task: Task<()>,
@@ -280,6 +367,7 @@ impl QueryTab {
             msg_search: String::new(),
             routines: Arc::default(),
             history_filter: String::new(),
+            confirm_clear_history: false,
             split: 0.45,
             catalog: Arc::default(),
             catalog_task: Task::idle(),
@@ -411,6 +499,7 @@ impl QueryTab {
                 }
             }
             let c = guard.as_mut().unwrap();
+            c.describe_results(true);
             let start = match &profiled {
                 Some(_) => profile::before_run(c).await,
                 None => None,
@@ -434,6 +523,7 @@ impl QueryTab {
                         let _ = fresh.use_database(d).await;
                     }
                     conn_id.store(fresh.id(), std::sync::atomic::Ordering::SeqCst);
+                    fresh.describe_results(true);
                     outcomes = fresh.execute_script(&sql, &opts, &cancel, |_, _| {}).await;
                     *guard = Some(fresh);
                     reconnected = true;
@@ -906,6 +996,7 @@ impl QueryTab {
         if insert {
             self.editor.insert(&mut self.sql, &t);
         } else {
+            self.editor.bookmarks.clear();
             self.sql = t.clone();
             self.saved_sql = t;
             self.encoding = encoding;
@@ -948,18 +1039,18 @@ impl QueryTab {
             ctx.toasts.warn("Save or cancel your changes first.");
             return;
         }
-        let first_page = p.limit && p.first == 0 && it.paging.first == 0;
-        let sql = match paged_sql(&it.sql, p, self.server.session.dialect()) {
-            Some(s) => s,
-            None if first_page && classify(&it.sql).0 == StatementKind::Query => it.sql.clone(),
-            None => {
-                ctx.toasts.warn("Only plain SELECT statements without their own LIMIT can be paged.");
-                return;
-            }
+        let dialect = self.server.session.dialect();
+        let Some((sql, limit)) = reload_query(&it.sql, it.paging, it.paged, p, dialect, ctx.settings.result_row_limit) else {
+            ctx.toasts.warn(match dialect {
+                Dialect::SqlServer => "This result cannot be fetched again here. Run the query again.",
+                _ => "Only plain SELECT statements without their own LIMIT can be paged.",
+            });
+            return;
         };
+        // Anything but the same view of the run's own rows is a page.
+        it.paged |= p != it.paging;
         it.paging = p;
         let conn = self.conn.clone();
-        let limit = if p.limit { p.rows as usize } else { 0 };
         let opts = ExecOptions { row_limit: limit, stop_on_error: true, read_only: self.server.session.profile().read_only };
         self.cancel.reset();
         let cancel = self.cancel.clone();
@@ -1064,8 +1155,15 @@ impl QueryTab {
                     // With autocommit off the write opened a transaction.
                     self.txn.open |= !self.txn.autocommit;
                     ctx.toasts.success(m);
-                    it.view.edits.clear();
-                    reload = true;
+                    let edits = std::mem::take(&mut it.view.edits);
+                    // Show what was saved: fetch the rows again, or else
+                    // change them here.
+                    reload = reload_query(&it.sql, it.paging, it.paged, it.paging, dialect, ctx.settings.result_row_limit).is_some();
+                    if !reload {
+                        apply_edits(Arc::make_mut(&mut it.rs), &edits);
+                        it.view.reset();
+                        ctx.toasts.warn("The grid shows what you saved. Run the query again to see values the server generates.");
+                    }
                 }
                 Err(e) => ctx.toasts.error(e),
             }
@@ -1083,6 +1181,7 @@ impl QueryTab {
             source: it.source,
             server: None,
             paging: Some(it.paging),
+            paging_off: (dialect == Dialect::SqlServer && paged_sql(&it.sql, it.paging, dialect).is_none()).then_some(NO_PAGING),
             total: None,
             busy: it.page_task.is_running() || it.save_task.is_running(),
         };
@@ -1132,7 +1231,7 @@ impl QueryTab {
                 DataAct::Filters(_) | DataAct::Sort(_) | DataAct::Stop => {}
             }
         }
-        if reload && paged_sql(&self.results[i].sql, paging, dialect).is_some() {
+        if reload {
             self.reload_result(i, paging, ctx, &egui);
         }
         if let Some(t) = &self.preview {
@@ -1247,10 +1346,11 @@ impl QueryTab {
             let search = egui::TextEdit::singleline(&mut self.history_filter).hint_text("Search history");
             ui.add(search.id(search_id).desired_width(260.0));
             if ui.button("Clear history").clicked() {
-                let _ = ctx.history.clear();
+                self.confirm_clear_history = true;
             }
             ui.label(RichText::new("Double-click to insert into the editor").small().color(theme::muted(ui)));
         });
+        self.clear_history_ui(ui.ctx(), ctx);
         let mut insert = None;
         let entries: Vec<&HistoryEntry> = ctx.history.search(&self.history_filter).take(2000).collect();
         let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
@@ -1288,6 +1388,34 @@ impl QueryTab {
         });
         if let Some(s) = insert {
             self.editor.insert(&mut self.sql, &format!("{s};\n"));
+        }
+    }
+
+    fn clear_history_ui(&mut self, egui_ctx: &egui::Context, ctx: &mut AppCtx) {
+        if !self.confirm_clear_history {
+            return;
+        }
+        let mut decision = None;
+        egui::Modal::new(egui::Id::unique(self.id).with("clear-history")).show(egui_ctx, |ui| {
+            ui.heading("Clear history");
+            ui.label("Delete the history of all connections? This cannot be undone.");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Clear history").color(theme::danger())).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    decision = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = decision {
+            self.confirm_clear_history = false;
+            if yes {
+                if let Err(e) = ctx.history.clear() {
+                    ctx.toasts.error(format!("Cannot clear the history: {e}"));
+                }
+            }
         }
     }
 
@@ -1364,8 +1492,13 @@ impl QueryTab {
         ui.separator();
         add(ui, true, Some(Icon::Search), "Find…", "Ctrl+F", Cmd::Find);
         add(ui, true, None, "Find next", "F3", Cmd::FindNext);
+        add(ui, true, None, "Find previous", "Shift+F3", Cmd::FindPrevious);
         add(ui, true, None, "Replace…", "Ctrl+H", Cmd::Replace);
         add(ui, true, None, "Go to line…", "Ctrl+G", Cmd::Goto);
+        add(ui, true, None, "Set or remove bookmark", "Ctrl+F2", Cmd::ToggleBookmark);
+        add(ui, true, None, "Next bookmark", "Ctrl+F3", Cmd::NextBookmark);
+        add(ui, true, None, "Previous bookmark", "Ctrl+Shift+F3", Cmd::PreviousBookmark);
+        add(ui, true, None, "Remove all bookmarks", "Ctrl+Shift+F2", Cmd::ClearBookmarks);
         ui.separator();
         add(ui, true, None, "Insert from file…", "", Cmd::InsertFile);
         add(ui, true, Some(Icon::Save), "Save", "Ctrl+S", Cmd::Save);
@@ -1573,6 +1706,11 @@ impl TabView for QueryTab {
                 self.editor.find = Some(f);
             }
             Cmd::FindNext => self.editor.find_from_cursor(sql),
+            Cmd::FindPrevious => self.editor.find_backwards(sql),
+            Cmd::ToggleBookmark => self.editor.toggle_bookmark(sql),
+            Cmd::NextBookmark => self.editor.jump_to_bookmark(sql, false),
+            Cmd::PreviousBookmark => self.editor.jump_to_bookmark(sql, true),
+            Cmd::ClearBookmarks => self.editor.bookmarks.clear(),
             Cmd::Goto => self.editor.goto = Some(String::new()),
             Cmd::Insert(s) => self.editor.insert(sql, s),
             Cmd::FocusEditor => self.editor.focus(egui),
@@ -1859,6 +1997,88 @@ mod tests {
         }
         assert!(paged_sql("select 1", p, Dialect::SqlServer).is_none());
         assert_eq!(paged_sql("select 1", Paging { limit: false, ..p }, Dialect::Sqlite).unwrap(), "select 1");
+    }
+
+    #[test]
+    fn sql_server_pages_with_its_own_order_by() {
+        let p = Paging { limit: true, first: 20, rows: 10 };
+        let page = "\nOFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY";
+        for q in [
+            "select * from #t order by a",
+            "with c as (select top 3 * from t order by a) select * from c order by a",
+            "select a from t union all select b from u order by 1",
+        ] {
+            assert_eq!(paged_sql(q, p, Dialect::SqlServer), Some(format!("{q}{page}")), "{q}");
+        }
+        assert_eq!(paged_sql("select a from t order by a; -- x", p, Dialect::SqlServer), Some(format!("select a from t order by a{page}")));
+        for q in [
+            "select * from t",
+            "select *, row_number() over (order by a) from t",
+            "select top 5 * from t order by a",
+            "select * from t order by a offset 1 rows",
+            "select * from t order by a for xml auto",
+            "select * from t order by a option (recompile)",
+            "select 1; select * from t order by a",
+            "select 1 select * from t order by a",
+            "update t set a = 1 select * from t order by a",
+            "exec p",
+        ] {
+            assert!(paged_sql(q, p, Dialect::SqlServer).is_none(), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_saved_result_is_fetched_again_with_the_limit_of_its_run() {
+        let p = Paging { limit: true, first: 0, rows: 200 };
+        for (sql, d) in [
+            ("select * from t", Dialect::SqlServer),
+            ("select * from t order by a", Dialect::SqlServer),
+            ("select * from t limit 5", Dialect::MySql),
+            ("select * from t", Dialect::MySql),
+        ] {
+            assert_eq!(reload_query(sql, p, false, p, d, 1000), Some((sql.to_string(), 1000)), "{sql}");
+        }
+        // A page chosen in the grid stays.
+        assert_eq!(reload_query("select * from t", p, true, p, Dialect::MySql, 1000).unwrap().1, 200);
+        // Never run again what could change data.
+        for (sql, d) in [("select * from t; delete from u", Dialect::SqlServer), ("call p()", Dialect::MySql)] {
+            assert!(reload_query(sql, p, false, p, d, 1000).is_none(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn saved_edits_show_in_rows_that_cannot_be_fetched_again() {
+        let text = |t: &str| Cell::Text(t.into());
+        let mut rs = ResultSet { rows: vec![vec![text("1")], vec![text("2")]], total_rows: 2, ..Default::default() };
+        let mut edits = GridEdits::default();
+        edits.changed.insert((1, 0), text("3"));
+        edits.deleted.insert(0);
+        edits.new_rows.push(vec![None]);
+        apply_edits(&mut rs, &edits);
+        assert_eq!(rs.rows, vec![vec![text("3")], vec![Cell::Null]]);
+        assert_eq!(rs.total_rows, 2);
+    }
+
+    #[test]
+    fn a_table_joined_to_itself_is_not_editable() {
+        let col = |alias: &str, name: &str| sqlvanta_core::db::ColumnMeta {
+            name: name.into(),
+            org_name: name.into(),
+            table: alias.into(),
+            org_table: "emp".into(),
+            schema: "db".into(),
+            type_name: String::new(),
+            numeric: false,
+            binary: false,
+            primary_key: name == "id",
+            not_null: false,
+            auto_increment: false,
+            unsigned: false,
+        };
+        let one = ResultSet { columns: vec![col("e", "id"), col("e", "name")], ..Default::default() };
+        assert_eq!(sources_of(&one).len(), 1);
+        let two = ResultSet { columns: vec![col("e", "id"), col("m", "name")], ..Default::default() };
+        assert!(sources_of(&two).is_empty());
     }
 
     #[test]
