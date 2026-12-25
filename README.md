@@ -52,6 +52,7 @@ starts in well under a second.
 - Run the statement at the cursor (F9), the selection (Ctrl+F9) or everything (Shift+F9), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
 - Cancel a running query (Esc), with a statement timeout and row limit.
 - Before running, asks for confirmation on `DROP`/`TRUNCATE` and on `DELETE`/`UPDATE` without `WHERE`.
+- Find and replace with whole word, regular expressions and "in selection"; line bookmarks (Ctrl+F2, Ctrl+F3).
 - Execute and edit the result (F8). Transactions with savepoints and isolation levels from the menu.
 - A query profiler, and EXPLAIN as a plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.
 - Numbered result tabs, Profiler, Messages, Table Data, Info and History panes below the editor (Alt+1 to Alt+9).
@@ -106,8 +107,8 @@ starts in well under a second.
 - Server dashboard: live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
 - Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows). They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
-- Copy tables or a database to another server.
-- Table diagnostics, flush, redundant-index finder, and schema documentation as HTML.
+- Copy tables or a database to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server and SQLite. The last three copy in one transaction.
+- Table diagnostics on every SQL engine: check, analyze, optimize, vacuum or rebuild, as the engine has them. Flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
 - Schema synchronization on every SQL engine, between databases or servers of the same type: pick objects, see both definitions side by side, then run or save the script.
 - Data synchronization and visual data compare between two servers of the same type (one-way or two-way), with row-by-row choices.
@@ -380,6 +381,9 @@ Features an engine doesn't support are hidden or show a short note, rather than 
   finishes or is cancelled.
 - Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call `sqlvanta-cli job run` from cron.
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
+- Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.
+- SQL Server results are paged for a single SELECT with its own ORDER BY.
+- Copying tables or a database is not available for Oracle.
 - Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.
 - MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no
   types; use JSON to keep them.

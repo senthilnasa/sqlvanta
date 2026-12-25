@@ -22,7 +22,7 @@
 
 ## Core Features
 
-- Connections: TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file; SSH tunnels (password, private key or agent, jump hosts) with trust-on-first-use host-key checking; read-only connections, colour tags, folders, init SQL, connection test, automatic reconnects
+- Connections: TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file; SSH tunnels (password, private key or agent, jump hosts) with host keys confirmed on first use; read-only connections, colour tags, folders, init SQL, connection test, automatic reconnects
 - Encrypted local vault for saved passwords (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock
 - SQL editor: syntax highlighting, formatting (F12), schema-aware autocomplete, run statement at cursor (F9), selection (Ctrl+F9) or everything (Shift+F9) including DELIMITER blocks and GO batches, cancel with Esc, confirmation before destructive statements, EXPLAIN plan tree, query history, snippets
 - Data grid: paged and sortable, filters or raw WHERE, inline editing saved in one transaction with SQL preview, export to CSV/TSV/fixed width/JSON/JSON Lines/XML/SQL INSERT/Markdown/HTML/XLSX, import of CSV/JSON/XML/Excel files, other connections and ODBC sources into any engine, data search, test-data generator
@@ -63,6 +63,8 @@
 - SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it finishes or is cancelled
 - Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call `sqlvanta-cli job run` from cron
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved
+- Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip
+- SQL Server results are paged for a single SELECT with its own ORDER BY. Copying tables or a database works for MySQL/MariaDB, PostgreSQL, SQL Server and SQLite, not Oracle
 - Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key
 - MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no types; use JSON to keep them
 - Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel
