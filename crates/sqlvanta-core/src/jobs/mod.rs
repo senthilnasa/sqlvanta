@@ -534,6 +534,18 @@ pub fn profile(data_dir: &Path, connection: &str) -> Result<(ConnectionProfile, 
     p.map(|p| (p, None)).ok_or_else(|| Error::invalid(format!("There is no saved connection called '{connection}'")))
 }
 
+/// A job file may come from someone else and also names the server the value
+/// is sent to, so it must not be able to ask for the vault's master password.
+pub fn check_password_env(name: &str) -> Result<()> {
+    if name.trim().eq_ignore_ascii_case("SQLVANTA_MASTER_PASSWORD") {
+        return Err(Error::invalid(
+            "A job cannot use SQLVANTA_MASTER_PASSWORD as a password variable: it opens your vault and must not be sent \
+             to a server. Put the password in a variable of its own",
+        ));
+    }
+    Ok(())
+}
+
 /// Everything needed to connect without asking: the password comes from the
 /// endpoint's environment variable, the operating system's credential store,
 /// the connection's environment definition, `SQLVANTA_PASSWORD`, or the vault
@@ -547,6 +559,7 @@ pub fn resolve(data_dir: &Path, endpoint: &Endpoint) -> Result<Resolved> {
     let from_vault = |key: String| vault.as_ref().and_then(|v| v.get(&key).ok().flatten());
     let named = endpoint.password_env.trim();
     let password = if !named.is_empty() {
+        check_password_env(named)?;
         let v = std::env::var(named).map_err(|_| Error::invalid(format!("The environment variable {named} is not set")))?;
         Some(Zeroizing::new(v))
     } else {
@@ -626,5 +639,18 @@ mod tests {
         assert!(t.options.gzip && !t.options.drop_database);
         assert_eq!(t.keep_last, 3);
         assert!(!dir.path().join("schedules.json").exists());
+    }
+
+    #[test]
+    fn a_job_cannot_name_the_master_password() {
+        let dir = tempfile::tempdir().unwrap();
+        for named in ["SQLVANTA_MASTER_PASSWORD", " sqlvanta_master_password "] {
+            let endpoint = Endpoint { password_env: named.into(), ..Endpoint::new("mysql://root@127.0.0.1:1", "") };
+            let err = resolve(dir.path(), &endpoint).err().expect("refused").to_string();
+            assert!(err.contains("cannot use SQLVANTA_MASTER_PASSWORD"), "{err}");
+            let mail = MailSettings { user: "u".into(), password_env: named.into(), ..Default::default() };
+            let err = run::mail_password(&mail).unwrap_err().to_string();
+            assert!(err.contains("cannot use SQLVANTA_MASTER_PASSWORD"), "{err}");
+        }
     }
 }

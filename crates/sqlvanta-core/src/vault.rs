@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::STANDARD as B64;
@@ -53,6 +54,56 @@ struct VaultFile {
     verifier: Sealed,
     #[serde(default)]
     entries: BTreeMap<String, Sealed>,
+}
+
+/// How long to wait for another window to finish writing.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// A lock this old was left behind by a program that stopped.
+const STALE_LOCK: Duration = Duration::from_secs(30);
+
+/// Held while the vault file is read and rewritten, by every window and
+/// process that uses it.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(vault: &Path) -> Result<Self> {
+        let lock = vault.with_extension("json.lock");
+        let started = Instant::now();
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
+                Ok(_) => return Ok(Self(lock)),
+                // Windows reports a lock being deleted as "denied".
+                Err(e) if started.elapsed() < LOCK_WAIT => {
+                    let age = std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+                    match age {
+                        Some(a) if a > STALE_LOCK => {
+                            let _ = std::fs::remove_file(&lock);
+                        }
+                        None if !matches!(e.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied) => {
+                            return Err(e.into())
+                        }
+                        _ => std::thread::sleep(Duration::from_millis(25)),
+                    }
+                }
+                Err(e) => return Err(Error::Vault(format!("the vault is locked by another program ({}): {e}", lock.display()))),
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn read_file(path: &Path) -> Result<VaultFile> {
+    let text = std::fs::read_to_string(path)?;
+    let file: VaultFile = serde_json::from_str(&text).map_err(|e| Error::Vault(format!("vault file is corrupted: {e}")))?;
+    if file.version != 1 {
+        return Err(Error::Vault(format!("unsupported vault version {}", file.version)));
+    }
+    Ok(file)
 }
 
 /// An unlocked vault. Dropping it wipes the key from memory.
@@ -235,7 +286,11 @@ impl Vault {
         if path.exists() {
             return Err(Error::Vault("a vault already exists".into()));
         }
-        std::fs::create_dir_all(dir)?;
+        crate::store::private_dir(dir)?;
+        let _lock = Lock::take(&path)?;
+        if path.exists() {
+            return Err(Error::Vault("a vault already exists".into()));
+        }
         let mut salt = [0u8; 16];
         rand::rngs::OsRng.fill_bytes(&mut salt);
         let kdf = KdfParams { salt: B64.encode(salt), m_cost: cost.m_cost_kib, t_cost: cost.t_cost, p_cost: cost.p_cost };
@@ -250,11 +305,7 @@ impl Vault {
     /// password does not match.
     pub fn unlock(dir: &Path, master: &str) -> Result<Self> {
         let path = vault_path(dir);
-        let text = std::fs::read_to_string(&path)?;
-        let file: VaultFile = serde_json::from_str(&text).map_err(|e| Error::Vault(format!("vault file is corrupted: {e}")))?;
-        if file.version != 1 {
-            return Err(Error::Vault(format!("unsupported vault version {}", file.version)));
-        }
+        let file = read_file(&path)?;
         let key = derive_key(master, &file.kdf)?;
         let plain = open(&key, VERIFIER_AAD, &file.verifier)?;
         if plain.as_slice() != VERIFIER_PLAINTEXT {
@@ -280,10 +331,32 @@ impl Vault {
         Ok(())
     }
 
+    /// The file as it is now, which another window may have changed. Refused
+    /// when the master password is no longer the one this vault was opened with.
+    fn current(&self) -> Result<VaultFile> {
+        let file = read_file(&self.path)?;
+        if file.kdf.salt != self.file.kdf.salt {
+            return Err(Error::Vault(
+                "the master password was changed in another window. Lock the vault here and unlock it with the new password".into(),
+            ));
+        }
+        Ok(file)
+    }
+
+    /// Apply one change on top of what is on disk and write it.
+    fn update(&mut self, change: impl FnOnce(&mut BTreeMap<String, Sealed>)) -> Result<()> {
+        let _lock = Lock::take(&self.path)?;
+        let mut file = self.current()?;
+        change(&mut file.entries);
+        let old = std::mem::replace(&mut self.file, file);
+        self.persist().inspect_err(|_| self.file = old)
+    }
+
     pub fn set(&mut self, name: &str, secret: &str) -> Result<()> {
         let sealed = seal(&self.key, name.as_bytes(), secret.as_bytes())?;
-        self.file.entries.insert(name.to_string(), sealed);
-        self.persist()
+        self.update(|entries| {
+            entries.insert(name.to_string(), sealed);
+        })
     }
 
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>> {
@@ -298,10 +371,13 @@ impl Vault {
     }
 
     pub fn remove(&mut self, name: &str) -> Result<()> {
-        if self.file.entries.remove(name).is_some() {
-            self.persist()?;
+        // Nothing to write when neither this window nor the file has it.
+        if !self.file.entries.contains_key(name) && !self.current()?.entries.contains_key(name) {
+            return Ok(());
         }
-        Ok(())
+        self.update(|entries| {
+            entries.remove(name);
+        })
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -313,6 +389,9 @@ impl Vault {
         if new_master.chars().count() < 8 {
             return Err(Error::invalid("The master password must be at least 8 characters long"));
         }
+        let _lock = Lock::take(&self.path)?;
+        // Entries saved by another window are re-encrypted too.
+        self.file = self.current()?;
         let mut plain: Vec<(String, Zeroizing<String>)> = Vec::new();
         for name in self.file.entries.keys() {
             if let Some(v) = self.get(name)? {
@@ -385,6 +464,27 @@ mod tests {
         v.file.entries.insert("a".into(), b);
         v.file.entries.insert("b".into(), a);
         assert!(v.get("a").is_err());
+    }
+
+    #[test]
+    fn two_windows_do_not_undo_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Vault::create(dir.path(), "first password", CHEAP).unwrap();
+        let mut b = Vault::unlock(dir.path(), "first password").unwrap();
+        a.set("a", "one").unwrap();
+        b.set("b", "two").unwrap();
+        let both = Vault::unlock(dir.path(), "first password").unwrap();
+        assert!(both.contains("a") && both.contains("b"));
+
+        a.change_master("second password", CHEAP).unwrap();
+        for result in [b.set("c", "three"), b.remove("a"), b.change_master("third password", CHEAP)] {
+            assert!(result.unwrap_err().to_string().contains("changed in another window"));
+        }
+        let v = Vault::unlock(dir.path(), "second password").unwrap();
+        assert_eq!(v.get("a").unwrap().unwrap().as_str(), "one");
+        assert_eq!(v.get("b").unwrap().unwrap().as_str(), "two");
+        assert!(!v.contains("c"));
+        assert!(!vault_path(dir.path()).with_extension("json.lock").exists());
     }
 
     #[test]
