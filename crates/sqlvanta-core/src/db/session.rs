@@ -270,6 +270,7 @@ async fn read_server_info(conn: &mut Conn, tls: bool) -> Result<ServerInfo> {
 impl Session {
     /// Test a profile without keeping the connection.
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         profile.validate()?;
         let started = Instant::now();
         let secret = auth::secret(profile, password.unwrap_or_default()).await?;
@@ -287,6 +288,7 @@ impl Session {
     /// Open a session. The first connection is made eagerly so that errors
     /// (wrong password, unreachable host) surface immediately.
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
+        crate::init_tls();
         profile.validate()?;
         let secret = auth::secret(&profile, password.unwrap_or_default()).await?;
         let token = profile.auth.is_token();
