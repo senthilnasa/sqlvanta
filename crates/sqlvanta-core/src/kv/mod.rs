@@ -93,6 +93,7 @@ fn client(profile: &ConnectionProfile, password: &str, db: u32) -> Result<Client
 }
 
 async fn open(profile: &ConnectionProfile, password: &str, db: u32) -> Result<MultiplexedConnection> {
+    crate::init_tls();
     let config = AsyncConnectionConfig::new()
         .set_connection_timeout(Some(Duration::from_secs(profile.connect_timeout_secs.max(1))))
         .set_response_timeout(Some(RESPONSE_TIMEOUT));
