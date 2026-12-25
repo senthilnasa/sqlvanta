@@ -1,5 +1,5 @@
 //! The Preferences dialog, with the tabs General, Power tools, Fonts &
-//! colours, Editor, Others, Assistant and Security.
+//! colours, Editor, Others, Assistant, Security and AI apps.
 
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use crate::login;
 use crate::theme::{self, Area};
 use crate::widgets::strip::{strip, StripEvent, StripTab};
 
-const TABS: [&str; 7] = ["General", "Power tools", "Fonts & colours", "Editor", "Others", "Assistant", "Security"];
+const TABS: [&str; 8] = ["General", "Power tools", "Fonts & colours", "Editor", "Others", "Assistant", "Security", "AI apps"];
 /// Index of the assistant's page.
 pub const ASSISTANT_TAB: usize = 5;
 
@@ -22,6 +22,7 @@ pub struct Preferences {
     pub tab: usize,
     assistant: crate::assistant_prefs::AssistantPage,
     security: Security,
+    ai_apps: crate::mcp_prefs::AiAppsPage,
 }
 
 /// The Security page: auto-lock and changing the master password.
@@ -103,7 +104,7 @@ impl Preferences {
         let mut open = true;
         let window = egui::Window::new("Preferences").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
         window.open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.set_width(520.0);
+            ui.set_width(600.0);
             let list: Vec<StripTab> = TABS
                 .iter()
                 .map(|n| StripTab { icon: None, label: n.to_string(), tip: String::new(), closable: false, color: None })
@@ -122,6 +123,7 @@ impl Preferences {
                 3 => editor(ui, s),
                 ASSISTANT_TAB => self.assistant.ui(ui, &mut s.assistant, vault),
                 6 => self.security.ui(ui, s, data_dir, vault),
+                7 => self.ai_apps.ui(ui, data_dir),
                 _ => others(ui, s),
             });
             ui.separator();
@@ -131,6 +133,7 @@ impl Preferences {
         if !open {
             self.assistant.closed();
             self.security = Security::default();
+            self.ai_apps = Default::default();
         }
         s.sanitize();
         *s != before

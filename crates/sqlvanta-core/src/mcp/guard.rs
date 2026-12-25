@@ -95,6 +95,10 @@ fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
             let close = if x == '[' { ']' } else { x };
             // PostgreSQL's E'…' always takes backslashes.
             let escaped = r.dialect == Dialect::Postgres && i > 0 && matches!(c[i - 1], 'e' | 'E') && (i < 2 || !word(c[i - 2]));
+            // U&"…" can spell any name, a forbidden function's too.
+            if r.dialect == Dialect::Postgres && x == '"' && i >= 2 && c[i - 1] == '&' && matches!(c[i - 2], 'u' | 'U') {
+                return Err(refused("names written as U&\"…\" are not allowed"));
+            }
             let backslash = x == '\'' && (r.backslash || escaped) || x == '"' && r.backslash;
             let mut text = String::new();
             i += 1;
@@ -470,6 +474,7 @@ mod tests {
         // A backslash does not escape in standard strings.
         assert!(check_read(r"select 'a\'; drop table t; --'", Postgres).is_err());
         assert!(check_read(r"select 'a\' ; drop table t -- '", MySql).is_err());
+        assert!(check_read(r#"select U&"pg_\0074erminate_backend"(1)"#, Postgres).is_err());
         // … but does in E'…'.
         check_read(r"select E'a\'; b'", Postgres).unwrap();
         assert!(check_read("select 1 /*! ; drop table t */", MySql).is_err());
