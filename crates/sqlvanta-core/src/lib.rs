@@ -44,9 +44,9 @@ pub mod vault;
 pub use error::{Error, Result};
 
 /// Choose the TLS implementation for the drivers that take the process-wide
-/// default. Two are compiled in (the SQL Server driver brings its own), and
-/// rustls panics rather than guess between them.
+/// default. The drivers bring two, and rustls panics rather than guess between
+/// them. This one also knows the post-quantum key exchange.
 pub(crate) fn init_tls() {
     // An error only says that it was chosen before.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }

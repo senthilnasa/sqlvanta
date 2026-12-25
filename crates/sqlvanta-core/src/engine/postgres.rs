@@ -185,7 +185,7 @@ fn root_store(profile: &ConnectionProfile) -> Result<RootCertStore> {
 
 fn tls_config(profile: &ConnectionProfile) -> Result<rustls::ClientConfig> {
     #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
