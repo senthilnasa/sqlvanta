@@ -402,3 +402,83 @@ async fn sql_server_end_to_end() {
         std::panic::resume_unwind(panic);
     }
 }
+
+/// Which columns of a query result can be saved, and saving them.
+#[tokio::test]
+async fn sql_server_query_results_know_their_columns() {
+    let Some((profile, password)) = target() else {
+        eprintln!("SQLVANTA_TEST_MSSQL_URL not set: skipping");
+        return;
+    };
+    let session = Session::connect(profile, password.as_deref()).await.expect("connect");
+    let mut c = session.dedicated(0).await.expect("connection");
+    let db = format!("sqlvanta_edit_{}", std::process::id());
+    let _ = c.execute_script(&format!("DROP DATABASE IF EXISTS [{db}]"), &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+    run(&mut c, &format!("CREATE DATABASE [{db}]")).await;
+
+    let result = AssertUnwindSafe(async {
+        run(
+            &mut c,
+            &format!(
+                "USE [{db}]\nGO\n\
+                 CREATE TABLE emp (id INT IDENTITY PRIMARY KEY, name NVARCHAR(20), mgr INT, up AS UPPER(name), rv ROWVERSION)\n\
+                 CREATE TABLE other (id INT PRIMARY KEY, name NVARCHAR(20))\n\
+                 CREATE TABLE pairs (a INT, b INT, v INT, PRIMARY KEY (a, b))\nGO\n\
+                 CREATE VIEW v AS SELECT id, name AS label FROM emp\nGO\n\
+                 INSERT INTO emp (name, mgr) VALUES (N'ada', NULL), (N'bob', 1)\n\
+                 INSERT INTO other VALUES (1, N'one'), (2, N'two')"
+            ),
+        )
+        .await;
+        c.describe_results(true);
+
+        // `org_name*` marks a key column; an empty string one that is read only.
+        async fn columns(c: &mut Connection, sql: &str) -> Vec<String> {
+            let out = run(c, sql).await;
+            let cols = &out[0].result_sets[0].columns;
+            cols.iter()
+                .map(|m| match m.org_name.is_empty() {
+                    true => String::new(),
+                    false => format!("{}.{}{}", m.org_table, m.org_name, if m.primary_key { "*" } else { "" }),
+                })
+                .collect()
+        }
+        assert_eq!(columns(&mut c, "SELECT id, name AS n, name + N'!' AS loud, up FROM emp e").await, ["emp.id*", "emp.name", "", ""]);
+        assert_eq!(columns(&mut c, "SELECT * FROM v ORDER BY id").await, ["emp.id*", "emp.name"]);
+        assert_eq!(
+            columns(&mut c, "SELECT e.id, e.name, o.name FROM emp e JOIN other o ON o.id = e.id").await,
+            ["emp.id*", "emp.name", ""]
+        );
+        // Joined to itself: a value could belong to either row.
+        assert_eq!(columns(&mut c, "SELECT e.id, m.name FROM emp e JOIN emp m ON m.id = e.mgr").await, ["", ""]);
+        // A key that is only partly there, a union and a temporary table.
+        assert_eq!(columns(&mut c, "SELECT a, v FROM pairs UNION ALL SELECT 1, 2").await, ["", ""]);
+        assert_eq!(columns(&mut c, "SELECT v FROM pairs UNION SELECT 1").await, [""]);
+        run(&mut c, "INSERT INTO pairs VALUES (1, 2, 3)").await;
+        assert_eq!(columns(&mut c, "SELECT a, v FROM pairs").await, ["", ""]);
+        assert_eq!(columns(&mut c, "SELECT b, v, a FROM pairs").await, ["pairs.b*", "pairs.v", "pairs.a*"]);
+        assert_eq!(columns(&mut c, "SELECT * INTO #t FROM emp; SELECT id FROM #t").await, [""]);
+
+        // What the grid would save hits exactly one row, inside a transaction
+        // that stays usable after a query the server cannot describe.
+        run(&mut c, "SET XACT_ABORT ON; BEGIN TRANSACTION").await;
+        run(&mut c, "SELECT id FROM #t").await;
+        let out = run(&mut c, "SELECT id, name FROM emp ORDER BY id").await;
+        let meta = out[0].result_sets[0].columns[0].clone();
+        let change = RowChange::Update { key: vec![("id".into(), Cell::Int(2))], set: vec![("name".into(), Cell::Text("bea".into()))] };
+        let report = c.apply_changes_nested(&meta.schema, &meta.org_table, std::slice::from_ref(&change), false).await.expect("save");
+        assert_eq!(report.updated, 1);
+        run(&mut c, "COMMIT").await;
+        let out = run(&mut c, "SELECT name FROM emp ORDER BY id").await;
+        let names: Vec<String> = out[0].result_sets[0].rows.iter().map(|r| text(&r[0])).collect();
+        assert_eq!(names, ["ada", "bea"]);
+    })
+    .catch_unwind()
+    .await;
+
+    let _ = run(&mut c, "IF @@TRANCOUNT > 0 ROLLBACK; USE master").await;
+    run(&mut c, &format!("ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}]")).await;
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}

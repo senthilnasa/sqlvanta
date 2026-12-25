@@ -685,6 +685,14 @@ impl Connection {
         }
     }
 
+    /// Ask for the source table and key of query result columns, needed to
+    /// edit them. Only SQL Server needs asking; the others always tell.
+    pub fn describe_results(&mut self, on: bool) {
+        if let Connection::SqlServer(c) = self {
+            c.describe_results = on;
+        }
+    }
+
     pub async fn use_database(&mut self, db: &str) -> Result<()> {
         match self {
             Connection::MySql(c) => crate::db::query::use_database(c, db).await,
