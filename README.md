@@ -50,7 +50,7 @@ starts in well under a second.
 - Syntax highlighting, line numbers, code folding, and formatting (F12).
 - Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.
 - Run the statement at the cursor (F9), the selection (Ctrl+F9) or everything (Shift+F9), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
-- Cancel a running query (Esc), with a statement timeout and row limit.
+- Cancel a running query (Esc), with a statement timeout (on every SQL engine) and row limit.
 - Before running, asks for confirmation on `DROP`/`TRUNCATE` and on `DELETE`/`UPDATE` without `WHERE`.
 - Find and replace with whole word, regular expressions and "in selection"; line bookmarks (Ctrl+F2, Ctrl+F3).
 - Execute and edit the result (F8). Transactions with savepoints and isolation levels from the menu.
@@ -188,10 +188,10 @@ sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" -
 sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
-sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql    # --exit-code: 1 if different, 2 on error
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli query  "oracle://app@db:1521/FREEPDB1" -e "select * from orders"
-sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"
+sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"   # no --format (jsonl only); Redis: none
 sqlvanta-cli query  "redis://db:6379/0" -e "hgetall user:1"
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"

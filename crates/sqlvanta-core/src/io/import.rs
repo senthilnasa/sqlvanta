@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 pub use super::reader::{FileOptions, ImportFormat, LineEnd, Record, Records};
-use crate::compare::data::{batch, exec, literal};
+use crate::compare::data::{batch, exec, fetch, literal};
 use crate::db::ddl::{ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign};
 use crate::db::meta::ColumnInfo;
 use crate::db::value::{looks_numeric, ColumnMeta};
@@ -899,9 +899,11 @@ impl Writer<'_> {
                     true => String::new(),
                     false => format!(" WHERE NOT EXISTS (SELECT 1 FROM {t} WHERE {})", cond.join(" AND ")),
                 };
-                format!("INSERT INTO {t} ({cols}) SELECT {}{guard}", v.join(", "))
+                format!("INSERT INTO {t} ({cols}) SELECT {}{guard};\nSET @sv_rows += @@ROWCOUNT;", v.join(", "))
             };
-            return self.identity_wrap(vec![rows.iter().map(one).collect::<Vec<_>>().join(";\n")]);
+            // The server would only report the last statement's rows.
+            let all = rows.iter().map(one).collect::<Vec<_>>().join("\n");
+            return vec![format!("DECLARE @sv_rows bigint = 0;\n{all}\nSELECT @sv_rows;")];
         }
         let verb = match (d, mode) {
             (Dialect::MySql, ImportMode::InsertIgnore) => "INSERT IGNORE INTO",
@@ -931,7 +933,7 @@ impl Writer<'_> {
         };
         let head = format!("{verb} {t} ({cols}){overriding} VALUES ");
         let tuples = rows.iter().map(|r| format!("({})", self.values(r).join(", ")));
-        self.identity_wrap(batch(&head, tuples, ", ", &tail, self.max_bytes).into_iter().map(|s| s.0).collect())
+        batch(&head, tuples, ", ", &tail, self.max_bytes).into_iter().map(|s| s.0).collect()
     }
 
     /// SQL Server: update the row with this key or insert it, as one
@@ -1026,14 +1028,6 @@ impl Writer<'_> {
         }
     }
 
-    fn identity_wrap(&self, sql: Vec<String>) -> Vec<String> {
-        if !self.identity {
-            return sql;
-        }
-        let t = &self.table;
-        sql.into_iter().map(|s| format!("SET IDENTITY_INSERT {t} ON; {s}; SET IDENTITY_INSERT {t} OFF")).collect()
-    }
-
     /// Send rows as one unit; in a PostgreSQL transaction a savepoint keeps
     /// the transaction usable after an error.
     async fn send(&mut self, rows: &[Record]) -> Result<u64> {
@@ -1044,9 +1038,10 @@ impl Writer<'_> {
         let mut n = 0;
         let mut outcome = Ok(());
         self.blocks = 0;
-        // Set around the merges, not in their batch, so that each reports its
-        // row count.
-        let identity = self.identity && self.dialect == Dialect::SqlServer && self.opts.mode == ImportMode::Upsert;
+        // SQL Server: switched around the statements, not in their batch,
+        // where the `SET` would hide the row count.
+        let identity = self.identity && self.dialect == Dialect::SqlServer;
+        let counted_by_batch = self.dialect == Dialect::SqlServer && self.opts.mode == ImportMode::InsertIgnore;
         if identity {
             exec(self.conn, &format!("SET IDENTITY_INSERT {} ON", self.table)).await?;
         }
@@ -1054,7 +1049,11 @@ impl Writer<'_> {
             if sql.starts_with("DECLARE\n") {
                 self.blocks += 1;
             }
-            match exec(self.conn, &sql).await {
+            let done = match counted_by_batch {
+                true => fetch(self.conn, &sql).await.map(|rs| rs.rows.first().and_then(|r| r[0].display().parse().ok()).unwrap_or(0)),
+                false => exec(self.conn, &sql).await,
+            };
+            match done {
                 Ok(a) => n += a,
                 Err(e) => {
                     outcome = Err(e);

@@ -233,7 +233,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <p>Syntax highlighting, line numbers, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         <h3>Running SQL</h3>
         <p>Run the statement at the cursor with <kbd>F9</kbd>, the selection with <kbd>Ctrl+F9</kbd> or everything with <kbd>Shift+F9</kbd>. <kbd>F8</kbd> runs a query and lets you edit its result. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
-        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
+        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout (on every SQL engine) and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
         <h3>Formatting, EXPLAIN, history</h3>
         <p>Format with <kbd>F12</kbd>. EXPLAIN shows a plan tree that flags full table scans (JSON plans on MySQL and PostgreSQL). Query history is searchable; open and save <code>.sql</code> files; work in multiple tabs, which warn before closing with unsaved changes.</p>
         <h3>Snippets</h3>
@@ -345,12 +345,12 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <h2>Command Line</h2>
         <p><code>sqlvanta-cli</code> ships next to the app and works on URLs or on saved connections by name.</p>
         <pre>sqlvanta-cli test   "mysql://root@127.0.0.1:3306/"          # version, TLS, latency
-sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv
+sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv   # MongoDB: jsonl only; Redis: no --format
 sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
-sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql    # --exit-code: 1 if different, 2 on error
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
 sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
