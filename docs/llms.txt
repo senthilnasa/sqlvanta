@@ -34,7 +34,17 @@
 - Charts of results; team connections; LDAP, Kerberos, Windows, AWS, Google and Entra sign-in where the engine has them
 - MongoDB and Redis / Valkey have their own browsers, editors and consoles
 - Optional AI assistant, off by default, with the user's own key or a local model; it never runs SQL
+- `sqlvanta-cli mcp`: a Model Context Protocol server (stdio) giving AI apps the connections the user allows, read only unless allowed to write (see below)
 - Dark, light or system theme
+
+## AI apps (MCP)
+
+- Allow connections first: `sqlvanta-cli mcp allow <name>` (read only) or `--write`; `mcp deny <name>`, `mcp list`, `mcp config`; or Preferences > AI apps. Passwords for unattended use: `sqlvanta-cli job set-password <name>`
+- Claude Code: `claude mcp add sqlvanta -- sqlvanta-cli mcp`
+- Claude Desktop / Cursor: `{"mcpServers":{"sqlvanta":{"command":"sqlvanta-cli","args":["mcp"]}}}`
+- VS Code (`.vscode/mcp.json`): `{"servers":{"sqlvanta":{"type":"stdio","command":"sqlvanta-cli","args":["mcp"]}}}`
+- Tools: list_connections, list_databases, list_tables, describe_table, get_definition, search_schema, query, explain, and execute (only with write access)
+- Security: one checked statement in a read-only transaction that is rolled back (SQL Server: rolled back only, it has no read-only transaction); a database user that may only read is the strongest protection. Results go to the AI app and its model. Activity is logged in `mcp-activity.jsonl`
 
 ## Engine Support (summary)
 

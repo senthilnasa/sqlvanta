@@ -211,6 +211,67 @@ Destructive commands ask for confirmation unless you pass `--yes`.
 The key of a new SSH server is confirmed on the terminal; where nothing can be asked (scripts, jobs) the
 connection is refused unless you pass `--accept-new-host-key`.
 
+## AI apps (MCP)
+
+`sqlvanta-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over standard input and output,
+so that Claude Desktop, Claude Code, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you
+allow it, in **Preferences > AI apps** or on the command line:
+
+```bash
+sqlvanta-cli mcp allow "Production"            # read only
+sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp deny "Scratch"                # stops working at once
+sqlvanta-cli mcp list
+sqlvanta-cli job set-password "Production"     # the server never asks for a password
+```
+
+Claude Code:
+
+```bash
+claude mcp add sqlvanta -- sqlvanta-cli mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`mcp.json`); use the full path of `sqlvanta-cli` if the app
+does not find it. `sqlvanta-cli mcp config` and the preferences page give these with the right path.
+
+```json
+{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }
+```
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{ "servers": { "sqlvanta": { "type": "stdio", "command": "sqlvanta-cli", "args": ["mcp"] } } }
+```
+
+The tools list connections, databases and tables, describe tables, show definitions, search names, run queries and
+explain them, and (only for connections with write access) change data or schema. Protocol revisions 2026-07-28 and
+2024-11-05 to 2025-11-25 are spoken.
+
+**Security notes**
+
+- What a tool returns goes to the AI app and its model. Allow only connections whose data may go there.
+- Text stored in a database can try to instruct the model. The server marks results as data and says so to the model,
+  but cannot make the model obey that: keep your app's confirmation of tool calls on, above all for `execute`.
+- Queries are read only in two ways: one checked statement, and a read-only transaction on the server (MySQL, MariaDB,
+  PostgreSQL, Oracle) that is rolled back. SQLite files are opened read only. SQL Server has no read-only transaction,
+  so everything runs in a transaction that is rolled back; that does not undo what leaves the transaction, such as
+  sequence values or what a linked server does. A function with side effects outside the database can get past any of
+  this. The strongest protection is a database user that may only read.
+- A connection marked read-only in SQLvanta is never writable. Write access is as wide as the database user's rights.
+- Passwords come from the credential store (`job set-password`), the vault through `SQLVANTA_MASTER_PASSWORD`, or the
+  environment. Passwords, host names and connection strings are not put into results or errors, except where they are
+  data in your tables. SSH servers with unknown keys are refused.
+- The app cannot change which connections are allowed. An AI app that can also run commands or edit files on your
+  computer could, as you could: the list is `mcp.json` in the data folder.
+- What was run is kept in `mcp-activity.jsonl` in the data folder (passwords removed, about 2 MiB at most) and shown in
+  the preferences.
+- No network port is opened.
+
+Results are limited to 200 rows by default (5,000 at most) and about 200 KB, values to 4,000 characters, and calls to
+30 seconds by default (300 at most). MongoDB (find, aggregate without `$out`/`$merge`) and Redis (common read commands)
+are read only.
+
 ## Docker
 
 `docker-compose.yml` starts MySQL 8.4, MariaDB 11.4, PostgreSQL 17 and SQL Server 2022 with health checks,
