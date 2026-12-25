@@ -107,6 +107,8 @@ pub struct DataOpts<'a> {
     /// Sort and filters are done by the server with these values.
     pub server: Option<ServerState<'a>>,
     pub paging: Option<Paging>,
+    /// Why the paging controls are disabled.
+    pub paging_off: Option<&'a str>,
     /// Rows matching on the server, when known.
     pub total: Option<u64>,
     pub busy: bool,
@@ -588,7 +590,9 @@ impl DataView {
         };
         let mut go = None;
         let done = |r: &egui::Response| r.lost_focus() || r.drag_stopped();
-        ui.add_enabled_ui(d.limit, |ui| {
+        let off = o.paging_off.unwrap_or_default();
+        let on = off.is_empty();
+        ui.add_enabled_ui(on && d.limit, |ui| {
             let r = ui.add(egui::DragValue::new(&mut d.rows).range(1..=1_000_000));
             if done(&r) && d.rows != p.rows {
                 go = Some(d);
@@ -607,7 +611,7 @@ impl DataView {
             }
             ui.label("First row");
         });
-        if ui.checkbox(&mut d.limit, "Limit rows").changed() {
+        if ui.add_enabled(on, egui::Checkbox::new(&mut d.limit, "Limit rows")).on_disabled_hover_text(off).changed() {
             go = Some(Paging { first: 0, ..d });
         }
         self.paging_draft = Some((p, d));
