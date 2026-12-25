@@ -484,6 +484,15 @@ pub fn drop_sql(dialect: Dialect, kind: ObjectKind, db: &str, name: &str) -> Str
     }
 }
 
+/// `DROP` of the trigger `name` of `table`. PostgreSQL names a trigger per
+/// table, so it needs both.
+pub fn drop_trigger_sql(dialect: Dialect, db: &str, table: &str, name: &str) -> String {
+    match dialect {
+        Dialect::Postgres => format!("DROP TRIGGER IF EXISTS {} ON {}", dialect.quote_ident(name), dialect.qualified(db, table)),
+        _ => drop_sql(dialect, ObjectKind::Trigger, db, name),
+    }
+}
+
 /// "Empty database" on PostgreSQL and SQL Server: drop the chosen objects in
 /// one transaction. Anything that is not chosen and depends on them makes it
 /// fail, and then nothing is dropped.

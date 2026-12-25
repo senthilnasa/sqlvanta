@@ -70,7 +70,7 @@ starts in well under a second.
 **Schema**
 - Object browser with filter (names or regular expressions), multiple selection, drag and drop, and a full right-click menu: databases/schemas, tables, views, procedures, functions, triggers and events.
 - Visual table designer: columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when `ALTER TABLE` can't make the change.
-- Create, alter, rename, duplicate, truncate and drop tables and databases; edit views, routines, triggers and events as SQL.
+- Create, alter, rename, duplicate, truncate and drop tables; rename, truncate, empty and drop databases on MySQL/MariaDB and SQL Server and schemas on PostgreSQL (altering a database is MySQL/MariaDB only); create and edit views, routines, triggers and events as SQL.
 - **ER diagram** across databases and across connections:
   - Layout: drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.
   - Relationships: foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.
@@ -284,7 +284,7 @@ collations are checked against whitelists, and errors and logs never contain pas
 | Table designer | ✓ | ✓ | ✓ | ✓ (rebuilds when needed) | ✓ |
 | ER diagram, query builder, autocomplete, test data | ✓ | ✓ | ✓ | ✓ | ✓ |
 | EXPLAIN | JSON tree | JSON tree | estimated plan (text) | query plan | estimated plan (text) |
-| Procedures / functions / triggers | ✓ | ✓ | ✓ | triggers | ✓, and packages |
+| Create and edit views, procedures, functions, triggers | ✓ | ✓ | ✓ | views and triggers | ✓; packages are edit only |
 | Events | ✓ | – | – | – | – |
 | Process list / kill | ✓ | ✓ | ✓ (kill ends the session) | – | ✓ (kill ends the session) |
 | Dashboard | ✓ | ✓ | ✓ | basic | ✓ |
