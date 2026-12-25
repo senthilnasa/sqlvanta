@@ -60,6 +60,8 @@ async fn connect() -> Option<(Session, Connection)> {
     let (p, pw) = profile()?;
     let session = Session::connect(p, Some(&pw)).await.expect("connect");
     let conn = session.dedicated(0).await.expect("connection");
+    // The browser lists schemas, so it starts in one, not in the database.
+    assert_eq!(session.start_database(), "public");
     Some((session, conn))
 }
 

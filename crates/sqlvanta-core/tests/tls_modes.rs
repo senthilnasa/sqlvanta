@@ -112,17 +112,14 @@ async fn required_never_falls_back() {
         for mode in [SslMode::Required, SslMode::VerifyIdentity] {
             let (error, sent) = attempt(engine, mode).await;
             assert!(!error.is_empty() && !logged_in_plainly(engine, &sent), "{engine:?} {mode:?}: {error}");
-            // SQL Server's client goes on with a TLS hello inside a pre-login
-            // packet: proof that it got as far as encrypting.
+            // SQL Server's client gives up on the server's answer itself.
             if engine == EngineKind::SqlServer {
-                assert!(sent.first().is_some_and(|m| m[0] == 0x12), "{mode:?}: {error}");
+                assert!(error.contains("encryption"), "{mode:?}: {error}");
             }
         }
     }
     // The fake servers do reach the fallback: otherwise the above proves little.
-    // (The SQL Server client only falls back on a TLS or protocol error, which
-    // a closed connection is not.)
-    for engine in [EngineKind::MySql, EngineKind::Postgres] {
+    for engine in [EngineKind::MySql, EngineKind::Postgres, EngineKind::SqlServer] {
         let (error, sent) = attempt(engine, SslMode::Preferred).await;
         assert!(logged_in_plainly(engine, &sent), "{engine:?}: {error}");
     }

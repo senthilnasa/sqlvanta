@@ -430,6 +430,15 @@ impl Session {
         }
     }
 
+    /// The database the browser and new tabs open. On PostgreSQL the browser
+    /// lists schemas, so there it is the schema the server starts in.
+    pub fn start_database(&self) -> String {
+        match &self.backend {
+            Backend::Postgres(s) => s.schema.clone(),
+            _ => self.profile().start_database(),
+        }
+    }
+
     pub fn info(&self) -> &ServerInfo {
         match &self.backend {
             Backend::MySql(s) => &s.info,

@@ -309,11 +309,13 @@ pub(crate) fn parse_pg_version(v: &str) -> (u16, u16, u16) {
     (major, minor, patch)
 }
 
-async fn read_info(client: &Client) -> Result<ServerInfo> {
+/// The server, and the schema that unqualified names go to.
+async fn read_info(client: &Client) -> Result<(ServerInfo, String)> {
     let rows = client
         .query(
             "SELECT current_setting('server_version'), current_user::text, \
-             COALESCE((SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false')",
+             COALESCE((SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'), \
+             COALESCE(current_schema()::text, '')",
             &[],
         )
         .await
@@ -322,8 +324,9 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
     let full: String = r.try_get(0).map_err(map_err)?;
     let user: String = r.try_get(1).map_err(map_err)?;
     let tls: String = r.try_get(2).map_err(map_err)?;
+    let schema: String = r.try_get(3).map_err(map_err)?;
     let (major, minor, patch) = parse_pg_version(&full);
-    Ok(ServerInfo {
+    let info = ServerInfo {
         version: full.split_whitespace().next().unwrap_or("").to_string(),
         flavor: Flavor::Postgres,
         major,
@@ -331,7 +334,8 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
         patch,
         tls: tls == "true",
         current_user: user,
-    })
+    };
+    Ok((info, schema))
 }
 
 /// A PostgreSQL server session: a connection factory (no pool; connections
@@ -342,6 +346,8 @@ pub struct PgSession {
     /// Where to connect: the local end of the SSH tunnel when one is used.
     link: Box<ConnectionProfile>,
     pub info: ServerInfo,
+    /// `current_schema()` after connecting: where the browser and new tabs start.
+    pub schema: String,
     password: Zeroizing<String>,
 }
 
@@ -354,7 +360,7 @@ impl PgSession {
         let p = Instant::now();
         client.simple_query("SELECT 1").await.map_err(map_err)?;
         let ping_time = p.elapsed();
-        let info = read_info(&client).await?;
+        let (info, _) = read_info(&client).await?;
         Ok(TestReport { info, connect_time, ping_time })
     }
 
@@ -362,10 +368,10 @@ impl PgSession {
         profile.validate()?;
         let password = Zeroizing::new(password.unwrap_or("").to_string());
         let client = open(&profile, &password).await?;
-        let info = read_info(&client).await?;
+        let (info, schema) = read_info(&client).await?;
         drop(client);
         tracing::info!("connected to {} (PostgreSQL {})", profile.display_target(), info.version);
-        Ok(PgSession { link: Box::new(profile.clone()), profile, info, password })
+        Ok(PgSession { link: Box::new(profile.clone()), profile, info, schema, password })
     }
 
     /// A connection for metadata and background work.
