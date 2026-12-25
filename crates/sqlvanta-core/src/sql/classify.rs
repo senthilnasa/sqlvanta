@@ -631,6 +631,14 @@ mod tests {
     }
 
     #[test]
+    fn executable_comments_are_classified_as_code() {
+        for q in ["/*!40000 DROP DATABASE d */", "/*M!100100 TRUNCATE t */", "/*! DELETE FROM t */"] {
+            assert!(classify(q).1.is_some(), "{q}");
+        }
+        assert_eq!(classify("/*!40000 ALTER TABLE t DISABLE KEYS */").0, StatementKind::Ddl);
+    }
+
+    #[test]
     fn dangers_follow_the_dialect() {
         assert!(classify_for("explain analyze delete from t", Postgres).1.is_some());
         assert!(classify_for("explain (analyze) truncate t", Postgres).1.is_some());
