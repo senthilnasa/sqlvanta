@@ -417,10 +417,9 @@ impl SqlVantaApp {
         theme::install_fonts(&cc.egui_ctx, &settings.fonts);
         theme::customize(&settings);
         theme::apply(&cc.egui_ctx, settings.theme, settings.font_size);
-        let mut profiles = ProfileStore::load(&data_dir).unwrap_or_else(|e| {
-            tracing::error!("cannot load connections: {e}");
-            ProfileStore::load(&std::env::temp_dir()).expect("empty store")
-        });
+        // Never another folder instead: what cannot be read is left alone.
+        let mut profiles = ProfileStore::load(&data_dir).unwrap_or_else(|e| ProfileStore::unreadable(&data_dir, e));
+        let mut unread: Vec<String> = profiles.problem().map(str::to_string).into_iter().collect();
         let mut env_passwords = HashMap::new();
         for (p, pw) in profiles_from_env() {
             if let Some(pw) = pw {
@@ -436,15 +435,22 @@ impl SqlVantaApp {
                 Vault::create(&data_dir, &pw, sqlvanta_core::vault::Cost::default()).ok()
             };
         }
-        let history =
-            History::load(&data_dir, settings.history_limit).unwrap_or_else(|_| History::load(&std::env::temp_dir(), 10).expect("history"));
+        let history = History::load(&data_dir, settings.history_limit).unwrap_or_else(|e| {
+            let path = data_dir.join("history.jsonl");
+            unread.push(format!("Cannot read the SQL history in {} ({e}). It is not saved until that is fixed.", path.display()));
+            History::in_memory(settings.history_limit)
+        });
+        unread.iter().for_each(|problem| tracing::error!("{problem}"));
+        let error =
+            (!unread.is_empty()).then(|| ErrorDialog { title: "Some of your data could not be read".into(), error: unread.join("\n\n") });
+        crate::conn_ssh::ask_about_host_keys(&cc.egui_ctx);
         Self {
             data_dir,
             settings,
             prefs: Preferences::default(),
             transfer: Transfer::default(),
             update: UpdateCheck::default(),
-            error: None,
+            error,
             session: Keeper::default(),
             queued_files: files,
             busy_since: HashMap::new(),
@@ -2018,6 +2024,7 @@ impl SqlVantaApp {
             || self.transfer.is_open()
             || self.manager.open
             || self.pw_prompt.profile.is_some()
+            || crate::conn_ssh::asks_about_host_key()
     }
 
     /// Screens for the screenshot tool (debug builds only).
@@ -2425,6 +2432,7 @@ impl eframe::App for SqlVantaApp {
         }
         self.preferences_ui(&ctx);
         self.dialogs(&ctx, &mut actions);
+        crate::conn_ssh::host_key_dialog(&ctx);
         for d in todo {
             self.perform(d, &ctx, &mut actions);
         }
