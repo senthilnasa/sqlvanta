@@ -16,6 +16,7 @@ mod help;
 mod icons;
 mod login;
 mod maintenance;
+mod mcp_prefs;
 mod nosql;
 mod objects;
 mod plan_view;

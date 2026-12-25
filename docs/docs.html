@@ -169,6 +169,7 @@
         <a href="#admin">Administration</a>
         <a href="#nosql">MongoDB &amp; Redis</a>
         <a href="#assistant">AI Assistant</a>
+        <a href="#mcp">AI Apps (MCP)</a>
         <a href="#cli">Command Line</a>
 
         <div class="toc-section">Reference</div>
@@ -340,6 +341,35 @@ sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password 
 sqlvanta-cli job forget-password "Production"</pre>
         <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
         <p>A job that runs without you takes each password from the operating system's credential store (<code>job set-password</code> and <code>job set-mail-password</code>, or <strong>Unattended passwords</strong> in the job editor) or from an environment variable named in the job. This is also needed for a scheduled job on a team connection, which the app otherwise refuses to save.</p>
+      </section>
+
+      <!-- AI apps -->
+      <section id="mcp">
+        <h2>AI Apps (MCP)</h2>
+        <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that Claude Desktop, Claude Code, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, in <strong>Preferences &gt; AI apps</strong> or on the command line:</p>
+        <pre>sqlvanta-cli mcp allow "Production"            # read only
+sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp deny "Scratch"                # stops working at once
+sqlvanta-cli mcp list
+sqlvanta-cli job set-password "Production"     # the server never asks for a password</pre>
+        <h3>Setting up an app</h3>
+        <p><code>sqlvanta-cli mcp config</code> and the preferences page give the text with the right path. Claude Code:</p>
+        <pre>claude mcp add sqlvanta -- sqlvanta-cli mcp</pre>
+        <p>Claude Desktop (<code>claude_desktop_config.json</code>) and Cursor (<code>mcp.json</code>):</p>
+        <pre>{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
+        <p>VS Code (<code>.vscode/mcp.json</code>):</p>
+        <pre>{ "servers": { "sqlvanta": { "type": "stdio", "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
+        <p>The tools list connections, databases and tables, describe tables, show definitions, search names, run queries and explain them, and, only for connections with write access, change data or schema. Results are limited to 200 rows by default (5,000 at most) and about 200 KB, values to 4,000 characters, and calls to 30 seconds by default (300 at most). MongoDB and Redis are read only.</p>
+        <h3>Security notes</h3>
+        <ul>
+          <li>What a tool returns goes to the AI app and its model. Allow only connections whose data may go there.</li>
+          <li>Text stored in a database can try to instruct the model. Results are marked as data, but keep your app's confirmation of tool calls on, above all for <code>execute</code>.</li>
+          <li>Queries are one checked statement, run in a read-only transaction on the server (MySQL, MariaDB, PostgreSQL, Oracle) that is rolled back; SQLite files are opened read only. SQL Server has no read-only transaction, so everything is rolled back, which does not undo what leaves the transaction. A database user that may only read is the strongest protection.</li>
+          <li>A connection marked read-only is never writable. Write access is as wide as the database user's rights.</li>
+          <li>Passwords, host names and connection strings are not put into results or errors, except where they are data in your tables. SSH servers with unknown keys are refused.</li>
+          <li>An AI app that can also run commands or edit files on your computer could change the list of allowed connections (<code>mcp.json</code> in the data folder), as you could.</li>
+          <li>What was run is kept in <code>mcp-activity.jsonl</code> in the data folder, without passwords. No network port is opened.</li>
+        </ul>
       </section>
 
       <!-- Shortcuts -->

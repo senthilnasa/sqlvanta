@@ -30,6 +30,7 @@ use sqlvanta_core::profile::{profiles_from_env, EngineKind};
 use sqlvanta_core::shared::{self, Attachments};
 use sqlvanta_core::store::ProfileStore;
 
+mod mcp;
 mod nosql;
 mod target;
 use target::resolve;
@@ -59,6 +60,11 @@ enum OutFormat {
 enum Command {
     /// List saved and environment connections.
     List,
+    /// Serve the databases you allow to AI apps (Model Context Protocol, stdio).
+    Mcp {
+        #[command(subcommand)]
+        command: Option<mcp::McpCommand>,
+    },
     /// Connect, report the server version, TLS and latency.
     Test { target: String },
     /// List databases (schemas).
@@ -258,7 +264,10 @@ fn start() -> ExitCode {
         .init();
     let cli = Cli::parse();
     // Jobs run unattended, even where a task scheduler gives them a console.
-    target::new_host_keys(cli.accept_new_host_key, !matches!(cli.command, Command::Job { .. }));
+    // AI apps never decide about an unknown SSH server.
+    let unattended = matches!(cli.command, Command::Job { .. } | Command::Mcp { .. });
+    let accept = cli.accept_new_host_key && !matches!(cli.command, Command::Mcp { .. });
+    target::new_host_keys(accept, !unattended);
     // Where Oracle Instant Client is, as set in the app.
     if let Ok(dir) = config::data_dir() {
         let folder = config::Settings::load(&dir).unwrap_or_default().oracle_client_dir;
@@ -282,6 +291,10 @@ fn start() -> ExitCode {
 
 async fn run(cmd: Command) -> Result<ExitCode> {
     match cmd {
+        Command::Mcp { command } => {
+            mcp::run(command).await?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::List => {
             let dir = config::data_dir()?;
             let store = ProfileStore::load(&dir)?;
