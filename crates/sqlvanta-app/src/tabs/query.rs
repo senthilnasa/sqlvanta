@@ -26,7 +26,7 @@ use sqlvanta_core::sql::encoding::{decode, encode, Encoding};
 use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
 use sqlvanta_core::sql::text::one_line;
 use sqlvanta_core::sql::txn::{implicit_commit, TxnState};
-use sqlvanta_core::sql::{classify, StatementKind};
+use sqlvanta_core::sql::{classify, classify_for, StatementKind};
 use sqlvanta_core::store::{HistoryEntry, Recent, SavedTab};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -351,11 +351,14 @@ impl QueryTab {
         if sql.trim().is_empty() {
             return;
         }
-        let statements = self.server.session.dialect().split_statements(&sql);
+        let dialect = self.server.session.dialect();
+        let statements = dialect.split_statements(&sql);
         let mut dangers: Vec<String> = Vec::new();
         if ctx.settings.confirm_destructive {
-            dangers =
-                statements.iter().filter_map(|s| classify(&s.sql).1.map(|d| format!("{} — {}", first_line(&s.sql), d.reason))).collect();
+            dangers = statements
+                .iter()
+                .filter_map(|s| classify_for(&s.sql, dialect).1.map(|d| format!("{} — {}", first_line(&s.sql), d.reason)))
+                .collect();
         }
         let risks = self.txn.commit_risks(statements.iter().map(|s| s.sql.as_str()), self.server.session.dialect());
         let commits: Vec<String> = risks.into_iter().map(first_line).collect();
@@ -381,10 +384,11 @@ impl QueryTab {
         let cancel = self.cancel.clone();
         self.started = Some(Instant::now());
         self.editor.error_range = None;
-        let first = self.server.session.dialect().split_statements(&sql).first().map(|s| classify(&s.sql).0);
+        let dialect = session.dialect();
+        let first = dialect.split_statements(&sql).first().map(|s| classify_for(&s.sql, dialect).0);
         let safe_retry = !self.stateful && first == Some(StatementKind::Query);
         let auto = self.profile_auto.unwrap_or(ctx.settings.query_profiler);
-        let profiled = auto.then(|| profile::single_select(&sql)).flatten();
+        let profiled = auto.then(|| profile::single_select(&sql, dialect)).flatten();
         self.run = runtime::spawn(egui_ctx, async move {
             let t0 = Instant::now();
             let mut guard = conn.lock().await;
@@ -567,7 +571,7 @@ impl QueryTab {
         if sql.is_empty() || self.profile_task.is_running() || self.running() {
             return;
         }
-        let run = run && profile::single_select(&sql).is_some();
+        let run = run && profile::single_select(&sql, self.server.session.dialect()).is_some();
         let session = self.server.session.clone();
         let (conn, db) = (self.conn.clone(), self.database.clone());
         let opts = ExecOptions { row_limit: 1, stop_on_error: true, read_only: session.profile().read_only };

@@ -436,7 +436,7 @@ impl QueryTab {
             _ => sql = self.target_sql(true).0.trim().to_string(),
         }
         if action == Action::Optimise {
-            let Some(one) = explainable(&sql) else {
+            let Some(one) = explainable(&sql, self.server.session.dialect()) else {
                 return wait("Put the cursor in a single SELECT, INSERT, UPDATE or DELETE statement.");
             };
             self.assistant_plan(egui, &one);

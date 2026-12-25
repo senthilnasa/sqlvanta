@@ -73,7 +73,7 @@ fn readable(cell: Cell, meta: &ColumnMeta) -> Cell {
 
 /// The columns and the first `limit` rows of a query on a connected server.
 pub async fn query_preview(session: &Session, db: &str, sql: &str, limit: usize) -> Result<(Vec<String>, Vec<Record>)> {
-    if !is_read_only(sql) {
+    if !is_read_only(sql, session.dialect()) {
         return Err(Error::invalid("The source query must be a SELECT"));
     }
     let mut conn = session.dedicated(0).await?;
@@ -100,7 +100,7 @@ pub async fn query_preview(session: &Session, db: &str, sql: &str, limit: usize)
 /// Run a query on the source server. MySQL / MariaDB rows are streamed; other
 /// engines read the whole result first.
 pub async fn query_source(session: Arc<Session>, db: String, sql: String) -> Result<(Vec<String>, RowSource)> {
-    if !is_read_only(&sql) {
+    if !is_read_only(&sql, session.dialect()) {
         return Err(Error::invalid("The source query must be a SELECT"));
     }
     if session.as_mysql().is_none() {

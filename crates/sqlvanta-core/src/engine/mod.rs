@@ -192,6 +192,10 @@ impl Dialect {
     pub fn split_statements(self, script: &str) -> Vec<crate::sql::splitter::Statement> {
         match self {
             Dialect::Oracle => oracle::split(script),
+            Dialect::Postgres => postgres::split_pg(script)
+                .into_iter()
+                .map(|s| crate::sql::splitter::Statement { sql: s.sql, start: s.start, end: s.end, line: s.line })
+                .collect(),
             _ => crate::sql::split_statements(script),
         }
     }
@@ -200,6 +204,10 @@ impl Dialect {
     pub fn statement_at(self, script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
         match self {
             Dialect::Oracle => oracle::statement_at(script, cursor),
+            // The one the cursor is in, or else the one before it.
+            Dialect::Postgres => {
+                self.split_statements(script).into_iter().enumerate().take_while(|(i, s)| *i == 0 || s.start <= cursor).last().map(|x| x.1)
+            }
             _ => crate::sql::splitter::statement_at(script, cursor),
         }
     }
@@ -283,6 +291,14 @@ pub enum Backend {
     Oracle(oracle::OraSession),
     Mongo(crate::mongo::MongoSession),
     Redis(crate::kv::RedisSession),
+}
+
+/// Asking for a plan must not be a way to run something.
+pub(crate) fn check_plan_only(sql: &str, d: Dialect) -> Result<()> {
+    if crate::sql::classify::is_plan_only(sql, d) {
+        return Ok(());
+    }
+    Err(Error::invalid("Only a single query or data change can be explained"))
 }
 
 /// One live connection: a query tab, a browse view or a background job.
@@ -707,6 +723,7 @@ impl Connection {
 
     /// Execution plan as a tabular result.
     pub async fn explain(&mut self, sql: &str) -> Result<ResultSet> {
+        check_plan_only(sql, self.dialect())?;
         match self {
             Connection::MySql(c) => crate::db::query::explain(c, sql).await,
             Connection::Postgres(c) => c.explain(sql).await,
@@ -719,6 +736,7 @@ impl Connection {
     /// Execution plan as JSON text (`EXPLAIN FORMAT=JSON` / `EXPLAIN (FORMAT JSON)`)
     /// for the visual plan view.
     pub async fn explain_json(&mut self, sql: &str) -> Result<String> {
+        check_plan_only(sql, self.dialect())?;
         match self {
             Connection::MySql(c) => {
                 let rs = crate::db::query::explain_json(c, sql).await?;
