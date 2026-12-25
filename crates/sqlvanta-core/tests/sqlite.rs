@@ -272,7 +272,7 @@ async fn apply_changes_with_and_without_key() {
         true,
         &["n".to_string()],
     );
-    assert!(preview.contains("'O''Brien'") && preview.contains("\"n\" IS 1"), "{preview}");
+    assert!(preview.contains("'O''Brien'") && preview.contains("\"n\" COLLATE BINARY IS 1"), "{preview}");
 }
 
 fn col(name: &str, ty: &str) -> ColumnDef {

@@ -11,7 +11,7 @@ use sqlvanta_core::db::data::BrowseRequest;
 use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::db::{CancelToken, ExecOptions, ResultSet};
 use sqlvanta_core::engine::{Dialect, Session};
-use sqlvanta_core::io::export::{export_browse, export_result, ExportFormat, ExportOptions, CHARSETS};
+use sqlvanta_core::io::export::{as_text_in_spreadsheets, export_browse, export_result, ExportFormat, ExportOptions, CHARSETS};
 
 use crate::runtime::{self, Task};
 use crate::theme;
@@ -31,7 +31,7 @@ impl Format {
     pub fn label(self) -> &'static str {
         match self {
             Format::Csv => "CSV",
-            Format::Tsv => "TSV",
+            Format::Tsv => "TSV (for Excel)",
             Format::Json => "JSON",
             Format::Sql => "SQL INSERT",
             Format::Markdown => "Markdown",
@@ -39,11 +39,17 @@ impl Format {
     }
 }
 
-fn delimited(rs: &ResultSet, delim: u8) -> String {
+/// `no_formulas`: for pasting into a spreadsheet, see
+/// [`as_text_in_spreadsheets`].
+fn delimited(rs: &ResultSet, delim: u8, no_formulas: bool) -> String {
     let mut w = csv::WriterBuilder::new().delimiter(delim).from_writer(Vec::new());
-    let _ = w.write_record(rs.columns.iter().map(|c| c.name.as_str()));
+    let text = |t: String, numeric: bool| match no_formulas && !numeric {
+        true => as_text_in_spreadsheets(&t).into_owned(),
+        false => t,
+    };
+    let _ = w.write_record(rs.columns.iter().map(|c| text(c.name.clone(), false)));
     for row in &rs.rows {
-        let _ = w.write_record(row.iter().map(|c| c.as_text().unwrap_or_default()));
+        let _ = w.write_record(row.iter().zip(&rs.columns).map(|(c, m)| text(c.as_text().unwrap_or_default(), m.numeric)));
     }
     String::from_utf8(w.into_inner().unwrap_or_default()).unwrap_or_default()
 }
@@ -71,8 +77,9 @@ fn sql_inserts(rs: &ResultSet, table: &str, dialect: Dialect, per_insert: usize)
 /// Render a result set in a format. `table` names the target of INSERTs.
 pub fn render(rs: &ResultSet, f: Format, table: &str, dialect: Dialect) -> String {
     match f {
-        Format::Csv => delimited(rs, b','),
-        Format::Tsv => delimited(rs, b'\t'),
+        Format::Csv => delimited(rs, b',', false),
+        // What a paste into Excel reads.
+        Format::Tsv => delimited(rs, b'\t', true),
         Format::Json => {
             let rows: Vec<serde_json::Value> = rs
                 .rows
@@ -89,7 +96,7 @@ pub fn render(rs: &ResultSet, f: Format, table: &str, dialect: Dialect) -> Strin
         }
         Format::Sql => sql_inserts(rs, table, dialect, 200),
         Format::Markdown => {
-            let esc = |s: String| s.replace('|', "\\|").replace('\n', " ");
+            let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;").replace('|', "\\|").replace('\n', " ");
             let mut out = format!("| {} |\n", rs.columns.iter().map(|c| esc(c.name.clone())).collect::<Vec<_>>().join(" | "));
             out.push_str(&format!("|{}\n", " --- |".repeat(rs.columns.len())));
             for row in &rs.rows {
@@ -404,7 +411,12 @@ pub fn delimited_ui(ui: &mut egui::Ui, o: &mut ExportOptions) {
         ui.checkbox(&mut o.header, "Write the column names");
         ui.end_row();
     });
-    if ui.button("Excel friendly").on_hover_text("Tab separated, quoted, Windows line ends").clicked() {
+    ui.checkbox(&mut o.csv_no_formulas, "Keep text from turning into formulas").on_hover_text(
+        "Text starting with = + - @ gets a leading apostrophe, so that a spreadsheet does not run it. \
+         The apostrophe is part of the file: importing it again keeps it. Numbers are not changed.",
+    );
+    if ui.button("Excel friendly").on_hover_text("Tab separated, quoted, Windows line ends, no formulas").clicked() {
+        o.csv_no_formulas = true;
         (o.csv_delimiter, o.csv_quote, o.csv_escape, o.fixed_width) = ('\t', '"', None, false);
         (o.line_end, o.header, o.csv_bom) = ("\r\n".into(), true, true);
     }

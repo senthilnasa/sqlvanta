@@ -254,6 +254,8 @@ async fn run_one(
 ) -> Result<ImportReport, String> {
     let e = |e: sqlvanta_core::Error| e.to_string();
     let mut conn = plan.target.dedicated(0).await.map_err(e)?;
+    // The table is created before the rows are imported.
+    conn.backslash_escapes().await.map_err(e)?;
     let dialect = conn.dialect();
     let create_new = !exists || item.existing == Existing::Drop;
     let needs_design = create_new || (plan.action != SourceAction::Keep && spec.is_table());

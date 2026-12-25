@@ -226,6 +226,14 @@ impl Dialect {
         }
     }
 
+    /// The line a `.sql` file with this dialect's literals starts with.
+    pub fn script_setup(self) -> String {
+        match self {
+            Dialect::MySql => format!("{};\n", crate::sql::BACKSLASH_ESCAPES_ON),
+            _ => String::new(),
+        }
+    }
+
     /// `db.table` (MySQL), `schema.table` (PostgreSQL), `db.dbo.table` /
     /// `db.schema.table` (SQL Server, when `table` is `schema.table`),
     /// `db.table` (SQLite).
@@ -242,8 +250,20 @@ impl Dialect {
     pub fn quote_literal(self, value: &str) -> String {
         match self {
             Dialect::MySql => crate::sql::quote_literal(value),
+            Dialect::Postgres => crate::engine::postgres::quote_literal(value),
             // Standard SQL: only quotes are doubled.
             _ => format!("'{}'", value.replace('\'', "''")),
+        }
+    }
+
+    /// A literal for text the user typed or a table holds. SQL Server reads a
+    /// literal without `N` in the database's code page and turns the letters
+    /// that page lacks into `?`. Not [`Dialect::quote_literal`], which some
+    /// callers put the `N` in front of themselves.
+    pub fn text_literal(self, value: &str) -> String {
+        match self {
+            Dialect::SqlServer => format!("N{}", self.quote_literal(value)),
+            _ => self.quote_literal(value),
         }
     }
 
@@ -259,8 +279,8 @@ impl Dialect {
                     chars.chunks(1000).map(|c| format!("TO_CLOB({})", self.quote_literal(&c.iter().collect::<String>()))).collect();
                 parts.join(" || ")
             }
-            Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.quote_literal(s),
-            Cell::Bytes(b) if self == Dialect::Postgres => format!("'\\x{}'", hex(b)),
+            Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.text_literal(s),
+            Cell::Bytes(b) if self == Dialect::Postgres => self.quote_literal(&format!("\\x{}", hex(b))),
             Cell::Bytes(b) if self == Dialect::SqlServer => format!("0x{}", hex(b)),
             Cell::Bytes(b) if self == Dialect::Oracle => format!("HEXTORAW('{}')", hex(b)),
             other => other.to_sql_literal(numeric),
@@ -579,6 +599,15 @@ impl Connection {
             Connection::Sqlite(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::Oracle(c) => c.execute_script(script, opts, cancel, on_progress).await,
         }
+    }
+
+    /// Before running SQL the program wrote on a connection of its own:
+    /// see [`crate::sql::BACKSLASH_ESCAPES_ON`]. Nothing to do for other servers.
+    pub async fn backslash_escapes(&mut self) -> Result<()> {
+        if let Connection::MySql(c) = self {
+            mysql_async::prelude::Queryable::query_drop(&mut c.conn, crate::sql::BACKSLASH_ESCAPES_ON).await?;
+        }
+        Ok(())
     }
 
     pub async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {
@@ -903,7 +932,7 @@ mod tests {
         assert_eq!(Dialect::SqlServer.quote_ident("a]b"), "[a]]b]");
         assert_eq!(Dialect::SqlServer.qualified("db", "sales.orders"), "[db].[sales].[orders]");
         assert_eq!(Dialect::SqlServer.qualified("db", "orders"), "[db].[dbo].[orders]");
-        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "'a\\''b'");
+        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "E'a\\\\''b'");
         assert_eq!(Dialect::SqlServer.select_limit("d", "t", 5), "SELECT TOP (5) * FROM [d].[dbo].[t]");
     }
 

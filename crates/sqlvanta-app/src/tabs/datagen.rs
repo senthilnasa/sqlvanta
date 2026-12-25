@@ -84,11 +84,11 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
             if numeric && sqlvanta_core::db::value::looks_numeric(s) {
                 s.clone()
             } else {
-                dialect.quote_literal(s)
+                dialect.text_literal(s)
             }
         }
         Cell::Bytes(b) => match dialect {
-            Dialect::Postgres => format!("'\\x{}'", hex(b)),
+            Dialect::Postgres => dialect.quote_literal(&format!("\\x{}", hex(b))),
             Dialect::Sqlite => format!("X'{}'", hex(b)),
             _ => format!("0x{}", hex(b)),
         },
@@ -497,6 +497,7 @@ impl DataGenTab {
             count,
             plan.seed
         );
+        s.push_str(&self.server.session.dialect().script_setup());
         s.push_str(&script_sql(self.server.session.dialect(), &self.database, &self.table, plan, &rows, self.batch));
         s
     }
@@ -517,6 +518,7 @@ impl DataGenTab {
             let mut w = std::io::BufWriter::new(file);
             writeln!(w, "-- Test data for {} ({total} rows, seed {})", comment_text(&format!("{db}.{table}")), plan.seed)
                 .map_err(|e| e.to_string())?;
+            w.write_all(dialect.script_setup().as_bytes()).map_err(|e| e.to_string())?;
             let chunk = (batch * 20).max(1000);
             let mut start = 0;
             while start < total {
@@ -971,7 +973,7 @@ mod tests {
 
     #[test]
     fn literals_by_dialect() {
-        assert_eq!(literal(Dialect::Postgres, &Cell::Bytes(vec![0xab]), false), "'\\xab'");
+        assert_eq!(literal(Dialect::Postgres, &Cell::Bytes(vec![0xab]), false), "E'\\\\xab'");
         assert_eq!(literal(Dialect::Sqlite, &Cell::Bytes(vec![0xab]), false), "X'ab'");
         assert_eq!(literal(Dialect::MySql, &Cell::Text("12".into()), true), "12");
         assert_eq!(literal(Dialect::MySql, &Cell::Text("12".into()), false), "'12'");

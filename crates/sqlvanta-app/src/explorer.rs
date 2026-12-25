@@ -1814,12 +1814,7 @@ impl Explorer {
                 let sql = match dialect {
                     Dialect::MySql => admin::rename_table_sql(&d, &t, to).map_err(|e| e.to_string())?,
                     Dialect::SqlServer => {
-                        format!(
-                            "EXEC {}.sys.sp_rename {}, {}",
-                            dialect.quote_ident(&d),
-                            dialect.quote_literal(&t),
-                            dialect.quote_literal(to)
-                        )
+                        format!("EXEC {}.sys.sp_rename {}, {}", dialect.quote_ident(&d), dialect.text_literal(&t), dialect.text_literal(to))
                     }
                     _ => format!("ALTER TABLE {} RENAME TO {}", dialect.qualified(&d, &t), dialect.quote_ident(&dialect.new_name(to))),
                 };

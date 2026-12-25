@@ -694,7 +694,7 @@ impl QueryTab {
                 return profile::profile(c, &sql, run, &opts).await;
             }
             drop(guard);
-            match session.conn().await {
+            match session.dedicated(0).await {
                 Ok(mut c) => {
                     if let Some(d) = &db {
                         let _ = c.use_database(d).await;

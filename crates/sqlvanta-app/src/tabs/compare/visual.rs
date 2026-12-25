@@ -49,6 +49,8 @@ async fn load(q: Request) -> Result<Page, String> {
     let mut t = q.target.dedicated(0).await.map_err(e)?;
     prepare(&mut s).await.map_err(e)?;
     prepare(&mut t).await.map_err(e)?;
+    s.backslash_escapes().await.map_err(e)?;
+    t.backslash_escapes().await.map_err(e)?;
     let spec = TableSpec { table: q.table.clone(), ..Default::default() };
     let plan = TablePlan::load(&mut s, &q.sdb, &mut t, &q.tdb, &spec).await.map_err(e)?;
     let mut after = q.after;
