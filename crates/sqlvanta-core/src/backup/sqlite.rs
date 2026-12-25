@@ -1,6 +1,7 @@
 //! SQL dump of a SQLite database: the stored `CREATE` statements and the rows,
 //! read in one transaction.
 
+use std::ffi::CString;
 use std::fmt::Write as _;
 
 use rusqlite::types::ValueRef;
@@ -11,6 +12,7 @@ use super::shared::{Dump, Inserts};
 use super::{wanted, DumpPhase};
 use crate::db::meta::ObjectKind;
 use crate::engine::{Dialect, Session};
+use crate::sql::classify::leading_keywords;
 use crate::{Error, Result};
 
 pub(super) const HEADER: &str = "PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n\n";
@@ -88,6 +90,33 @@ fn read_objects(c: &Connection, db: &str) -> Result<Vec<Object>> {
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
+/// Whether `sql`, stored in `sqlite_master` for an object of `kind`, is exactly
+/// one statement that creates such an object. The column is free text in a
+/// crafted file, and the dump copies it into a script.
+fn single_create(kind: &str, sql: &str) -> bool {
+    let words = leading_keywords(sql, 3);
+    let word = |i: usize| words.get(i).map(String::as_str).unwrap_or("");
+    let expected = word(0) == "CREATE"
+        && match kind {
+            "table" => word(1) == "TABLE" || (word(1) == "VIRTUAL" && word(2) == "TABLE"),
+            "index" => word(1) == "INDEX" || (word(1) == "UNIQUE" && word(2) == "INDEX"),
+            "view" => word(1) == "VIEW",
+            "trigger" => word(1) == "TRIGGER",
+            _ => false,
+        };
+    // No `;` may end a statement before the end of the text, as SQLite itself
+    // reads it (strings, comments, trigger bodies).
+    expected
+        && sql.match_indices(';').all(|(at, _)| {
+            let rest = sql[at + 1..].trim();
+            let complete = CString::new(&sql[..=at]).is_ok_and(|head| {
+                // SAFETY: a NUL-terminated string that SQLite only reads.
+                unsafe { rusqlite::ffi::sqlite3_complete(head.as_ptr()) != 0 }
+            });
+            !complete || rest.is_empty()
+        })
+}
+
 /// The type `pragma_table_list` gives: `table`, `virtual` or `shadow`.
 fn table_type(c: &Connection, db: &str, name: &str) -> Result<(String, bool)> {
     let mut stmt = c.prepare("SELECT type, wr FROM pragma_table_list WHERE schema = ?1 AND name = ?2")?;
@@ -161,6 +190,10 @@ pub(super) async fn dump(session: &Session, dump: &mut Dump<'_, '_>) -> Result<(
         if let Some(t) = list.iter().find(|t| !objects.iter().any(|o| &o.name == *t && matches!(o.kind.as_str(), "table" | "view"))) {
             return Err(Error::invalid(format!("Table '{t}' does not exist")));
         }
+    }
+    let (objects, odd): (Vec<_>, Vec<_>) = objects.into_iter().partition(|o| single_create(&o.kind, &o.sql));
+    for o in odd {
+        dump.stats.warnings.push(format!("{} {} skipped: its stored definition is not one CREATE statement", o.kind, o.name));
     }
     let mut tables = Vec::new();
     for o in objects.iter().filter(|o| o.kind == "table" && wanted(opts, ObjectKind::Table, &o.name, None)) {
@@ -277,4 +310,23 @@ pub(super) async fn dump(session: &Session, dump: &mut Dump<'_, '_>) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::single_create;
+
+    #[test]
+    fn stored_definitions_are_one_statement_of_their_kind() {
+        assert!(single_create("view", "CREATE VIEW v AS SELECT ';' AS a -- ;\n"));
+        assert!(single_create("table", "CREATE TABLE \"a;b\"(x)"));
+        let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE a SET x = CASE WHEN 1 THEN 2 END; SELECT 1; END";
+        assert!(single_create("trigger", trigger));
+        assert!(!single_create("trigger", &format!("{trigger}; DROP TABLE a")));
+        assert!(!single_create("view", "CREATE VIEW v AS SELECT 1; ATTACH DATABASE 'x' AS p"));
+        assert!(!single_create("view", "DROP TABLE a"));
+        assert!(!single_create("table", "CREATE VIEW v AS SELECT 1"));
+        // A block the line splitter would not close.
+        assert!(!single_create("trigger", "CREATE TRIGGER t AFTER INSERT ON a BEGIN SELECT x$case; END; DROP TABLE a"));
+    }
 }

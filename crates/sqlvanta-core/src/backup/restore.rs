@@ -5,11 +5,14 @@
 use std::io::BufRead;
 use std::time::Instant;
 
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
 use super::split::{Flavor, Splitter};
 use super::{fail_statement, RestoreOptions, RestoreProgress, RestoreStats};
 use crate::db::CancelToken;
 use crate::engine::{mssql::MsConn, oracle, oracle::OraConn, postgres::PgConn, Connection, Dialect, Session};
 use crate::sql::classify::leading_keywords;
+use crate::sql::splitter::{check_statement_size, read_line_capped, MAX_STATEMENT_BYTES};
 use crate::{Error, Result};
 
 enum Target {
@@ -46,6 +49,24 @@ impl Target {
             }
         }
     }
+}
+
+/// A batch the dump marked as belonging to its own database: the mark is one of
+/// the comment lines it starts with. Elsewhere it is data.
+fn marked(batch: &str) -> bool {
+    batch.lines().map(str::trim).take_while(|l| l.is_empty() || l.starts_with("--")).any(|l| l == super::mssql::DATABASE_MARK)
+}
+
+/// A script must not open other database files: the dump never does, and a
+/// planted `ATTACH` would write into them.
+fn deny_attach(conn: &mut rusqlite::Connection) -> Result<()> {
+    conn.authorizer(Some(|context: AuthContext<'_>| match context.action {
+        // An empty name is a temporary database, which `VACUUM` uses.
+        AuthAction::Attach { filename } if !filename.is_empty() => Authorization::Deny,
+        AuthAction::Detach { .. } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }))?;
+    Ok(())
 }
 
 /// Adapts the statements of a script to a chosen target database or schema.
@@ -105,7 +126,7 @@ impl Redirect {
             }
             Flavor::SqlServer => {
                 let database = word(0) == "USE" || (matches!(word(0), "CREATE" | "DROP" | "ALTER") && word(1) == "DATABASE");
-                Ok((!database && !sql.contains(super::mssql::DATABASE_MARK)).then_some(sql))
+                Ok((!database && !marked(&sql)).then_some(sql))
             }
             Flavor::Oracle => {
                 let text = sql.to_ascii_uppercase();
@@ -159,7 +180,9 @@ pub(super) async fn restore(
             }
             drop(c);
             let lite = session.as_sqlite().ok_or_else(|| Error::invalid("Not a SQLite connection"))?;
-            (Target::Sqlite(Some(lite.separate().await?)), Flavor::Sqlite)
+            let mut conn = lite.separate().await?;
+            deny_attach(&mut conn)?;
+            (Target::Sqlite(Some(conn)), Flavor::Sqlite)
         }
         Connection::MySql(_) => return Err(Error::invalid("MySQL scripts use the MySQL restore")),
         Connection::Oracle(c) => {
@@ -183,7 +206,7 @@ pub(super) async fn restore(
     let mut reported = Instant::now();
     while !ended && !stats.aborted && !stats.cancelled {
         line.clear();
-        let n = reader.read_until(b'\n', &mut line)?;
+        let n = read_line_capped(&mut reader, &mut line, MAX_STATEMENT_BYTES)?;
         let statements = if n == 0 {
             ended = true;
             splitter.finish().into_iter().collect()
@@ -194,7 +217,9 @@ pub(super) async fn restore(
             if stats.bytes_read == n as u64 && text.starts_with('\u{feff}') {
                 text = text.trim_start_matches('\u{feff}').to_string().into();
             }
-            splitter.push_line(&text)
+            let done = splitter.push_line(&text);
+            check_statement_size(splitter.buffered(), MAX_STATEMENT_BYTES)?;
+            done
         };
         for sql in statements {
             if cancel.is_cancelled() {

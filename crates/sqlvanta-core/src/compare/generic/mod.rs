@@ -20,6 +20,7 @@ use super::schema::{
 use crate::db::CancelToken;
 use crate::engine::{Dialect, Session};
 use crate::profile::EngineKind;
+use crate::sql::comment_text;
 use crate::{Error, Result};
 
 /// One statement of a synchronisation script.
@@ -475,7 +476,11 @@ pub async fn compare_databases(
 pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_drops: bool) -> String {
     let steps = plan.chosen(chosen, include_drops);
     let dialect = plan.dialect;
-    let mut s = format!("-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n", diff.source_db, diff.target_db);
+    let mut s = format!(
+        "-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n",
+        comment_text(&diff.source_db),
+        comment_text(&diff.target_db)
+    );
     if steps.is_empty() {
         s.push_str(if diff.is_identical() {
             "-- Nothing to do: the schemas are identical.\n"
@@ -497,11 +502,12 @@ pub(crate) fn script(diff: &SchemaDiff, plan: &Plan, chosen: &[usize], include_d
         let owner = step.owners.iter().copied().find(|o| chosen.contains(o)).unwrap_or(step.owners[0]);
         if owner != last {
             let it = &diff.items[owner];
-            s.push_str(&format!("\n-- {} {}: {}\n", it.kind.keyword(), dialect.quote_ident(&it.name), it.summary));
+            let line = format!("{} {}: {}", it.kind.keyword(), dialect.quote_ident(&it.name), it.summary);
+            s.push_str(&format!("\n-- {}\n", comment_text(&line)));
             last = owner;
         }
         if let Some(l) = &step.loss {
-            s.push_str(&format!("-- DATA LOSS: {}\n", l.replace('\n', " ")));
+            s.push_str(&format!("-- DATA LOSS: {}\n", comment_text(l)));
         }
         // A PL/SQL unit keeps its `END;` and ends with a `/` line.
         if dialect == Dialect::Oracle && crate::engine::oracle::is_plsql(&step.sql) {

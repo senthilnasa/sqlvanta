@@ -13,4 +13,4 @@ pub mod txn;
 pub use classify::{classify, Danger, StatementKind};
 pub use format::format_sql;
 pub use ident::{qualified, quote_ident, quote_literal};
-pub use splitter::{split_statements, Statement};
+pub use splitter::{comment_text, split_statements, Statement};

@@ -752,7 +752,7 @@ async fn write(c: &mut MsConn, cat: &Catalog, db: &str, collation: &str, dump: &
 
     // ---- the database
     file(dump, db, &format!("database_{db}"))?;
-    dump.w(&format!("--\n-- Database: {}\n--\n\n", db.replace(['\n', '\r'], " ")))?;
+    dump.w(&format!("--\n-- Database: {}\n--\n\n", crate::sql::comment_text(db)))?;
     let (ident, name) = (quote(db), nliteral(db));
     if opts.drop_database {
         batch(

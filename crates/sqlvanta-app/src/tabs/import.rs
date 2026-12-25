@@ -1186,7 +1186,9 @@ impl ImportTab {
             let key = format!("{table:?}|{}|{}|{:?}", self.database, item.target, self.server.id);
             if let Some((k, task)) = &mut self.sql_task {
                 if let Some(r) = task.take() {
-                    let text = r.map(|v| v.join(";\n") + ";").unwrap_or_else(|e| format!("-- {e}"));
+                    let text = r
+                        .map(|v| v.join(";\n") + ";")
+                        .unwrap_or_else(|e| format!("-- {}", sqlvanta_core::sql::comment_text(&e.to_string())));
                     self.sql_text = (k.clone(), text);
                     self.sql_task = None;
                 }

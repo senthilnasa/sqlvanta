@@ -461,7 +461,7 @@ impl<'a> Exporter<'a> {
             ExportFormat::Json => self.out.write_all(b"[")?,
             ExportFormat::JsonLines => {}
             ExportFormat::Sql => {
-                writeln!(self.out, "-- SQLvanta export of {}", self.opts.sql_table)?;
+                writeln!(self.out, "-- SQLvanta export of {}", crate::sql::comment_text(&self.opts.sql_table))?;
                 if !self.opts.sql_create.is_empty() {
                     writeln!(self.out, "{};\n", self.opts.sql_create.trim_end().trim_end_matches(';'))?;
                 }
