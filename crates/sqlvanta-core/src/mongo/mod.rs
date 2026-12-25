@@ -164,12 +164,14 @@ async fn open(profile: &ConnectionProfile, password: &str) -> Result<(Client, Se
 
 impl MongoSession {
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Self> {
+        crate::init_tls();
         let (client, info) = open(&profile, password.unwrap_or("")).await?;
         tracing::info!("connected to {} (MongoDB {})", profile.display_target(), info.version);
         Ok(Self { profile, info, client })
     }
 
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         let started = Instant::now();
         let (client, info) = open(profile, password.unwrap_or("")).await?;
         let connect_time = started.elapsed();

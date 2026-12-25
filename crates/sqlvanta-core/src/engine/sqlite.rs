@@ -50,7 +50,7 @@ impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         match e {
             rusqlite::Error::SqliteFailure(f, msg) => Error::Server {
-                code: (f.extended_code & 0xFFFF) as u16,
+                code: (f.extended_code.get() & 0xFFFF) as u16,
                 state: format!("{:?}", f.code),
                 message: msg.unwrap_or_else(|| f.to_string()),
             },
@@ -238,7 +238,7 @@ impl LiteSession {
                     }
                 }
             }
-            c.backup("main", &dst, None)?;
+            c.backup("main", &dst, None::<fn(rusqlite::backup::Progress)>)?;
             Ok(())
         })
         .await
@@ -823,10 +823,8 @@ fn numeric_affinity(decl_upper: &str) -> bool {
 }
 
 fn metas_of(stmt: &rusqlite::Statement<'_>) -> Vec<ColumnMeta> {
-    let cols = stmt.columns();
-    let md = stmt.columns_with_metadata();
-    cols.iter()
-        .zip(md.iter())
+    stmt.columns()
+        .zip(stmt.columns_with_metadata())
         .map(|(col, m)| {
             let up = col.decl_type().unwrap_or("").to_ascii_uppercase();
             ColumnMeta {

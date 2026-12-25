@@ -296,6 +296,7 @@ pub enum Connection {
 
 impl Session {
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         match profile.engine {
             EngineKind::MySql => crate::db::Session::test(profile, password).await,
             EngineKind::Postgres => postgres::PgSession::test(profile, password).await,
@@ -327,6 +328,7 @@ impl Session {
     }
 
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
+        crate::init_tls();
         Self::connect_with_ssh(profile, password, None).await
     }
 

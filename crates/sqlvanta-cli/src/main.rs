@@ -259,7 +259,7 @@ fn start() -> ExitCode {
         let folder = config::Settings::load(&dir).unwrap_or_default().oracle_client_dir;
         sqlvanta_core::engine::oracle::set_client_dir(&folder);
     }
-    let rt = match tokio::runtime::Runtime::new() {
+    let rt = match tokio::runtime::Builder::new_multi_thread().thread_stack_size(8 << 20).enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("error: {e}");
