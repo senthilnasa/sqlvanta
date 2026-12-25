@@ -43,6 +43,8 @@ struct Streaming {
 }
 
 type Loaded<T> = Option<(String, Result<T, String>)>;
+/// Index descriptions by table.
+type Indexes = Vec<(String, Vec<String>)>;
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -61,7 +63,7 @@ pub(super) struct Panel {
     /// Sample rows by table, of the database named in the schema.
     samples: BTreeMap<String, String>,
     samples_task: Task<(String, Vec<(String, String)>)>,
-    indexes_task: Task<(String, Vec<(String, Vec<String>)>)>,
+    indexes_task: Task<(String, Indexes)>,
     /// Tables the user picked to be described, and the filter of that list.
     picked: Vec<String>,
     filter: String,
@@ -228,6 +230,11 @@ impl Panel {
             self.prepared = None;
         }
     }
+}
+
+/// Whether the server is asked about itself before anything is sent.
+fn asks_first(config: &AssistConfig) -> bool {
+    config.provider == ProviderKind::OpenAiCompatible && config.is_local()
 }
 
 /// What a probe's answer belongs to.
@@ -491,13 +498,13 @@ impl QueryTab {
         }
     }
 
-    /// Ask a compatible server what it is and how much its model reads. Only
-    /// the address the key is saved for gets the key, and nothing about the
-    /// database is sent.
+    /// Ask a compatible server on this computer what it is and how much its
+    /// model reads; nothing about the database is sent. A remote one is asked
+    /// only as part of sending.
     fn assistant_probe(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig) {
         let wanted = server_key(config);
         let known = self.assist.server.as_ref().is_some_and(|s| s.0 == wanted);
-        if config.provider != ProviderKind::OpenAiCompatible || known || self.assist.server_task.is_running() {
+        if !asks_first(config) || known || self.assist.server_task.is_running() {
             return;
         }
         let key = ctx.vault.and_then(|v| v.get(&config.vault_entry()).ok().flatten());
@@ -615,7 +622,7 @@ impl QueryTab {
             sql = one;
         }
         let table = if action == Action::Table { self.assist.table.clone() } else { String::new() };
-        if config.provider == ProviderKind::OpenAiCompatible && self.server_info(config).is_none() {
+        if asks_first(config) && self.server_info(config).is_none() {
             return wait("Asking the server about the model…");
         }
         let window = self.server_info(config).and_then(|i| i.context);
@@ -937,6 +944,14 @@ mod tests {
         assert_eq!(back.saved(), saved);
         back.clear();
         assert!(back.saved().is_empty());
+    }
+
+    #[test]
+    fn a_remote_server_is_not_asked_before_sending() {
+        let mut config = AssistConfig { provider: ProviderKind::OpenAiCompatible, ..Default::default() };
+        assert!(asks_first(&config));
+        config.openai_url = "https://models.example.com/v1".into();
+        assert!(!asks_first(&config));
     }
 
     #[test]

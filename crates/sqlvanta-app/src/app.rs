@@ -620,8 +620,8 @@ impl SqlVantaApp {
     /// no other tab's database is changed.
     fn explain_table(&mut self, database: &str, table: String, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let Some(w) = self.spaces.get_mut(self.cur) else { return };
-        let of_it = |t: &Box<dyn TabView>| t.icon() == Icon::NewQuery && t.database().as_deref() == Some(database);
-        match w.tabs.iter().rposition(of_it) {
+        let of_it = |t: &dyn TabView| t.icon() == Icon::NewQuery && t.database().as_deref() == Some(database);
+        match w.tabs.iter().rposition(|t| of_it(t.as_ref())) {
             Some(i) => w.active = i,
             None => w.new_query(Some(database.to_string()), String::new()),
         }
