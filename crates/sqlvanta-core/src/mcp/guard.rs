@@ -37,7 +37,13 @@ fn refused(why: impl std::fmt::Display) -> Error {
 fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
     let c: Vec<char> = sql.chars().collect();
     let at = |i: usize| c.get(i).copied().unwrap_or('\0');
-    let word = |x: char| x.is_alphanumeric() || matches!(x, '_' | '@' | '$' | '#') && !(x == '#' && r.dialect == Dialect::MySql);
+    // `#` and `@` are operators on PostgreSQL.
+    let postgres = r.dialect == Dialect::Postgres;
+    let word = |x: char| {
+        x.is_alphanumeric()
+            || postgres && matches!(x, '_' | '$')
+            || !postgres && matches!(x, '_' | '@' | '$' | '#') && !(x == '#' && r.dialect == Dialect::MySql)
+    };
     let mysql = r.dialect == Dialect::MySql;
     let unfinished = || refused("a string, name or comment is not closed");
     let mut out = Vec::new();
@@ -136,7 +142,10 @@ fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
             out.push(if x == '\'' { Token::Other } else { Token::Name(text.to_uppercase()) });
         } else if word(x) {
             let start = i;
-            while i < c.len() && word(c[i]) {
+            // There `$` belongs to a name, but after a number it opens a string.
+            let number = postgres && (x.is_ascii_digit() || x == '$');
+            i += 1;
+            while i < c.len() && word(c[i]) && !(number && c[i] == '$') {
                 i += 1;
             }
             out.push(Token::Word(c[start..i].iter().collect::<String>().to_uppercase()));
@@ -179,7 +188,7 @@ fn readings(dialect: Dialect) -> Vec<Reading> {
 /// Functions that reach files, other servers, other sessions or settings, or
 /// change something a rollback does not undo.
 fn forbidden_function(name: &str) -> bool {
-    const NAMES: [&str; 33] = [
+    const NAMES: [&str; 40] = [
         "LOAD_FILE",
         "SYS_EXEC",
         "SYS_EVAL",
@@ -213,8 +222,15 @@ fn forbidden_function(name: &str) -> bool {
         "PG_BACKUP_START",
         "PG_START_BACKUP",
         "PG_EXPORT_SNAPSHOT",
+        "BFILENAME",
+        "DM_OS_ENUMERATE_FILESYSTEM",
+        "DM_OS_FILE_EXISTS",
+        "FN_TRACE_GETTABLE",
+        "FN_XE_FILE_TARGET_READ_FILE",
+        "FN_GET_AUDIT_FILE",
+        "FN_DUMP_DBLOG",
     ];
-    const PREFIXES: [&str; 14] = [
+    const PREFIXES: [&str; 18] = [
         "DBLINK",
         "PG_LS_",
         "PG_FILE_",
@@ -229,8 +245,31 @@ fn forbidden_function(name: &str) -> bool {
         "PG_WAL_",
         "PG_REPLICATION_",
         "PG_SYNC_",
+        "BRIN_SUMMARIZE",
+        "BRIN_DESUMMARIZE",
+        "GIN_CLEAN_",
+        "HEAP_FORCE_",
     ];
     NAMES.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// A forbidden function that seems to be called anywhere in the text, in strings
+/// and comments too: this holds even where the reading above is mistaken.
+fn mentions_forbidden(sql: &str) -> Option<String> {
+    let name = |x: char| x.is_ascii_alphanumeric() || x == '_';
+    let mut rest = sql;
+    while let Some(start) = rest.find(name) {
+        rest = &rest[start..];
+        let end = rest.find(|x| !name(x)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        let word = word.to_ascii_uppercase();
+        let next = after.trim_start_matches(|x: char| x.is_whitespace() || matches!(x, '"' | ']' | '`'));
+        if forbidden_function(&word) && next.starts_with(['(', '/', '-', '#']) {
+            return Some(word);
+        }
+        rest = after;
+    }
+    None
 }
 
 /// Words that run programs, reach files or other servers, in any statement.
@@ -448,6 +487,9 @@ fn check(sql: &str, dialect: Dialect, one: fn(&[Token], Dialect) -> Result<()>) 
     if sql.len() > LONGEST {
         return Err(refused(format!("the statement is longer than {LONGEST} characters")));
     }
+    if let Some(name) = mentions_forbidden(sql) {
+        return Err(refused(format!("the function {name} is not available to AI apps")));
+    }
     for r in readings(dialect) {
         one(&lex(sql, r)?, dialect)?;
     }
@@ -587,6 +629,13 @@ mod tests {
                 assert!(check_read(&format!("select 1{space}, 2"), d).is_err(), "{d:?} {space:?}");
             }
         }
+        // `#` and `@` are operators, so a string starts right after them.
+        for start in ["5#$$1 $$", "@$$1 $$", "5#$q$1 $q$", "1$$ $$"] {
+            for hidden in ["pg_read_file('PG_VERSION')", "f(); drop table t"] {
+                assert!(check_read(&format!("select {start}, {hidden} -- $$ $q$"), Postgres).is_err(), "{start} {hidden}");
+            }
+        }
+        check_read("select a$b, $1, x from t where j @> '{}' and k # 2 > 0", Postgres).unwrap();
         assert!(check_read("select 1 -- x\u{2028} delete from t", SqlServer).is_err());
         // Inside quotes they are text, and letters may be part of a name.
         for d in ALL {
@@ -601,6 +650,12 @@ mod tests {
     fn effects_outside_the_transaction_are_refused() {
         for q in ["select pg_stat_reset()", "select pg_stat_reset_shared('bgwriter')", "select pg_log_backend_memory_contexts(1)"] {
             assert!(check_read(q, Postgres).is_err(), "{q}");
+        }
+        for q in ["select brin_summarize_new_values('bi')", "select gin_clean_pending_list('g')"] {
+            assert!(check_read(q, Postgres).is_err(), "{q}");
+        }
+        for q in ["select * from sys.dm_os_file_exists('c:\\x')", "select * from sys.fn_trace_gettable('c:\\x', 1)"] {
+            assert!(check_read(q, SqlServer).is_err(), "{q}");
         }
         for q in ["select 1 raiserror('x', 10, 1) with log", "select 1 checkpoint", "select 1 waitfor delay '1:00'"] {
             assert!(check_read(q, SqlServer).is_err(), "{q}");

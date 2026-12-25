@@ -592,6 +592,7 @@ fn postgres_server() {
             "select 'a\\'; delete from {db}.t; --'",
             // A name to the server, a space to a careless reader: what follows is then code or text.
             "select 1 as\u{3000}$$, set_config('a.b', 'c', false), 2 as\u{3000}$$",
+            "select 5#$$1 $$, pg_read_file('PG_VERSION') -- $$",
             "select 1 as\u{1f600}$$, pg_stat_reset(), 2 as\u{1f600}$$",
         ],
     };
