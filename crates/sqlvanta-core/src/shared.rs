@@ -29,7 +29,9 @@ use crate::{Error, Result};
 const FORMAT: &str = "sqlvanta-shared";
 /// A lock left behind by a program that died.
 const STALE_LOCK: Duration = Duration::from_secs(30);
-const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// Several people saving at once on a slow disk or share queue for a while.
+/// Shorter than `STALE_LOCK`.
+const LOCK_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
