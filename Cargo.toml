@@ -4,7 +4,7 @@ members = ["crates/sqlvanta-core", "crates/sqlvanta-cli", "crates/sqlvanta-app"]
 default-members = ["crates/sqlvanta-core", "crates/sqlvanta-cli", "crates/sqlvanta-app"]
 
 [workspace.package]
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 license = "MIT"
 authors = ["Senthil Nasa <senthilnasa@users.noreply.github.com>"]
