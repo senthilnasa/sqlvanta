@@ -21,7 +21,7 @@ SQLvanta is a free, open-source database client for people who work with databas
 
 Connect to MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, with several servers open at once. Write SQL with autocomplete that knows your tables and columns, run one statement or a whole script, and edit the results directly in the grid.
 
-Design tables and foreign keys, draw ER diagrams and export them as PNG or SVG, compare and synchronize two databases, turn results into charts, and back up your data by hand or on a schedule.
+Design tables and foreign keys, draw ER diagrams and export them as PNG or SVG, compare and synchronize two databases, turn results into charts, and back up your data by hand, or SQL databases on a schedule.
 
 Your passwords are encrypted on your computer behind a master password that you choose. There is no account and no telemetry.
 
@@ -35,7 +35,7 @@ You need a database server or an SQLite file to connect to. Oracle connections a
 - ER diagrams with PNG and SVG export
 - Table designer with indexes and foreign keys
 - Compare and synchronize schemas and data
-- Backups and scheduled jobs
+- Backups, and scheduled jobs for SQL databases
 - SSH tunnels and TLS connections
 - Saved passwords encrypted behind a master password
 - Optional AI assistant, off by default, using the service you choose

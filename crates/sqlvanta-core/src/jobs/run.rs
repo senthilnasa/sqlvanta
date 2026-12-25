@@ -43,6 +43,8 @@ pub struct RunReport {
     /// Files written (backups, scripts).
     pub files: Vec<PathBuf>,
     pub log_file: PathBuf,
+    /// Rows the queries of a report job returned.
+    pub rows: usize,
     /// Result sets of a report job, as mailed.
     pub html: String,
     pub attachments: Vec<Attachment>,
@@ -145,7 +147,10 @@ pub async fn run(job: &Job, data_dir: &Path, opts: RunOptions) -> RunReport {
     run.report.ok = run.errors == 0;
     run.report.summary = summary;
 
-    if job.mail.wants(!run.report.ok) {
+    if job.mail.when == mail::NotifyWhen::OnRows && run.report.ok && run.report.rows == 0 {
+        run.log("No rows: no mail sent");
+    }
+    if job.mail.wants(!run.report.ok, run.report.rows) {
         match send_report(job, &run.report).await {
             Ok(()) => run.log(format!("Mail sent to {}", job.mail.to)),
             Err(e) => {
@@ -460,6 +465,7 @@ async fn query_task(run: &mut Run<'_>, t: &QueryTask) -> Result<()> {
         }
         for rs in &o.result_sets {
             n += 1;
+            run.report.rows += rs.rows.len();
             if t.html {
                 run.report.html.push_str(&html_table(rs));
                 if rs.truncated {
