@@ -1409,8 +1409,8 @@ impl SqlVantaApp {
                     }
                 });
                 ui.menu_button(crate::icons::indented("Table diagnostics"), |ui| {
-                    for d in Diagnostic::ALL {
-                        obj(ui, ObjCmd::Diagnostics(d));
+                    for c in crate::maintenance::commands(server.as_ref()) {
+                        obj(ui, c);
                     }
                 });
                 ui.separator();

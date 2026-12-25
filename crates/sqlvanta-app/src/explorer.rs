@@ -10,8 +10,10 @@ use regex::{Regex, RegexBuilder};
 use sqlvanta_core::db::admin;
 use sqlvanta_core::db::data::BrowseRequest;
 use sqlvanta_core::db::ddl::{IndexKind, TableDesign};
+use sqlvanta_core::db::maintenance::Maintenance;
 use sqlvanta_core::db::meta::{self, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexInfo, ObjectKind};
 use sqlvanta_core::db::ops::{self, Diagnostic};
+use sqlvanta_core::db::rename;
 use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
@@ -204,6 +206,8 @@ pub enum ObjCmd {
     Truncate,
     Drop,
     Diagnostics(Diagnostic),
+    /// The diagnostics of the engines other than MySQL.
+    Maintenance(Maintenance),
     Flush,
     ShowCreate,
     Backup,
@@ -1143,8 +1147,8 @@ impl Explorer {
                     items!(ui, C::ViewProperties, C::ChangeType, C::Optimizer, C::DataGen, C::ShowCreate, C::CopyName);
                 });
                 ui.menu_button(crate::icons::indented("Table diagnostics"), |ui| {
-                    for d in Diagnostic::ALL {
-                        item(ui, self, s, &mut cmd, C::Diagnostics(d));
+                    for c in crate::maintenance::commands(Some(s)) {
+                        item(ui, self, s, &mut cmd, c);
                     }
                 });
                 ui.separator();
@@ -1276,13 +1280,18 @@ impl Explorer {
             ObjCmd::ManageColumns | ObjCmd::ManageIndexes | ObjCmd::ForeignKeys => table && caps.table_designer && !ro,
             ObjCmd::Rename => match &self.selected {
                 Node::Object(_, ObjectKind::Table, _) => !ro,
-                Node::Object(_, ObjectKind::View | ObjectKind::Trigger | ObjectKind::Event, _) | Node::TableTrigger(..) => mysql && !ro,
+                Node::Object(_, ObjectKind::View | ObjectKind::Trigger, _) | Node::TableTrigger(..) => !ro,
+                Node::Object(_, ObjectKind::Event, _) => mysql && !ro,
                 _ => false,
             },
             ObjCmd::Duplicate => table && !ro,
             ObjCmd::ReorderColumns | ObjCmd::Optimizer => mysql && table && !ro,
             ObjCmd::ChangeType => mysql && tables && !ro,
-            ObjCmd::Diagnostics(_) => mysql && db && !ro,
+            ObjCmd::Diagnostics(_) if mysql => db && !ro,
+            ObjCmd::Diagnostics(_) => {
+                db && Maintenance::for_dialect(s.session.dialect()).iter().any(|o| crate::maintenance::allowed(*o, s))
+            }
+            ObjCmd::Maintenance(op) => db && crate::maintenance::allowed(op, s),
             ObjCmd::Flush => mysql && !ro,
             ObjCmd::Truncate => tables && !ro,
             ObjCmd::DataGen => table && !ro,
@@ -1465,6 +1474,9 @@ impl Explorer {
                 }
             }
             ObjCmd::Rename => match target {
+                Some((d, k @ (ObjectKind::View | ObjectKind::Trigger), n)) if dialect != Dialect::MySql => {
+                    self.prompt_rename_object(s, k, d, n)
+                }
                 Some((d, ObjectKind::Trigger, n)) => self.prompt_rename_trigger(s, d, n),
                 Some((d, ObjectKind::Event, n)) => self.prompt_rename_event(sid, d, n),
                 Some((d, _, t)) => self.prompt_rename(sid, dialect, d, t),
@@ -1511,11 +1523,13 @@ impl Explorer {
             }
             ObjCmd::Drop if matches!(self.selected, Node::Column(..) | Node::Index(..) | Node::ForeignKey(..)) => self.drop_part(ctx, s),
             ObjCmd::Drop => self.confirm_drop(sid, dialect, actions),
-            ObjCmd::Diagnostics(op) => {
+            ObjCmd::Diagnostics(op) if dialect == Dialect::MySql => {
                 let dbs = self.databases();
                 let tables = self.target_tables();
                 self.dialogs.push(Box::new(objects::DiagnosticsDialog::new(ctx, s.clone(), dbs, db, tables, op)));
             }
+            ObjCmd::Diagnostics(_) => self.open_maintenance(ctx, s, db, None),
+            ObjCmd::Maintenance(op) => self.open_maintenance(ctx, s, db, Some(op)),
             ObjCmd::Flush => self.dialogs.push(Box::new(objects::FlushDialog::new(s.clone()))),
             ObjCmd::ShowCreate => {
                 if let Some((d, k, n)) = target {
@@ -1702,6 +1716,43 @@ impl Explorer {
         );
     }
 
+    fn open_maintenance(&mut self, ctx: &egui::Context, s: &ServerHandle, db: String, op: Option<Maintenance>) {
+        let dbs = self.databases();
+        let tables = self.target_tables();
+        self.dialogs.push(Box::new(crate::maintenance::MaintenanceDialog::new(ctx, s.clone(), dbs, db, tables, op)));
+    }
+
+    /// Rename a view or trigger of an engine other than MySQL.
+    fn prompt_rename_object(&mut self, s: &ServerHandle, kind: ObjectKind, db: String, name: String) {
+        let server = s.clone();
+        let dialect = s.session.dialect();
+        let table = self.selected.table().map(|t| t.1.to_string());
+        // SQL Server names carry their schema; only the object is renamed.
+        let bare = match name.split_once('.') {
+            Some((_, n)) if dialect == Dialect::SqlServer => n.to_string(),
+            _ => name.clone(),
+        };
+        let word = kind.keyword().to_lowercase();
+        self.prompt(
+            format!("Rename {word} {name}"),
+            bare,
+            Box::new(move |to, ctx| {
+                sqlvanta_core::sql::ident::validate_ident(to)?;
+                let (d, table, from, to) = (db.clone(), table.clone(), name.clone(), to.to_string());
+                let task = objects::with_conn(ctx, &server, move |c| {
+                    Box::pin(async move {
+                        rename::rename(c, kind, &d, table.as_deref(), &from, &to).await.map_err(|e| e.to_string())?;
+                        Ok(format!("Renamed to {to}"))
+                    })
+                });
+                Ok(Done::Job(Job { task, reload: Some(db.clone()) }))
+            }),
+        );
+        if let Some(p) = self.prompt.as_mut().filter(|_| kind == ObjectKind::View && dialect != Dialect::Postgres) {
+            p.label = "New name (other views and code that use the old name are not updated)".into();
+        }
+    }
+
     fn prompt_rename_event(&mut self, sid: Uuid, db: String, name: String) {
         self.prompt(
             format!("Rename event {name}"),
@@ -1834,6 +1885,7 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Diagnostics(Diagnostic::Check) => ("Check table…", None, ""),
         ObjCmd::Diagnostics(Diagnostic::Optimize) => ("Optimize table…", None, ""),
         ObjCmd::Diagnostics(Diagnostic::Repair) => ("Repair table…", None, ""),
+        ObjCmd::Maintenance(op) => (op.label(), None, ""),
         ObjCmd::Flush => ("Flush…", None, "Ctrl+Alt+F"),
         ObjCmd::ShowCreate => ("Show CREATE statement", None, ""),
         ObjCmd::Backup => ("Backup as SQL dump…", Some(Icon::DbExport), "Ctrl+Alt+E"),
@@ -1900,7 +1952,6 @@ fn mysql_only(cmd: ObjCmd) -> bool {
             | C::ReorderColumns
             | C::ChangeType
             | C::Optimizer
-            | C::Diagnostics(_)
             | C::Flush
     ) || matches!(cmd, C::Create(k) if k != ObjectKind::Table)
 }
