@@ -9,6 +9,7 @@ pub mod meta;
 pub mod ops;
 pub mod optimize;
 pub mod query;
+pub mod scripts;
 pub mod session;
 pub mod users;
 pub mod value;

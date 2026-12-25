@@ -192,6 +192,11 @@ impl Dialect {
     pub fn split_statements(self, script: &str) -> Vec<crate::sql::splitter::Statement> {
         match self {
             Dialect::Oracle => oracle::split(script),
+            Dialect::Postgres => postgres::split_pg(script)
+                .into_iter()
+                .map(|s| crate::sql::splitter::Statement { sql: s.sql, start: s.start, end: s.end, line: s.line })
+                .collect(),
+            Dialect::Sqlite => sqlite::split_sqlite(script),
             _ => crate::sql::split_statements(script),
         }
     }
@@ -200,7 +205,9 @@ impl Dialect {
     pub fn statement_at(self, script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
         match self {
             Dialect::Oracle => oracle::statement_at(script, cursor),
-            _ => crate::sql::splitter::statement_at(script, cursor),
+            // A procedure or trigger body has semicolons of its own: its batch is one statement.
+            Dialect::SqlServer => mssql::module_batch_at(script, cursor).or_else(|| crate::sql::splitter::statement_at(script, cursor)),
+            _ => self.split_statements(script).into_iter().take_while(|s| s.start <= cursor).last(),
         }
     }
 
