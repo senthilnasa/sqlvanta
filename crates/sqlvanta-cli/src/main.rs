@@ -360,7 +360,8 @@ async fn run(cmd: Command) -> Result<ExitCode> {
                 let ok = nosql::query(&s, &sql, database.as_deref(), limit, continue_on_error).await?;
                 return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE });
             }
-            let mut c = s.conn().await?;
+            // The user's own SQL keeps the server's session settings.
+            let mut c = s.dedicated(0).await?;
             if let Some(db) = &database {
                 c.use_database(db).await?;
             }

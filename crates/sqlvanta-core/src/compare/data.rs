@@ -68,8 +68,7 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
             Cell::Double(d) if d.is_finite() => d.to_string(),
             Cell::Double(_) => "NULL".into(),
             Cell::Text(t) if numeric && looks_numeric(t) => t.clone(),
-            Cell::Text(t) if dialect == Dialect::SqlServer => format!("N{}", dialect.quote_literal(t)),
-            Cell::Text(t) => dialect.quote_literal(t),
+            Cell::Text(t) => dialect.text_literal(t),
             Cell::Bytes(b) => match dialect {
                 Dialect::SqlServer => {
                     let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
@@ -663,6 +662,7 @@ pub async fn apply_both(source: &AnySession, target: &AnySession, on_target: &[S
         }
         let mut conn = session.dedicated(0).await?;
         prepare(&mut conn).await?;
+        conn.backslash_escapes().await?;
         match conn.dialect() {
             Dialect::MySql => {
                 exec(&mut conn, "SET FOREIGN_KEY_CHECKS = 0").await?;
@@ -770,6 +770,7 @@ impl DataDiff {
         if self.truncated {
             out.push_str("-- WARNING: statement list truncated\n");
         }
+        out.push_str(&Dialect::MySql.script_setup());
         for s in stmts {
             out.push_str(&terminated(&s.sql));
             out.push('\n');
@@ -817,6 +818,8 @@ pub async fn compare_table(
     let mut dconn = Connection::MySql(dst.dedicated().await?);
     prepare(&mut sconn).await?;
     prepare(&mut dconn).await?;
+    sconn.backslash_escapes().await?;
+    dconn.backslash_escapes().await?;
     let columns = opts.columns.clone().unwrap_or_default();
     let spec = TableSpec {
         table: table.into(),
@@ -886,6 +889,7 @@ impl DataDiff {
         stmts.sort_by_key(|s| s.op);
         let mut report = DataApplyReport::default();
         let mut conn = target.dedicated().await?;
+        conn.query_drop(crate::sql::BACKSLASH_ESCAPES_ON).await?;
         conn.query_drop("SET time_zone = '+00:00'").await?;
         conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
         conn.query_drop("SET UNIQUE_CHECKS = 0").await?;

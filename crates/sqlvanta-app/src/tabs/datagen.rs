@@ -83,7 +83,7 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
             if numeric && sqlvanta_core::db::value::looks_numeric(s) {
                 s.clone()
             } else {
-                dialect.quote_literal(s)
+                dialect.text_literal(s)
             }
         }
         Cell::Bytes(b) => match dialect {
@@ -491,6 +491,7 @@ impl DataGenTab {
         let Some(plan) = self.plan.as_ref() else { return String::new() };
         let rows = generate_rows(plan, count);
         let mut s = format!("-- Test data for {}.{} ({} rows, seed {})\n", self.database, self.table, count, plan.seed);
+        s.push_str(&self.server.session.dialect().script_setup());
         s.push_str(&script_sql(self.server.session.dialect(), &self.database, &self.table, plan, &rows, self.batch));
         s
     }
@@ -510,6 +511,7 @@ impl DataGenTab {
             let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
             let mut w = std::io::BufWriter::new(file);
             writeln!(w, "-- Test data for {db}.{table} ({total} rows, seed {})", plan.seed).map_err(|e| e.to_string())?;
+            w.write_all(dialect.script_setup().as_bytes()).map_err(|e| e.to_string())?;
             let chunk = (batch * 20).max(1000);
             let mut start = 0;
             while start < total {

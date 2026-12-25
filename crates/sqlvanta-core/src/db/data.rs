@@ -84,13 +84,13 @@ impl Filter {
                 _ => format!(" ESCAPE {}", d.quote_literal("\\")),
             };
             if d == Dialect::Oracle {
-                return format!("UPPER({c}) LIKE UPPER({}){escape}", d.quote_literal(&pattern));
+                return format!("UPPER({c}) LIKE UPPER({}){escape}", d.text_literal(&pattern));
             }
             let op = if d == Dialect::Postgres { "::text ILIKE" } else { " LIKE" };
-            format!("{c}{op} {}{escape}", d.quote_literal(&pattern))
+            format!("{c}{op} {}{escape}", d.text_literal(&pattern))
         };
         let v = like_escape(&self.value);
-        let cmp = |op: &str| format!("{c} {op} {}", d.quote_literal(&self.value));
+        let cmp = |op: &str| format!("{c} {op} {}", d.text_literal(&self.value));
         match self.op {
             FilterOp::Contains => like(format!("%{v}%")),
             FilterOp::StartsWith => like(format!("{v}%")),

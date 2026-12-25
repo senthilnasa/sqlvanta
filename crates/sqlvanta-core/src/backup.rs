@@ -1551,6 +1551,9 @@ pub async fn restore(
 ) -> Result<RestoreStats> {
     let started = Instant::now();
     let mut conn = session.dedicated().await?;
+    // Dumps write backslashes as escapes; a file that wants them taken as they
+    // are says so itself.
+    conn.query_drop(crate::sql::BACKSLASH_ESCAPES_ON).await?;
     let mut stats = RestoreStats::default();
     if let Some(db) = &opts.target_database {
         conn.query_drop(format!("CREATE DATABASE IF NOT EXISTS {}", quote_ident(db))).await?;

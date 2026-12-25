@@ -730,9 +730,9 @@ fn qualified(db: &str, table: &str) -> String {
 }
 
 /// `(schema, name)` of an API object name.
-fn is_string_type(data_type: &str) -> bool {
-    let t = data_type.split('(').next().unwrap_or_default().trim().to_ascii_lowercase();
-    matches!(t.as_str(), "char" | "varchar" | "nchar" | "nvarchar" | "text" | "ntext" | "sysname" | "xml")
+/// `nvarchar(20)` -> `nvarchar`.
+fn base_type(data_type: &str) -> String {
+    data_type.split('(').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
 fn split_obj(name: &str) -> (String, String) {
@@ -1455,16 +1455,10 @@ impl MsConn {
         nested: bool,
     ) -> Result<ApplyReport> {
         // Build everything first so that invalid input never opens a transaction.
-        let text_columns: Vec<String> = match whole_row {
-            true => {
-                let columns = self.columns(db, table).await?.into_iter();
-                columns.filter(|c| is_string_type(&c.data_type)).map(|c| c.name).collect()
-            }
-            false => Vec::new(),
-        };
+        let columns = if whole_row { self.columns(db, table).await? } else { Vec::new() };
         let mut built = Vec::with_capacity(changes.len());
         for ch in changes {
-            built.push(change_sql(db, table, ch, whole_row, &text_columns)?);
+            built.push(change_sql(db, table, ch, whole_row, &columns)?);
         }
         // With IMPLICIT_TRANSACTIONS on, BEGIN can count twice.
         let (begin, commit, rollback) = if nested {
@@ -1841,15 +1835,15 @@ fn value_sql(v: &Cell, param: impl FnOnce() -> usize) -> Result<String> {
 }
 
 /// SQL, parameters and the column name of each parameter (for previews).
-/// `text_columns` names the string columns of a table without a key: they are
+/// `columns` are those of a table without a key (else empty). Strings are
 /// compared byte for byte, as `=` follows the collation and ignores trailing
-/// spaces.
+/// spaces; a `real` against a `real`, or the number read from it never matches.
 fn change_sql(
     db: &str,
     table: &str,
     change: &RowChange,
     whole_row: bool,
-    text_columns: &[String],
+    columns: &[ColumnInfo],
 ) -> Result<(String, Vec<Param>, Vec<String>)> {
     let t = qualified(db, table);
     let mut params: Vec<Param> = Vec::new();
@@ -1861,7 +1855,7 @@ fn change_sql(
     };
     fn where_of(
         key: &[(String, Cell)],
-        text_columns: &[String],
+        columns: &[ColumnInfo],
         params: &mut Vec<Param>,
         add: &mut dyn FnMut(&mut Vec<Param>, &str, &Cell) -> usize,
     ) -> Result<String> {
@@ -1875,9 +1869,13 @@ fn change_sql(
                 parts.push(format!("{q} IS NULL"));
             } else {
                 let n = add(params, c, v);
-                parts.push(match text_columns.contains(c) {
-                    true => format!("CONVERT(varbinary(max), CONVERT(nvarchar(max), {q})) = CONVERT(varbinary(max), @P{n})"),
-                    false => format!("{q} = @P{n}"),
+                let data_type = columns.iter().find(|k| k.name == *c).map(|k| base_type(&k.data_type)).unwrap_or_default();
+                parts.push(match data_type.as_str() {
+                    "char" | "varchar" | "nchar" | "nvarchar" | "text" | "ntext" | "sysname" | "xml" => {
+                        format!("CONVERT(varbinary(max), CONVERT(nvarchar(max), {q})) = CONVERT(varbinary(max), @P{n})")
+                    }
+                    "real" => format!("{q} = CAST(@P{n} AS real)"),
+                    _ => format!("{q} = @P{n}"),
                 });
             }
         }
@@ -1904,11 +1902,11 @@ fn change_sql(
             for (c, v) in set {
                 assigns.push(format!("{} = {}", qi(c), value_sql(v, || add(&mut params, c, v))?));
             }
-            let w = where_of(key, text_columns, &mut params, &mut add)?;
+            let w = where_of(key, columns, &mut params, &mut add)?;
             format!("UPDATE {}{t} SET {} WHERE {w}", if whole_row { "TOP (1) " } else { "" }, assigns.join(", "))
         }
         RowChange::Delete { key } => {
-            let w = where_of(key, text_columns, &mut params, &mut add)?;
+            let w = where_of(key, columns, &mut params, &mut add)?;
             format!("DELETE {}FROM {t} WHERE {w}", if whole_row { "TOP (1) " } else { "" })
         }
     };

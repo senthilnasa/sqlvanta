@@ -575,7 +575,8 @@ pub async fn describe_table(conn: &mut Connection, db: &str, table: &str, target
                         DefaultValue::None => String::new(),
                         DefaultValue::Null => "NULL".into(),
                         DefaultValue::Literal(v) if looks_numeric(v) => v.clone(),
-                        DefaultValue::Literal(v) => from.quote_literal(v),
+                        // Read back by `default_value`, not SQL yet: only the quotes.
+                        DefaultValue::Literal(v) => format!("'{}'", v.replace('\'', "''")),
                         // Sequences belong to the source; identity replaces them.
                         DefaultValue::Expression(e) if e.contains("nextval(") => String::new(),
                         DefaultValue::Expression(e) => e.clone(),
@@ -1113,6 +1114,7 @@ pub async fn import_table(
     cancel: &CancelToken,
     progress: &mut (dyn FnMut(ImportProgress) + Send),
 ) -> Result<ImportReport> {
+    conn.backslash_escapes().await?;
     let dialect = conn.dialect();
     let mut report = ImportReport { table: job.name.clone(), ..Default::default() };
     if !opts.mode.supported(dialect) {
@@ -1344,6 +1346,7 @@ pub async fn run_source_action(
         return Err(Error::invalid("The source connection is read-only"));
     }
     let mut conn = session.dedicated(0).await?;
+    conn.backslash_escapes().await?;
     let d = conn.dialect();
     let sql = source_action_sql(action, &d.qualified(db, table), |k| d.quote_ident(k), |c| literal(d, c, false), key, rows);
     let (begin, commit, rollback) = crate::compare::sync::transaction_sql(d);

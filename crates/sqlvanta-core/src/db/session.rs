@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{self, AuthKind};
 use crate::profile::{ConnectionProfile, SslMode};
-use crate::sql::{quote_literal, split_statements};
+use crate::sql::{quote_literal, split_statements, BACKSLASH_ESCAPES_ON};
 use crate::{Error, Result};
 
 /// Which server family we are talking to.
@@ -180,6 +180,16 @@ fn session_statements(profile: &ConnectionProfile) -> Vec<String> {
     v
 }
 
+/// Pooled connections run the program's own statements only, so they always
+/// read backslashes the way those are written. Query tabs and scripts use
+/// [`Session::dedicated`], which keeps the server's `sql_mode`.
+fn pool_of(opts: Opts) -> Pool {
+    let mut setup = opts.setup().to_vec();
+    // The driver runs these from the end of the list: this one comes last.
+    setup.insert(0, BACKSLASH_ESCAPES_ON.to_string());
+    Pool::new(OptsBuilder::from_opts(opts).setup(setup))
+}
+
 /// Build driver options. `with_tls` = false forces plain TCP (used for the
 /// fallback of [`SslMode::Preferred`]).
 fn build_opts(profile: &ConnectionProfile, password: Option<&str>, with_tls: bool) -> Opts {
@@ -297,7 +307,7 @@ impl Session {
         let info = read_server_info(&mut conn, tls).await?;
         let _ = conn.disconnect().await;
         let kept = if token { secret.clone() } else { Default::default() };
-        let pool = Mutex::new((kept, Pool::new(opts.clone())));
+        let pool = Mutex::new((kept, pool_of(opts.clone())));
         tracing::info!("connected to {} ({})", profile.display_target(), info.version);
         Ok(Session { profile, info, opts, pool })
     }
@@ -335,7 +345,7 @@ impl Session {
         let (opts, token) = self.current_opts().await?;
         let mut pool = self.pool.lock().unwrap();
         if pool.0 != token {
-            let old = std::mem::replace(&mut *pool, (token, Pool::new(opts))).1;
+            let old = std::mem::replace(&mut *pool, (token, pool_of(opts))).1;
             tokio::spawn(old.disconnect());
         }
         Ok(pool.1.clone())

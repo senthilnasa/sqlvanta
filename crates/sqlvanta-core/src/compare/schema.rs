@@ -293,6 +293,7 @@ impl SchemaDiff {
             s.push_str("-- Nothing to do: the schemas are identical.\n");
             return s;
         }
+        s.push_str(&crate::engine::Dialect::MySql.script_setup());
         s.push_str(&format!("USE {};\nSET FOREIGN_KEY_CHECKS = 0;\n\n", quote_ident(&self.target_db)));
         for (_, it) in chosen {
             s.push_str(&format!("-- {} {}: {}\n", it.kind.keyword(), quote_ident(&it.name), it.summary));
@@ -328,6 +329,7 @@ impl SchemaDiff {
         let chosen = self.chosen(selected, opts.include_drops);
         let mut report = ApplyReport::default();
         let mut conn = target.dedicated().await?;
+        conn.query_drop(crate::sql::BACKSLASH_ESCAPES_ON).await?;
         conn.query_drop(format!("USE {}", quote_ident(&self.target_db))).await?;
         if opts.disable_fk_checks {
             conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
