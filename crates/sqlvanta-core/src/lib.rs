@@ -24,6 +24,7 @@ pub mod jobs;
 mod krb;
 pub mod kv;
 pub mod mail;
+pub mod mcp;
 pub mod mongo;
 pub mod msix;
 mod nosql_url;
