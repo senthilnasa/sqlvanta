@@ -106,6 +106,20 @@ impl Node {
     }
 
     /// Name of the thing the node stands for.
+    /// Can it be picked together with others (Ctrl/Shift+click)?
+    fn pickable(&self) -> bool {
+        matches!(self, Node::Object(..) | Node::TableTrigger(..))
+    }
+
+    /// (database, kind, name) of a pickable node.
+    fn object(&self) -> Option<(String, ObjectKind, String)> {
+        match self {
+            Node::Object(d, k, n) => Some((d.clone(), *k, n.clone())),
+            Node::TableTrigger(d, _, n) => Some((d.clone(), ObjectKind::Trigger, n.clone())),
+            _ => None,
+        }
+    }
+
     fn name(&self) -> Option<&str> {
         match self {
             Node::Database(n)
@@ -591,6 +605,15 @@ impl Explorer {
                 if !self.expanded.contains(&folder) && !(forced && current.1 == Some(kind)) {
                     continue;
                 }
+                // PostgreSQL allows one trigger name on several tables: list
+                // each with its table, so that the clicked one is known.
+                if kind == ObjectKind::Trigger && s.session.dialect() == Dialect::Postgres {
+                    for g in o.triggers.iter().filter(|g| matcher.matches(&g.name)) {
+                        let node = Node::TableTrigger(db.clone(), g.table.clone(), g.name.clone());
+                        out.push(Row::new(3, node, Some(icon), format!("{} ({})", g.name, g.table), false));
+                    }
+                    continue;
+                }
                 for n in shown {
                     let is_table = matches!(kind, ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView);
                     let node = Node::Object(db.clone(), kind, n.clone());
@@ -959,9 +982,9 @@ impl Explorer {
                 let m = ui.input(|i| i.modifiers);
                 // A right-click inside the picked objects keeps them.
                 let keep = resp.secondary_clicked() && self.marked.contains(&r.node);
-                if resp.clicked() && m.command && matches!(r.node, Node::Object(..)) {
+                if resp.clicked() && m.command && r.node.pickable() {
                     self.mark(r.node.clone());
-                } else if resp.clicked() && m.shift && matches!(r.node, Node::Object(..)) {
+                } else if resp.clicked() && m.shift && r.node.pickable() {
                     self.mark_to(&r.node, rows);
                 } else {
                     if !keep {
@@ -1019,7 +1042,7 @@ impl Explorer {
 
     /// Ctrl+click: add an object to the picked ones, or take it out.
     fn mark(&mut self, node: Node) {
-        if self.marked.is_empty() && matches!(self.selected, Node::Object(..)) {
+        if self.marked.is_empty() && self.selected.pickable() {
             self.marked.push(self.selected.clone());
         }
         match self.marked.iter().position(|n| *n == node) {
@@ -1040,17 +1063,13 @@ impl Explorer {
     fn mark_to(&mut self, node: &Node, rows: &[Row]) {
         let at = |n: &Node| rows.iter().position(|r| r.node == *n);
         let (Some(a), Some(b)) = (at(&self.selected), at(node)) else { return };
-        self.marked = rows[a.min(b)..=a.max(b)].iter().filter(|r| matches!(r.node, Node::Object(..))).map(|r| r.node.clone()).collect();
+        self.marked = rows[a.min(b)..=a.max(b)].iter().filter(|r| r.node.pickable()).map(|r| r.node.clone()).collect();
     }
 
     /// The objects a bulk command works on: the picked ones, else the selection.
     fn targets(&self) -> Vec<(String, ObjectKind, String)> {
         if self.marked.len() > 1 {
-            let object = |n: &Node| match n {
-                Node::Object(d, k, n) => Some((d.clone(), *k, n.clone())),
-                _ => None,
-            };
-            self.marked.iter().filter_map(object).collect()
+            self.marked.iter().filter_map(Node::object).collect()
         } else {
             self.target().into_iter().collect()
         }
@@ -1614,20 +1633,23 @@ impl Explorer {
     }
 
     fn confirm_drop(&self, sid: Uuid, dialect: Dialect, actions: &mut Vec<Action>) {
-        let objects = self.targets();
-        let Some((db, kind, name)) = objects.first().cloned() else { return };
-        let drop = |k: ObjectKind, d: &str, n: &str| scripts::drop_sql(dialect, k, d, n);
+        let nodes = if self.marked.len() > 1 { self.marked.as_slice() } else { std::slice::from_ref(&self.selected) };
+        let objects: Vec<_> = nodes.iter().filter_map(|n| drop_statement(dialect, n)).collect();
+        let Some((db, kind, name, first)) = objects.first().cloned() else { return };
         let (title, message, statements, success) = if objects.len() == 1 {
             let word = kind.keyword().to_lowercase();
             (
                 format!("Drop {word}"),
-                format!("Permanently drop {word} “{db}.{name}”?"),
-                vec![drop(kind, &db, &name)],
+                match &nodes[0] {
+                    Node::TableTrigger(_, table, _) => format!("Permanently drop {word} “{name}” of table “{db}.{table}”?"),
+                    _ => format!("Permanently drop {word} “{db}.{name}”?"),
+                },
+                vec![first],
                 format!("Dropped {name}"),
             )
         } else {
-            let list: Vec<String> = objects.iter().map(|(d, _, n)| format!("{d}.{n}")).collect();
-            let mut st: Vec<String> = objects.iter().map(|(d, k, n)| drop(*k, d, n)).collect();
+            let list: Vec<String> = objects.iter().map(|(d, _, n, _)| format!("{d}.{n}")).collect();
+            let mut st: Vec<String> = objects.iter().map(|o| o.3.clone()).collect();
             if dialect == Dialect::MySql {
                 // The tables may reference each other.
                 st.insert(0, "SET FOREIGN_KEY_CHECKS = 0".into());
@@ -1835,6 +1857,16 @@ impl Explorer {
     }
 }
 
+/// (database, kind, name, `DROP` statement) of a node that can be dropped whole.
+fn drop_statement(dialect: Dialect, node: &Node) -> Option<(String, ObjectKind, String, String)> {
+    let (db, kind, name) = node.object()?;
+    let sql = match node {
+        Node::TableTrigger(_, table, _) => scripts::drop_trigger_sql(dialect, &db, table, &name),
+        _ => scripts::drop_sql(dialect, kind, &db, &name),
+    };
+    Some((db, kind, name, sql))
+}
+
 fn run(server: Uuid, database: Option<String>, statements: Vec<String>, success: String) -> Action {
     Action::RunSql { server, database, statements, success, refresh: true }
 }
@@ -2039,6 +2071,14 @@ mod tests {
         assert_eq!((word, new.columns.len(), new.indexes.len()), ("column", 1, 0));
         assert!(warning.contains("ix"), "{warning}");
         assert!(without_part(&old, &Node::Index("d".into(), "t".into(), "nope".into())).is_err());
+    }
+
+    #[test]
+    fn a_postgres_trigger_is_dropped_from_the_clicked_table() {
+        let node = Node::TableTrigger("s".into(), "orders".into(), "audit".into());
+        let (_, kind, _, sql) = drop_statement(Dialect::Postgres, &node).unwrap();
+        assert_eq!(kind, ObjectKind::Trigger);
+        assert_eq!(sql, "DROP TRIGGER IF EXISTS \"audit\" ON \"s\".\"orders\"");
     }
 
     #[test]

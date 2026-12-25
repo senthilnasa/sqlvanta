@@ -159,6 +159,19 @@ async fn postgres_scripts_and_schema_commands() {
     for (kind, name) in [(Function, "new FUNCTION_before_insert"), (Procedure, "new PROCEDURE_before_insert")] {
         alter_unchanged(&session, &mut c, kind, &db, name).await;
     }
+    // One trigger name on two tables: only the chosen one goes, then both.
+    for table in ["parent", "child"] {
+        run(&mut c, &format!("CREATE TRIGGER \"Twin\" BEFORE UPDATE ON {db}.{table} FOR EACH ROW EXECUTE PROCEDURE {other}.touch()")).await;
+    }
+    let twins = "SELECT string_agg(tgrelid::regclass::text, ',' ORDER BY tgrelid) FROM pg_trigger WHERE tgname = 'Twin'";
+    run(&mut c, &scripts::drop_trigger_sql(d, &db, "child", "Twin")).await;
+    assert_eq!(value(&mut c, twins).await, "parent");
+    run(&mut c, &format!("CREATE TRIGGER \"Twin\" BEFORE UPDATE ON {db}.child FOR EACH ROW EXECUTE PROCEDURE {other}.touch()")).await;
+    for table in ["parent", "child"] {
+        run(&mut c, &scripts::drop_trigger_sql(d, &db, table, "Twin")).await;
+    }
+    assert_eq!(value(&mut c, twins).await, "");
+
     run(&mut c, &format!("INSERT INTO {db}.parent DEFAULT VALUES;\nINSERT INTO {db}.child (parent) VALUES (1)")).await;
 
     // Rename, then empty: rows first, objects after.
