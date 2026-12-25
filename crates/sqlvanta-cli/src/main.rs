@@ -37,6 +37,9 @@ use target::resolve;
 #[derive(Parser)]
 #[command(name = "sqlvanta-cli", version, about = "SQLvanta command line tools")]
 struct Cli {
+    /// Trust and remember the key of an SSH server that is not known yet.
+    #[arg(long, global = true)]
+    accept_new_host_key: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -254,6 +257,8 @@ fn start() -> ExitCode {
         .with_target(false)
         .init();
     let cli = Cli::parse();
+    // Jobs run unattended, even where a task scheduler gives them a console.
+    target::new_host_keys(cli.accept_new_host_key, !matches!(cli.command, Command::Job { .. }));
     // Where Oracle Instant Client is, as set in the app.
     if let Ok(dir) = config::data_dir() {
         let folder = config::Settings::load(&dir).unwrap_or_default().oracle_client_dir;

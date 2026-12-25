@@ -5,6 +5,7 @@ pub mod classify;
 pub mod encoding;
 pub mod format;
 pub mod ident;
+mod redact;
 pub mod splitter;
 pub mod text;
 pub mod txn;

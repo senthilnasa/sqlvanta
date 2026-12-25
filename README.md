@@ -38,7 +38,7 @@ starts in well under a second.
 **Connections**
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Oracle needs the free [Oracle Instant Client](#oracle).
 - TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file.
-- SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from `~/.ssh/config`.
+- SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from `~/.ssh/config`.
 - Sign-in beyond passwords: see [Sign-in methods](#sign-in-methods).
 - Team connections in a shared file (a network or synchronized folder). Passwords stay personal, or are encrypted with a team passphrase.
 - A connection dialog with Server, SSH, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
@@ -208,6 +208,8 @@ A job that runs without you takes each password from the operating system's cred
 commands, or "Unattended passwords" in the job editor) or from an environment variable named in the job. This is also
 needed for a scheduled job on a team connection, which the app otherwise refuses to save.
 Destructive commands ask for confirmation unless you pass `--yes`.
+The key of a new SSH server is confirmed on the terminal; where nothing can be asked (scripts, jobs) the
+connection is refused unless you pass `--accept-new-host-key`.
 
 ## Docker
 

@@ -1,14 +1,73 @@
 //! The SSH page of the connection dialog: the tunnel's server, the jump
 //! hosts before it, and filling both from `~/.ssh/config`.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{mpsc, Mutex};
 
 use egui::RichText;
 use sqlvanta_core::profile::{ConnectionProfile, JumpHost, Secret};
 use sqlvanta_core::ssh_config;
+use sqlvanta_core::tunnel::{set_host_key_asker, UnknownHostKey};
 use zeroize::Zeroizing;
 
 use crate::theme;
+
+/// New host keys waiting for an answer, with where to send it.
+static ASKED: Mutex<VecDeque<(UnknownHostKey, mpsc::Sender<bool>)>> = Mutex::new(VecDeque::new());
+
+/// Have connections ask in the window before they trust a new SSH server.
+pub fn ask_about_host_keys(ctx: &egui::Context) {
+    let ctx = ctx.clone();
+    set_host_key_asker(move |key| {
+        let (answer, answered) = mpsc::channel();
+        ASKED.lock().unwrap().push_back((key.clone(), answer));
+        ctx.request_repaint();
+        answered.recv().unwrap_or(false)
+    });
+}
+
+pub fn asks_about_host_key() -> bool {
+    !ASKED.lock().unwrap().is_empty()
+}
+
+/// The question about the oldest new host key, if one is waiting.
+pub fn host_key_dialog(ctx: &egui::Context) {
+    let mut asked = ASKED.lock().unwrap();
+    let Some((key, _)) = asked.front() else { return };
+    let mut trust = None;
+    egui::Modal::new(egui::Id::unique("ssh-host-key")).show(ctx, |ui| {
+        ui.set_max_width(520.0);
+        ui.heading("New SSH server");
+        ui.add_space(4.0);
+        ui.label("This computer has not connected to this server before. Check that the fingerprint is the server's own.");
+        ui.add_space(6.0);
+        egui::Grid::new("host-key").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
+            let rows = [("Host", format!("{}:{}", key.host, key.port)), ("Key type", key.key_type.clone())];
+            for (name, value) in rows.into_iter().chain([("Fingerprint", key.fingerprint.clone())]) {
+                ui.label(name);
+                ui.add(egui::Label::new(RichText::new(value).monospace()).selectable(true));
+                ui.end_row();
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Trust and connect").clicked() {
+                trust = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                trust = Some(false);
+            }
+        });
+    });
+    if let Some(trust) = trust {
+        if let Some((_, answer)) = asked.pop_front() {
+            // The connection may have been given up meanwhile.
+            let _ = answer.send(trust);
+        }
+        ctx.request_repaint();
+    }
+}
 
 #[derive(Default)]
 pub struct SshImport {
@@ -109,7 +168,7 @@ pub fn ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, secret: &mut Zeroizing<S
         d.ssh.jumps.push(JumpHost::default());
     }
     let note = "Hop 1 is reached from this computer, each next one through the one before, and the SSH server last. \
-                Keys may be OpenSSH, PEM or PuTTY (.ppk) files. New host keys are remembered; a changed key blocks the connection.";
+                Keys may be OpenSSH, PEM or PuTTY (.ppk) files. A new host key is shown for you to confirm; a changed key blocks the connection.";
     ui.label(RichText::new(note).small().color(theme::muted(ui)));
 }
 

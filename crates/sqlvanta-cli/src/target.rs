@@ -13,7 +13,26 @@ use sqlvanta_core::engine::Session;
 use sqlvanta_core::profile::{profiles_from_env, ConnectionProfile, Secret};
 use sqlvanta_core::shared::{self, Attachments};
 use sqlvanta_core::store::ProfileStore;
+use sqlvanta_core::tunnel::{set_host_key_asker, UnknownHostKey};
 use sqlvanta_core::vault::{self, TeamKey, Vault};
+
+/// What to do about an SSH server that is not in `known_hosts.json`: trust it
+/// (`accept_new`) or ask on the terminal. Otherwise it is refused.
+pub fn new_host_keys(accept_new: bool, may_ask: bool) {
+    let describe = |k: &UnknownHostKey| format!("{}:{} ({} key {})", k.host, k.port, k.key_type, k.fingerprint);
+    if accept_new {
+        set_host_key_asker(move |key| {
+            eprintln!("Trusting the new SSH server {}", describe(key));
+            true
+        });
+    } else if may_ask && io::stdin().is_terminal() && io::stderr().is_terminal() {
+        set_host_key_asker(move |key| {
+            eprint!("The SSH server {} is not known yet. Trust it and connect? [y/N] ", describe(key));
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer).is_ok() && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        });
+    }
+}
 
 /// A connection ready to be opened.
 pub struct Target {

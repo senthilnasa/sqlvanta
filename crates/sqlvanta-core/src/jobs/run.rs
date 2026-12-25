@@ -104,11 +104,7 @@ impl Run<'_> {
 /// Run `job` now. Problems are part of the report, never a panic or an `Err`.
 pub async fn run(job: &Job, data_dir: &Path, opts: RunOptions) -> RunReport {
     let log_file = opts.log_file.clone().unwrap_or_else(|| job.log_path(data_dir));
-    let log = log_file
-        .parent()
-        .map(std::fs::create_dir_all)
-        .transpose()
-        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(&log_file));
+    let log = log_file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| crate::store::open_private_append(&log_file));
     let mut run = Run { data_dir, abort: job.abort_on_error, opts, log: None, report: RunReport::default(), errors: 0 };
     match log {
         Ok(f) => run.log = Some(f),
@@ -181,6 +177,7 @@ pub fn mail_password(s: &mail::MailSettings) -> Result<Option<zeroize::Zeroizing
     }
     let named = s.password_env.trim();
     if !named.is_empty() {
+        super::check_password_env(named)?;
         return std::env::var(named)
             .map(|v| Some(zeroize::Zeroizing::new(v)))
             .map_err(|_| Error::invalid(format!("The environment variable {named} is not set")));

@@ -214,7 +214,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
           <li><strong>TLS modes</strong> — disabled, preferred, verify CA or verify identity, with a custom CA file.</li>
-          <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from <code>~/.ssh/config</code>.</li>
+          <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from <code>~/.ssh/config</code>.</li>
           <li><strong>Sign-in methods</strong> — LDAP/PAM, Kerberos (PostgreSQL), Windows accounts and NTLM (SQL Server, on Windows), AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</li>
           <li><strong>Team connections</strong> — share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</li>
           <li><strong>Oracle</strong> — install the free 64-bit <a href="https://www.oracle.com/database/technologies/instant-client/downloads.html" rel="noopener" target="_blank" style="color:var(--brand-primary)">Oracle Instant Client</a> (Basic or Basic Light) and set its folder in <strong>Tools → Preferences → Others</strong> or in <code>SQLVANTA_ORACLE_CLIENT</code>. No other database needs extra software.</li>
@@ -489,7 +489,7 @@ sqlvanta-cli job forget-password "Production"</pre>
           </details>
           <details>
             <summary>Can I connect through an SSH tunnel?</summary>
-            <p>Yes. SSH tunnels work with a password, a private key or an SSH agent, and through jump hosts, with trust-on-first-use host-key checking. The agent itself is not forwarded.</p>
+            <p>Yes. SSH tunnels work with a password, a private key or an SSH agent, and through jump hosts, with host keys you confirm on first use. The agent itself is not forwarded.</p>
           </details>
           <details>
             <summary>How do I report a bug or request a feature?</summary>

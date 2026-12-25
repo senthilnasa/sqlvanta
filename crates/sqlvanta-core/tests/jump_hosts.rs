@@ -29,6 +29,8 @@ async fn postgres_through_two_and_three_servers() {
         eprintln!("skipped: SQLVANTA_TEST_JUMP not set");
         return;
     };
+    // The test servers' keys are new on every run.
+    sqlvanta_core::tunnel::set_host_key_asker(|_| true);
     let data = tempfile::tempdir().unwrap();
     std::env::set_var("SQLVANTA_DATA_DIR", data.path());
     let (cred, host1, port1) = split(&first);

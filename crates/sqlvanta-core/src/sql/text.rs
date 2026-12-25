@@ -1,6 +1,8 @@
 //! Small text helpers over SQL: words outside comments, "copy as one line",
 //! hiding passwords and finding the file of `LOAD DATA LOCAL INFILE`.
 
+pub use super::redact::redact_secrets;
+
 /// One lexical piece of a statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -160,41 +162,6 @@ pub fn one_line(sql: &str) -> String {
             _ => out.push_str(t),
         }
     }
-    out
-}
-
-/// Replace password literals of account statements with `'***'`, so they are
-/// not written to the history.
-pub fn redact_secrets(sql: &str) -> String {
-    let ps = pieces(sql);
-    let up: Vec<String> =
-        ps.iter().map(|p| if p.kind == Kind::Word { p.text(sql).to_ascii_uppercase() } else { p.text(sql).to_string() }).collect();
-    let secret_statement = up.iter().any(|w| matches!(w.as_str(), "IDENTIFIED" | "PASSWORD"))
-        && up.iter().any(|w| matches!(w.as_str(), "CREATE" | "ALTER" | "SET" | "GRANT" | "CHANGE"));
-    if !secret_statement {
-        return sql.to_string();
-    }
-    let mut out = String::with_capacity(sql.len());
-    let mut last = 0;
-    let mut armed = false;
-    for (i, p) in ps.iter().enumerate() {
-        match p.kind {
-            Kind::Word if matches!(up[i].as_str(), "IDENTIFIED" | "PASSWORD" | "SOURCE_PASSWORD" | "MASTER_PASSWORD") => armed = true,
-            // `"…"` is a string in MySQL, and `0x…` / `N'…'` are literals too.
-            Kind::Str => {}
-            Kind::Quoted if p.text(sql).starts_with('"') => {}
-            _ => continue,
-        }
-        let literal = p.kind == Kind::Str || p.kind == Kind::Quoted;
-        // `'user'@'host'` names an account, not a secret.
-        let at = |j: usize| ps.get(j).is_some_and(|x| x.text(sql) == "@");
-        if literal && armed && !at(i + 1) && !(i > 0 && at(i - 1)) {
-            out.push_str(&sql[last..p.start]);
-            out.push_str("'***'");
-            last = p.end;
-        }
-    }
-    out.push_str(&sql[last..]);
     out
 }
 

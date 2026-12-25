@@ -31,7 +31,8 @@ async fn through_an_ssh_tunnel() {
     let (cred, addr) = ssh.rsplit_once('@').expect("user:password@host:port");
     let (user, secret) = cred.split_once(':').expect("user:password");
     let (host, port) = addr.rsplit_once(':').expect("host:port");
-    // The host key is recorded on first use: in a store of the test's own.
+    // The host key is confirmed here and recorded in a store of the test's own.
+    sqlvanta_core::tunnel::set_host_key_asker(|_| true);
     let dir = tempfile::tempdir().unwrap();
     std::env::set_var("SQLVANTA_DATA_DIR", dir.path());
     p.ssh = SshConfig { enabled: true, host: host.into(), port: port.parse().unwrap(), username: user.into(), ..Default::default() };

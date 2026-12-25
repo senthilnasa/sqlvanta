@@ -81,11 +81,11 @@ fn main() -> eframe::Result {
             std::process::exit(1);
         }
     };
-    let _ = std::fs::create_dir_all(&data_dir);
+    let _ = sqlvanta_core::store::private_dir(&data_dir);
 
     // Log to stderr and to <data dir>/sqlvanta.log. Passwords are never
     // logged: only `user@host:port` targets appear in messages.
-    let log_file = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("sqlvanta.log")).ok();
+    let log_file = sqlvanta_core::store::open_private_append(&data_dir.join("sqlvanta.log")).ok();
     let filter = EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new("info,wgpu=warn,eframe=warn,egui_glow=warn"));
     let builder = tracing_subscriber::fmt().with_env_filter(filter).with_target(false);
     match log_file {
