@@ -26,7 +26,7 @@
 - Encrypted local vault for saved passwords (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock
 - SQL editor: syntax highlighting, formatting (F12), schema-aware autocomplete, run statement at cursor (F9), selection (Ctrl+F9) or everything (Shift+F9) including DELIMITER blocks and GO batches, cancel with Esc, confirmation before destructive statements, EXPLAIN plan tree, query history, snippets
 - Data grid: paged and sortable, filters or raw WHERE, inline editing saved in one transaction with SQL preview, export to CSV/TSV/fixed width/JSON/JSON Lines/XML/SQL INSERT/Markdown/HTML/XLSX, import of CSV/JSON/XML/Excel files, other connections and ODBC sources into any engine, data search, test-data generator
-- Schema: object browser, visual table designer with SQL preview, create/alter/rename/duplicate/truncate/drop
+- Schema: object browser, visual table designer with SQL preview, create/alter/rename/duplicate/truncate/drop tables; rename, truncate and empty MySQL/MariaDB and SQL Server databases and PostgreSQL schemas; create and edit views, routines and triggers on the SQL engines that have them
 - ER diagram across databases and connections (layered, force-directed or grid layout; crow's-foot edges; virtual relations; export to SVG and PNG)
 - Visual query builder with join suggestions from foreign keys and per-engine SQL dialects
 - Administration (MySQL/MariaDB unless noted): users and privileges, process list (also PostgreSQL, SQL Server and Oracle), server dashboard (all engines), backup/restore to .sql/.sql.gz, scheduled jobs; users, backup, schema and data synchronization on every SQL engine (no users on SQLite)
