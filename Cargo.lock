@@ -6061,6 +6061,7 @@ dependencies = [
  "russh",
  "rust_xlsxwriter",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "serde",
  "serde_json",
