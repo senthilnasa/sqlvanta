@@ -191,6 +191,34 @@ pub async fn run_statement(conn: &mut Conn, sql: &str, row_limit: usize, cancel:
     Ok((sets, affected, last_id, warnings, info, answered.elapsed()))
 }
 
+/// How long after the server's own limit the statement is killed, so that the
+/// server's clearer error comes first where it applies.
+const KILL_GRACE: Duration = Duration::from_millis(500);
+
+async fn run_within(conn: &mut Conn, timeout: Option<Duration>, sql: &str, row_limit: usize, cancel: &CancelToken) -> Result<Ran> {
+    let Some(limit) = timeout else { return run_statement(conn, sql, row_limit, cancel).await };
+    let (opts, id) = (conn.opts().clone(), conn.id());
+    let run = run_statement(conn, sql, row_limit, cancel);
+    tokio::pin!(run);
+    if let Ok(done) = tokio::time::timeout(limit + KILL_GRACE, &mut run).await {
+        return done;
+    }
+    // Awaited before the next statement starts, so it cannot hit that one.
+    let killed = kill_from_outside(opts, id).await;
+    let secs = limit.as_secs();
+    run.await.map_err(|e| match &killed {
+        Ok(()) if !e.is_connection_lost() => Error::invalid(format!("The statement timed out after {secs} s and was stopped ({e})")),
+        _ => e,
+    })
+}
+
+async fn kill_from_outside(opts: mysql_async::Opts, id: u32) -> Result<()> {
+    let mut other = Conn::new(opts).await?;
+    other.query_drop(format!("KILL QUERY {id}")).await?;
+    other.disconnect().await?;
+    Ok(())
+}
+
 /// Let the server read the file named in the user's `LOAD DATA LOCAL INFILE`
 /// statement, and only that one. Any other request for a local file is refused.
 async fn allow_infile(conn: &mut Conn, path: &str) -> Result<()> {
@@ -215,6 +243,20 @@ fn refuse_infile(conn: &mut Conn) {
 /// `on_progress` is called after each statement with `(done, total)`.
 pub async fn execute_script(
     conn: &mut Conn,
+    script: &str,
+    opts: &ExecOptions,
+    cancel: &CancelToken,
+    on_progress: impl FnMut(usize, usize),
+) -> Vec<StatementOutcome> {
+    execute_script_within(conn, None, script, opts, cancel, on_progress).await
+}
+
+/// [`execute_script`] with a time limit per statement. The server's own limit
+/// stops only some statements (on MySQL nothing but `SELECT`), so one that is
+/// still running after it is killed from a second connection.
+pub async fn execute_script_within(
+    conn: &mut Conn,
+    timeout: Option<Duration>,
     script: &str,
     opts: &ExecOptions,
     cancel: &CancelToken,
@@ -259,7 +301,7 @@ pub async fn execute_script(
             if let Some(s) = super::ops::Saved::before(conn, &st.sql).await {
                 saved = Some(s);
             }
-            run_statement(conn, &st.sql, opts.row_limit, cancel).await
+            run_within(conn, timeout, &st.sql, opts.row_limit, cancel).await
         };
         outcome.duration = started.elapsed();
         match res {

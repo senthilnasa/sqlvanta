@@ -200,7 +200,8 @@ impl LiteSession {
 
     /// A handle to the session's connection (all handles share it).
     pub async fn conn(&self) -> Result<LiteConn> {
-        Ok(LiteConn { db: self.db.clone(), current: "main".into(), version: (self.info.major, self.info.minor, self.info.patch) })
+        let version = (self.info.major, self.info.minor, self.info.patch);
+        Ok(LiteConn { db: self.db.clone(), current: "main".into(), version, timeout: None })
     }
 
     /// A connection of its own on the same file, so that a dump or restore has
@@ -264,6 +265,41 @@ pub struct LiteConn {
     db: Shared,
     current: String,
     version: (u16, u16, u16),
+    /// How long a statement of a script may run.
+    timeout: Option<Duration>,
+}
+
+/// Run `f`, interrupting the connection when it takes longer than `limit`.
+/// Returns whether that happened. Call it with the connection locked: the
+/// watching thread has ended when it returns, so it cannot stop a later
+/// statement.
+fn within<T>(c: &Connection, limit: Option<Duration>, f: impl FnOnce() -> Result<T>) -> (Result<T>, bool) {
+    let Some(limit) = limit else { return (f(), false) };
+    let interrupt = c.get_interrupt_handle();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(move || {
+            let mut wait = limit;
+            let mut fired = false;
+            // Repeated: an interrupt between two steps is lost.
+            while finished.recv_timeout(wait) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                interrupt.interrupt();
+                fired = true;
+                wait = Duration::from_millis(50);
+            }
+            fired
+        });
+        let result = f();
+        drop(done);
+        let fired = watcher.join().unwrap_or(false);
+        (result, fired)
+    })
+}
+
+/// What to say about a statement stopped by its time limit.
+fn timed_out(limit: Duration, rolled_back: bool) -> Error {
+    let note = if rolled_back { " The open transaction was rolled back." } else { "" };
+    Error::invalid(format!("The statement timed out after {} s and was stopped.{note}", limit.as_secs()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1845,6 +1881,54 @@ impl LiteConn {
         1
     }
 
+    pub(crate) fn with_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The pragmas that only report a setting.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        const PRAGMAS: [&str; 25] = [
+            "application_id",
+            "auto_vacuum",
+            "automatic_index",
+            "busy_timeout",
+            "cache_size",
+            "cell_size_check",
+            "defer_foreign_keys",
+            "encoding",
+            "foreign_keys",
+            "freelist_count",
+            "journal_mode",
+            "journal_size_limit",
+            "legacy_alter_table",
+            "locking_mode",
+            "max_page_count",
+            "mmap_size",
+            "page_count",
+            "page_size",
+            "recursive_triggers",
+            "schema_version",
+            "secure_delete",
+            "synchronous",
+            "temp_store",
+            "user_version",
+            "wal_autocheckpoint",
+        ];
+        blocking(&self.db, |c| {
+            let mut out = Vec::new();
+            for name in PRAGMAS {
+                // Some have no value for some databases (mmap_size in memory).
+                let value = c.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, SqlValue>(0));
+                if let Ok(value) = value {
+                    out.push((name.to_string(), value_to_string(value)));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Run `f` with the database locked, on a blocking thread.
     pub(crate) async fn locked<T: Send + 'static>(&self, f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static) -> Result<T> {
         blocking(&self.db, f).await
@@ -1883,12 +1967,20 @@ impl LiteConn {
             };
             let (db, sql, cancel2) = (self.db.clone(), st.sql.clone(), cancel.clone());
             let (row_limit, read_only) = (opts.row_limit, opts.read_only);
+            let timeout = self.timeout;
             let res = tokio::task::spawn_blocking(move || {
                 if read_only && !is_read_only(&sql) {
                     return Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"));
                 }
                 let g = lock(&db);
-                run_one(&g, &sql, row_limit, &cancel2, read_only)
+                let in_transaction = !g.is_autocommit();
+                let (result, expired) = within(&g, timeout, || run_one(&g, &sql, row_limit, &cancel2, read_only));
+                match (result, timeout) {
+                    (Err(e), Some(limit)) if expired && e.server_code() == Some(SQLITE_INTERRUPT) && !cancel2.is_cancelled() => {
+                        Err(timed_out(limit, in_transaction && g.is_autocommit()))
+                    }
+                    (result, _) => result,
+                }
             })
             .await
             .map_err(join_err)

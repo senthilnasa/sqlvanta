@@ -1572,6 +1572,35 @@ impl MsConn {
         self.exec(&format!("KILL {id}")).await
     }
 
+    /// Server properties, then the settings in use from `sys.configurations`.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        const PROPERTIES: [&str; 10] = [
+            "ServerName",
+            "MachineName",
+            "Edition",
+            "ProductVersion",
+            "ProductLevel",
+            "Collation",
+            "IsClustered",
+            "IsHadrEnabled",
+            "IsIntegratedSecurityOnly",
+            "IsFullTextInstalled",
+        ];
+        let properties = PROPERTIES
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("SELECT {i} AS o, N'{p}' AS name, CAST(SERVERPROPERTY(N'{p}') AS nvarchar(256)) AS value"))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let sql = format!(
+            "SELECT name, value FROM ({properties} UNION ALL \
+             SELECT {}, name, CAST(value_in_use AS nvarchar(256)) FROM sys.configurations) AS v ORDER BY o, name",
+            PROPERTIES.len()
+        );
+        let rows = self.fetch(&sql, &[]).await?;
+        Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
+    }
+
     /// A few server counters for dashboards, as `(name, value)`.
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();

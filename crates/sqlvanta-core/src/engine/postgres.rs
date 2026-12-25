@@ -1496,6 +1496,12 @@ impl PgConn {
         }
     }
 
+    /// The settings of `pg_settings` with their units.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        let rows = self.rows("SELECT name, current_setting(name) FROM pg_settings ORDER BY name", &[]).await?;
+        Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
+    }
+
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
         let r = self

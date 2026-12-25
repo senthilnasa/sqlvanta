@@ -467,7 +467,7 @@ async fn load(
     let records = reader::open(&path, file)?;
     let columns = records.columns.clone();
     let job = TargetTable { name: table.into(), mapping: mapping.to_vec(), ..Default::default() };
-    let mut conn = Connection::MySql(s.dedicated().await?);
+    let mut conn = Connection::MySql(s.dedicated().await?.into());
     import_table(&mut conn, db, &job, &columns, RowSource::from(records), opts, cancel, &mut |_| {}).await
 }
 
