@@ -145,9 +145,14 @@ impl Transfer {
                 }
                 Transfer::Import { file, incoming, chosen, phrase, error } => {
                     ui.label(file.display().to_string());
-                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for (p, on) in incoming.connections.iter().zip(chosen.iter_mut()) {
                             ui.checkbox(on, format!("{}  ({})", p.name, p.display_target()));
+                            ui.indent(p.id, |ui| {
+                                for line in import_details(p) {
+                                    ui.add(egui::Label::new(RichText::new(line).small().color(theme::muted(ui))).wrap());
+                                }
+                            });
                         }
                     });
                     if incoming.has_passwords() {
@@ -193,6 +198,28 @@ impl Transfer {
     }
 }
 
+/// What an imported connection brings along besides its address.
+fn import_details(p: &ConnectionProfile) -> Vec<String> {
+    let mut out = vec![format!("Sign-in: {}. Encryption: {}", p.auth_kind().label(p.engine), p.ssl_mode.label_for(p.engine))];
+    let key = |out: &mut Vec<String>, what: &str, path: &str| {
+        if !path.trim().is_empty() {
+            out.push(format!("{what}: {path}"));
+        }
+    };
+    if p.ssh.enabled {
+        out.push(format!("SSH tunnel: {}@{}:{}", p.ssh.username, p.ssh.host, p.ssh.port));
+        key(&mut out, "SSH key file", &p.ssh.key_path);
+        for j in &p.ssh.jumps {
+            out.push(format!("Jump host: {}@{}:{}", j.username, j.host, j.port));
+            key(&mut out, "Jump host key file", &j.key_path);
+        }
+    }
+    key(&mut out, "Client key file", &p.ssl_key_path);
+    key(&mut out, "Google key file", &p.auth_options.google_key_file);
+    key(&mut out, "Runs after connecting", &p.init_sql);
+    out
+}
+
 fn secrets_of(list: &[ConnectionProfile], vault: Option<&Vault>) -> Secrets {
     let mut out = Secrets::new();
     for p in list {
@@ -223,4 +250,20 @@ fn store_incoming(
     }
     store.save().map_err(|e| e.to_string())?;
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_shows_what_runs_and_which_key_is_used() {
+        let mut p = ConnectionProfile { init_sql: "DELETE FROM t".into(), ..Default::default() };
+        p.ssh.enabled = true;
+        p.ssh.key_path = "C:/keys/id".into();
+        let text = import_details(&p).join("\n");
+        for want in ["Sign-in: Password", "SSH key file: C:/keys/id", "Runs after connecting: DELETE FROM t"] {
+            assert!(text.contains(want), "{want} in {text}");
+        }
+    }
 }

@@ -2,7 +2,9 @@
 
 use egui::RichText;
 use sqlvanta_core::engine::Session;
+use sqlvanta_core::jobs::secret;
 use sqlvanta_core::profile::{ConnectionProfile, EngineKind, MongoMechanism, Secret, SslMode};
+use sqlvanta_core::shared::Review;
 use sqlvanta_core::store::ProfileStore;
 use sqlvanta_core::vault::Vault;
 use uuid::Uuid;
@@ -46,6 +48,8 @@ pub struct ConnectionManager {
     team_ref: Option<TeamRef>,
     share_login: bool,
     conflict: bool,
+    /// Asking before a save changes the team file's login.
+    confirm_share: bool,
 }
 
 impl Default for ConnectionManager {
@@ -74,6 +78,7 @@ impl Default for ConnectionManager {
             team_ref: None,
             share_login: false,
             conflict: false,
+            confirm_share: false,
         }
     }
 }
@@ -116,12 +121,14 @@ impl ConnectionManager {
         self.error = None;
         self.team_ref = None;
         self.conflict = false;
+        self.confirm_share = false;
         self.ssh_import = SshImport::default();
     }
 
     fn select(&mut self, p: &ConnectionProfile, vault: Option<&Vault>) {
         self.team_ref = None;
         self.conflict = false;
+        self.confirm_share = false;
         self.ssh_import = SshImport::default();
         self.selected = Some(p.id);
         self.draft = p.clone();
@@ -186,14 +193,11 @@ impl ConnectionManager {
     }
 
     /// Keep the draft's secrets in the vault, unless it asks every time.
-    /// Passwords that are the team's own are left out, so that a change by the
-    /// team reaches this computer.
-    fn save_secrets(&self, vault: Option<&mut Vault>) -> Result<(), String> {
+    /// `connecting` = not the Save button, see [`team::own_entry`].
+    fn save_secrets(&self, vault: Option<&mut Vault>, connecting: bool) -> Result<(), String> {
         let Some(v) = vault else { return Ok(()) };
         let secrets = self.secrets();
-        let team = self.team_ref.map(|r| self.team.secrets(r)).unwrap_or_default();
-        // Passwords this computer publishes are not also kept as its own.
-        let published = self.share_login && !self.locked() && self.team_ref.is_some_and(|r| self.team.unlocked(r.attachment));
+        let theirs = self.team_ref.map(|r| self.team.secrets(r)).unwrap_or_default();
         let mut suffixes = self.draft.secret_suffixes();
         // Hops removed from the draft lose their entries too.
         if let Some(old) = self.saved.as_ref().filter(|o| o.id == self.draft.id) {
@@ -201,27 +205,52 @@ impl ConnectionManager {
         }
         for suffix in suffixes {
             let key = format!("{}{suffix}", self.draft.id);
-            match secrets.get(&suffix) {
-                Some(s) if self.draft.save_password && !published && team.get(&suffix) != Some(s) => {
-                    v.set(&key, s).map_err(|e| e.to_string())?
-                }
-                _ => v.remove(&key).map_err(|e| e.to_string())?,
+            let mine = secrets.get(&suffix);
+            // A personal connection is wholly the person's: an empty field forgets.
+            let connecting = connecting && self.team_ref.is_some();
+            let theirs = theirs.get(&suffix).map(|s| s.as_str());
+            match (team::own_entry(mine.map(|s| s.as_str()), theirs, self.draft.save_password, connecting), mine) {
+                (team::Own::Set, Some(s)) => v.set(&key, s).map_err(|e| e.to_string())?,
+                (team::Own::Remove, _) => v.remove(&key).map_err(|e| e.to_string())?,
+                _ => {}
             }
         }
         Ok(())
     }
 
-    fn save_team(&mut self, ctx: &egui::Context, r: TeamRef, vault: Option<&mut Vault>) -> Result<(), String> {
+    /// Keep the person's own parts of the team connection shown. Never writes
+    /// to the team file.
+    fn save_own(&mut self, r: TeamRef, vault: Option<&mut Vault>, connecting: bool) -> Result<(), String> {
         if !self.team.accepted(r) {
             return Err("Review and accept the team connection first".into());
         }
-        let changed = !self.locked() && self.team.differs(r, &self.draft, self.share_login);
-        // A changed secret of a shared login goes to the file too.
-        let open = self.share_login && self.team.unlocked(r.attachment);
-        let rotated = !self.locked() && open && self.secrets() != self.team.secrets(r);
         self.team.save_personal(r, &self.draft);
-        self.save_secrets(vault)?;
-        if changed || rotated {
+        self.save_secrets(vault, connecting)
+    }
+
+    /// What a save would change in the shared login of the team file.
+    fn login_changes(&self, r: TeamRef) -> Vec<String> {
+        // While the passphrase is closed, publishing a login is refused anyway.
+        if self.locked() || (self.share_login && !self.team.unlocked(r.attachment)) {
+            return Vec::new();
+        }
+        let Some(entry) = self.team.entry(r) else { return Vec::new() };
+        let shared = self.team.file_secrets(r).unwrap_or_default();
+        team::login_changes(entry, &self.draft, self.share_login, &self.secrets(), &shared)
+    }
+
+    /// The Save button on a team connection: write it to the file, asking first
+    /// when that would change the shared login.
+    fn save_team(&mut self, ctx: &egui::Context, r: TeamRef, vault: Option<&mut Vault>) -> Result<(), String> {
+        self.save_own(r, vault, false)?;
+        if self.locked() {
+            return Ok(());
+        }
+        if !self.login_changes(r).is_empty() {
+            self.confirm_share = true;
+            return Ok(());
+        }
+        if self.team.differs(r, &self.draft, self.share_login) {
             if self.team.busy() {
                 return Err("The team file is still being written".into());
             }
@@ -230,12 +259,66 @@ impl ConnectionManager {
         Ok(())
     }
 
-    fn save(&mut self, ctx: &egui::Context, store: &mut ProfileStore, vault: Option<&mut Vault>) -> Result<(), String> {
+    /// Save to the file but leave its shared user names and passwords alone.
+    fn publish_without_login(&mut self, ctx: &egui::Context, r: TeamRef) -> Result<(), String> {
+        let Some(entry) = self.team.entry(r).cloned() else { return Ok(()) };
+        let share = team::shares_login(&entry);
+        let mut draft = self.draft.clone();
+        if share {
+            draft.username = entry.connection.username.clone();
+            draft.ssh.username = entry.connection.ssh.username.clone();
+            for j in &mut draft.ssh.jumps {
+                if let Some(old) = entry.connection.ssh.jumps.iter().find(|o| o.id == j.id) {
+                    j.username = old.username.clone();
+                }
+            }
+        }
+        self.team.publish(ctx, r, &draft, self.team.file_secrets(r)?, share)
+    }
+
+    /// The question asked before the team file's login changes.
+    fn confirm_share_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(r) = self.team_ref.filter(|_| self.confirm_share) else { return };
+        let changes = self.login_changes(r);
+        let Some(a) = self.team.attachment(r.attachment).filter(|_| !changes.is_empty()) else {
+            self.confirm_share = false;
+            return;
+        };
+        let file = format!("Save to the team file “{}” ({})? Everyone who opens it is affected:", a.name, a.path.display());
+        ui.label(RichText::new(file).color(theme::warning()));
+        egui::ScrollArea::vertical().id_salt("share-changes").max_height(70.0).show(ui, |ui| {
+            for line in &changes {
+                ui.label(format!("• {line}"));
+            }
+        });
+        let mut result = None;
+        ui.horizontal(|ui| {
+            if ui.button("Share and save").clicked() {
+                result = Some(self.team.publish(ui.ctx(), r, &self.draft, self.secrets(), self.share_login));
+            }
+            if ui.button("Save, keep the shared login").clicked() {
+                result = Some(self.publish_without_login(ui.ctx(), r));
+            }
+            if ui.button("Cancel").clicked() {
+                self.confirm_share = false;
+            }
+        });
+        if let Some(result) = result {
+            self.confirm_share = false;
+            if let Err(e) = result {
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// Save the draft. `connecting` (the Connect button) keeps only the
+    /// person's own parts of a team connection.
+    fn save(&mut self, ctx: &egui::Context, store: &mut ProfileStore, vault: Option<&mut Vault>, connecting: bool) -> Result<(), String> {
         self.draft.validate().map_err(|e| e.to_string())?;
         if let Some(r) = self.team_ref {
-            return self.save_team(ctx, r, vault);
+            return if connecting { self.save_own(r, vault, true) } else { self.save_team(ctx, r, vault) };
         }
-        self.save_secrets(vault)?;
+        self.save_secrets(vault, connecting)?;
         let mut kept = self.draft.clone();
         kept.ssh.jumps.iter_mut().for_each(|j| j.secret = Secret::default());
         self.saved = Some(kept.clone());
@@ -317,7 +400,7 @@ impl ConnectionManager {
                 let connect =
                     ui.add_enabled(ready, egui::Button::new("Connect").min_size(big).stroke(egui::Stroke::new(1.5, theme::ACCENT)));
                 if connect.clicked() || (enter && ready && !self.team.window) {
-                    match self.save(ctx, store, vault.as_deref_mut()) {
+                    match self.save(ctx, store, vault.as_deref_mut(), true) {
                         Ok(()) => action = Some(self.connect_action()),
                         Err(e) => self.error = Some(e),
                     }
@@ -396,9 +479,10 @@ impl ConnectionManager {
                 self.naming = true;
             }
             if b(true, "Save") {
-                match self.save(&ctx, store, vault.as_deref_mut()) {
-                    // A write to a team file reports for itself when it is done.
-                    Ok(()) if self.team_ref.is_some() && self.team.busy() => {}
+                match self.save(&ctx, store, vault.as_deref_mut(), false) {
+                    // A write to a team file reports for itself when it is done,
+                    // and one that waits for an answer is not saved yet.
+                    Ok(()) if self.team_ref.is_some() && (self.team.busy() || self.confirm_share) => {}
                     Ok(()) => toasts.success(format!("Saved “{}”", self.draft.name)),
                     Err(e) => self.error = Some(e),
                 }
@@ -427,9 +511,11 @@ impl ConnectionManager {
                         if let Err(e) = store.save() {
                             self.error = Some(e.to_string());
                         }
-                        if let Some(v) = vault {
-                            for suffix in self.draft.secret_suffixes() {
-                                let _ = v.remove(&format!("{id}{suffix}"));
+                        // The draft may have lost jump hosts that have entries.
+                        for p in self.saved.iter().filter(|p| p.id == id).chain([&self.draft]) {
+                            match vault.as_deref_mut() {
+                                Some(v) => team::forget_secrets(p, v, secret::delete),
+                                None => team::forget_stored(p, secret::delete),
                             }
                         }
                         self.new_profile();
@@ -536,11 +622,22 @@ impl ConnectionManager {
             Some(team::Event::Saved(rev)) => {
                 if let Some(r) = &mut self.team_ref {
                     r.rev = rev;
+                    let r = *r;
+                    // What is now in the file is no longer kept as the person's own.
+                    if let Err(e) = self.save_own(r, vault.as_deref_mut(), true) {
+                        self.error = Some(e);
+                    }
                 }
                 self.conflict = false;
             }
             Some(team::Event::Conflict) => self.conflict = true,
-            Some(team::Event::Deleted) => self.new_profile(),
+            Some(team::Event::Deleted) => {
+                match vault.as_deref_mut() {
+                    Some(v) => team::forget_secrets(&self.draft, v, secret::delete),
+                    None => team::forget_stored(&self.draft, secret::delete),
+                }
+                self.new_profile();
+            }
             None => {}
         }
         self.team.open_remembered(ctx, vault.as_deref());
@@ -566,18 +663,25 @@ impl ConnectionManager {
     fn team_banner(&mut self, ui: &mut egui::Ui, vault: Option<&Vault>) -> f32 {
         let Some(r) = self.team_ref else { return 0.0 };
         let top = ui.cursor().top();
+        self.confirm_share_ui(ui);
         let Some(a) = self.team.attachment(r.attachment) else { return 0.0 };
         let (name, editable) = (a.name.clone(), a.editable);
         let entry = self.team.entry(r).cloned();
         if !self.team.accepted(r) {
-            let target = entry.as_ref().map(|e| format!("{}:{}", e.connection.host, e.connection.port)).unwrap_or_default();
-            ui.colored_label(theme::warning(), format!("From the team file “{name}”: new or changed. It connects to {target}."));
-            let mut accept = false;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Check the Server, SSH and Advanced pages, then").small());
-                accept = ui.button("Accept these settings").clicked();
-            });
-            if accept {
+            let review = a_review(&self.team, r);
+            ui.colored_label(theme::warning(), format!("From the team file “{name}”: new or changed. Check before accepting."));
+            egui::ScrollArea::vertical().id_salt("team-review").max_height(150.0).show(ui, |ui| review_ui(ui, &review));
+            // Accepting a new destination is what lets saved passwords go there.
+            let own = |key: String| vault.is_some_and(|v| v.get(&key).ok().flatten().is_some());
+            let id = self.draft.id;
+            let saved = self.draft.secret_suffixes().iter().any(|s| own(format!("{id}{s}")));
+            let resend = review.new_destination && saved;
+            if resend {
+                let note = "The server or SSH host is new: accepting sends your saved passwords there when you connect.";
+                ui.colored_label(theme::danger(), note);
+            }
+            let label = if resend { "Accept and use my saved passwords" } else { "Accept these settings" };
+            if ui.button(label).clicked() {
                 self.team.accept(r);
                 if let Some(p) = self.saved.clone() {
                     self.select_team(r, &p, vault);
@@ -600,7 +704,11 @@ impl ConnectionManager {
                 Some((fresh, _)) if mine => {
                     self.team_ref = Some(fresh);
                     self.conflict = false;
-                    if let Err(e) = self.team.publish(ui.ctx(), fresh, &self.draft, self.secrets(), self.share_login) {
+                    // Their change is being overwritten, so there is nothing
+                    // to agree to first; a change of the login is still asked.
+                    if !self.login_changes(fresh).is_empty() {
+                        self.confirm_share = true;
+                    } else if let Err(e) = self.team.publish(ui.ctx(), fresh, &self.draft, self.secrets(), self.share_login) {
                         self.error = Some(e);
                     }
                 }
@@ -827,9 +935,12 @@ impl ConnectionManager {
             ui.add_enabled_ui(!locked, |ui| {
                 let oracle = d.engine == EngineKind::Oracle;
                 let shown = if oracle && d.ssl_mode == SslMode::Preferred { SslMode::Disabled } else { d.ssl_mode };
-                egui::ComboBox::from_id_salt("ssl").selected_text(shown.label()).width(220.0).show_ui(ui, |ui| {
-                    for m in modes.iter().copied().filter(|m| !oracle || *m != SslMode::Preferred) {
-                        ui.selectable_value(&mut d.ssl_mode, m, m.label());
+                let engine = d.engine;
+                egui::ComboBox::from_id_salt("ssl").selected_text(shown.label_for(engine)).width(260.0).show_ui(ui, |ui| {
+                    // Oracle encrypts only with a checked certificate.
+                    let unchecked = [SslMode::Preferred, SslMode::Required];
+                    for m in modes.iter().copied().filter(|m| !oracle || !unchecked.contains(m)) {
+                        ui.selectable_value(&mut d.ssl_mode, m, m.label_for(engine));
                     }
                 });
             });
@@ -861,6 +972,14 @@ impl ConnectionManager {
             "The cipher is negotiated by the built-in TLS library (TLS 1.2 and 1.3); it cannot be chosen per connection."
         };
         ui.label(RichText::new(note).small().color(theme::muted(ui)));
+        if d.ssl_mode == SslMode::VerifyCa && d.ssl_ca_path.trim().is_empty() {
+            let note = "Without a CA file (or wallet) the host name is checked too.";
+            ui.label(RichText::new(note).small().color(theme::muted(ui)));
+        }
+        if d.ssh.enabled && !d.engine.is_sql() {
+            let note = "Through an SSH tunnel this driver cannot check the server's host name.";
+            ui.label(RichText::new(note).small().color(theme::muted(ui)));
+        }
     }
 
     fn advanced_tab(&mut self, ui: &mut egui::Ui) {
@@ -928,6 +1047,25 @@ impl ConnectionManager {
         let b = ui.add(egui::TextEdit::multiline(&mut d.notes).desired_rows(2).desired_width(f32::INFINITY));
         self.multiline_focus = a.has_focus() || b.has_focus();
     }
+}
+
+fn a_review(team: &TeamHub, r: TeamRef) -> Review {
+    let found = team.attachment(r.attachment).zip(team.entry(r));
+    found.map(|(a, e)| a.review(e)).unwrap_or_default()
+}
+
+/// What changed, then everything that decides where the connection goes.
+fn review_ui(ui: &mut egui::Ui, review: &Review) {
+    for (label, old, new) in &review.changes {
+        ui.label(RichText::new(format!("Changed {label}: was “{old}”, now “{new}”")).strong());
+    }
+    egui::Grid::new("review").num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
+        for (label, value) in review.details.iter().filter(|d| d.1 != "none") {
+            ui.label(RichText::new(*label).small().color(theme::muted(ui)));
+            ui.add(egui::Label::new(RichText::new(value).small()).wrap());
+            ui.end_row();
+        }
+    });
 }
 
 /// Without the secrets held in memory, for comparing.

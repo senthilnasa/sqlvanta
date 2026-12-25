@@ -56,7 +56,7 @@ fn client(profile: &ConnectionProfile, password: &str, db: u32) -> Result<Client
     let host = profile.host.trim().to_string();
     let addr = match profile.ssl_mode {
         SslMode::Disabled => ConnectionAddr::Tcp(host, profile.port),
-        mode => ConnectionAddr::TcpTls { host, port: profile.port, insecure: mode == SslMode::Preferred, tls_params: None },
+        mode => ConnectionAddr::TcpTls { host, port: profile.port, insecure: !mode.verifies(), tls_params: None },
     };
     let mut settings = RedisConnectionInfo::default().set_db(db.into());
     if !profile.username.trim().is_empty() {
@@ -69,7 +69,7 @@ fn client(profile: &ConnectionProfile, password: &str, db: u32) -> Result<Client
     let read = |path: &str| std::fs::read(path).map_err(|e| Error::invalid(format!("Cannot read {path}: {e}")));
     let ca = profile.ssl_ca_path.trim();
     let cert = profile.ssl_cert_path.trim();
-    let custom = profile.ssl_mode != SslMode::Disabled && profile.ssl_mode != SslMode::Preferred && !ca.is_empty();
+    let custom = profile.ssl_mode.verifies() && !ca.is_empty();
     if profile.ssl_mode != SslMode::Disabled && (custom || !cert.is_empty()) {
         let client_tls = match cert.is_empty() {
             true => None,
@@ -77,7 +77,7 @@ fn client(profile: &ConnectionProfile, password: &str, db: u32) -> Result<Client
         };
         let root_cert = custom.then(|| read(ca)).transpose()?;
         let mut built = Client::build_with_tls(info, TlsCertificates { client_tls, root_cert }).map_err(err)?;
-        if profile.ssl_mode == SslMode::Preferred {
+        if !profile.ssl_mode.verifies() {
             // Keep the certificate unchecked when only a client one is given.
             let mut info = built.get_connection_info().clone();
             let mut addr = info.addr().clone();

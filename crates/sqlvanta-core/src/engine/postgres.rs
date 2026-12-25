@@ -190,7 +190,7 @@ fn tls_config(profile: &ConnectionProfile) -> Result<rustls::ClientConfig> {
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
     let builder = match profile.ssl_mode {
-        SslMode::VerifyIdentity => builder.with_root_certificates(root_store(profile)?),
+        _ if profile.checks_host_name() => builder.with_root_certificates(root_store(profile)?),
         SslMode::VerifyCa => {
             let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(root_store(profile)?), provider)
                 .build()
@@ -228,12 +228,13 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
     let target = target_of(profile);
     let timeout = Duration::from_secs(profile.connect_timeout_secs.max(1));
     let mut cfg = Config::new();
-    cfg.host(profile.host.trim())
-        .port(profile.port)
-        .user(profile.username.trim())
-        .dbname(database_of(profile))
-        .application_name("SQLvanta")
-        .connect_timeout(timeout);
+    // Through a tunnel: connect to its local end, but check the certificate
+    // against the real server's name.
+    match (&profile.via_tunnel, profile.host.trim().parse::<std::net::IpAddr>()) {
+        (Some((name, _)), Ok(local)) => cfg.host(name).hostaddr(local),
+        _ => cfg.host(profile.host.trim()),
+    };
+    cfg.port(profile.port).user(profile.username.trim()).dbname(database_of(profile)).application_name("SQLvanta").connect_timeout(timeout);
     // Tokens and Kerberos: what is sent is made for this connection.
     let secret = crate::auth::secret(profile, password).await?;
     if !secret.is_empty() {

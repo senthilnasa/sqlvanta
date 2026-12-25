@@ -114,7 +114,7 @@ enum Enc {
 fn encryption_for(mode: SslMode) -> Enc {
     match mode {
         SslMode::Disabled => Enc::Off,
-        SslMode::Preferred => Enc::TrustAll,
+        SslMode::Preferred | SslMode::Required => Enc::TrustAll,
         SslMode::VerifyCa | SslMode::VerifyIdentity => Enc::Verify,
     }
 }
@@ -134,7 +134,9 @@ fn auth_method(p: &ConnectionProfile, secret: &str) -> AuthMethod {
 fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     let p = &link.profile;
     let mut cfg = Config::new();
-    cfg.host(p.host.trim());
+    // The name the certificate must carry: the real server, also through a
+    // tunnel. The TCP connection is made separately, see `address`.
+    cfg.host(p.endpoint().0);
     cfg.port(p.port);
     let db = p.first_database();
     if !db.is_empty() {
@@ -163,12 +165,21 @@ fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     cfg
 }
 
+/// Where to open the TCP connection.
+fn address(p: &ConnectionProfile) -> (String, u16) {
+    let host = match p.host.trim() {
+        "." => "localhost",
+        h => h,
+    };
+    (host.to_string(), p.port)
+}
+
 async fn connect_once(link: &Link, enc: Enc) -> std::result::Result<MsClient, OpenErr> {
     let secret = crate::auth::secret(&link.profile, &link.password).await.map_err(OpenErr::Auth)?;
     let cfg = build_config(link, &secret, enc);
-    let addr = cfg.get_addr();
+    let addr = address(&link.profile);
     let work = async {
-        let tcp = TcpStream::connect(&addr).await.map_err(|e| OpenErr::Tcp(e.to_string()))?;
+        let tcp = TcpStream::connect((addr.0.as_str(), addr.1)).await.map_err(|e| OpenErr::Tcp(e.to_string()))?;
         let _ = tcp.set_nodelay(true);
         Client::connect(cfg, tcp.compat_write()).await.map_err(OpenErr::Tds)
     };
@@ -3021,6 +3032,7 @@ mod tests {
     fn ssl_mode_mapping() {
         assert!(encryption_for(SslMode::Disabled) == Enc::Off);
         assert!(encryption_for(SslMode::Preferred) == Enc::TrustAll);
+        assert!(encryption_for(SslMode::Required) == Enc::TrustAll);
         assert!(encryption_for(SslMode::VerifyCa) == Enc::Verify);
         assert!(encryption_for(SslMode::VerifyIdentity) == Enc::Verify);
     }
