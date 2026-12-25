@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::{plan_text, render_samples, Schema};
+use crate::db::meta::IndexInfo;
 use crate::db::{CancelToken, ExecOptions};
 use crate::engine::{Connection, Session};
 
@@ -16,8 +17,33 @@ pub async fn read_schema(session: Arc<Session>, db: String) -> Result<Arc<Schema
     let objects = c.list_objects(&db).await.map_err(e)?;
     let columns = c.all_columns(&db).await.map_err(e)?;
     let keys = c.all_foreign_keys(&db).await.unwrap_or_default();
+    let comments: std::collections::BTreeMap<String, String> = objects.tables.iter().map(|t| (t.name.clone(), t.comment.clone())).collect();
     let tables: Vec<String> = objects.tables.into_iter().map(|t| t.name).collect();
-    Ok(Arc::new(Schema::new(&tables, &objects.views, &columns, &keys)))
+    let mut schema = Schema::new(&tables, &objects.views, &columns, &keys);
+    for t in &mut schema.tables {
+        t.comment = comments.get(&t.name).cloned().unwrap_or_default();
+    }
+    Ok(Arc::new(schema))
+}
+
+/// The indexes of each table besides its primary key, by table; none for one
+/// that cannot be read.
+pub async fn read_indexes(session: Arc<Session>, db: String, tables: Vec<String>) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = tables.into_iter().map(|t| (t, Vec::new())).collect();
+    let Ok(mut c) = session.conn().await else { return out };
+    if c.use_database(&db).await.is_err() {
+        return out;
+    }
+    for (table, found) in &mut out {
+        let indexes = c.indexes(&db, table).await.unwrap_or_default();
+        *found = indexes.iter().filter(|i| !i.is_primary()).map(index_text).collect();
+    }
+    out
+}
+
+fn index_text(i: &IndexInfo) -> String {
+    let columns: Vec<&str> = i.columns.iter().map(|c| c.name.as_str()).collect();
+    format!("{}index {} ({})", if i.unique { "unique " } else { "" }, i.name, columns.join(", "))
 }
 
 /// A few rows of each table, by table. One that cannot be read, or is empty,

@@ -94,8 +94,10 @@ starts in well under a second.
 - Server information, slow log, clients with kill, pub/sub, ACL users, and export/import of keys as JSON.
 
 **AI assistant** (optional, off by default)
-- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones.
-- It sends your question, the SQL concerned and the names of the tables and columns involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement and "Explain table" in the object browser.
+- It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+- The model is picked from the server's own list or typed. Ollama is told how much to read, so a long request is never cut silently; you are told when something is shortened or left out.
+- Follows `HTTPS_PROXY` and `NO_PROXY`, and trusts the operating system's certificates.
 
 **Administration** (MySQL/MariaDB unless noted)
 - Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke.

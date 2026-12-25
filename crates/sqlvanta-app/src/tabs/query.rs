@@ -419,6 +419,7 @@ impl QueryTab {
         let mut tab = Self::new(server, saved.database, saved.sql, n);
         tab.saved_sql = saved.file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         tab.file = saved.file;
+        tab.assist.restore(saved.talk);
         if !saved.title.is_empty() {
             tab.title = saved.title;
         }
@@ -631,6 +632,7 @@ impl QueryTab {
             self.profile = Some(p);
         }
         self.outcomes = r.outcomes;
+        self.assist.fix = None;
         let rows = ctx.settings.page_size as u64;
         for (i, r) in self.results.drain(..).enumerate() {
             match self.charts.get_mut(i) {
@@ -1290,6 +1292,7 @@ impl QueryTab {
         });
         ui.separator();
         let mut jump = None;
+        let mut fix = None;
         let needle = self.msg_search.to_lowercase();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.outcomes.is_empty() {
@@ -1323,6 +1326,10 @@ impl QueryTab {
                         Some(e) => {
                             let code = o.error_code.as_ref().map(|c| format!("Error Code: {c}\n")).unwrap_or_default();
                             text(ui, RichText::new(format!("{code}{e}")).color(theme::danger()));
+                            let tip = "Opens the assistant on this statement and error. Nothing is sent until you press Send.";
+                            if ui.small_button("Fix with AI").on_hover_text(tip).clicked() {
+                                fix = Some((o.sql.clone(), e.clone()));
+                            }
                         }
                         None => {
                             let line = if sets.is_empty() {
@@ -1356,6 +1363,9 @@ impl QueryTab {
         });
         if let Some(j) = jump {
             self.editor.set_cursor(j);
+        }
+        if let Some((sql, error)) = fix {
+            self.assistant_fix(sql, error);
         }
     }
 
@@ -1611,7 +1621,13 @@ impl TabView for QueryTab {
         self.database.clone()
     }
     fn snapshot(&self) -> Option<SavedTab> {
-        Some(SavedTab { title: self.title.clone(), sql: self.sql.clone(), file: self.file.clone(), database: self.database.clone() })
+        Some(SavedTab {
+            title: self.title.clone(),
+            sql: self.sql.clone(),
+            file: self.file.clone(),
+            database: self.database.clone(),
+            talk: self.assist.saved(),
+        })
     }
     fn busy(&mut self) -> bool {
         self.run.working()
@@ -1782,6 +1798,7 @@ impl TabView for QueryTab {
             Cmd::ReloadCompletion => self.refresh_catalog(),
             Cmd::Rename(t) => self.title = t.clone(),
             Cmd::ToggleAssistant => self.toggle_assistant(),
+            Cmd::ExplainTable(table) => self.assistant_explain_table(table),
             Cmd::SetDatabase(d) => self.set_database(d.clone()),
         }
         true

@@ -74,7 +74,7 @@ impl SqlVantaApp {
             Recent::add(&self.data_dir, false, &p);
             w.counter += 1;
             let title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let saved = SavedTab { title, sql: text, file: Some(p), database: browser.database() };
+            let saved = SavedTab { title, sql: text, file: Some(p), database: browser.database(), ..Default::default() };
             tabs.push(browser.restore_tab(server, saved, w.counter));
         }
         for t in tabs {

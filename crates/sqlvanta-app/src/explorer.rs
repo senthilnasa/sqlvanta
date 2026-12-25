@@ -198,6 +198,7 @@ pub enum ObjCmd {
     Refresh,
     OpenTable,
     OpenTableNewTab,
+    ExplainTable,
     Paste(Paste),
     CreateDatabase,
     AlterDatabase,
@@ -1161,7 +1162,7 @@ impl Explorer {
                 });
                 ui.separator();
                 items!(ui, C::OpenTable, C::OpenTableNewTab, C::Create(ObjectKind::Table), C::Alter);
-                items!(ui, C::ManageIndexes, C::ForeignKeys);
+                items!(ui, C::ManageIndexes, C::ForeignKeys, C::ExplainTable);
                 ui.menu_button(crate::icons::indented("More table operations"), |ui| {
                     items!(ui, C::Rename, C::Truncate, C::Drop, C::ReorderColumns, C::Duplicate);
                     items!(ui, C::ViewProperties, C::ChangeType, C::Optimizer, C::DataGen, C::ShowCreate, C::CopyName);
@@ -1186,7 +1187,7 @@ impl Explorer {
             Node::Object(_, ObjectKind::View, _) => {
                 named!(C::OpenTable, "View data");
                 named!(C::OpenTableNewTab, "View data in new tab");
-                items!(ui, C::Paste(Paste::Select));
+                items!(ui, C::Paste(Paste::Select), C::ExplainTable);
                 ui.separator();
                 items!(ui, C::Create(ObjectKind::View));
                 named!(C::Alter, "Alter view");
@@ -1198,7 +1199,7 @@ impl Explorer {
             Node::Object(_, ObjectKind::MaterializedView, _) => {
                 named!(C::OpenTable, "View data");
                 named!(C::OpenTableNewTab, "View data in new tab");
-                items!(ui, C::Paste(Paste::Select));
+                items!(ui, C::Paste(Paste::Select), C::ExplainTable);
                 ui.separator();
                 named!(C::Drop, "Drop materialized view…");
                 items!(ui, C::ExportData, C::ShowCreate, C::CopyName, C::Refresh);
@@ -1346,6 +1347,7 @@ impl Explorer {
             ObjCmd::Users | ObjCmd::AddUser | ObjCmd::EditUser | ObjCmd::Privileges => caps.users,
             ObjCmd::Processes => caps.processlist,
             ObjCmd::CopyName => self.selected.name().is_some(),
+            ObjCmd::ExplainTable => sql && self.selected.table().is_some(),
         }
     }
 
@@ -1417,6 +1419,11 @@ impl Explorer {
                 }
             }
             ObjCmd::ViewProperties => actions.push(Action::ShowInfo { server: sid }),
+            ObjCmd::ExplainTable => {
+                if let Some((d, t, _)) = self.selected.table() {
+                    actions.push(Action::ExplainTable { server: sid, database: d.to_string(), table: t.to_string() });
+                }
+            }
             ObjCmd::Paste(kind) => {
                 if let Some((d, t, _)) = self.selected.table() {
                     let (session, d, t) = (s.session.clone(), d.to_string(), t.to_string());
@@ -1989,6 +1996,7 @@ pub fn describe(cmd: ObjCmd) -> (String, Option<Icon>, &'static str) {
         ObjCmd::Processes => ("Process list", None, ""),
         ObjCmd::Dashboard => ("Server dashboard", Some(Icon::Chart), ""),
         ObjCmd::CopyName => ("Copy name", None, ""),
+        ObjCmd::ExplainTable => ("Explain table with AI…", Some(Icon::Message), ""),
         ObjCmd::ChangeColour => ("Change object browser colour…", None, ""),
         ObjCmd::CollapseAll => ("Collapse all", None, "Shift+-"),
         ObjCmd::Disconnect => ("Disconnect", Some(Icon::Plug), "Ctrl+W"),

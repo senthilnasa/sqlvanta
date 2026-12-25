@@ -256,6 +256,23 @@ pub struct SavedTab {
     pub sql: String,
     pub file: Option<PathBuf>,
     pub database: Option<String>,
+    /// The assistant's conversation about this tab. It may hold data.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub talk: Vec<SavedTurn>,
+}
+
+/// One exchange with the assistant, as kept in a session file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTurn {
+    /// What the user asked for, as shown.
+    pub asked: String,
+    /// The message as it was sent.
+    pub sent: String,
+    pub answer: String,
+    /// How it ended, when not simply done.
+    pub note: String,
+    pub failed: bool,
 }
 
 /// One connection tab of a session. Passwords are not part of it: restoring
@@ -278,6 +295,13 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
+    /// Without the assistant's conversations: for a file the user saves
+    /// elsewhere and may pass on.
+    pub fn without_talk(mut self) -> Self {
+        self.connections.iter_mut().flat_map(|c| &mut c.tabs).for_each(|t| t.talk.clear());
+        self
+    }
+
     /// The automatically saved session in the data folder.
     pub fn path(dir: &Path) -> PathBuf {
         dir.join("session.json")
@@ -365,6 +389,14 @@ mod tests {
         let s = SessionFile { connections: vec![SavedConnection { name: "a".into(), tabs: vec![tab], ..Default::default() }], current: 0 };
         s.save(&path).unwrap();
         assert_eq!(SessionFile::load(&path).unwrap(), s);
+        // A file of an earlier version has no conversation; one is kept, and
+        // left out of a copy to pass on.
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("talk"));
+        let mut talked = s.clone();
+        talked.connections[0].tabs[0].talk = vec![SavedTurn { asked: "why".into(), answer: "4242".into(), ..Default::default() }];
+        talked.save(&path).unwrap();
+        assert_eq!(SessionFile::load(&path).unwrap(), talked);
+        assert_eq!(talked.without_talk(), s);
         for n in 0..12 {
             Recent::add(dir.path(), false, Path::new(&format!("{n}.sql")));
         }

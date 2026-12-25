@@ -7,9 +7,15 @@ const MAX_EVENT: usize = 4 * 1024 * 1024;
 pub struct Decoder {
     line: Vec<u8>,
     data: Option<String>,
+    /// Every line is an event of its own (newline-delimited JSON).
+    bare: bool,
 }
 
 impl Decoder {
+    pub fn lines() -> Self {
+        Self { bare: true, ..Self::default() }
+    }
+
     /// The data of the events completed by `bytes`; `Err` when one grows
     /// beyond reason.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>, ()> {
@@ -27,7 +33,11 @@ impl Decoder {
             }
             // A whole line: it can be decoded without cutting a character.
             let line = String::from_utf8_lossy(&self.line);
-            if line.is_empty() {
+            if self.bare {
+                if !line.trim().is_empty() {
+                    out.push(line.into_owned());
+                }
+            } else if line.is_empty() {
                 out.extend(self.data.take());
             } else if let Some(value) = line.strip_prefix("data:") {
                 let value = value.strip_prefix(' ').unwrap_or(value);
