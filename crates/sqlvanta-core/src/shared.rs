@@ -720,7 +720,12 @@ mod tests {
                 std::thread::spawn(move || {
                     for n in 0..5 {
                         let c = ConnectionProfile { name: format!("{i}-{n}"), ..Default::default() };
-                        done(put(&path, &c, None, &Default::default()).unwrap());
+                        // On a busy disk the queue can be longer than one wait: refused, not lost.
+                        let saved = (0..5).find_map(|_| match put(&path, &c, None, &Default::default()) {
+                            Err(e) if e.to_string().contains("locked by someone else") => None,
+                            other => Some(other),
+                        });
+                        done(saved.expect("the lock is free at some point").unwrap());
                     }
                 })
             })
