@@ -177,7 +177,7 @@ pub fn preview(d: Dialect, statements: &[Stmt]) -> String {
         if let Some(db) = s.database.as_deref().filter(|db| current != Some(db)) {
             match d {
                 Dialect::SqlServer => out.push_str(&format!("USE {};\n", d.quote_ident(db))),
-                _ => out.push_str(&format!("-- in database {db}\n")),
+                _ => out.push_str(&format!("-- in database {}\n", crate::sql::comment_text(db))),
             }
             current = Some(db);
         }

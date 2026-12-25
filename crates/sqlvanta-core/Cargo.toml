@@ -38,7 +38,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 webpki-roots = "1"
-rusqlite = { version = "0.44", features = ["bundled", "backup", "column_decltype", "column_metadata"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "column_decltype", "column_metadata", "hooks"] }
 # Oracle: ODPI-C, which loads Oracle Instant Client at run time.
 oracle = "0.6.3"
 tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls", "chrono", "winauth"] }

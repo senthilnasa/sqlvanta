@@ -766,7 +766,8 @@ impl DataDiff {
     pub fn script(&self) -> String {
         let mut stmts: Vec<&DataStatement> = self.statements.iter().collect();
         stmts.sort_by_key(|s| s.op);
-        let mut out = format!("-- Data synchronisation for {}\n", Dialect::MySql.qualified(&self.target_db, &self.table));
+        let mut out =
+            format!("-- Data synchronisation for {}\n", crate::sql::comment_text(&Dialect::MySql.qualified(&self.target_db, &self.table)));
         if self.truncated {
             out.push_str("-- WARNING: statement list truncated\n");
         }

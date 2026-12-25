@@ -36,7 +36,8 @@ use crate::db::{CancelToken, Session};
 use crate::engine::Session as AnySession;
 use crate::profile::EngineKind;
 use crate::sql::classify::leading_keywords;
-use crate::sql::splitter::StreamSplitter;
+use crate::sql::classify::strip_leading_comments;
+use crate::sql::splitter::{check_statement_size, comment_text, read_line_capped, StreamSplitter, MAX_STATEMENT_BYTES};
 use crate::sql::{qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
@@ -622,6 +623,9 @@ async fn dump_into(
     let mut conn = session.dedicated().await?;
     conn.query_drop("SET NAMES utf8mb4").await?;
     conn.query_drop("SET time_zone = '+00:00'").await?;
+    // `SHOW CREATE` follows the session's mode; the dump is restored without
+    // ANSI_QUOTES or NO_BACKSLASH_ESCAPES, so it has to be read without them.
+    conn.query_drop("SET SESSION sql_mode = ''").await?;
     conn.query_drop("SET SESSION group_concat_max_len = 1048576").await.ok();
     let mut stats = DumpStats::default();
     for (on, sql) in
@@ -677,7 +681,7 @@ async fn dump_other(
             "-- SQLvanta {} dump\n-- Server: {} {}\n-- Date: {}\n\n",
             env!("CARGO_PKG_VERSION"),
             kind.label(),
-            session.info().version,
+            comment_text(&session.info().version),
             chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
         );
     }
@@ -736,7 +740,7 @@ async fn dump_inner(
         intro = format!(
             "-- SQLvanta {} dump\n-- Server: {}\n-- Date: {}\n\n",
             env!("CARGO_PKG_VERSION"),
-            session.info.version,
+            comment_text(&session.info.version),
             chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
         );
     }
@@ -755,7 +759,7 @@ async fn dump_inner(
         if opts.create_database || opts.use_database {
             sink.file(&format!("database_{db}"), None)?;
         }
-        sink.w(&format!("--\n-- Database: {}\n--\n\n", db.replace(['\n', '\r'], " ")))?;
+        sink.w(&format!("--\n-- Database: {}\n--\n\n", comment_text(db)))?;
         if opts.drop_database {
             sink.w(&format!("DROP DATABASE IF EXISTS {};\n", quote_ident(db)))?;
         }
@@ -859,7 +863,7 @@ async fn dump_database(
             sink.file(&format!("{prefix}tbl_{}", t.name), use_db)?;
             if opts.structure {
                 let (create, _) = show_create_full(conn, ObjectKind::Table, db, &t.name).await?;
-                sink.w(&format!("--\n-- Table structure for {}\n--\n\n", quote_ident(&t.name)))?;
+                sink.w(&format!("--\n-- Table structure for {}\n--\n\n", comment_text(&quote_ident(&t.name))))?;
                 if opts.add_drop {
                     sink.w(&format!("DROP TABLE IF EXISTS {};\n", quote_ident(&t.name)))?;
                 }
@@ -927,7 +931,7 @@ async fn dump_database(
                 text = strip_definer(&text);
             }
             sink.file(&format!("{prefix}view_{name}"), use_db)?;
-            sink.w(&format!("--\n-- View {}\n--\n\n", quote_ident(&name)))?;
+            sink.w(&format!("--\n-- View {}\n--\n\n", comment_text(&quote_ident(&name))))?;
             if opts.add_drop {
                 sink.w(&format!("DROP VIEW IF EXISTS {};\n", quote_ident(&name)))?;
             }
@@ -986,7 +990,7 @@ fn write_program(
     if opts.strip_definer {
         text = strip_definer(&text);
     }
-    sink.w(&format!("--\n-- {} {}\n--\n\nDELIMITER ;;\n", kind.keyword(), quote_ident(name)))?;
+    sink.w(&format!("--\n-- {} {}\n--\n\nDELIMITER ;;\n", kind.keyword(), comment_text(&quote_ident(name))))?;
     // NO_AUTO_CREATE_USER was removed in MySQL 8.0 and only matters for
     // GRANT; dropping it keeps MariaDB dumps restorable on MySQL.
     let sql_mode = sql_mode.map(|m| m.split(',').filter(|t| !t.is_empty() && *t != "NO_AUTO_CREATE_USER").collect::<Vec<_>>().join(","));
@@ -998,7 +1002,9 @@ fn write_program(
         sink.w(&format!("DROP {} IF EXISTS {} ;;\n", kind.keyword(), quote_ident(name)))?;
     }
     sink.w(&text)?;
-    sink.w(" ;;\n")?;
+    // A body that ends in a `--` or `#` comment would hide the delimiter.
+    let last = text.lines().last().unwrap_or_default();
+    sink.w(if last.contains("--") || last.contains('#') { "\n;;\n" } else { " ;;\n" })?;
     if sql_mode.is_some() {
         sink.w("SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO' ;;\n")?;
     }
@@ -1034,7 +1040,7 @@ async fn dump_table_data(
             check_cancel(cancel)?;
         }
         if !header_written {
-            sink.w(&format!("--\n-- Data for table {}\n--\n\n", quote_ident(table)))?;
+            sink.w(&format!("--\n-- Data for table {}\n--\n\n", comment_text(&quote_ident(table))))?;
             if opts.lock_inserts {
                 sink.w(&format!("LOCK TABLES {} WRITE;\n", quote_ident(table)))?;
             }
@@ -1483,7 +1489,13 @@ fn truncate_sql(sql: &str) -> String {
 }
 
 fn is_database_statement(sql: &str) -> bool {
-    let kws = leading_keywords(sql, 2);
+    // mysqldump puts `DROP DATABASE` inside `/*!40000 ... */`.
+    let mut code = strip_leading_comments(sql);
+    while let Some(rest) = code.strip_prefix("/*!") {
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+        code = strip_leading_comments(rest.strip_prefix("*/").unwrap_or(rest));
+    }
+    let kws = leading_keywords(code, 2);
     match kws.first().map(String::as_str) {
         Some("USE") => true,
         Some("CREATE" | "DROP") => matches!(kws.get(1).map(String::as_str), Some("DATABASE" | "SCHEMA")),
@@ -1494,7 +1506,7 @@ fn is_database_statement(sql: &str) -> bool {
 fn log_failure(path: &Path, index: u64, sql: &str, error: &Error) -> Result<()> {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    writeln!(f, "-- {time}  statement {index}\n-- {}\n{sql};\n", error.to_string().replace('\n', " "))?;
+    writeln!(f, "-- {time}  statement {index}\n-- {}\n{sql};\n", comment_text(&error.to_string()))?;
     Ok(())
 }
 
@@ -1557,11 +1569,13 @@ pub async fn restore(
         conn.query_drop(format!("USE {}", quote_ident(db))).await?;
     }
     let mut splitter = StreamSplitter::new();
+    let mode: Option<String> = conn.query_first("SELECT @@sql_mode").await?;
+    splitter.set_sql_mode(&mode.unwrap_or_default());
     let mut line = Vec::new();
     let mut ended = false;
     while !ended && !stats.aborted {
         line.clear();
-        let n = reader.read_until(b'\n', &mut line)?;
+        let n = read_line_capped(&mut reader, &mut line, MAX_STATEMENT_BYTES)?;
         let statements = if n == 0 {
             ended = true;
             splitter.finish().into_iter().collect::<Vec<_>>()
@@ -1571,7 +1585,9 @@ pub async fn restore(
                 Ok(s) => std::borrow::Cow::Borrowed(s),
                 Err(_) => String::from_utf8_lossy(&line),
             };
-            splitter.push_line(&text)
+            let done = splitter.push_line(&text);
+            check_statement_size(splitter.buffered(), MAX_STATEMENT_BYTES)?;
+            done
         };
         for sql in statements {
             if cancel.is_cancelled() {

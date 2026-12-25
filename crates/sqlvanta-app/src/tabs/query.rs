@@ -1122,7 +1122,7 @@ impl QueryTab {
                         self.preview = Some(runtime::handle().block_on(async move {
                             match s.conn().await {
                                 Ok(c) => c.preview_changes(&db, &t, &ch, false, &numeric),
-                                Err(e) => format!("-- {e}"),
+                                Err(e) => format!("-- {}", sqlvanta_core::sql::comment_text(&e.to_string())),
                             }
                         }));
                     }

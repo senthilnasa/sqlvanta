@@ -329,7 +329,10 @@ impl InfoPane {
             let e = |e: sqlvanta_core::error::Error| e.to_string();
             let mysql = session.dialect() == Dialect::MySql;
             if let (Some(d), Some((kind, name))) = (&sel.database, &sel.object) {
-                let ddl = c.show_create(*kind, d, name).await.unwrap_or_else(|e| format!("-- {e}"));
+                let ddl = c
+                    .show_create(*kind, d, name)
+                    .await
+                    .unwrap_or_else(|e| format!("-- {}", sqlvanta_core::sql::comment_text(&e.to_string())));
                 let extra = if mysql { object_extra(&mut c, d, *kind, name).await } else { Vec::new() };
                 return Ok(Info::Object { extra, ddl });
             }
@@ -339,7 +342,10 @@ impl InfoPane {
                     let indexes = c.indexes(&d, &t).await.unwrap_or_default();
                     let fks = c.foreign_keys(&d, &t).await.unwrap_or_default();
                     let kind = if view { ObjectKind::View } else { ObjectKind::Table };
-                    let ddl = c.show_create(kind, &d, &t).await.unwrap_or_else(|e| format!("-- {e}"));
+                    let ddl = c
+                        .show_create(kind, &d, &t)
+                        .await
+                        .unwrap_or_else(|e| format!("-- {}", sqlvanta_core::sql::comment_text(&e.to_string())));
                     let extra = match view {
                         true if mysql => object_extra(&mut c, &d, kind, &t).await,
                         true => Vec::new(),
