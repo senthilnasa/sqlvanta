@@ -1062,7 +1062,7 @@ mod tests {
         export_result(&sample(), &o, &mut buf).unwrap();
         let s = String::from_utf8(buf).unwrap();
         assert!(s.contains("CREATE TABLE t (id int);") && s.contains("INSERT INTO \"d\".\"t\" (\"id\""), "{s}");
-        assert!(s.contains("'\\xdead'"), "{s}");
+        assert!(s.contains("E'\\\\xdead'"), "{s}");
     }
 
     #[test]

@@ -1160,13 +1160,21 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
         if key.is_empty() {
             return Err(Error::invalid("Cannot identify the row: no key values"));
         }
+        // Without a key, the column's collation must not widen the match.
+        let exact = if whole_row { " COLLATE BINARY" } else { "" };
         let mut parts = Vec::new();
         for (c, v) in key {
             // `IS` is NULL-safe equality.
-            parts.push(format!("{} IS {}", q(c), ph(c, v)));
+            parts.push(format!("{}{exact} IS {}", q(c), ph(c, v)));
         }
         let cond = parts.join(" AND ");
-        Ok(if whole_row { format!("rowid IN (SELECT rowid FROM {t} WHERE {cond} LIMIT 1)") } else { cond })
+        if !whole_row {
+            return Ok(cond);
+        }
+        // A column of the table hides the row id that has its name.
+        let id = ["rowid", "_rowid_", "oid"].into_iter().find(|id| !key.iter().any(|(c, _)| c.eq_ignore_ascii_case(id)));
+        let id = id.ok_or_else(|| Error::invalid("Cannot identify the row: the table hides its row id"))?;
+        Ok(format!("{id} IN (SELECT {id} FROM {t} WHERE {cond} LIMIT 1)"))
     }
     Ok(match ch {
         RowChange::Insert { values } => {
@@ -1199,6 +1207,24 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
     })
 }
 
+/// Rows that match a whole-row key must be identical, or nobody can say which
+/// one was meant (`1` and `1.0` compare equal).
+fn check_identical(c: &Connection, table: &str, key: &[(String, Cell)]) -> Result<()> {
+    let cond: Vec<String> = key.iter().map(|(name, _)| format!("{} COLLATE BINARY IS ?", q(name))).collect();
+    let mut stmt = c.prepare(&format!("SELECT * FROM {table} WHERE {}", cond.join(" AND ")))?;
+    let width = stmt.column_count();
+    let mut rows = stmt.query(rusqlite::params_from_iter(key.iter().map(|(_, v)| cell_to_sql(v))))?;
+    let mut first: Option<Vec<SqlValue>> = None;
+    while let Some(row) = rows.next()? {
+        let row = (0..width).map(|i| row.get::<_, SqlValue>(i)).collect::<std::result::Result<Vec<_>, _>>()?;
+        if first.as_ref().is_some_and(|f| *f != row) {
+            return Err(crate::db::data::ambiguous_row());
+        }
+        first = Some(row);
+    }
+    Ok(())
+}
+
 fn apply_changes_impl(c: &mut Connection, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
     let db = check_schema(c, db)?;
     let columns = columns_impl(c, &db, table)?;
@@ -1224,6 +1250,9 @@ fn apply_changes_impl(c: &mut Connection, db: &str, table: &str, changes: &[RowC
             }
             other => build_change(&db, table, other, whole_row, &mut ph)?,
         };
+        if let (true, RowChange::Update { key, .. } | RowChange::Delete { key }) = (whole_row, &resolved) {
+            check_identical(&sp, &qt(&db, table), key)?;
+        }
         let n = sp.execute(&sql, rusqlite::params_from_iter(params.iter()))?;
         match ch {
             RowChange::Insert { .. } => {
@@ -2307,7 +2336,10 @@ mod tests {
         assert_eq!(params.len(), 2);
         let del = RowChange::Delete { key: vec![("a".into(), Cell::Null)] };
         let sql = build_change("main", "t", &del, true, &mut |_, _| "?".into()).unwrap();
-        assert_eq!(sql, "DELETE FROM \"main\".\"t\" WHERE rowid IN (SELECT rowid FROM \"main\".\"t\" WHERE \"a\" IS ? LIMIT 1)");
+        assert_eq!(
+            sql,
+            "DELETE FROM \"main\".\"t\" WHERE rowid IN (SELECT rowid FROM \"main\".\"t\" WHERE \"a\" COLLATE BINARY IS ? LIMIT 1)"
+        );
         assert!(build_change("m", "t", &RowChange::Delete { key: vec![] }, false, &mut |_, _| "?".into()).is_err());
     }
 }

@@ -730,6 +730,11 @@ fn qualified(db: &str, table: &str) -> String {
 }
 
 /// `(schema, name)` of an API object name.
+fn is_string_type(data_type: &str) -> bool {
+    let t = data_type.split('(').next().unwrap_or_default().trim().to_ascii_lowercase();
+    matches!(t.as_str(), "char" | "varchar" | "nchar" | "nvarchar" | "text" | "ntext" | "sysname" | "xml")
+}
+
 fn split_obj(name: &str) -> (String, String) {
     match name.split_once('.') {
         Some((sch, t)) => (sch.to_string(), t.to_string()),
@@ -1450,9 +1455,16 @@ impl MsConn {
         nested: bool,
     ) -> Result<ApplyReport> {
         // Build everything first so that invalid input never opens a transaction.
+        let text_columns: Vec<String> = match whole_row {
+            true => {
+                let columns = self.columns(db, table).await?.into_iter();
+                columns.filter(|c| is_string_type(&c.data_type)).map(|c| c.name).collect()
+            }
+            false => Vec::new(),
+        };
         let mut built = Vec::with_capacity(changes.len());
         for ch in changes {
-            built.push(change_sql(db, table, ch, whole_row)?);
+            built.push(change_sql(db, table, ch, whole_row, &text_columns)?);
         }
         // With IMPLICIT_TRANSACTIONS on, BEGIN can count twice.
         let (begin, commit, rollback) = if nested {
@@ -1829,7 +1841,16 @@ fn value_sql(v: &Cell, param: impl FnOnce() -> usize) -> Result<String> {
 }
 
 /// SQL, parameters and the column name of each parameter (for previews).
-fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Result<(String, Vec<Param>, Vec<String>)> {
+/// `text_columns` names the string columns of a table without a key: they are
+/// compared byte for byte, as `=` follows the collation and ignores trailing
+/// spaces.
+fn change_sql(
+    db: &str,
+    table: &str,
+    change: &RowChange,
+    whole_row: bool,
+    text_columns: &[String],
+) -> Result<(String, Vec<Param>, Vec<String>)> {
     let t = qualified(db, table);
     let mut params: Vec<Param> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -1840,6 +1861,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
     };
     fn where_of(
         key: &[(String, Cell)],
+        text_columns: &[String],
         params: &mut Vec<Param>,
         add: &mut dyn FnMut(&mut Vec<Param>, &str, &Cell) -> usize,
     ) -> Result<String> {
@@ -1853,7 +1875,10 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
                 parts.push(format!("{q} IS NULL"));
             } else {
                 let n = add(params, c, v);
-                parts.push(format!("{q} = @P{n}"));
+                parts.push(match text_columns.contains(c) {
+                    true => format!("CONVERT(varbinary(max), CONVERT(nvarchar(max), {q})) = CONVERT(varbinary(max), @P{n})"),
+                    false => format!("{q} = @P{n}"),
+                });
             }
         }
         Ok(parts.join(" AND "))
@@ -1879,11 +1904,11 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
             for (c, v) in set {
                 assigns.push(format!("{} = {}", qi(c), value_sql(v, || add(&mut params, c, v))?));
             }
-            let w = where_of(key, &mut params, &mut add)?;
+            let w = where_of(key, text_columns, &mut params, &mut add)?;
             format!("UPDATE {}{t} SET {} WHERE {w}", if whole_row { "TOP (1) " } else { "" }, assigns.join(", "))
         }
         RowChange::Delete { key } => {
-            let w = where_of(key, &mut params, &mut add)?;
+            let w = where_of(key, text_columns, &mut params, &mut add)?;
             format!("DELETE {}FROM {t} WHERE {w}", if whole_row { "TOP (1) " } else { "" })
         }
     };
@@ -1967,7 +1992,7 @@ fn inline_params(sql: &str, literals: &[String]) -> String {
 fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
     let mut out = String::new();
     for ch in changes {
-        if let Ok((sql, params, names)) = change_sql(db, table, ch, whole_row) {
+        if let Ok((sql, params, names)) = change_sql(db, table, ch, whole_row, &[]) {
             let lits: Vec<String> = params.iter().zip(&names).map(|(p, n)| ms_literal(p, numeric.contains(n))).collect();
             out.push_str(&inline_params(&sql, &lits));
             out.push_str(";\n");
@@ -2655,15 +2680,16 @@ mod tests {
                 set: vec![("name".into(), Cell::Text("x".into()))],
             },
             true,
+            &[],
         )
         .unwrap();
         assert_eq!(sql, "UPDATE TOP (1) [d].[dbo].[t] SET [name] = @P1 WHERE [id] = @P2 AND [n] IS NULL");
         assert_eq!(p.len(), 2);
         assert_eq!(names, vec!["name", "id"]);
 
-        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, false).unwrap();
+        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, false, &[]).unwrap();
         assert_eq!(sql, "DELETE FROM [d].[dbo].[t] WHERE [a] = @P1");
-        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, true).unwrap();
+        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, true, &[]).unwrap();
         assert_eq!(sql, "DELETE TOP (1) FROM [d].[dbo].[t] WHERE [a] = @P1");
 
         let (sql, p, _) = change_sql(
@@ -2671,13 +2697,14 @@ mod tests {
             "t",
             &RowChange::Insert { values: vec![("a".into(), Cell::Text("1".into())), ("b]".into(), Cell::Null)] },
             false,
+            &[],
         )
         .unwrap();
         assert_eq!(sql, "INSERT INTO [d].[dbo].[t] ([a], [b]]]) VALUES (@P1, NULL)");
         assert_eq!(p.len(), 1);
-        let (sql, ..) = change_sql("d", "t", &RowChange::Insert { values: vec![] }, false).unwrap();
+        let (sql, ..) = change_sql("d", "t", &RowChange::Insert { values: vec![] }, false, &[]).unwrap();
         assert_eq!(sql, "INSERT INTO [d].[dbo].[t] DEFAULT VALUES");
-        assert!(change_sql("d", "t", &RowChange::Delete { key: vec![] }, false).is_err());
+        assert!(change_sql("d", "t", &RowChange::Delete { key: vec![] }, false, &[]).is_err());
     }
 
     #[test]

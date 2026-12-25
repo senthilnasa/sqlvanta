@@ -206,6 +206,27 @@ fn value_of(info: &ColumnInfo, cell: &Cell, n: usize) -> Result<(String, Bind)> 
     Ok((mark, bind))
 }
 
+/// XML and objects cannot be compared; a whole-row match leaves them out.
+fn comparable(types: &BTreeMap<String, ColumnInfo>, column: &str) -> bool {
+    types.get(column).is_some_and(|i| i.data_type != "XMLTYPE" && (is_builtin(&i.data_type) || i.data_type == "JSON"))
+}
+
+/// For a whole-row match that had to leave columns out: a query that counts
+/// the rows it cannot tell apart.
+fn look_alikes(table: &str, change: &RowChange, types: &BTreeMap<String, ColumnInfo>) -> Result<Option<(String, Vec<Bind>)>> {
+    let (RowChange::Update { key, .. } | RowChange::Delete { key }) = change else { return Ok(None) };
+    if key.iter().all(|(c, _)| comparable(types, c)) {
+        return Ok(None);
+    }
+    let mut binds = Vec::new();
+    let parts = key
+        .iter()
+        .filter(|(c, _)| comparable(types, c))
+        .map(|(c, v)| equals(types.get(c), c, v, &mut binds))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some((format!("SELECT COUNT(*) FROM {table} WHERE {}", parts.join(" AND ")), binds)))
+}
+
 /// `column` equals what was read, `NULL` included.
 fn equals(info: Option<&ColumnInfo>, name: &str, cell: &Cell, binds: &mut Vec<Bind>) -> Result<String> {
     let c = quote(name);
@@ -224,7 +245,8 @@ fn equals(info: Option<&ColumnInfo>, name: &str, cell: &Cell, binds: &mut Vec<Bi
         "CLOB" => format!("DBMS_LOB.COMPARE({c}, TO_CLOB({mark})) = 0"),
         "NCLOB" => format!("DBMS_LOB.COMPARE({c}, TO_NCLOB({mark})) = 0"),
         "BLOB" => format!("DBMS_LOB.COMPARE({c}, TO_BLOB({mark})) = 0"),
-        "JSON" => format!("JSON_SERIALIZE({c} RETURNING CLOB) LIKE {mark}"),
+        // Not LIKE: `%` and `_` in the document would match other rows.
+        "JSON" => format!("DBMS_LOB.COMPARE(JSON_SERIALIZE({c} RETURNING CLOB), TO_CLOB({mark})) = 0"),
         "XMLTYPE" => format!("XMLSERIALIZE(CONTENT {c} AS CLOB) LIKE XMLSERIALIZE(CONTENT {mark} AS CLOB)"),
         _ => format!("{c} = {mark}"),
     })
@@ -249,10 +271,7 @@ fn change_sql(table: &str, change: &RowChange, whole_row: bool, types: &BTreeMap
     let condition = |key: &[(String, Cell)], binds: &mut Vec<Bind>| -> Result<String> {
         let parts = key
             .iter()
-            // XML and objects cannot be compared; a whole-row match leaves them out.
-            .filter(|(c, _)| {
-                !whole_row || types.get(c).is_some_and(|i| i.data_type != "XMLTYPE" && (is_builtin(&i.data_type) || i.data_type == "JSON"))
-            })
+            .filter(|(c, _)| !whole_row || comparable(types, c))
             .map(|(c, v)| equals(types.get(c), c, v, binds))
             .collect::<Result<Vec<_>>>()?;
         if parts.is_empty() {
@@ -382,6 +401,10 @@ impl OraConn {
         let types: BTreeMap<String, ColumnInfo> = self.columns(db, table).await?.into_iter().map(|c| (c.name.clone(), c)).collect();
         let qualified = Dialect::Oracle.qualified(db, table);
         let built = changes.iter().map(|ch| change_sql(&qualified, ch, whole_row, &types)).collect::<Result<Vec<_>>>()?;
+        let checks = match whole_row {
+            true => changes.iter().map(|ch| look_alikes(&qualified, ch, &types)).collect::<Result<Vec<_>>>()?,
+            false => vec![None; changes.len()],
+        };
         let kinds: Vec<u8> = changes
             .iter()
             .map(|c| match c {
@@ -396,7 +419,12 @@ impl OraConn {
             }
             let written = (|| {
                 let mut report = ApplyReport::default();
-                for ((sql, binds), kind) in built.iter().zip(&kinds) {
+                for (((sql, binds), kind), check) in built.iter().zip(&kinds).zip(&checks) {
+                    if let Some((count, binds)) = check {
+                        if query(c, count, binds)?.first().map_or(0, |r| super::num(r, 0)) > 1 {
+                            return Err(crate::db::data::ambiguous_row());
+                        }
+                    }
                     let n = execute(c, sql, binds)?;
                     if *kind == 0 {
                         report.inserted += n;
@@ -500,6 +528,21 @@ mod tests {
         assert_eq!(change_sql("t", &delete, false, &types()).unwrap().0, "DELETE FROM t WHERE ROWID = CHARTOROWID(:1)");
         let empty = RowChange::Insert { values: Vec::new() };
         assert_eq!(change_sql("t", &empty, false, &types()).unwrap().0, "INSERT INTO t (\"ID\") VALUES (DEFAULT)");
+    }
+
+    #[test]
+    fn whole_row_matches_stay_exact() {
+        let mut types = types();
+        types.insert("J".into(), ColumnInfo { name: "J".into(), data_type: "JSON".into(), ..Default::default() });
+        types.insert("X".into(), ColumnInfo { name: "X".into(), data_type: "XMLTYPE".into(), ..Default::default() });
+        let key = |names: &[&str]| names.iter().map(|n| (n.to_string(), Cell::Text("a%_".into()))).collect();
+        let delete = RowChange::Delete { key: key(&["J"]) };
+        assert!(!change_sql("t", &delete, true, &types).unwrap().0.contains("LIKE"));
+        assert!(look_alikes("t", &delete, &types).unwrap().is_none());
+        // A column that cannot be compared: the others have to name one row.
+        let delete = RowChange::Delete { key: key(&["NAME", "X"]) };
+        let (count, binds) = look_alikes("t", &delete, &types).unwrap().unwrap();
+        assert_eq!((count.as_str(), binds.len()), ("SELECT COUNT(*) FROM t WHERE \"NAME\" = :1", 1));
     }
 
     #[test]

@@ -232,6 +232,7 @@ impl Dialect {
     pub fn quote_literal(self, value: &str) -> String {
         match self {
             Dialect::MySql => crate::sql::quote_literal(value),
+            Dialect::Postgres => crate::engine::postgres::quote_literal(value),
             // Standard SQL: only quotes are doubled.
             _ => format!("'{}'", value.replace('\'', "''")),
         }
@@ -250,7 +251,7 @@ impl Dialect {
                 parts.join(" || ")
             }
             Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.quote_literal(s),
-            Cell::Bytes(b) if self == Dialect::Postgres => format!("'\\x{}'", hex(b)),
+            Cell::Bytes(b) if self == Dialect::Postgres => self.quote_literal(&format!("\\x{}", hex(b))),
             Cell::Bytes(b) if self == Dialect::SqlServer => format!("0x{}", hex(b)),
             Cell::Bytes(b) if self == Dialect::Oracle => format!("HEXTORAW('{}')", hex(b)),
             other => other.to_sql_literal(numeric),

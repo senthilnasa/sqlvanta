@@ -77,7 +77,7 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
                 }
                 Dialect::Postgres => {
                     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-                    format!("'\\x{h}'::bytea")
+                    format!("{}::bytea", dialect.quote_literal(&format!("\\x{h}")))
                 }
                 _ => hex_literal(b),
             },
@@ -1020,7 +1020,7 @@ mod tests {
     fn literals_per_dialect() {
         let bytes = Cell::Bytes(vec![0, 255]);
         assert_eq!(literal(Dialect::SqlServer, &bytes, false), "0x00FF");
-        assert_eq!(literal(Dialect::Postgres, &bytes, false), "'\\x00ff'::bytea");
+        assert_eq!(literal(Dialect::Postgres, &bytes, false), "E'\\\\x00ff'::bytea");
         assert_eq!(literal(Dialect::Sqlite, &bytes, false), "X'00FF'");
         assert_eq!(literal(Dialect::SqlServer, &Cell::Text("é'".into()), false), "N'é'''");
         assert_eq!(literal(Dialect::Postgres, &Cell::Text("12".into()), true), "12");

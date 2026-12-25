@@ -87,7 +87,7 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
             }
         }
         Cell::Bytes(b) => match dialect {
-            Dialect::Postgres => format!("'\\x{}'", hex(b)),
+            Dialect::Postgres => dialect.quote_literal(&format!("\\x{}", hex(b))),
             Dialect::Sqlite => format!("X'{}'", hex(b)),
             _ => format!("0x{}", hex(b)),
         },
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn literals_by_dialect() {
-        assert_eq!(literal(Dialect::Postgres, &Cell::Bytes(vec![0xab]), false), "'\\xab'");
+        assert_eq!(literal(Dialect::Postgres, &Cell::Bytes(vec![0xab]), false), "E'\\\\xab'");
         assert_eq!(literal(Dialect::Sqlite, &Cell::Bytes(vec![0xab]), false), "X'ab'");
         assert_eq!(literal(Dialect::MySql, &Cell::Text("12".into()), true), "12");
         assert_eq!(literal(Dialect::MySql, &Cell::Text("12".into()), false), "'12'");

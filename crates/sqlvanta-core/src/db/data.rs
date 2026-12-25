@@ -80,8 +80,8 @@ impl Filter {
         let c = d.quote_ident(&self.column);
         let like = |pattern: String| {
             let escape = match d {
-                Dialect::MySql => "",
-                _ => " ESCAPE '\\'",
+                Dialect::MySql => String::new(),
+                _ => format!(" ESCAPE {}", d.quote_literal("\\")),
             };
             if d == Dialect::Oracle {
                 return format!("UPPER({c}) LIKE UPPER({}){escape}", d.quote_literal(&pattern));
@@ -307,21 +307,67 @@ pub enum RowChange {
     },
 }
 
+/// The same text, byte for byte: the column's collation would also take rows
+/// that differ in case, accents or trailing spaces.
+fn same_text(column: &str) -> String {
+    // The second half is for numbers and dates, which have the charset `binary`.
+    format!("(CAST(CONVERT({column} USING utf8mb4) AS BINARY) <=> CAST(? AS BINARY) OR (CHARSET({column}) = 'binary' AND {column} <=> ?))")
+}
+
+/// The condition that finds the row of `key`, with its parameters.
+fn key_condition(key: &[(String, Cell)], whole_row: bool) -> Result<(String, Vec<(String, Value)>)> {
+    if key.is_empty() {
+        return Err(Error::invalid("Cannot identify the row: no key values"));
+    }
+    let mut parts = Vec::new();
+    let mut p = Vec::new();
+    for (c, v) in key {
+        let q = quote_ident(c);
+        // A primary key is unique under its collation; a whole row is not.
+        if whole_row && matches!(v, Cell::Text(_)) {
+            parts.push(same_text(&q));
+            p.push((c.clone(), v.to_value()));
+        } else {
+            // `<=>` is NULL-safe equality and works on both MySQL and MariaDB.
+            parts.push(format!("{q} <=> ?"));
+        }
+        p.push((c.clone(), v.to_value()));
+    }
+    Ok((parts.join(" AND "), p))
+}
+
+/// Refusal when a table without a key cannot tell one row from another.
+pub(crate) fn ambiguous_row() -> Error {
+    Error::invalid(
+        "Cannot tell which row is meant: several rows look alike here but hold different values (for example rounded numbers). \
+         Nothing was saved; add a primary key to the table to edit these rows.",
+    )
+}
+
+/// Whole-row matching may hit several rows. Any one of them will do only if
+/// they really are identical.
+async fn check_identical(conn: &mut Conn, db: &str, table: &str, key: &[(String, Cell)]) -> Result<()> {
+    let (w, p) = key_condition(key, true)?;
+    let sql = format!("SELECT * FROM {} WHERE {w}", qualified(db, table));
+    // The binary protocol of a prepared statement returns exact values.
+    let rows: Vec<mysql_async::Row> = conn.exec(sql, params(p.into_iter().map(|p| p.1).collect())).await?;
+    let mut rows = rows.into_iter().map(mysql_async::Row::unwrap);
+    if let Some(first) = rows.next() {
+        if rows.any(|r| r != first) {
+            return Err(ambiguous_row());
+        }
+    }
+    Ok(())
+}
+
 /// Build the SQL and parameters of one change. `whole_row` = key holds every
-/// column (no primary key), which adds `LIMIT 1`.
+/// column (no primary key), which compares text exactly and adds `LIMIT 1`.
 pub fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Result<(String, Vec<Value>)> {
     let t = qualified(db, table);
     let where_of = |key: &[(String, Cell)], p: &mut Vec<Value>| -> Result<String> {
-        if key.is_empty() {
-            return Err(Error::invalid("Cannot identify the row: no key values"));
-        }
-        let mut parts = Vec::new();
-        for (c, v) in key {
-            // `<=>` is NULL-safe equality and works on both MySQL and MariaDB.
-            parts.push(format!("{} <=> ?", quote_ident(c)));
-            p.push(v.to_value());
-        }
-        Ok(parts.join(" AND "))
+        let (sql, values) = key_condition(key, whole_row)?;
+        p.extend(values.into_iter().map(|v| v.1));
+        Ok(sql)
     };
     let mut p = Vec::new();
     // A placeholder for a value, or the SQL of an expression.
@@ -398,6 +444,9 @@ async fn write_changes(conn: &mut Conn, db: &str, table: &str, changes: &[RowCha
     let mut report = ApplyReport::default();
     for ch in changes {
         let (sql, p) = change_sql(db, table, ch, whole_row)?;
+        if let (true, RowChange::Update { key, .. } | RowChange::Delete { key }) = (whole_row, ch) {
+            check_identical(conn, db, table, key).await?;
+        }
         conn.exec_drop(sql, params(p)).await?;
         let n = conn.affected_rows();
         match ch {
@@ -431,10 +480,14 @@ pub fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool
         if let Ok((sql, params)) = change_sql(db, table, ch, whole_row) {
             // Expressions are already in the text; they have no parameter.
             let value = |v: &(String, Cell)| !matches!(v.1, Cell::Expr(_));
-            let names: Vec<&String> = match ch {
-                RowChange::Insert { values } => values.iter().filter(|v| value(v)).map(|(c, _)| c).collect(),
-                RowChange::Update { key, set } => set.iter().filter(|v| value(v)).chain(key.iter()).map(|(c, _)| c).collect(),
-                RowChange::Delete { key } => key.iter().map(|(c, _)| c).collect(),
+            // One name per parameter: a key column may take two.
+            let keys = |key: &[(String, Cell)]| -> Vec<String> {
+                key_condition(key, whole_row).map(|k| k.1.into_iter().map(|p| p.0).collect()).unwrap_or_default()
+            };
+            let names: Vec<String> = match ch {
+                RowChange::Insert { values } => values.iter().filter(|v| value(v)).map(|(c, _)| c.clone()).collect(),
+                RowChange::Update { key, set } => set.iter().filter(|v| value(v)).map(|(c, _)| c.clone()).chain(keys(key)).collect(),
+                RowChange::Delete { key } => keys(key),
             };
             let mut it = params.into_iter().zip(names);
             let mut s = String::new();
@@ -442,7 +495,7 @@ pub fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool
                 s.push_str(part);
                 if let Some((v, name)) = it.next() {
                     let cell = Cell::from_value(v, false);
-                    s.push_str(&cell.to_sql_literal(numeric_cols.contains(name)));
+                    s.push_str(&cell.to_sql_literal(numeric_cols.contains(&name)));
                 }
             }
             out.push_str(&s);

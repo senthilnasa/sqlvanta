@@ -284,6 +284,9 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
 /// Connect and run the profile's init SQL.
 async fn open(profile: &ConnectionProfile, password: &str) -> Result<Client> {
     let client = connect_client(profile, password).await?;
+    // A database or role may default to reading backslashes as escapes, which
+    // changes the meaning of the SQL the program writes.
+    client.batch_execute("SET standard_conforming_strings = on").await.map_err(map_err)?;
     let init = profile.init_sql.trim();
     if !init.is_empty() {
         client.batch_execute(init).await.map_err(map_err)?;
@@ -420,9 +423,14 @@ pub fn qualified(schema: &str, name: &str) -> String {
     format!("{}.{}", quote_ident(schema), quote_ident(name))
 }
 
-/// String literal (assumes `standard_conforming_strings = on`, the default).
+/// String literal that reads the same whether `standard_conforming_strings`
+/// is on or off: text with a backslash takes the `E''` form.
 pub fn quote_literal(v: &str) -> String {
-    format!("'{}'", v.replace('\'', "''"))
+    let quoted = v.replace('\'', "''");
+    match quoted.contains('\\') {
+        true => format!("E'{}'", quoted.replace('\\', "\\\\")),
+        false => format!("'{quoted}'"),
+    }
 }
 
 fn check_ident(name: &str, what: &str) -> Result<()> {
@@ -1860,7 +1868,13 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
         }
         let mut parts = Vec::new();
         for (c, v) in key {
-            parts.push(format!("{} IS NOT DISTINCT FROM {}", quote_ident(c), ph(c, v)?));
+            let (column, value) = (quote_ident(c), ph(c, v)?);
+            parts.push(match whole_row {
+                // Without a key, compare the text that was read, byte for byte:
+                // a case-insensitive collation would also take other rows.
+                true => format!("{column}::text COLLATE \"C\" IS NOT DISTINCT FROM ({value})::text"),
+                false => format!("{column} IS NOT DISTINCT FROM {value}"),
+            });
         }
         Ok(parts.join(" AND "))
     };
@@ -1887,7 +1901,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
             }
             let w = where_of(key, ph)?;
             if whole_row {
-                format!("UPDATE {t} SET {} WHERE ctid = (SELECT ctid FROM {t} WHERE {w} LIMIT 1)", assigns.join(", "))
+                format!("UPDATE {t} SET {} WHERE (tableoid, ctid) = (SELECT tableoid, ctid FROM {t} WHERE {w} LIMIT 1)", assigns.join(", "))
             } else {
                 format!("UPDATE {t} SET {} WHERE {w}", assigns.join(", "))
             }
@@ -1895,7 +1909,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
         RowChange::Delete { key } => {
             let w = where_of(key, ph)?;
             if whole_row {
-                format!("DELETE FROM {t} WHERE ctid = (SELECT ctid FROM {t} WHERE {w} LIMIT 1)")
+                format!("DELETE FROM {t} WHERE (tableoid, ctid) = (SELECT tableoid, ctid FROM {t} WHERE {w} LIMIT 1)")
             } else {
                 format!("DELETE FROM {t} WHERE {w}")
             }
@@ -2488,7 +2502,9 @@ mod tests {
             Ok(format!("${n2}"))
         };
         let sql = change_sql("s", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Null)] }, true, &mut ph2).unwrap();
-        assert_eq!(sql, "DELETE FROM \"s\".\"t\" WHERE ctid = (SELECT ctid FROM \"s\".\"t\" WHERE \"a\" IS NOT DISTINCT FROM $1 LIMIT 1)");
+        let want = "DELETE FROM \"s\".\"t\" WHERE (tableoid, ctid) = (SELECT tableoid, ctid FROM \"s\".\"t\" \
+                    WHERE \"a\"::text COLLATE \"C\" IS NOT DISTINCT FROM ($1)::text LIMIT 1)";
+        assert_eq!(sql, want);
         assert!(change_sql("s", "t", &RowChange::Delete { key: vec![] }, false, &mut ph2).is_err());
         let sql = change_sql("s", "t", &RowChange::Insert { values: vec![] }, false, &mut ph2).unwrap();
         assert_eq!(sql, "INSERT INTO \"s\".\"t\" DEFAULT VALUES");
