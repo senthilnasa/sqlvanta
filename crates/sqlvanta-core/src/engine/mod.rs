@@ -859,7 +859,7 @@ mod tests {
         assert_eq!(Dialect::SqlServer.quote_ident("a]b"), "[a]]b]");
         assert_eq!(Dialect::SqlServer.qualified("db", "sales.orders"), "[db].[sales].[orders]");
         assert_eq!(Dialect::SqlServer.qualified("db", "orders"), "[db].[dbo].[orders]");
-        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "'a\\''b'");
+        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "E'a\\\\''b'");
         assert_eq!(Dialect::SqlServer.select_limit("d", "t", 5), "SELECT TOP (5) * FROM [d].[dbo].[t]");
     }
 

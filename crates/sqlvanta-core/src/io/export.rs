@@ -9,6 +9,7 @@
 //! Binary values (BLOB, BINARY, BIT) are written as `0xHEX` in text formats,
 //! as base64 in JSON and as `X'..'` literals in SQL.
 
+use std::borrow::Cow;
 use std::io::Write;
 
 use mysql_async::prelude::*;
@@ -114,6 +115,9 @@ pub struct ExportOptions {
     pub fixed_width: bool,
     /// CSV: write a UTF-8 byte order mark (helps Excel detect UTF-8).
     pub csv_bom: bool,
+    /// CSV: give text that a spreadsheet would run as a formula a leading
+    /// apostrophe (see [`as_text_in_spreadsheets`]).
+    pub csv_no_formulas: bool,
     /// CSV / Markdown / HTML / XLSX: write the column names.
     pub header: bool,
     /// Text written for NULL in CSV, Markdown and HTML.
@@ -143,6 +147,7 @@ impl Default for ExportOptions {
             csv_delimiter: ',',
             csv_quote: '"',
             csv_bom: false,
+            csv_no_formulas: false,
             csv_escape: None,
             line_end: "\n".into(),
             fixed_width: false,
@@ -184,6 +189,16 @@ fn cell_text(c: &Cell, null_text: &str) -> String {
     }
 }
 
+/// Spreadsheets take a CSV field that starts like this for a formula, which can
+/// run commands or send data away. An apostrophe in front makes it plain text;
+/// it is part of the file, so importing the file again keeps it.
+pub fn as_text_in_spreadsheets(text: &str) -> Cow<'_, str> {
+    match text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        true => Cow::Owned(format!("'{text}")),
+        false => Cow::Borrowed(text),
+    }
+}
+
 fn html_escape(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
@@ -199,7 +214,8 @@ fn html_escape(s: &str) -> String {
 }
 
 fn md_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('|', "\\|").replace("\r\n", "<br>").replace(['\n', '\r'], "<br>")
+    let s = s.replace('\\', "\\\\").replace('&', "&amp;").replace('<', "&lt;");
+    s.replace('|', "\\|").replace("\r\n", "<br>").replace(['\n', '\r'], "<br>")
 }
 
 fn xml_escape(s: &str) -> String {
@@ -428,8 +444,7 @@ impl<'a> Exporter<'a> {
             })
             .collect();
         if self.opts.header {
-            let names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
-            let head = self.fixed(&names, true);
+            let head = self.fixed(&self.column_names(), true);
             self.line(head)?;
         }
         for r in held {
@@ -440,9 +455,15 @@ impl<'a> Exporter<'a> {
         Ok(())
     }
 
+    fn column_names(&self) -> Vec<String> {
+        let guard = self.opts.format == ExportFormat::Csv && self.opts.csv_no_formulas;
+        let name = |n: &str| if guard { as_text_in_spreadsheets(n).into_owned() } else { n.to_string() };
+        self.cols.iter().map(|c| name(&c.name)).collect()
+    }
+
     fn begin(&mut self) -> Result<()> {
         self.started = true;
-        let names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
+        let names = self.column_names();
         match self.opts.format {
             // The formats the date and time values are written in.
             ExportFormat::Sql if self.opts.dialect == Dialect::Oracle => {
@@ -541,7 +562,17 @@ impl<'a> Exporter<'a> {
             self.begin()?;
         }
         let null_text = self.opts.null_text.clone();
-        let picked: Vec<Cell> = self.keep.iter().map(|&i| cells[i].clone()).collect();
+        let mut picked: Vec<Cell> = self.keep.iter().map(|&i| cells[i].clone()).collect();
+        if self.opts.format == ExportFormat::Csv && self.opts.csv_no_formulas {
+            // Numbers stay as they are, a negative one included.
+            for (cell, column) in picked.iter_mut().zip(&self.cols) {
+                if let (Cell::Text(t), false) = (cell, column.numeric) {
+                    if let Cow::Owned(safe) = as_text_in_spreadsheets(t) {
+                        *t = safe;
+                    }
+                }
+            }
+        }
         let cells = picked.as_slice();
         match self.opts.format {
             ExportFormat::Csv if self.opts.fixed_width => {
@@ -1000,7 +1031,7 @@ mod tests {
     fn markdown_and_html_escape() {
         let md = run(ExportFormat::Markdown);
         assert!(md.contains("| id | name | data |"));
-        assert!(md.contains("it's <ok> \\| é"));
+        assert!(md.contains("it's &lt;ok> \\| é"));
         assert!(md.contains("a,\"b\"<br>c"));
         let html = run(ExportFormat::Html);
         assert!(html.contains("it's &lt;ok&gt; | é"));
@@ -1064,6 +1095,40 @@ mod tests {
         let s = String::from_utf8(buf).unwrap();
         assert!(s.contains("CREATE TABLE t (id int);") && s.contains("INSERT INTO \"d\".\"t\" (\"id\""), "{s}");
         assert!(s.contains("E'\\\\xdead'"), "{s}");
+    }
+
+    #[test]
+    fn formulas_stay_text() {
+        let column = |name: &str, numeric| ColumnMeta { name: name.into(), numeric, ..sample().columns[0].clone() };
+        let row = |t: &str| vec![Cell::Text(t.into()), Cell::Text("-5".into())];
+        let rs = ResultSet {
+            columns: vec![column("=1+1", false), column("n", true)],
+            rows: ["=HYPERLINK(1)", "+1", "-1", "@a", "\tb", "plain = 1"].iter().map(|t| row(t)).collect(),
+            ..Default::default()
+        };
+        let write = |options: &ExportOptions| {
+            let mut buf = Vec::new();
+            export_result(&rs, options, &mut buf).unwrap();
+            buf
+        };
+        let mut options = ExportOptions::new(ExportFormat::Csv);
+        assert!(String::from_utf8(write(&options)).unwrap().starts_with("=1+1,n\n=HYPERLINK(1),-5\n"));
+        options.csv_no_formulas = true;
+        let safe = String::from_utf8(write(&options)).unwrap();
+        assert_eq!(safe, "'=1+1,n\n'=HYPERLINK(1),-5\n'+1,-5\n'-1,-5\n'@a,-5\n'\tb,-5\nplain = 1,-5\n");
+
+        // A workbook holds the text as text: no formula, no link.
+        let buf = write(&ExportOptions::new(ExportFormat::Xlsx));
+        let mut book: calamine::Xlsx<_> = calamine::Reader::new(std::io::Cursor::new(buf)).unwrap();
+        let formulas = calamine::Reader::worksheet_formula(&mut book, "Export").unwrap();
+        assert!(formulas.used_cells().next().is_none(), "{formulas:?}");
+        let cells = calamine::Reader::worksheet_range(&mut book, "Export").unwrap();
+        assert_eq!(cells.get((1, 0)), Some(&calamine::Data::String("=HYPERLINK(1)".into())));
+    }
+
+    #[test]
+    fn markdown_shows_html_as_text() {
+        assert_eq!(md_escape("<img src=x> &lt; |\n"), "&lt;img src=x> &amp;lt; \\|<br>");
     }
 
     #[test]

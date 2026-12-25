@@ -247,7 +247,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
           <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</li>
-          <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</li>
+          <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX. For spreadsheets, CSV export can keep text that starts with <code>= + - @</code> from running as a formula by putting an apostrophe in front; it is on in the "Excel friendly" preset and in "TSV (for Excel)" copy. The apostrophe is part of the file, so importing it again keeps it.</li>
           <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert/ignore/replace/upsert modes; new tables get detected types.</li>
           <li><strong>Data search</strong> — find a value across databases, tables and columns.</li>
           <li><strong>Test-data generator</strong> — names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</li>
