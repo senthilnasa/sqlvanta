@@ -164,6 +164,11 @@ async fn on_server(conn: &mut Connection, s: &Statement<'_>, cancel: &CancelToke
         }
     }
     let dialect = conn.dialect();
+    if dialect == Dialect::Postgres {
+        // The check read the strings this way; a server set to the old way would
+        // end `'\''; COMMIT; …'` early and run what follows.
+        plain(conn, "SET standard_conforming_strings = on").await?;
+    }
     if let Mode::Write = s.mode {
         if dialect == Dialect::MySql {
             plain(conn, "SET autocommit = 1").await?;
