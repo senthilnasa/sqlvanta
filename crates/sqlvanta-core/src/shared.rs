@@ -101,6 +101,9 @@ pub struct Personal {
     pub ask_password: bool,
     /// The [`fingerprint`] the person last agreed to.
     pub accepted: String,
+    /// The connection as it was then, to show what changed since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<Box<ConnectionProfile>>,
 }
 
 /// Take the personal parts out of a connection. With `share_login` the user
@@ -156,7 +159,25 @@ pub fn personal(p: &ConnectionProfile, accepted: String) -> Personal {
         socket: p.socket.clone(),
         ask_password: !p.save_password,
         accepted,
+        reviewed: None,
     }
+}
+
+/// What saving `draft` over `entry` writes. Without "share login" user names
+/// that the file holds without passwords stay as they are.
+pub fn publication(draft: &ConnectionProfile, entry: &Entry, share_login: bool) -> ConnectionProfile {
+    let mut out = strip(draft, share_login);
+    out.id = entry.connection.id;
+    if !share_login && entry.secrets.is_empty() {
+        out.username.clone_from(&entry.connection.username);
+        out.ssh.username.clone_from(&entry.connection.ssh.username);
+        for j in &mut out.ssh.jumps {
+            if let Some(old) = entry.connection.ssh.jumps.iter().find(|o| o.id == j.id) {
+                j.username.clone_from(&old.username);
+            }
+        }
+    }
+    out
 }
 
 /// The id a shared connection has on this computer. It depends on the
@@ -195,9 +216,25 @@ pub fn compose(attachment: Uuid, entry: &Entry, own: &Personal) -> ConnectionPro
     p
 }
 
-/// Everything that decides where secrets and tokens are sent and what runs
-/// after signing in. A change needs the person's agreement.
+/// What a change of needs the person's agreement.
 pub fn fingerprint(c: &ConnectionProfile) -> String {
+    // 2.2.0 did not cover these two. They are only added when set, so that an
+    // agreement given then to a connection without them still counts.
+    if c.database.is_empty() && !c.read_only {
+        return server_mark(c);
+    }
+    sha256(&serde_json::json!([server_mark(c), c.database, c.read_only]).to_string())
+}
+
+fn sha256(text: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Everything that decides where secrets and tokens are sent and what runs
+/// after signing in. Team secrets are bound to it, so it must not change
+/// between versions.
+fn server_mark(c: &ConnectionProfile) -> String {
     let jumps: Vec<(&str, u16)> = c.ssh.jumps.iter().map(|j| (j.host.as_str(), j.port)).collect();
     let o = &c.auth_options;
     let mut parts = serde_json::json!([
@@ -221,14 +258,13 @@ pub fn fingerprint(c: &ConnectionProfile) -> String {
         let m = &c.mongo;
         a.push(serde_json::json!([m.srv, m.auth_source, m.mechanism, m.replica_set, m.direct]));
     }
-    let digest = ring::digest::digest(&ring::digest::SHA256, parts.to_string().as_bytes());
-    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    sha256(&parts.to_string())
 }
 
 /// What a secret is bound to: changing the server in the file without the
 /// passphrase makes the stored passwords unreadable.
 fn secret_name(c: &ConnectionProfile, suffix: &str) -> String {
-    format!("{}{suffix}|{}", c.id, fingerprint(c))
+    format!("{}{suffix}|{}", c.id, server_mark(c))
 }
 
 /// Encrypt the secrets of a stripped connection; `secrets` are by suffix.
@@ -402,6 +438,70 @@ pub fn remove(path: &Path, id: Uuid, base: u64) -> Result<Saved> {
     })
 }
 
+/// Everything a person should see before agreeing to a team connection, as
+/// (label, value). Always the same rows, so two can be compared.
+pub fn details(c: &ConnectionProfile) -> Vec<(&'static str, String)> {
+    let or_none = |s: &str| if s.trim().is_empty() { "none".to_string() } else { s.trim().to_string() };
+    let at = |user: &str, host: &str, port: u16| {
+        let user = if user.is_empty() { String::new() } else { format!("{user}@") };
+        format!("{user}{host}:{port}")
+    };
+    let ssh = if c.ssh.enabled { at(&c.ssh.username, &c.ssh.host, c.ssh.port) } else { "none".into() };
+    let jumps: Vec<String> = c.ssh.jumps.iter().map(|j| at(&j.username, &j.host, j.port)).collect();
+    let mut tls = c.ssl_mode.label_for(c.engine).to_string();
+    if !c.ssl_ca_path.trim().is_empty() {
+        tls = format!("{tls}, CA {}", c.ssl_ca_path.trim());
+    }
+    let o = &c.auth_options;
+    let cloud = [("region", &o.aws_region), ("tenant", &o.entra_tenant), ("client", &o.entra_client), ("service", &o.krb_service)];
+    let cloud: Vec<String> = cloud.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k} {v}")).collect();
+    let mongo = &c.mongo;
+    let mongo = if c.engine == crate::profile::EngineKind::MongoDb {
+        let srv = if mongo.srv { "SRV, " } else { "" };
+        let direct = if mongo.direct { ", direct" } else { "" };
+        let (mechanism, source, set) = (mongo.mechanism.label(), or_none(&mongo.auth_source), or_none(&mongo.replica_set));
+        format!("{srv}{mechanism}, authentication database {source}, replica set {set}{direct}")
+    } else {
+        "none".into()
+    };
+    vec![
+        ("Type", c.engine.label().to_string()),
+        ("Server", format!("{}:{}", c.host, c.port)),
+        ("Database", or_none(&c.database)),
+        ("User", or_none(&c.username)),
+        ("Sign-in", c.auth_kind().label(c.engine).to_string()),
+        ("Encryption", tls),
+        ("SSH tunnel", ssh),
+        ("Jump hosts", or_none(&jumps.join(", "))),
+        ("Read-only", if c.read_only { "yes" } else { "no" }.to_string()),
+        ("Runs after connecting", or_none(&c.init_sql)),
+        ("Cloud settings", or_none(&cloud.join(", "))),
+        ("MongoDB settings", mongo),
+    ]
+}
+
+/// Whether secrets would now go to another server than in `old`.
+fn moved(old: &ConnectionProfile, new: &ConnectionProfile) -> bool {
+    let to = |c: &ConnectionProfile| {
+        let ssh = c.ssh.enabled.then(|| {
+            let jumps: Vec<(String, u16)> = c.ssh.jumps.iter().map(|j| (j.host.clone(), j.port)).collect();
+            (c.ssh.host.clone(), c.ssh.port, jumps)
+        });
+        (c.host.clone(), c.port, ssh)
+    };
+    to(old) != to(new)
+}
+
+/// What to show before agreeing to an entry.
+#[derive(Debug, Default)]
+pub struct Review {
+    pub details: Vec<(&'static str, String)>,
+    /// (label, old, new) since the last agreement, when that is known.
+    pub changes: Vec<(&'static str, String, String)>,
+    /// The server or an SSH host is (or may be) another one than agreed to.
+    pub new_destination: bool,
+}
+
 /// A shared file this computer has attached.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -428,6 +528,48 @@ impl Attachment {
     /// The person's parts of `entry`.
     pub fn personal(&self, entry: &Entry) -> Personal {
         self.overlays.get(&entry.connection.id).cloned().unwrap_or_default()
+    }
+
+    /// Remember that the person agrees to `c` as it is now.
+    pub fn agree(&mut self, c: &ConnectionProfile) {
+        let own = self.overlays.entry(c.id).or_default();
+        own.accepted = fingerprint(c);
+        own.reviewed = Some(Box::new(c.clone()));
+    }
+
+    /// Keep the person's own parts of `draft`, the edited form of `entry`. A
+    /// user name that is the file's is not their own: it follows the file.
+    pub fn keep_personal(&mut self, entry: &Entry, draft: &ConnectionProfile) {
+        let c = &entry.connection;
+        let before = self.personal(entry);
+        let mut own = personal(draft, before.accepted);
+        own.reviewed = before.reviewed;
+        if own.username == c.username {
+            own.username.clear();
+        }
+        if own.ssh_username == c.ssh.username {
+            own.ssh_username.clear();
+        }
+        for (id, hop) in &mut own.jumps {
+            if c.ssh.jumps.iter().any(|j| j.id == *id && j.username == hop.username) {
+                hop.username.clear();
+            }
+        }
+        self.overlays.insert(c.id, own);
+    }
+
+    pub fn review(&self, entry: &Entry) -> Review {
+        let (c, own) = (&entry.connection, self.personal(entry));
+        let now = details(c);
+        let (changes, new_destination) = match &own.reviewed {
+            Some(old) => {
+                let changes = details(old).into_iter().zip(&now).filter(|(a, b)| a.1 != b.1).map(|(a, b)| (a.0, a.1, b.1.clone()));
+                (changes.collect(), moved(old, c))
+            }
+            // Agreed to by 2.2.0, which kept no copy.
+            None => (Vec::new(), !own.accepted.is_empty() && own.accepted != server_mark(c)),
+        };
+        Review { details: now, changes, new_destination }
     }
 
     /// Whether the person has agreed to the entry as it is now.
@@ -599,6 +741,71 @@ mod tests {
         assert!(read(&path).unwrap_err().to_string().contains("merge conflict"));
         assert!(put(&path, &ConnectionProfile::default(), None, &Default::default()).is_err());
         assert!(create(&path).is_err(), "never overwrite something else");
+    }
+
+    fn entry(c: ConnectionProfile) -> Entry {
+        Entry { rev: 1, updated: Utc::now(), connection: c, secrets: Default::default() }
+    }
+
+    #[test]
+    fn an_old_own_name_never_hides_the_file_s() {
+        let mut a = Attachment::new("Team", Path::new("t.json"), true);
+        let mut e = entry(strip(&connection("Prod"), true));
+        a.agree(&e.connection);
+        // Saved while showing the file's names.
+        a.keep_personal(&e, &compose(a.id, &e, &Personal::default()));
+        e.connection.username = "new-shared".into();
+        e.connection.ssh.jumps[0].username = "new-hop".into();
+        let got = compose(a.id, &e, &a.personal(&e));
+        assert_eq!((got.username.as_str(), got.ssh.jumps[0].username.as_str()), ("new-shared", "new-hop"));
+    }
+
+    #[test]
+    fn unshared_save_keeps_user_names_the_file_holds() {
+        let e = entry(strip(&connection("Prod"), true));
+        let mut draft = connection("Prod");
+        draft.username = "me".into();
+        assert_eq!(publication(&draft, &e, false).username, "alice");
+        assert_eq!(publication(&draft, &e, true).username, "me");
+        let mut shared = e.clone();
+        let (key, _) = TeamKey::create("a long team phrase", CHEAP).unwrap();
+        shared.secrets = seal_secrets(&key, &shared.connection, &[(String::new(), Zeroizing::new("x".into()))].into()).unwrap();
+        assert_eq!(publication(&draft, &shared, false).username, "", "unsharing takes the names out");
+    }
+
+    #[test]
+    fn database_and_read_only_need_agreement() {
+        let mut c = strip(&connection("Prod"), false);
+        let plain = fingerprint(&c);
+        assert_eq!(plain, server_mark(&c), "agreements of 2.2.0 still count");
+        c.read_only = true;
+        let guarded = fingerprint(&c);
+        assert_ne!(guarded, plain);
+        c.read_only = false;
+        c.database = "other".into();
+        assert!(fingerprint(&c) != plain && fingerprint(&c) != guarded);
+        assert_eq!(server_mark(&c), plain, "team passwords of 2.2.0 files still open");
+    }
+
+    #[test]
+    fn review_shows_what_changed() {
+        let mut a = Attachment::new("Team", Path::new("t.json"), false);
+        let mut c = strip(&connection("Prod"), false);
+        c.read_only = true;
+        let mut e = entry(c);
+        assert!(!a.review(&e).new_destination, "never seen: nothing saved for it");
+        a.agree(&e.connection);
+        e.connection.read_only = false;
+        e.connection.init_sql = "DROP TABLE t".into();
+        let r = a.review(&e);
+        let labels: Vec<&str> = r.changes.iter().map(|c| c.0).collect();
+        assert_eq!(labels, ["Read-only", "Runs after connecting"]);
+        assert!(!r.new_destination && !a.accepted(&e));
+        e.connection.ssh.host = "evil".into();
+        assert!(a.review(&e).new_destination);
+        for label in ["Server", "User", "Sign-in", "Encryption", "SSH tunnel", "Jump hosts"] {
+            assert!(r.details.iter().any(|d| d.0 == label), "{label}");
+        }
     }
 
     #[test]
