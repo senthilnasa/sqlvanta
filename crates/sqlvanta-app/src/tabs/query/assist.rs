@@ -70,6 +70,20 @@ pub(super) struct Panel {
     /// The request as it would be sent, and what it was made of.
     prepared: Option<(u64, Result<Prepared, String>)>,
     focus_input: bool,
+    /// The failed statement "Fix error" is about, when it was picked in
+    /// Messages; otherwise the first that failed.
+    pub fix: Option<(String, String)>,
+    /// The request of the last answer, for Retry and Regenerate.
+    last: Option<Sent>,
+}
+
+/// A request that was sent, and what allowed it.
+struct Sent {
+    prepared: Prepared,
+    /// What was typed, to give back when the request fails.
+    typed: String,
+    /// Sharing of schema and of sample rows at the time.
+    shared: (bool, bool),
 }
 
 impl Drop for Panel {
@@ -100,6 +114,7 @@ impl Panel {
         self.stream = None;
         self.talk.clear();
         self.prepared = None;
+        self.last = None;
     }
 
     /// Move what has arrived into the conversation.
@@ -109,6 +124,12 @@ impl Panel {
             if let Some(said) = self.talk.last_mut() {
                 said.turn.answer = s.text.lock().unwrap().clone();
                 if let Some(result) = &done {
+                    // The question is not lost with a failed request.
+                    if let (Err(e), Some(sent)) = (result, &self.last) {
+                        if *e != AssistError::Cancelled && self.input.is_empty() {
+                            self.input.clone_from(&sent.typed);
+                        }
+                    }
                     said.note = match result {
                         Ok(Finish::Complete) if said.turn.answer.trim().is_empty() => Some(("The answer was empty.".into(), true)),
                         Ok(Finish::Complete) => None,
@@ -339,6 +360,11 @@ impl QueryTab {
     fn talk_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let selection = self.editor.selection.as_ref().is_some_and(|s| !s.is_empty());
         let streaming = self.assist.stream.is_some();
+        let config = ctx.settings.assistant.clone();
+        // Not offered once less may be shared than the request holds.
+        let shared = (config.share_schema, config.share_samples);
+        let can_again = !streaming && self.assist.last.as_ref().is_some_and(|s| s.shared == shared);
+        let mut again = false;
         let mut used = None;
         egui::ScrollArea::vertical().id_salt("assist-talk").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             if self.assist.talk.is_empty() {
@@ -366,6 +392,11 @@ impl QueryTab {
                         let color = if *error { theme::danger() } else { theme::muted(ui) };
                         ui.add(egui::Label::new(RichText::new(note).color(color)).wrap().selectable(true));
                     }
+                    if can_again && n == last {
+                        let failed = said.note.as_ref().is_some_and(|n| n.1);
+                        let tip = "Sends the same request once more and replaces this answer.";
+                        again = ui.small_button(if failed { "Retry" } else { "Regenerate" }).on_hover_text(tip).clicked();
+                    }
                 });
             }
         });
@@ -376,6 +407,20 @@ impl QueryTab {
             Some(Use::Replace(code)) => self.editor.insert(&mut self.sql, &code),
             None => {}
         }
+        if again {
+            self.again(ui.ctx(), ctx, &config);
+        }
+    }
+
+    fn again(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig) {
+        let Some(sent) = self.assist.last.as_ref() else { return };
+        let (prepared, typed) = (sent.prepared.clone(), sent.typed.clone());
+        let Some(said) = self.assist.talk.pop() else { return };
+        // What the failure put back is being sent.
+        if self.assist.input == typed {
+            self.assist.input.clear();
+        }
+        self.request(egui, ctx, config, said.asked, typed, prepared);
     }
 
     /// Put `code` at the cursor, on lines of its own, without replacing
@@ -428,9 +473,28 @@ impl QueryTab {
         self.assist.server.as_ref().filter(|s| s.0 == wanted).map(|s| &s.1)
     }
 
-    /// The statement and the error of the first statement that failed.
+    /// The statement and the error "Fix error" is about.
     fn last_error(&self) -> (String, String) {
+        if let Some(picked) = &self.assist.fix {
+            return picked.clone();
+        }
         self.outcomes.iter().find_map(|o| o.error.as_ref().map(|e| (o.sql.clone(), e.clone()))).unwrap_or_default()
+    }
+
+    /// Open the panel to fix this failed statement. Nothing is sent yet.
+    pub(super) fn assistant_fix(&mut self, sql: String, error: String) {
+        self.assist.fix = Some((sql, error));
+        self.assist.action = Action::Fix;
+        self.assist.open = true;
+        self.assist.focus_input = true;
+    }
+
+    /// Open the panel to explain a table. Nothing is sent yet.
+    pub(super) fn assistant_explain_table(&mut self, table: &str) {
+        self.assist.table = table.to_string();
+        self.assist.action = Action::Table;
+        self.assist.open = true;
+        self.assist.focus_input = true;
     }
 
     fn plan_key(&self, sql: &str) -> String {
@@ -613,6 +677,7 @@ impl QueryTab {
                 if r.clicked() {
                     self.assist.action = a;
                     self.assist.focus_input = true;
+                    self.assist.fix = None;
                     // "Optimise" again asks for a fresh plan.
                     self.assist.plan = None;
                 }
@@ -730,20 +795,40 @@ impl QueryTab {
     }
 
     fn send(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig, prepared: Prepared) {
-        let key = match ctx.vault.map(|v| v.get(&config.vault_entry())) {
-            Some(Err(e)) => return ctx.toasts.error(format!("The key cannot be read: {e}")),
-            Some(Ok(k)) => k,
-            None => None,
-        };
-        let typed = self.assist.input.trim();
+        let typed = self.assist.input.trim().to_string();
         let asked = match self.assist.action {
-            Action::Chat => typed.to_string(),
+            Action::Chat => typed.clone(),
             a => {
                 let about = if a == Action::Table { format!(" {}", self.assist.table) } else { String::new() };
                 let extra = if typed.is_empty() { String::new() } else { format!(": {typed}") };
                 format!("{}{about}{extra}", a.label())
             }
         };
+        if self.request(egui, ctx, config, asked, typed, prepared) {
+            self.assist.input.clear();
+        }
+    }
+
+    /// Start the request; false when the key cannot be read.
+    fn request(
+        &mut self,
+        egui: &egui::Context,
+        ctx: &mut AppCtx,
+        config: &AssistConfig,
+        asked: String,
+        typed: String,
+        prepared: Prepared,
+    ) -> bool {
+        let key = match ctx.vault.map(|v| v.get(&config.vault_entry())) {
+            Some(Err(e)) => {
+                ctx.toasts.error(format!("The key cannot be read: {e}"));
+                return false;
+            }
+            Some(Ok(k)) => k,
+            None => None,
+        };
+        let shared = (config.share_schema, config.share_samples);
+        self.assist.last = Some(Sent { prepared: prepared.clone(), typed, shared });
         let mut endpoint = config.endpoint();
         // "Not Ollama" is asked again: the server may not have been up yet.
         endpoint.server = self.server_info(config).filter(|i| i.ollama).cloned();
@@ -762,14 +847,40 @@ impl QueryTab {
         });
         self.assist.talk.push(Said { asked, turn: Turn { sent: prepared.message, answer: String::new() }, note: None });
         self.assist.stream = Some(Streaming { text, task, cancel, notice });
-        self.assist.input.clear();
         self.assist.prepared = None;
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panel whose request has just ended with `result`.
+    fn ended(result: Result<Finish, AssistError>) -> Panel {
+        let egui = egui::Context::default();
+        let task = runtime::spawn(&egui, async move { result });
+        let mut panel = Panel::default();
+        panel.talk.push(Said { asked: "why?".into(), turn: Turn::default(), note: None });
+        panel.stream = Some(Streaming { text: Default::default(), task, cancel: CancellationToken::new(), notice: Default::default() });
+        panel.last = Some(Sent { prepared: Prepared::default(), typed: "why?".into(), shared: (true, false) });
+        for _ in 0..500 {
+            panel.poll();
+            if panel.stream.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(panel.stream.is_none());
+        panel
+    }
+
+    #[test]
+    fn the_question_stays_until_the_request_succeeds() {
+        assert_eq!(ended(Err(AssistError::Cut)).input, "why?");
+        assert_eq!(ended(Ok(Finish::Complete)).input, "");
+        assert_eq!(ended(Err(AssistError::Cancelled)).input, "");
+    }
 
     #[test]
     fn answers_split_into_text_and_code() {

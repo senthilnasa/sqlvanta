@@ -92,6 +92,12 @@ pub enum Action {
     Disconnect(Uuid),
     /// Open the assistant's page of the preferences.
     AssistantSettings,
+    /// Ask the assistant about a table, in a query tab of its database.
+    ExplainTable {
+        server: Uuid,
+        database: String,
+        table: String,
+    },
     /// Select a node in a server's object browser.
     Reveal {
         server: Uuid,
@@ -180,6 +186,8 @@ pub enum Cmd {
     AddFavorite,
     /// Show or hide the assistant panel.
     ToggleAssistant,
+    /// Open the assistant on "Explain table".
+    ExplainTable(String),
 }
 
 /// What the status bar shows about the current tab.

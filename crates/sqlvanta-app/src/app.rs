@@ -616,6 +616,18 @@ impl SqlVantaApp {
         self.tab_command(cmd, ctx, actions);
     }
 
+    /// Open the assistant on a table, in a query tab of its database so that
+    /// no other tab's database is changed.
+    fn explain_table(&mut self, database: &str, table: String, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let Some(w) = self.spaces.get_mut(self.cur) else { return };
+        let of_it = |t: &Box<dyn TabView>| t.icon() == Icon::NewQuery && t.database().as_deref() == Some(database);
+        match w.tabs.iter().rposition(of_it) {
+            Some(i) => w.active = i,
+            None => w.new_query(Some(database.to_string()), String::new()),
+        }
+        self.tab_command(&Cmd::ExplainTable(table), ctx, actions);
+    }
+
     fn handle_actions(&mut self, ctx: &egui::Context, actions: Vec<Action>) {
         let mut more = Vec::new();
         for a in actions {
@@ -645,6 +657,10 @@ impl SqlVantaApp {
                 Action::InsertSql { server, sql } => {
                     self.goto_server(server);
                     self.query_command(&Cmd::Insert(sql), ctx, &mut more);
+                }
+                Action::ExplainTable { server, database, table } => {
+                    self.goto_server(server);
+                    self.explain_table(&database, table, ctx, &mut more);
                 }
                 Action::Export(job) => self.export = Some(job),
                 Action::Reveal { server, node } => {
