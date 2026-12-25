@@ -1179,7 +1179,7 @@ impl SqlVantaApp {
             Do::SaveSession => {
                 let dialog = rfd::FileDialog::new().add_filter("Session", &["json"]).set_file_name("work.sqlvanta-session.json");
                 if let Some(p) = dialog.save_file() {
-                    match self.session_file().save(&p) {
+                    match self.session_file().without_talk().save(&p) {
                         Ok(()) => self.toasts.success(format!("Session saved to {}", p.display())),
                         Err(e) => self.toasts.error(format!("Cannot save the session: {e}")),
                     }

@@ -36,7 +36,7 @@ impl ScriptPane {
     }
 
     pub fn snapshot(&self, database: Option<String>) -> SavedTab {
-        SavedTab { title: self.title.clone(), sql: self.text.clone(), file: self.file.clone(), database }
+        SavedTab { title: self.title.clone(), sql: self.text.clone(), file: self.file.clone(), database, ..Default::default() }
     }
 
     pub fn dirty(&self) -> bool {

@@ -419,6 +419,7 @@ impl QueryTab {
         let mut tab = Self::new(server, saved.database, saved.sql, n);
         tab.saved_sql = saved.file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         tab.file = saved.file;
+        tab.assist.restore(saved.talk);
         if !saved.title.is_empty() {
             tab.title = saved.title;
         }
@@ -1616,7 +1617,13 @@ impl TabView for QueryTab {
         self.database.clone()
     }
     fn snapshot(&self) -> Option<SavedTab> {
-        Some(SavedTab { title: self.title.clone(), sql: self.sql.clone(), file: self.file.clone(), database: self.database.clone() })
+        Some(SavedTab {
+            title: self.title.clone(),
+            sql: self.sql.clone(),
+            file: self.file.clone(),
+            database: self.database.clone(),
+            talk: self.assist.saved(),
+        })
     }
     fn busy(&mut self) -> bool {
         self.run.working()

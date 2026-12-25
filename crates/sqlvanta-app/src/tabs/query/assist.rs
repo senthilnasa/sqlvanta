@@ -12,6 +12,8 @@ use sqlvanta_core::assist::{
     Finish, Fit, Inputs, Materials, Prepared, ProviderKind, Redactor, Schema, ServerInfo, Turn,
 };
 
+use sqlvanta_core::store::SavedTurn;
+
 use super::QueryTab;
 use crate::icons::Icon;
 use crate::runtime::{self, Task};
@@ -20,6 +22,9 @@ use crate::theme;
 
 /// The plan is asked for once the statement has stayed the same this long.
 const SETTLE: Duration = Duration::from_millis(600);
+/// The most of a conversation kept with its tab across restarts.
+const KEPT_TURNS: usize = 20;
+const KEPT_BYTES: usize = 200_000;
 
 struct Said {
     /// What the user asked for, as shown.
@@ -101,6 +106,42 @@ impl Panel {
         self.samples.clear();
         self.plan = None;
         self.prepared = None;
+    }
+
+    /// The conversation as kept with the tab: the latest exchanges, within
+    /// bounds. It never holds the key.
+    pub fn saved(&self) -> Vec<SavedTurn> {
+        let mut size = 0;
+        let mut out: Vec<SavedTurn> = self
+            .talk
+            .iter()
+            .rev()
+            .take(KEPT_TURNS)
+            .take_while(|s| {
+                size += s.asked.len() + s.turn.sent.len() + s.turn.answer.len();
+                size <= KEPT_BYTES
+            })
+            .map(|s| SavedTurn {
+                asked: s.asked.clone(),
+                sent: s.turn.sent.clone(),
+                answer: s.turn.answer.clone(),
+                note: s.note.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
+                failed: s.note.as_ref().is_some_and(|n| n.1),
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+
+    pub fn restore(&mut self, saved: Vec<SavedTurn>) {
+        self.talk = saved
+            .into_iter()
+            .map(|t| Said {
+                asked: t.asked,
+                turn: Turn { sent: t.sent, answer: t.answer },
+                note: (!t.note.is_empty()).then_some((t.note, t.failed)),
+            })
+            .collect();
     }
 
     fn stop(&mut self) {
@@ -329,8 +370,8 @@ impl QueryTab {
                 if ui.small_button("✖").on_hover_text(crate::icons::keys("Close (Ctrl+Shift+A)")).clicked() {
                     self.assist.open = false;
                 }
-                let tip = "Forget this tab's conversation";
-                if ui.add_enabled(!self.assist.talk.is_empty(), egui::Button::new("Clear").small()).on_hover_text(tip).clicked() {
+                let tip = "Forget this tab's conversation, here and in the saved session";
+                if ui.add_enabled(!self.assist.talk.is_empty(), egui::Button::new("New chat").small()).on_hover_text(tip).clicked() {
                     self.assist.clear();
                 }
                 if config.enabled {
@@ -880,6 +921,22 @@ mod tests {
         assert_eq!(ended(Err(AssistError::Cut)).input, "why?");
         assert_eq!(ended(Ok(Finish::Complete)).input, "");
         assert_eq!(ended(Err(AssistError::Cancelled)).input, "");
+    }
+
+    #[test]
+    fn the_conversation_is_kept_with_the_tab_within_bounds() {
+        let said = |n: usize| Said { asked: format!("q{n}"), turn: Turn { sent: "s".into(), answer: "a".repeat(30_000) }, note: None };
+        let mut panel = Panel::default();
+        panel.talk = (0..30).map(said).collect();
+        panel.talk[29].note = Some(("Stopped.".into(), false));
+        let saved = panel.saved();
+        assert_eq!(saved.len(), 6);
+        assert_eq!((saved[5].asked.as_str(), saved[5].note.as_str()), ("q29", "Stopped."));
+        let mut back = Panel::default();
+        back.restore(saved.clone());
+        assert_eq!(back.saved(), saved);
+        back.clear();
+        assert!(back.saved().is_empty());
     }
 
     #[test]
