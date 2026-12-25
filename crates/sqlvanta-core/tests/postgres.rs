@@ -10,6 +10,7 @@ use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::db::{CancelToken, Cell, ExecOptions, Flavor};
 use sqlvanta_core::engine::{Connection, Session};
 use sqlvanta_core::profile::{ConnectionProfile, EngineKind, SslMode};
+use sqlvanta_core::sql::text::table_use_problem;
 
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -585,4 +586,24 @@ async fn later_connections_stay_in_the_tunnel() {
     let c = s.dedicated(0).await.expect("a second connection");
     s.cancel(c.id()).await.expect("cancel");
     s.conn_to("postgres").await.expect("a connection to another database");
+}
+
+/// PostgreSQL names no alias: a self-join is only visible in the statement.
+#[tokio::test]
+async fn a_self_join_cannot_be_saved_to() {
+    let Some((_s, mut c)) = connect().await else { return };
+    let opts = ExecOptions::default();
+    let cancel = CancelToken::new();
+    let sql = "CREATE TEMPORARY TABLE emp (id int PRIMARY KEY, name text, mgr int);\n\
+               INSERT INTO emp VALUES (1, 'ada', NULL), (2, 'bob', 1);\n\
+               SELECT e.id, m.name FROM emp e JOIN emp m ON m.id = e.mgr;\n\
+               SELECT id, name FROM emp";
+    let out = c.execute_script(sql, &opts, &cancel, |_, _| {}).await;
+    assert!(out.iter().all(|o| o.ok()), "{:?}", out.iter().find_map(|o| o.error.clone()));
+    let (join, plain) = (&out[2], &out[3]);
+    // The server alone would let `name` be saved to the row of `e.id`.
+    let cols = &join.result_sets[0].columns;
+    assert!(cols.iter().all(|m| m.org_table == "emp") && cols[0].primary_key);
+    assert!(table_use_problem(&join.sql, "emp").is_some());
+    assert_eq!(table_use_problem(&plain.sql, "emp"), None);
 }

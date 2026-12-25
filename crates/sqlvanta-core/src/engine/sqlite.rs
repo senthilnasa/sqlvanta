@@ -44,6 +44,7 @@ use crate::profile::{ConnectionProfile, EngineKind};
 use crate::sql::classify::{is_read_only, leading_keywords};
 use crate::sql::ident::{validate_data_type, validate_ident};
 use crate::sql::splitter::Statement;
+use crate::sql::text::name_tokens;
 use crate::{Error, Result};
 
 impl From<rusqlite::Error> for Error {
@@ -862,6 +863,17 @@ fn fill_flags(c: &Connection, metas: &mut [ColumnMeta]) {
     }
 }
 
+/// Whether `sql` may read a view; true when that cannot be ruled out.
+fn reads_view(c: &Connection, sql: &str) -> bool {
+    let views = || -> rusqlite::Result<Vec<String>> {
+        let mut stmt = c.prepare("SELECT name FROM pragma_table_list WHERE type = 'view'")?;
+        let names = stmt.query_map([], |r| r.get(0))?;
+        names.collect()
+    };
+    let (Some(tokens), Ok(views)) = (name_tokens(sql), views()) else { return true };
+    tokens.iter().any(|t| views.iter().any(|v| v.to_lowercase() == t.to_lowercase()))
+}
+
 fn query_rs(
     c: &Connection,
     stmt: &mut rusqlite::Statement<'_>,
@@ -871,6 +883,11 @@ fn query_rs(
 ) -> Result<ResultSet> {
     let mut metas = metas_of(stmt);
     fill_flags(c, &mut metas);
+    // Column origins are traced through views, which hides how often a table is
+    // read: no alias tells the grid that it cannot know the row.
+    if metas.iter().any(|m| m.primary_key) && stmt.expanded_sql().is_none_or(|sql| reads_view(c, &sql)) {
+        metas.iter_mut().for_each(|m| m.table.clear());
+    }
     let ncols = metas.len();
     let mut rs = ResultSet { columns: metas, ..Default::default() };
     let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;

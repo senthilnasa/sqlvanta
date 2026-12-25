@@ -448,3 +448,16 @@ async fn backup_and_restore() {
     assert_eq!(out[0].result_sets[0].rows[0][0], Cell::Int(3));
     assert!(s.restore_from(&dir.path().join("missing.db")).await.is_err());
 }
+
+/// SQLite traces columns through views; the alias is left empty then, so the
+/// grid does not offer to save such a result.
+#[tokio::test]
+async fn results_through_a_view_have_no_alias() {
+    let (_dir, _session, mut c) = setup().await;
+    let alias = |out: Vec<sqlvanta_core::db::StatementOutcome>| out[0].result_sets[0].columns[0].table.clone();
+    assert_eq!(alias(run(&mut c, "SELECT id, title FROM books").await), "books");
+    run(&mut c, "CREATE VIEW v_ids AS SELECT id, title FROM books").await;
+    for sql in ["SELECT * FROM v_ids", "SELECT b.id, v.title FROM books b JOIN V_IDS v ON v.id = b.id + 1"] {
+        assert_eq!(alias(run(&mut c, sql).await), "", "{sql}");
+    }
+}

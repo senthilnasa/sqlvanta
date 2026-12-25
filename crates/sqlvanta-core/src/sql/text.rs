@@ -137,6 +137,78 @@ pub fn tsql_outer(sql: &str) -> Vec<(String, usize)> {
     out
 }
 
+/// Why the rows of `table` in the result of `sql` cannot be told apart, for
+/// drivers that do not say which alias a column comes from; `None` when the
+/// statement names the table exactly once, so it can be saved to.
+pub fn table_use_problem(sql: &str, table: &str) -> Option<&'static str> {
+    const UNSURE: &str = "Read only: the query is too complex to tell which row of the table a value belongs to.";
+    let Some(tokens) = name_tokens(sql) else { return Some(UNSURE) };
+    // A common table expression can be read twice under one mention.
+    let cte = tokens.iter().enumerate().any(|(i, t)| t.eq_ignore_ascii_case("with") && (i == 0 || tokens[i - 1] == "("));
+    let table = table.to_lowercase();
+    // `emp.id` qualifies a column; it does not read the table again.
+    let uses = tokens.iter().enumerate().filter(|(i, t)| t.to_lowercase() == table && tokens.get(i + 1).is_none_or(|n| n != ".")).count();
+    match uses {
+        _ if cte => Some(UNSURE),
+        1 => None,
+        0 => Some("Read only: the query reaches the table through a view."),
+        _ => Some("Read only: the query uses the table more than once, so a value could belong to either row."),
+    }
+}
+
+/// Words, unquoted names and punctuation for [`table_use_problem`]; `None`
+/// for text whose quoting could be read in more than one way.
+pub(crate) fn name_tokens(sql: &str) -> Option<Vec<String>> {
+    let b = sql.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let (c, next) = (b[i], b.get(i + 1).copied());
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'-' && next == Some(b'-') {
+            i += b[i..].iter().position(|&x| x == b'\n').unwrap_or(b.len() - i);
+        } else if c == b'/' && next == Some(b'*') {
+            let end = i + 2 + sql[i + 2..].find("*/")?;
+            // PostgreSQL nests comments, SQLite does not.
+            if sql[i + 2..end].contains("/*") {
+                return None;
+            }
+            i = end + 2;
+        } else if matches!(c, b'\'' | b'"' | b'`' | b'[') {
+            let close = if c == b'[' { ']' } else { c as char };
+            let end = i + 1 + sql[i + 1..].find(close)?;
+            let body = &sql[i + 1..end];
+            // `\'` ends a string or not, depending on its prefix.
+            if c == b'\'' && body.contains('\\') {
+                return None;
+            }
+            // A doubled quote just opens the next piece.
+            if c != b'\'' {
+                out.push(body.to_string());
+            }
+            i = end + 1;
+        } else if is_word_byte(c) {
+            // `$tag$` strings and `U&"..."` names.
+            if c == b'$' && !next.is_some_and(|n| n.is_ascii_digit()) {
+                return None;
+            }
+            let start = i;
+            while i < b.len() && is_word_byte(b[i]) {
+                i += 1;
+            }
+            if b.get(i) == Some(&b'&') && sql[start..i].eq_ignore_ascii_case("u") {
+                return None;
+            }
+            out.push(sql[start..i].to_string());
+        } else {
+            out.push((c as char).to_string());
+            i += 1;
+        }
+    }
+    Some(out)
+}
+
 /// Upper-cased words and punctuation of a statement; comments and literals are
 /// left out, so keywords can be matched safely.
 pub fn words(sql: &str) -> Vec<String> {
@@ -223,6 +295,31 @@ mod tests {
         let words: Vec<String> =
             tsql_outer("select 'a;\\' x, [b;] from #t where (y in (select 1)) --;\n /* /* */ ; */ ; go").into_iter().map(|w| w.0).collect();
         assert_eq!(words, ["SELECT", "X", "FROM", "#T", "WHERE", ";", "GO"]);
+    }
+
+    #[test]
+    fn a_table_used_once_can_be_saved_to() {
+        for sql in [
+            "select id, name from emp order by id",
+            "select emp.id, 'emp', $1 from public.\"Emp\" -- emp\n",
+            "select e.id, o.name from emp e join other o on o.id = e.id /* emp */",
+        ] {
+            assert_eq!(table_use_problem(sql, "emp"), None, "{sql}");
+        }
+        for sql in [
+            "select e.id, m.name from emp e join emp m on m.id = e.mgr",
+            "select e.id, m.name from emp e, public.emp as m",
+            "select e.id, m.name from emp e, lateral (select name from emp where id = e.mgr) m",
+            "select d.id, m.name from (select * from emp) d join \"emp\" m using (id)",
+            "with c as (select * from emp) select a.id, b.name from c a join c b on true",
+            "select * from (with c as (select * from emp) select * from c) x",
+            "select id, $$'$$ from emp",
+            "select 'a\\', name from emp",
+            "select /* /* */ ' */ * from emp",
+            "select * from staff",
+        ] {
+            assert!(table_use_problem(sql, "emp").is_some(), "{sql}");
+        }
     }
 
     #[test]

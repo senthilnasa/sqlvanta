@@ -25,7 +25,7 @@ use sqlvanta_core::snippets::{self, SnippetStore};
 use sqlvanta_core::sql::classify::{is_batch_read_only, is_read_only};
 use sqlvanta_core::sql::encoding::{decode, encode, Encoding};
 use sqlvanta_core::sql::format::{format_sql_with, FormatStyle};
-use sqlvanta_core::sql::text::{one_line, tsql_outer};
+use sqlvanta_core::sql::text::{one_line, table_use_problem, tsql_outer};
 use sqlvanta_core::sql::txn::{implicit_commit, TxnState};
 use sqlvanta_core::sql::{classify, StatementKind};
 use sqlvanta_core::store::{HistoryEntry, Recent, SavedTab};
@@ -107,6 +107,8 @@ struct ResultItem {
     view: DataView,
     sources: Vec<Source>,
     source: Option<usize>,
+    /// Why a table of the result cannot be saved to.
+    locked: Option<&'static str>,
     paging: Paging,
     /// The rows were fetched with a page or row limit chosen in the grid.
     paged: bool,
@@ -115,10 +117,12 @@ struct ResultItem {
 }
 
 impl ResultItem {
-    fn new(stmt: usize, sql: String, rs: ResultSet, rows: u64) -> Self {
+    fn new(stmt: usize, sql: String, rs: ResultSet, rows: u64, dialect: Dialect) -> Self {
+        let (sources, locked) = sources_of(&rs, &sql, dialect);
         Self {
             stmt,
-            sources: sources_of(&rs),
+            sources,
+            locked,
             sql,
             rs: Arc::new(rs),
             view: DataView::default(),
@@ -146,12 +150,20 @@ impl ResultItem {
     }
 }
 
-/// Tables of the result that can be saved to. One that appears under two
-/// aliases (joined to itself) is left out: a value could belong to either row.
-fn sources_of(rs: &ResultSet) -> Vec<Source> {
-    let two_aliases = |s: &Source| {
-        let mut of_table = rs.columns.iter().filter(|c| c.org_table == s.table && c.schema == s.schema).map(|c| &c.table);
-        of_table.next().is_some_and(|first| of_table.any(|alias| alias != first))
+/// Tables of the result that can be saved to, and why others cannot. A table
+/// joined to itself is left out: a value could belong to either row.
+fn sources_of(rs: &ResultSet, sql: &str, dialect: Dialect) -> (Vec<Source>, Option<&'static str>) {
+    let problem = |s: &Source| {
+        let mut aliases = rs.columns.iter().filter(|c| c.org_table == s.table && c.schema == s.schema).map(|c| &c.table);
+        match dialect {
+            // MySQL names the alias of every column.
+            Dialect::MySql => aliases.next().is_some_and(|first| aliases.any(|a| a != first)).then_some(TWO_ALIASES),
+            // SQLite leaves it empty when it cannot be known.
+            Dialect::Sqlite if aliases.any(|a| a.is_empty()) => Some(THROUGH_VIEW),
+            Dialect::Sqlite | Dialect::Postgres => table_use_problem(sql, &s.table),
+            // The engine has checked this itself.
+            Dialect::SqlServer | Dialect::Oracle => None,
+        }
     };
     let mut out: Vec<Source> = Vec::new();
     for c in rs.columns.iter().filter(|c| c.primary_key && !c.org_table.is_empty() && !c.org_name.is_empty()) {
@@ -161,9 +173,17 @@ fn sources_of(rs: &ResultSet) -> Vec<Source> {
             None => out.push(Source { schema: c.schema.clone(), table: c.org_table.clone(), keys: vec![c.org_name.clone()] }),
         }
     }
-    out.retain(|s| !two_aliases(s));
-    out
+    let mut locked = None;
+    out.retain(|s| {
+        let why = problem(s);
+        locked = locked.or(why);
+        why.is_none()
+    });
+    (out, locked)
 }
+
+const TWO_ALIASES: &str = "Read only: the query uses the table more than once, so a value could belong to either row.";
+const THROUGH_VIEW: &str = "Read only: the query reads a view, so the row a value belongs to is not known.";
 
 /// Why a SQL Server query cannot be paged.
 const NO_PAGING: &str =
@@ -616,11 +636,11 @@ impl QueryTab {
         }
         for (i, o) in self.outcomes.iter_mut().enumerate() {
             for rs in std::mem::take(&mut o.result_sets) {
-                let mut it = ResultItem::new(i, o.sql.clone(), rs, rows);
+                let mut it = ResultItem::new(i, o.sql.clone(), rs, rows, dialect);
                 if std::mem::take(&mut self.edit_next) {
                     it.source = (!it.sources.is_empty()).then_some(0);
                     if it.source.is_none() {
-                        ctx.toasts.warn("This result cannot be edited: it needs a table's primary key columns.");
+                        ctx.toasts.warn(it.locked.unwrap_or("This result cannot be edited: it needs a table's primary key columns."));
                     }
                 }
                 if let Some(kept) = self.charts.get_mut(self.results.len()) {
@@ -1179,6 +1199,7 @@ impl QueryTab {
             editable: &editable,
             sources: &sources,
             source: it.source,
+            locked: it.locked.filter(|_| !ro),
             server: None,
             paging: Some(it.paging),
             paging_off: (dialect == Dialect::SqlServer && paged_sql(&it.sql, it.paging, dialect).is_none()).then_some(NO_PAGING),
@@ -2076,11 +2097,18 @@ mod tests {
             unsigned: false,
         };
         let one = ResultSet { columns: vec![col("e", "id"), col("e", "name")], ..Default::default() };
-        assert_eq!(sources_of(&one).len(), 1);
         let two = ResultSet { columns: vec![col("e", "id"), col("m", "name")], ..Default::default() };
-        assert!(sources_of(&two).is_empty());
+        assert_eq!(sources_of(&one, "", Dialect::MySql).0.len(), 1);
+        assert!(sources_of(&two, "", Dialect::MySql).0.is_empty());
+        // Without aliases the statement is read.
+        let same = ResultSet { columns: vec![col("emp", "id"), col("emp", "name")], ..Default::default() };
+        let join = "select e.id, m.name from emp e join emp m on m.id = e.mgr";
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            assert_eq!(sources_of(&same, "select id, name from emp", d).0.len(), 1);
+            let (sources, why) = sources_of(&same, join, d);
+            assert!(sources.is_empty() && why.is_some());
+        }
     }
-
     #[test]
     fn comments_round_trip() {
         assert_eq!(uncomment(&comment("  a")), "  a");
