@@ -142,6 +142,10 @@ fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     }
     cfg.authentication(auth_method(p, secret));
     cfg.application_name("SQLvanta");
+    // `connect_timeout` and the statement timeout of the settings apply. The
+    // driver's own limit would end every query that is silent for 30 seconds.
+    cfg.handshake_timeout(None);
+    cfg.command_timeout(None);
     match enc {
         Enc::Off => cfg.encryption(EncryptionLevel::NotSupported),
         Enc::TrustAll => {
@@ -2577,6 +2581,14 @@ mod tests {
 
     fn col(name: &str, ty: &str) -> ColumnDef {
         ColumnDef { name: name.into(), data_type: ty.into(), nullable: true, original_name: Some(name.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn the_driver_does_not_end_long_queries() {
+        let profile = ConnectionProfile { engine: EngineKind::SqlServer, host: "db".into(), ..Default::default() };
+        let link = Link { profile, password: Zeroizing::new(String::new()) };
+        let cfg = build_config(&link, "", Enc::TrustAll);
+        assert_eq!((cfg.get_command_timeout(), cfg.get_handshake_timeout()), (None, None));
     }
 
     #[test]
