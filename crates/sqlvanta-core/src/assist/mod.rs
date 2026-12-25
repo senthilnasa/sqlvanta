@@ -18,7 +18,7 @@ pub use gather::{read_plan, read_samples, read_schema};
 pub use prompts::{compose, explainable, plan_text, user_message, Action, Fit, Inputs, Materials, Prepared, Turn, MAX_PART_CHARS};
 pub use provider::{stream, stream_noted, Chat, Endpoint, Finish, Message, Role};
 pub use redact::Redactor;
-pub use server::{probe, ServerInfo};
+pub use server::{list_models, preselect, probe, ServerInfo};
 pub use tokio_util::sync::CancellationToken;
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,14 @@ pub const ANTHROPIC_MODEL: &str = "claude-opus-5-6";
 /// A local Ollama server.
 pub const OPENAI_URL: &str = "http://localhost:11434/v1";
 pub const OPENAI_MODEL: &str = "llama3.2";
+/// Addresses of common compatible servers, to start from.
+pub const ADDRESS_PRESETS: [(&str, &str); 5] = [
+    ("Ollama", OPENAI_URL),
+    ("LM Studio", "http://localhost:1234/v1"),
+    ("OpenAI", "https://api.openai.com/v1"),
+    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    ("Azure OpenAI (put your resource name in)", "https://YOUR-RESOURCE.openai.azure.com/openai/v1"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,6 +165,13 @@ mod tests {
         let c = AssistConfig::default();
         assert!(!c.enabled && !c.share_samples && c.share_schema);
         assert_eq!(c.anthropic_model, "claude-opus-5-6");
+    }
+
+    #[test]
+    fn the_presets_are_usable_addresses() {
+        for (name, url) in ADDRESS_PRESETS {
+            assert!(http::Url::parse(url).is_ok(), "{name}");
+        }
     }
 
     #[test]

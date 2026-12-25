@@ -85,6 +85,51 @@ pub async fn probe(endpoint: &Endpoint, key: Option<&str>) -> ServerInfo {
     }
 }
 
+/// The models the server offers, for the user to choose from. Sends the key
+/// and nothing else.
+pub async fn list_models(endpoint: &Endpoint, key: Option<&str>) -> Result<Vec<String>, AssistError> {
+    let url = http::Url::parse(&endpoint.url)?;
+    let key = key.map(str::trim).filter(|k| !k.is_empty());
+    if key.is_none() && endpoint.kind == ProviderKind::Anthropic && !url.is_local() {
+        return Err(AssistError::NoKey);
+    }
+    let headers = auth(endpoint.kind, key);
+    if probe(endpoint, key).await.ollama {
+        if let Ok((200, body)) = ask(&ollama_root(&url), "/api/tags", &headers, None).await {
+            return Ok(names(&body, "models", "name"));
+        }
+    }
+    let path = match endpoint.kind {
+        ProviderKind::Anthropic => "/v1/models",
+        ProviderKind::OpenAiCompatible => "/models",
+    };
+    match ask(&url, path, &headers, None).await? {
+        (200, body) => Ok(names(&body, "data", "id")),
+        (401 | 403, _) if key.is_none() => Err(AssistError::NoKey),
+        (401 | 403, _) => Err(AssistError::BadKey("the list of models was refused".into())),
+        (status, _) => Err(AssistError::Server { status, message: "the list of models could not be read".into() }),
+    }
+}
+
+fn names(body: &[u8], list: &str, field: &str) -> Vec<String> {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let all = v[list].as_array().into_iter().flatten();
+    // Gemini names them "models/…" and takes them without.
+    all.filter_map(|m| m[field].as_str()).map(|n| n.strip_prefix("models/").unwrap_or(n).to_string()).collect()
+}
+
+/// The model to select when the chosen one is none of the server's: nothing
+/// when it is there, or when the user typed a name of their own.
+pub fn preselect(models: &[String], chosen: &str) -> Option<String> {
+    let chosen = chosen.trim();
+    if !(chosen.is_empty() || chosen == super::OPENAI_MODEL) || models.iter().any(|m| m == chosen) {
+        return None;
+    }
+    let tagged = format!("{chosen}:latest");
+    let usable = |m: &&String| !m.contains("embed") && !m.contains("whisper") && !m.contains("tts");
+    models.iter().find(|m| **m == tagged).or_else(|| models.iter().find(usable)).cloned()
+}
+
 /// `model_info` of `/api/show` holds `<architecture>.context_length`.
 fn context_of(v: &Value) -> Option<u32> {
     let info = v["model_info"].as_object()?;
@@ -103,5 +148,16 @@ mod tests {
         assert_eq!(root("https://example.com/ollama/v1/"), "/ollama");
         assert_eq!(context_of(&json!({"model_info": {"general.architecture": "qwen2", "qwen2.context_length": 32768}})), Some(32768));
         assert_eq!(context_of(&json!({"model_info": {}})), None);
+    }
+
+    #[test]
+    fn an_installed_model_is_chosen_only_when_none_was() {
+        let list: Vec<String> = ["nomic-embed-text:latest", "qwen2.5:3b", "gemma3:4b"].map(String::from).to_vec();
+        assert_eq!(preselect(&list, "").as_deref(), Some("qwen2.5:3b"));
+        assert_eq!(preselect(&list, "llama3.2").as_deref(), Some("qwen2.5:3b"));
+        assert_eq!(preselect(&["llama3.2:latest".to_string()], "llama3.2").as_deref(), Some("llama3.2:latest"));
+        assert_eq!(preselect(&list, "gemma3:4b"), None);
+        assert_eq!(preselect(&list, "my-own-model"), None);
+        assert_eq!(preselect(&[], ""), None);
     }
 }

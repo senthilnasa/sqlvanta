@@ -448,6 +448,41 @@ async fn ollama_is_told_how_much_to_read() {
 }
 
 #[tokio::test]
+async fn the_models_are_the_ones_the_server_has() {
+    let listed = |body: &'static str| {
+        serve_by(move |request| match request.starts_with("GET ") && request.contains("/api/version ") {
+            true => (status("404 Not Found", "", "{}"), false),
+            false => (status("200 OK", "", body), true),
+        })
+    };
+    let (url, seen) = listed(r#"{"data":[{"id":"models/gemini-x"},{"id":"gpt-y"}]}"#).await;
+    let e = Endpoint::new(ProviderKind::OpenAiCompatible, &format!("{url}/v1"), "");
+    assert_eq!(list_models(&e, Some("k")).await.unwrap(), ["gemini-x", "gpt-y"]);
+    assert!(seen.lock().unwrap()[0].starts_with("GET /v1/models HTTP/1.1\r\n"));
+    assert!(seen.lock().unwrap()[0].contains("Authorization: Bearer k"));
+
+    let (url, seen) = listed(r#"{"data":[{"id":"claude-z"}]}"#).await;
+    let e = Endpoint::new(ProviderKind::Anthropic, &url, "");
+    assert_eq!(list_models(&e, Some("k")).await.unwrap(), ["claude-z"]);
+    assert!(seen.lock().unwrap()[0].contains("x-api-key: k") && seen.lock().unwrap()[0].contains("anthropic-version: "));
+    let e = Endpoint::new(ProviderKind::Anthropic, ANTHROPIC_URL, "");
+    assert_eq!(list_models(&e, None).await, Err(AssistError::NoKey));
+
+    let (url, seen) = serve_by(|request| {
+        let reply = match request.lines().next().unwrap_or_default() {
+            "GET /api/version HTTP/1.1" => status("200 OK", "", r#"{"version":"0.40.0"}"#),
+            "GET /api/tags HTTP/1.1" => status("200 OK", "", r#"{"models":[{"name":"qwen2.5:3b"}]}"#),
+            _ => status("404 Not Found", "", "{}"),
+        };
+        (reply, true)
+    })
+    .await;
+    let e = Endpoint::new(ProviderKind::OpenAiCompatible, &format!("{url}/v1"), "llama3.2");
+    assert_eq!(list_models(&e, None).await.unwrap(), ["qwen2.5:3b"]);
+    assert!(seen.lock().unwrap().iter().any(|r| r.starts_with("GET /api/tags ")));
+}
+
+#[tokio::test]
 async fn a_server_that_reads_only_part_of_a_request_is_reported() {
     let body = |read: u32| {
         format!(
