@@ -1257,6 +1257,8 @@ impl Explorer {
     pub fn enabled(&self, cmd: ObjCmd, s: &ServerHandle) -> bool {
         let caps = s.session.capabilities();
         let mysql = matches!(s.session.dialect(), Dialect::MySql);
+        // Every SQL engine: the tab says why when it cannot copy one.
+        let sql = !matches!(s.session.kind(), sqlvanta_core::profile::EngineKind::MongoDb | sqlvanta_core::profile::EngineKind::Redis);
         let ro = s.session.profile().read_only;
         let db = self.selected.database().is_some_and(|d| !d.is_empty());
         let table = self.selected.table().is_some_and(|t| !t.2);
@@ -1301,8 +1303,8 @@ impl Explorer {
             ObjCmd::ShowCreate => object || table,
             ObjCmd::Backup | ObjCmd::Restore => caps.backup,
             ObjCmd::ExportData | ObjCmd::SchemaDoc => db,
-            ObjCmd::CopyDatabase => mysql && db,
-            ObjCmd::CopyTable => mysql && self.selected.table().is_some(),
+            ObjCmd::CopyDatabase => sql && db,
+            ObjCmd::CopyTable => sql && self.selected.table().is_some(),
             ObjCmd::BackupTable => caps.backup && self.selected.table().is_some(),
             ObjCmd::Compare => caps.schema_compare,
             ObjCmd::ErDiagram | ObjCmd::QueryBuilder => db,
