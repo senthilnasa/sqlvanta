@@ -232,7 +232,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <p>Syntax highlighting, line numbers, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         <h3>Running SQL</h3>
         <p>Run the statement at the cursor with <kbd>F9</kbd>, the selection with <kbd>Ctrl+F9</kbd> or everything with <kbd>Shift+F9</kbd>. <kbd>F8</kbd> runs a query and lets you edit its result. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
-        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
+        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout (on every SQL engine) and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
         <h3>Formatting, EXPLAIN, history</h3>
         <p>Format with <kbd>F12</kbd>. EXPLAIN shows a plan tree that flags full table scans (JSON plans on MySQL and PostgreSQL). Query history is searchable; open and save <code>.sql</code> files; work in multiple tabs, which warn before closing with unsaved changes.</p>
         <h3>Snippets</h3>
@@ -248,7 +248,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
           <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
           <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</li>
           <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</li>
-          <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert/ignore/replace/upsert modes; new tables get detected types.</li>
+          <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite; new tables get detected types.</li>
           <li><strong>Data search</strong> — find a value across databases, tables and columns.</li>
           <li><strong>Test-data generator</strong> — names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</li>
         </ul>
@@ -294,7 +294,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Users and privileges</strong> — create, clone, rename, drop, limits, grant and revoke, down to columns and routines. Users, roles and permissions on PostgreSQL, SQL Server and Oracle too, with the SQL shown first.</li>
           <li><strong>Process list</strong> — auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).</li>
-          <li><strong>Server dashboard</strong> — live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
+          <li><strong>Server dashboard</strong> — live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
           <li><strong>Backup</strong> to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle. <strong>Restore</strong> with progress and a report of failed statements.</li>
           <li><strong>Scheduled jobs</strong> — backups with retention, data synchronization, imports, and queries mailed as reports; in the app, through Windows Task Scheduler, or with <code>sqlvanta-cli job run</code>.</li>
           <li><strong>SQLite</strong> — online file backup and restore.</li>
@@ -331,11 +331,11 @@ sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" -
 sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
-sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql    # --exit-code: 1 if different, 2 on error
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"</pre>
-        <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
+        <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>. MongoDB writes one JSON document per line and accepts only <code>--format jsonl</code>; Redis takes no <code>--format</code>.</p>
       </section>
 
       <!-- Shortcuts -->

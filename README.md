@@ -50,7 +50,7 @@ starts in well under a second.
 - Syntax highlighting, line numbers, code folding, and formatting (F12).
 - Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.
 - Run the statement at the cursor (F9), the selection (Ctrl+F9) or everything (Shift+F9), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
-- Cancel a running query (Esc), with a statement timeout and row limit.
+- Cancel a running query (Esc), with a statement timeout (on every SQL engine) and row limit.
 - Before running, asks for confirmation on `DROP`/`TRUNCATE` and on `DELETE`/`UPDATE` without `WHERE`.
 - Execute and edit the result (F8). Transactions with savepoints and isolation levels from the menu.
 - A query profiler, and EXPLAIN as a plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.
@@ -63,7 +63,7 @@ starts in well under a second.
 - Inline editing, adding and deleting rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.
 - **Charts** of any result or table page (Ctrl+Shift+G): column, bar, line, area, scatter, pie, donut and single values, chosen automatically and adjustable. Hover, zoom and filter by the legend; export to PNG or SVG.
 - Copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL `INSERT`, Markdown, HTML or XLSX.
-- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert/ignore/replace/upsert modes.
+- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite.
 - Data search across databases, tables and columns.
 - Test-data generator: names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.
 
@@ -101,7 +101,7 @@ starts in well under a second.
 - Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke.
 - Users, roles and permissions on PostgreSQL (role attributes, memberships, default privileges, safe drop of roles that own objects), SQL Server (logins, database users and roles, GRANT/DENY, orphaned users) and Oracle (users, quotas, roles, system, object and column privileges), with the SQL shown before it runs.
 - Process list with auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).
-- Server dashboard: live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.
+- Server dashboard: live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
 - Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports. They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
 - Copy tables or a database to another server.
@@ -185,10 +185,10 @@ sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" -
 sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
-sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql    # --exit-code: 1 if different, 2 on error
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli query  "oracle://app@db:1521/FREEPDB1" -e "select * from orders"
-sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"
+sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"   # no --format (jsonl only); Redis: none
 sqlvanta-cli query  "redis://db:6379/0" -e "hgetall user:1"
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
