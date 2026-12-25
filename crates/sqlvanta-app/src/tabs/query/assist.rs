@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, KeyboardShortcut, Modifiers, RichText};
 use sqlvanta_core::assist::{
-    self, compose, explainable, read_plan, read_samples, read_schema, Action, AssistConfig, AssistError, CancellationToken, Finish, Inputs,
-    Materials, Prepared, Redactor, Schema, Turn,
+    self, compose, explainable, read_indexes, read_plan, read_samples, read_schema, Action, AssistConfig, AssistError, CancellationToken,
+    Finish, Fit, Inputs, Materials, Prepared, ProviderKind, Redactor, Schema, ServerInfo, Turn,
 };
+
+use sqlvanta_core::store::SavedTurn;
 
 use super::QueryTab;
 use crate::icons::Icon;
@@ -20,6 +22,9 @@ use crate::theme;
 
 /// The plan is asked for once the statement has stayed the same this long.
 const SETTLE: Duration = Duration::from_millis(600);
+/// The most of a conversation kept with its tab across restarts.
+const KEPT_TURNS: usize = 20;
+const KEPT_BYTES: usize = 200_000;
 
 struct Said {
     /// What the user asked for, as shown.
@@ -33,9 +38,13 @@ struct Streaming {
     text: Arc<std::sync::Mutex<String>>,
     task: Task<Result<Finish, AssistError>>,
     cancel: CancellationToken,
+    /// Something the user should know about how the request was handled.
+    notice: Arc<std::sync::Mutex<String>>,
 }
 
 type Loaded<T> = Option<(String, Result<T, String>)>;
+/// Index descriptions by table.
+type Indexes = Vec<(String, Vec<String>)>;
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -54,13 +63,34 @@ pub(super) struct Panel {
     /// Sample rows by table, of the database named in the schema.
     samples: BTreeMap<String, String>,
     samples_task: Task<(String, Vec<(String, String)>)>,
+    indexes_task: Task<(String, Indexes)>,
+    /// Tables the user picked to be described, and the filter of that list.
+    picked: Vec<String>,
+    filter: String,
     /// The execution plan, by database and statement.
     plan: Loaded<String>,
     plan_task: Task<(String, Result<String, String>)>,
     plan_wanted: Option<(String, Instant)>,
+    /// What the compatible server and model are, by address and model.
+    server: Option<(String, ServerInfo)>,
+    server_task: Task<(String, ServerInfo)>,
     /// The request as it would be sent, and what it was made of.
     prepared: Option<(u64, Result<Prepared, String>)>,
     focus_input: bool,
+    /// The failed statement "Fix error" is about, when it was picked in
+    /// Messages; otherwise the first that failed.
+    pub fix: Option<(String, String)>,
+    /// The request of the last answer, for Retry and Regenerate.
+    last: Option<Sent>,
+}
+
+/// A request that was sent, and what allowed it.
+struct Sent {
+    prepared: Prepared,
+    /// What was typed, to give back when the request fails.
+    typed: String,
+    /// Sharing of schema and of sample rows at the time.
+    shared: (bool, bool),
 }
 
 impl Drop for Panel {
@@ -80,6 +110,42 @@ impl Panel {
         self.prepared = None;
     }
 
+    /// The conversation as kept with the tab: the latest exchanges, within
+    /// bounds. It never holds the key.
+    pub fn saved(&self) -> Vec<SavedTurn> {
+        let mut size = 0;
+        let mut out: Vec<SavedTurn> = self
+            .talk
+            .iter()
+            .rev()
+            .take(KEPT_TURNS)
+            .take_while(|s| {
+                size += s.asked.len() + s.turn.sent.len() + s.turn.answer.len();
+                size <= KEPT_BYTES
+            })
+            .map(|s| SavedTurn {
+                asked: s.asked.clone(),
+                sent: s.turn.sent.clone(),
+                answer: s.turn.answer.clone(),
+                note: s.note.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
+                failed: s.note.as_ref().is_some_and(|n| n.1),
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+
+    pub fn restore(&mut self, saved: Vec<SavedTurn>) {
+        self.talk = saved
+            .into_iter()
+            .map(|t| Said {
+                asked: t.asked,
+                turn: Turn { sent: t.sent, answer: t.answer },
+                note: (!t.note.is_empty()).then_some((t.note, t.failed)),
+            })
+            .collect();
+    }
+
     fn stop(&mut self) {
         if let Some(s) = &self.stream {
             s.cancel.cancel();
@@ -91,6 +157,7 @@ impl Panel {
         self.stream = None;
         self.talk.clear();
         self.prepared = None;
+        self.last = None;
     }
 
     /// Move what has arrived into the conversation.
@@ -100,6 +167,12 @@ impl Panel {
             if let Some(said) = self.talk.last_mut() {
                 said.turn.answer = s.text.lock().unwrap().clone();
                 if let Some(result) = &done {
+                    // The question is not lost with a failed request.
+                    if let (Err(e), Some(sent)) = (result, &self.last) {
+                        if *e != AssistError::Cancelled && self.input.is_empty() {
+                            self.input.clone_from(&sent.typed);
+                        }
+                    }
                     said.note = match result {
                         Ok(Finish::Complete) if said.turn.answer.trim().is_empty() => Some(("The answer was empty.".into(), true)),
                         Ok(Finish::Complete) => None,
@@ -112,11 +185,20 @@ impl Panel {
                     if matches!(result, Ok(Finish::Refused)) {
                         said.turn.sent.clear();
                     }
+                    let notice = s.notice.lock().unwrap().clone();
+                    if !notice.is_empty() {
+                        let note = said.note.take().map_or(notice.clone(), |(n, _)| format!("{n} {notice}"));
+                        said.note = Some((note, true));
+                    }
                 }
             }
             if done.is_some() {
                 self.stream = None;
             }
+        }
+        if let Some(found) = self.server_task.take() {
+            self.server = Some(found);
+            self.prepared = None;
         }
         if let Some((db, r)) = self.schema_task.take() {
             self.samples.clear();
@@ -130,11 +212,35 @@ impl Panel {
             }
             self.prepared = None;
         }
+        if let Some((db, found)) = self.indexes_task.take() {
+            if let Some((of, Ok(schema))) = &mut self.schema {
+                if *of == db {
+                    let tables = &mut Arc::make_mut(schema).tables;
+                    for (name, indexes) in found {
+                        if let Some(t) = tables.iter_mut().find(|t| t.name == name) {
+                            t.indexes = Some(indexes);
+                        }
+                    }
+                }
+            }
+            self.prepared = None;
+        }
         if let Some(p) = self.plan_task.take() {
             self.plan = Some(p);
             self.prepared = None;
         }
     }
+}
+
+/// Whether the server is asked about itself before anything is sent.
+fn asks_first(config: &AssistConfig) -> bool {
+    config.provider == ProviderKind::OpenAiCompatible && config.is_local()
+}
+
+/// What a probe's answer belongs to.
+fn server_key(config: &AssistConfig) -> String {
+    let endpoint = config.endpoint();
+    format!("{}\n{}", endpoint.url, endpoint.model)
 }
 
 /// A part of an answer.
@@ -271,8 +377,8 @@ impl QueryTab {
                 if ui.small_button("✖").on_hover_text(crate::icons::keys("Close (Ctrl+Shift+A)")).clicked() {
                     self.assist.open = false;
                 }
-                let tip = "Forget this tab's conversation";
-                if ui.add_enabled(!self.assist.talk.is_empty(), egui::Button::new("Clear").small()).on_hover_text(tip).clicked() {
+                let tip = "Forget this tab's conversation, here and in the saved session";
+                if ui.add_enabled(!self.assist.talk.is_empty(), egui::Button::new("New chat").small()).on_hover_text(tip).clicked() {
                     self.assist.clear();
                 }
                 if config.enabled {
@@ -293,6 +399,7 @@ impl QueryTab {
             return;
         }
         self.assistant_load(ui.ctx(), &config);
+        self.assistant_probe(ui.ctx(), ctx, &config);
         let id = egui::Id::unique(self.id).with("assist-compose");
         egui::Panel::bottom(id).frame(egui::Frame::new()).resizable(false).show(ui, |ui| self.compose_ui(ui, ctx, &config));
         self.talk_ui(ui, ctx);
@@ -301,6 +408,11 @@ impl QueryTab {
     fn talk_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let selection = self.editor.selection.as_ref().is_some_and(|s| !s.is_empty());
         let streaming = self.assist.stream.is_some();
+        let config = ctx.settings.assistant.clone();
+        // Not offered once less may be shared than the request holds.
+        let shared = (config.share_schema, config.share_samples);
+        let can_again = !streaming && self.assist.last.as_ref().is_some_and(|s| s.shared == shared);
+        let mut again = false;
         let mut used = None;
         egui::ScrollArea::vertical().id_salt("assist-talk").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             if self.assist.talk.is_empty() {
@@ -328,6 +440,11 @@ impl QueryTab {
                         let color = if *error { theme::danger() } else { theme::muted(ui) };
                         ui.add(egui::Label::new(RichText::new(note).color(color)).wrap().selectable(true));
                     }
+                    if can_again && n == last {
+                        let failed = said.note.as_ref().is_some_and(|n| n.1);
+                        let tip = "Sends the same request once more and replaces this answer.";
+                        again = ui.small_button(if failed { "Retry" } else { "Regenerate" }).on_hover_text(tip).clicked();
+                    }
                 });
             }
         });
@@ -338,6 +455,20 @@ impl QueryTab {
             Some(Use::Replace(code)) => self.editor.insert(&mut self.sql, &code),
             None => {}
         }
+        if again {
+            self.again(ui.ctx(), ctx, &config);
+        }
+    }
+
+    fn again(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig) {
+        let Some(sent) = self.assist.last.as_ref() else { return };
+        let (prepared, typed) = (sent.prepared.clone(), sent.typed.clone());
+        let Some(said) = self.assist.talk.pop() else { return };
+        // What the failure put back is being sent.
+        if self.assist.input == typed {
+            self.assist.input.clear();
+        }
+        self.request(egui, ctx, config, said.asked, typed, prepared);
     }
 
     /// Put `code` at the cursor, on lines of its own, without replacing
@@ -367,9 +498,51 @@ impl QueryTab {
         }
     }
 
-    /// The statement and the error of the first statement that failed.
+    /// Ask a compatible server on this computer what it is and how much its
+    /// model reads; nothing about the database is sent. A remote one is asked
+    /// only as part of sending.
+    fn assistant_probe(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig) {
+        let wanted = server_key(config);
+        let known = self.assist.server.as_ref().is_some_and(|s| s.0 == wanted);
+        if !asks_first(config) || known || self.assist.server_task.is_running() {
+            return;
+        }
+        let key = ctx.vault.and_then(|v| v.get(&config.vault_entry()).ok().flatten());
+        let endpoint = config.endpoint();
+        self.assist.server_task = runtime::spawn(egui, async move {
+            let info = assist::probe(&endpoint, key.as_ref().map(|k| k.as_str())).await;
+            (wanted, info)
+        });
+    }
+
+    /// The server's answer to the probe, when it is for the present settings.
+    fn server_info(&self, config: &AssistConfig) -> Option<&ServerInfo> {
+        let wanted = server_key(config);
+        self.assist.server.as_ref().filter(|s| s.0 == wanted).map(|s| &s.1)
+    }
+
+    /// The statement and the error "Fix error" is about.
     fn last_error(&self) -> (String, String) {
+        if let Some(picked) = &self.assist.fix {
+            return picked.clone();
+        }
         self.outcomes.iter().find_map(|o| o.error.as_ref().map(|e| (o.sql.clone(), e.clone()))).unwrap_or_default()
+    }
+
+    /// Open the panel to fix this failed statement. Nothing is sent yet.
+    pub(super) fn assistant_fix(&mut self, sql: String, error: String) {
+        self.assist.fix = Some((sql, error));
+        self.assist.action = Action::Fix;
+        self.assist.open = true;
+        self.assist.focus_input = true;
+    }
+
+    /// Open the panel to explain a table. Nothing is sent yet.
+    pub(super) fn assistant_explain_table(&mut self, table: &str) {
+        self.assist.table = table.to_string();
+        self.assist.action = Action::Table;
+        self.assist.open = true;
+        self.assist.focus_input = true;
     }
 
     fn plan_key(&self, sql: &str) -> String {
@@ -436,7 +609,7 @@ impl QueryTab {
             _ => sql = self.target_sql(true).0.trim().to_string(),
         }
         if action == Action::Optimise {
-            let Some(one) = explainable(&sql) else {
+            let Some(one) = explainable(&sql, self.server.session.dialect()) else {
                 return wait("Put the cursor in a single SELECT, INSERT, UPDATE or DELETE statement.");
             };
             self.assistant_plan(egui, &one);
@@ -449,13 +622,18 @@ impl QueryTab {
             sql = one;
         }
         let table = if action == Action::Table { self.assist.table.clone() } else { String::new() };
+        if asks_first(config) && self.server_info(config).is_none() {
+            return wait("Asking the server about the model…");
+        }
+        let window = self.server_info(config).and_then(|i| i.context);
 
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (action, &self.assist.input, &sql, &error, &plan, &table, &self.database).hash(&mut h);
             (config.share_schema, config.share_samples, self.assist.samples.len(), self.assist.talk.len()).hash(&mut h);
-            (schema.tables.len(), self.assist.stream.is_some()).hash(&mut h);
+            (schema.tables.len(), self.assist.stream.is_some(), window).hash(&mut h);
+            (&self.assist.picked, config.schema_chars).hash(&mut h);
             h.finish()
         };
         if self.assist.prepared.as_ref().is_none_or(|p| p.0 != key) {
@@ -470,6 +648,8 @@ impl QueryTab {
                     samples: &self.assist.samples,
                     redactor: &Redactor::for_profile(session.profile()),
                     history: &history,
+                    fit: Fit { window },
+                    picked: &self.assist.picked,
                     action,
                     inputs: Inputs { prompt: &self.assist.input, sql: &sql, error: &error, plan: &plan, table: &table },
                 },
@@ -488,7 +668,50 @@ impl QueryTab {
             }
             return wait("Reading sample rows…");
         }
+        if !made.missing_indexes.is_empty() {
+            if let (Some(db), false) = (self.database.clone(), self.assist.indexes_task.is_running()) {
+                let session = self.server.session.clone();
+                let tables = made.missing_indexes.clone();
+                self.assist.indexes_task = runtime::spawn(egui, async move {
+                    let found = read_indexes(session, db.clone(), tables).await;
+                    (db, found)
+                });
+            }
+            return wait("Reading indexes…");
+        }
         Ok(made)
+    }
+
+    /// Choose tables to be described whether or not the request names them.
+    fn pick_tables_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(Ok(schema)) = self.assist.schema.as_ref().map(|s| s.1.clone()) else { return };
+        self.assist.picked.retain(|p| schema.tables.iter().any(|t| t.name == *p));
+        let title = match self.assist.picked.len() {
+            0 => "Tables: chosen by what you ask".to_string(),
+            n => format!("Tables: {n} picked, then what you ask"),
+        };
+        egui::CollapsingHeader::new(title).id_salt(("assist-tables", self.id)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.assist.filter).hint_text("Filter").desired_width(160.0));
+                if ui.add_enabled(!self.assist.picked.is_empty(), egui::Button::new("None").small()).clicked() {
+                    self.assist.picked.clear();
+                }
+            });
+            let filter = self.assist.filter.to_lowercase();
+            let shown: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).filter(|n| n.to_lowercase().contains(&filter)).collect();
+            let height = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().id_salt("assist-table-list").max_height(140.0).show_rows(ui, height, shown.len(), |ui, rows| {
+                for name in &shown[rows] {
+                    let mut on = self.assist.picked.iter().any(|p| p == name);
+                    if ui.checkbox(&mut on, *name).changed() {
+                        match on {
+                            true => self.assist.picked.push(name.to_string()),
+                            false => self.assist.picked.retain(|p| p != name),
+                        }
+                    }
+                }
+            });
+        });
     }
 
     fn compose_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, config: &AssistConfig) {
@@ -502,6 +725,7 @@ impl QueryTab {
                 if r.clicked() {
                     self.assist.action = a;
                     self.assist.focus_input = true;
+                    self.assist.fix = None;
                     // "Optimise" again asks for a fresh plan.
                     self.assist.plan = None;
                 }
@@ -542,6 +766,9 @@ impl QueryTab {
                 }
             }
         }
+        if config.share_schema {
+            self.pick_tables_ui(ui);
+        }
         let input_id = egui::Id::unique(self.id).with("assist-input");
         let example = match action {
             Action::Chat => "Ask about your SQL or database",
@@ -573,6 +800,11 @@ impl QueryTab {
         }
         if config.share_samples {
             ui.add(egui::Label::new(RichText::new("⚠ Sample rows of your tables are sent.").small().color(theme::warning())).wrap());
+        }
+        if let Ok(p) = &prepared {
+            for note in &p.notes {
+                ui.add(egui::Label::new(RichText::new(note).small().color(theme::warning())).wrap());
+            }
         }
         egui::CollapsingHeader::new("Context: what will be sent").id_salt(("assist-context", self.id)).show(ui, |ui| match &prepared {
             Ok(p) => {
@@ -611,42 +843,116 @@ impl QueryTab {
     }
 
     fn send(&mut self, egui: &egui::Context, ctx: &mut AppCtx, config: &AssistConfig, prepared: Prepared) {
-        let key = match ctx.vault.map(|v| v.get(&config.vault_entry())) {
-            Some(Err(e)) => return ctx.toasts.error(format!("The key cannot be read: {e}")),
-            Some(Ok(k)) => k,
-            None => None,
-        };
-        let typed = self.assist.input.trim();
+        let typed = self.assist.input.trim().to_string();
         let asked = match self.assist.action {
-            Action::Chat => typed.to_string(),
+            Action::Chat => typed.clone(),
             a => {
                 let about = if a == Action::Table { format!(" {}", self.assist.table) } else { String::new() };
                 let extra = if typed.is_empty() { String::new() } else { format!(": {typed}") };
                 format!("{}{about}{extra}", a.label())
             }
         };
-        let endpoint = config.endpoint();
+        if self.request(egui, ctx, config, asked, typed, prepared) {
+            self.assist.input.clear();
+        }
+    }
+
+    /// Start the request; false when the key cannot be read.
+    fn request(
+        &mut self,
+        egui: &egui::Context,
+        ctx: &mut AppCtx,
+        config: &AssistConfig,
+        asked: String,
+        typed: String,
+        prepared: Prepared,
+    ) -> bool {
+        let key = match ctx.vault.map(|v| v.get(&config.vault_entry())) {
+            Some(Err(e)) => {
+                ctx.toasts.error(format!("The key cannot be read: {e}"));
+                return false;
+            }
+            Some(Ok(k)) => k,
+            None => None,
+        };
+        let shared = (config.share_schema, config.share_samples);
+        self.assist.last = Some(Sent { prepared: prepared.clone(), typed, shared });
+        let mut endpoint = config.endpoint();
+        // "Not Ollama" is asked again: the server may not have been up yet.
+        endpoint.server = self.server_info(config).filter(|i| i.ollama).cloned();
+        let notice = Arc::new(std::sync::Mutex::new(String::new()));
+        let said = notice.clone();
         let text = Arc::new(std::sync::Mutex::new(String::new()));
         let cancel = assist::CancellationToken::new();
         let (sink, stop, repaint, chat) = (text.clone(), cancel.clone(), egui.clone(), prepared.chat);
         let task = runtime::spawn(egui, async move {
             let key = key.as_ref().map(|k| k.as_str());
-            assist::stream(&endpoint, key, &chat, &stop, |piece| {
+            let piece = |piece: &str| {
                 sink.lock().unwrap().push_str(piece);
                 repaint.request_repaint();
-            })
-            .await
+            };
+            assist::stream_noted(&endpoint, key, &chat, &stop, piece, |note| *said.lock().unwrap() = note).await
         });
         self.assist.talk.push(Said { asked, turn: Turn { sent: prepared.message, answer: String::new() }, note: None });
-        self.assist.stream = Some(Streaming { text, task, cancel });
-        self.assist.input.clear();
+        self.assist.stream = Some(Streaming { text, task, cancel, notice });
         self.assist.prepared = None;
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panel whose request has just ended with `result`.
+    fn ended(result: Result<Finish, AssistError>) -> Panel {
+        let egui = egui::Context::default();
+        let task = runtime::spawn(&egui, async move { result });
+        let mut panel = Panel::default();
+        panel.talk.push(Said { asked: "why?".into(), turn: Turn::default(), note: None });
+        panel.stream = Some(Streaming { text: Default::default(), task, cancel: CancellationToken::new(), notice: Default::default() });
+        panel.last = Some(Sent { prepared: Prepared::default(), typed: "why?".into(), shared: (true, false) });
+        for _ in 0..500 {
+            panel.poll();
+            if panel.stream.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(panel.stream.is_none());
+        panel
+    }
+
+    #[test]
+    fn the_question_stays_until_the_request_succeeds() {
+        assert_eq!(ended(Err(AssistError::Cut)).input, "why?");
+        assert_eq!(ended(Ok(Finish::Complete)).input, "");
+        assert_eq!(ended(Err(AssistError::Cancelled)).input, "");
+    }
+
+    #[test]
+    fn the_conversation_is_kept_with_the_tab_within_bounds() {
+        let said = |n: usize| Said { asked: format!("q{n}"), turn: Turn { sent: "s".into(), answer: "a".repeat(30_000) }, note: None };
+        let mut panel = Panel::default();
+        panel.talk = (0..30).map(said).collect();
+        panel.talk[29].note = Some(("Stopped.".into(), false));
+        let saved = panel.saved();
+        assert_eq!(saved.len(), 6);
+        assert_eq!((saved[5].asked.as_str(), saved[5].note.as_str()), ("q29", "Stopped."));
+        let mut back = Panel::default();
+        back.restore(saved.clone());
+        assert_eq!(back.saved(), saved);
+        back.clear();
+        assert!(back.saved().is_empty());
+    }
+
+    #[test]
+    fn a_remote_server_is_not_asked_before_sending() {
+        let mut config = AssistConfig { provider: ProviderKind::OpenAiCompatible, ..Default::default() };
+        assert!(asks_first(&config));
+        config.openai_url = "https://models.example.com/v1".into();
+        assert!(!asks_first(&config));
+    }
 
     #[test]
     fn answers_split_into_text_and_code() {

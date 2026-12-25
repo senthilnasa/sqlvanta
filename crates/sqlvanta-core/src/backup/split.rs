@@ -287,6 +287,11 @@ impl Splitter {
         out
     }
 
+    /// Bytes of the statement still being collected.
+    pub fn buffered(&self) -> usize {
+        self.buf.len()
+    }
+
     /// The last statement, when the script does not end with a separator.
     pub fn finish(&mut self) -> Option<String> {
         self.state = State::Normal;

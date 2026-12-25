@@ -26,10 +26,12 @@
 //!
 //! # Host keys
 //!
-//! Trust-on-first-use: the first time a `host:port` is seen, its SHA-256
-//! fingerprint is stored in `known_hosts.json` in the data directory. Later
-//! connections must present the same key, otherwise [`Error::Invalid`] is
-//! returned. Remove the entry (see [`forget_host`]) to accept a new key.
+//! The first time a `host:port` is seen, the person is asked to confirm its
+//! SHA-256 fingerprint (see [`set_host_key_asker`]); without an answer the
+//! connection is refused. A confirmed key is stored in `known_hosts.json` in
+//! the data directory. Later connections must present the same key, otherwise
+//! [`Error::Invalid`] is returned. Remove the entry (see [`forget_host`]) to
+//! accept a new key.
 //!
 //! # TLS caveat
 //!
@@ -41,7 +43,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, Handler};
@@ -53,6 +55,7 @@ use tokio::task::JoinHandle;
 
 use crate::config;
 use crate::profile::{ConnectionProfile, SshConfig};
+use crate::store::{restrict_permissions, write_atomic};
 use crate::{Error, Result};
 
 const KNOWN_HOSTS_FILE: &str = "known_hosts.json";
@@ -61,9 +64,38 @@ const KNOWN_HOSTS_FILE: &str = "known_hosts.json";
 // Known hosts (trust on first use)
 // ---------------------------------------------------------------------------
 
+/// A server key that is not trusted yet, as shown to the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownHostKey {
+    pub host: String,
+    pub port: u16,
+    /// Such as `ssh-ed25519`.
+    pub key_type: String,
+    /// `SHA256:...`
+    pub fingerprint: String,
+}
+
+/// Asks whether to trust a new server key. It may block until answered.
+pub type HostKeyAsker = Arc<dyn Fn(&UnknownHostKey) -> bool + Send + Sync>;
+
+static ASKER: RwLock<Option<HostKeyAsker>> = RwLock::new(None);
+
+/// How this program asks about new host keys. Without it they are refused.
+pub fn set_host_key_asker(ask: impl Fn(&UnknownHostKey) -> bool + Send + Sync + 'static) {
+    *ASKER.write().unwrap() = Some(Arc::new(ask));
+}
+
+/// Held while `known_hosts.json` is read and rewritten.
+static FILE_LOCK: Mutex<()> = Mutex::new(());
+
+/// One question at a time, so that a key just confirmed is not asked again.
+static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Result of checking a host key against the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostKeyStatus {
+    /// The host is not in the store.
+    Unknown,
     /// First time this host was seen; the fingerprint was recorded.
     NewlyTrusted,
     /// The stored fingerprint matches.
@@ -73,14 +105,22 @@ pub enum HostKeyStatus {
 }
 
 /// File-backed `host:port -> fingerprint` map.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KnownHosts {
     path: PathBuf,
+    /// Replaces the program's asker.
+    ask: Option<HostKeyAsker>,
+}
+
+impl std::fmt::Debug for KnownHosts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KnownHosts").field("path", &self.path).finish_non_exhaustive()
+    }
 }
 
 impl KnownHosts {
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self { path: path.into(), ask: None }
     }
 
     /// The store in the application data directory.
@@ -88,46 +128,102 @@ impl KnownHosts {
         Ok(Self::at(config::data_dir()?.join(KNOWN_HOSTS_FILE)))
     }
 
-    fn load(&self) -> BTreeMap<String, String> {
-        std::fs::read_to_string(&self.path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    /// Ask `ask` about new keys instead of the program's asker.
+    pub fn asking(mut self, ask: impl Fn(&UnknownHostKey) -> bool + Send + Sync + 'static) -> Self {
+        self.ask = Some(Arc::new(ask));
+        self
+    }
+
+    /// A missing file is empty. A damaged one is an error, so that the pinned
+    /// keys are neither ignored nor overwritten.
+    fn load(&self) -> Result<BTreeMap<String, String>> {
+        let broken = |why: String| {
+            Error::Invalid(format!("Cannot read the trusted SSH keys in {} ({why}). Fix or delete that file", self.path.display()))
+        };
+        match std::fs::read(&self.path) {
+            Ok(data) => serde_json::from_slice(&data).map_err(|e| broken(e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(broken(e.to_string())),
+        }
     }
 
     fn save(&self, map: &BTreeMap<String, String>) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&self.path, serde_json::to_vec_pretty(map)?)?;
+        write_atomic(&self.path, &serde_json::to_vec_pretty(map)?)?;
+        restrict_permissions(&self.path);
         Ok(())
     }
 
     pub fn get(&self, host: &str, port: u16) -> Option<String> {
-        self.load().get(&host_id(host, port)).cloned()
+        self.load().ok()?.get(&host_id(host, port)).cloned()
+    }
+
+    /// Check `fingerprint` for `host:port` without recording anything.
+    pub fn check(&self, host: &str, port: u16, fingerprint: &str) -> Result<HostKeyStatus> {
+        Ok(match self.load()?.get(&host_id(host, port)) {
+            Some(f) if f == fingerprint => HostKeyStatus::Known,
+            Some(f) => HostKeyStatus::Changed(f.clone()),
+            None => HostKeyStatus::Unknown,
+        })
     }
 
     /// Check `fingerprint` for `host:port`, recording it on first use.
     pub fn check_or_add(&self, host: &str, port: u16, fingerprint: &str) -> Result<HostKeyStatus> {
-        let mut map = self.load();
-        let id = host_id(host, port);
-        match map.get(&id) {
-            Some(f) if f == fingerprint => Ok(HostKeyStatus::Known),
-            Some(f) => Ok(HostKeyStatus::Changed(f.clone())),
-            None => {
-                map.insert(id, fingerprint.to_string());
+        let _lock = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        match self.check(host, port, fingerprint)? {
+            HostKeyStatus::Unknown => {
+                let mut map = self.load()?;
+                map.insert(host_id(host, port), fingerprint.to_string());
                 self.save(&map)?;
                 Ok(HostKeyStatus::NewlyTrusted)
             }
+            known => Ok(known),
         }
     }
 
     /// Remove a stored key; returns whether an entry existed.
     pub fn forget(&self, host: &str, port: u16) -> Result<bool> {
-        let mut map = self.load();
+        let _lock = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.load()?;
         let removed = map.remove(&host_id(host, port)).is_some();
         if removed {
             self.save(&map)?;
         }
         Ok(removed)
     }
+
+    /// Ask about a new key and record it when it is confirmed.
+    async fn confirm(&self, key: UnknownHostKey) -> Result<()> {
+        let _asking = ASKING.lock().await;
+        if self.check(&key.host, key.port, &key.fingerprint)? == HostKeyStatus::Known {
+            return Ok(());
+        }
+        let Some(ask) = self.ask.clone().or_else(|| ASKER.read().unwrap().clone()) else {
+            return Err(Error::Invalid(format!(
+                "The SSH server {}:{} is not trusted yet ({} key {}). Connect to it once in the app and confirm \
+                 the key, or run sqlvanta-cli with --accept-new-host-key",
+                key.host, key.port, key.key_type, key.fingerprint
+            )));
+        };
+        let question = key.clone();
+        if !tokio::task::spawn_blocking(move || ask(&question)).await.unwrap_or(false) {
+            return Err(Error::Invalid(format!("The key of the SSH server {}:{} was not confirmed", key.host, key.port)));
+        }
+        match self.check_or_add(&key.host, key.port, &key.fingerprint)? {
+            HostKeyStatus::Changed(old) => Err(changed_key(&key.host, key.port, &old, &key.fingerprint)),
+            _ => {
+                tracing::info!("trusting new SSH host key for {}:{} ({})", key.host, key.port, key.fingerprint);
+                Ok(())
+            }
+        }
+    }
+}
+
+fn changed_key(host: &str, port: u16, old: &str, now: &str) -> Error {
+    Error::Invalid(format!(
+        "SSH host key for {host}:{port} changed (was {old}, now {now}). \
+         This could be a man-in-the-middle attack; if the server was \
+         reinstalled, remove its entry from {KNOWN_HOSTS_FILE} and retry"
+    ))
 }
 
 fn host_id(host: &str, port: u16) -> String {
@@ -151,12 +247,25 @@ pub fn fingerprint(key: &PublicKeyOrCertificate) -> String {
 // SSH client handler
 // ---------------------------------------------------------------------------
 
+/// Why a server key was not accepted.
+enum Refused {
+    /// To be confirmed, after which the sign-in is tried again.
+    Unknown(UnknownHostKey),
+    Failed(Error),
+}
+
+impl From<Error> for Refused {
+    fn from(e: Error) -> Self {
+        Self::Failed(e)
+    }
+}
+
 struct ClientHandler {
     host: String,
     port: u16,
     store: KnownHosts,
     /// Filled when the host key check fails, to give a precise error.
-    problem: Arc<Mutex<Option<Error>>>,
+    problem: Arc<Mutex<Option<Refused>>>,
 }
 
 impl Handler for ClientHandler {
@@ -164,27 +273,23 @@ impl Handler for ClientHandler {
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> std::result::Result<bool, Self::Error> {
         let fp = fingerprint(key);
-        let verdict = match self.store.check_or_add(&self.host, self.port, &fp) {
-            Ok(HostKeyStatus::Known) => Ok(true),
-            Ok(HostKeyStatus::NewlyTrusted) => {
-                tracing::info!("trusting new SSH host key for {}:{} ({fp})", self.host, self.port);
-                Ok(true)
+        let refused = match self.store.check(&self.host, self.port, &fp) {
+            Ok(HostKeyStatus::Known) => return Ok(true),
+            Ok(HostKeyStatus::Changed(old)) => Refused::Failed(changed_key(&self.host, self.port, &old, &fp)),
+            Ok(_) => {
+                Refused::Unknown(UnknownHostKey { host: self.host.clone(), port: self.port, key_type: key_type(key), fingerprint: fp })
             }
-            Ok(HostKeyStatus::Changed(old)) => Err(Error::Invalid(format!(
-                "SSH host key for {}:{} changed (was {old}, now {fp}). \
-                 This could be a man-in-the-middle attack; if the server was \
-                 reinstalled, remove its entry from {KNOWN_HOSTS_FILE} and retry",
-                self.host, self.port
-            ))),
-            Err(e) => Err(e),
+            Err(e) => Refused::Failed(e),
         };
-        match verdict {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                *self.problem.lock().unwrap() = Some(e);
-                Ok(false)
-            }
-        }
+        *self.problem.lock().unwrap() = Some(refused);
+        Ok(false)
+    }
+}
+
+fn key_type(key: &PublicKeyOrCertificate) -> String {
+    match key {
+        PublicKeyOrCertificate::PublicKey { key, .. } => key.algorithm().as_str().to_string(),
+        PublicKeyOrCertificate::Certificate(c) => c.public_key().algorithm().as_str().to_string(),
     }
 }
 
@@ -280,11 +385,16 @@ impl Tunnel {
         let mut chain: Vec<client::Handle<ClientHandler>> = Vec::new();
         for hop in hops(cfg, secret) {
             // The first hop is a TCP connection, each next one a channel of
-            // the hop before.
-            let login = ssh_login(&hop, chain.last(), store.clone());
-            let handle = match tokio::time::timeout(timeout, login).await {
-                Ok(r) => r?,
-                Err(_) => return Err(Error::Timeout(hop.target())),
+            // the hop before. The time the person takes to confirm a new key
+            // does not count against the timeout.
+            let handle = loop {
+                let login = ssh_login(&hop, chain.last(), store.clone());
+                match tokio::time::timeout(timeout, login).await {
+                    Ok(Ok(handle)) => break handle,
+                    Ok(Err(Refused::Unknown(key))) => store.confirm(key).await?,
+                    Ok(Err(Refused::Failed(e))) => return Err(e),
+                    Err(_) => return Err(Error::Timeout(hop.target())),
+                }
             };
             chain.push(handle);
         }
@@ -360,7 +470,11 @@ impl Drop for Tunnel {
     }
 }
 
-async fn ssh_login(hop: &Hop<'_>, via: Option<&client::Handle<ClientHandler>>, store: KnownHosts) -> Result<client::Handle<ClientHandler>> {
+async fn ssh_login(
+    hop: &Hop<'_>,
+    via: Option<&client::Handle<ClientHandler>>,
+    store: KnownHosts,
+) -> std::result::Result<client::Handle<ClientHandler>, Refused> {
     let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), keepalive_max: 3, ..Default::default() });
     let problem = Arc::new(Mutex::new(None));
     let handler = ClientHandler { host: hop.host.to_string(), port: hop.port, store, problem: problem.clone() };
@@ -380,7 +494,7 @@ async fn ssh_login(hop: &Hop<'_>, via: Option<&client::Handle<ClientHandler>>, s
             if let Some(p) = problem.lock().unwrap().take() {
                 return Err(p);
             }
-            return Err(hop.err(describe_connect_error(&e)));
+            return Err(hop.err(describe_connect_error(&e)).into());
         }
     };
 
@@ -399,12 +513,14 @@ async fn ssh_login(hop: &Hop<'_>, via: Option<&client::Handle<ClientHandler>>, s
     };
     match auth {
         Ok(AuthResult::Success) => Ok(handle),
-        Ok(AuthResult::Failure { .. }) => Err(hop.err(format!(
-            "authentication failed for user '{}' ({})",
-            hop.username,
-            if key_path.is_empty() { "password" } else { "private key" }
-        ))),
-        Err(e) => Err(hop.err(format!("authentication error: {e}"))),
+        Ok(AuthResult::Failure { .. }) => Err(hop
+            .err(format!(
+                "authentication failed for user '{}' ({})",
+                hop.username,
+                if key_path.is_empty() { "password" } else { "private key" }
+            ))
+            .into()),
+        Err(e) => Err(hop.err(format!("authentication error: {e}")).into()),
     }
 }
 
@@ -490,12 +606,91 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_store_is_treated_as_empty() {
+    fn a_damaged_store_is_an_error_and_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("k.json");
         std::fs::write(&p, "not json").unwrap();
         let kh = KnownHosts::at(&p);
-        assert_eq!(kh.check_or_add("h", 22, "SHA256:x").unwrap(), HostKeyStatus::NewlyTrusted);
+        let err = kh.check_or_add("h", 22, "SHA256:x").unwrap_err().to_string();
+        assert!(err.contains("k.json") && err.contains("Fix or delete"), "{err}");
+        assert!(kh.forget("h", 22).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "not json");
+    }
+
+    #[test]
+    fn hosts_added_at_the_same_time_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let kh = KnownHosts::at(dir.path().join("k.json"));
+        std::thread::scope(|s| {
+            for port in 1..=16 {
+                let kh = &kh;
+                s.spawn(move || kh.check_or_add("h", port, "SHA256:x").unwrap());
+            }
+        });
+        assert!((1..=16).all(|port| kh.get("h", port).is_some()));
+    }
+
+    /// An SSH server that lets anyone in, on a port of its own.
+    async fn ssh_server() -> u16 {
+        struct Open;
+        impl russh::server::Handler for Open {
+            type Error = russh::Error;
+            async fn auth_password(&mut self, _: &str, _: &str) -> std::result::Result<russh::server::Auth, russh::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+        }
+        let key = russh::keys::PrivateKey::random(&mut russh::keys::key::safe_rng(), russh::keys::Algorithm::Ed25519).unwrap();
+        let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let config = config.clone();
+                tokio::spawn(async move {
+                    if let Ok(session) = russh::server::run_stream(config, socket, Open).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn open(port: u16, store: KnownHosts) -> Result<Tunnel> {
+        let cfg = SshConfig { enabled: true, host: "127.0.0.1".into(), port, username: "u".into(), ..Default::default() };
+        Tunnel::open_with(&cfg, Some("pw"), "db", 3306, Duration::from_secs(10), store).await
+    }
+
+    #[tokio::test]
+    async fn a_new_key_is_stored_only_after_it_is_confirmed() {
+        let port = ssh_server().await;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("k.json");
+
+        let err = open(port, KnownHosts::at(&file)).await.unwrap_err().to_string();
+        assert!(err.contains("SHA256:") && err.contains("ssh-ed25519") && err.contains("--accept-new-host-key"), "{err}");
+        let err = open(port, KnownHosts::at(&file).asking(|_| false)).await.unwrap_err().to_string();
+        assert!(err.contains("not confirmed"), "{err}");
+        assert!(!file.exists(), "nothing is stored without a yes");
+
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let store = KnownHosts::at(&file).asking(move |key| {
+            seen.lock().unwrap().push(key.clone());
+            true
+        });
+        open(port, store.clone()).await.expect("confirmed");
+        let asked_for = asked.lock().unwrap().clone();
+        assert_eq!(asked_for.len(), 1);
+        assert_eq!(KnownHosts::at(&file).get("127.0.0.1", port).as_ref(), Some(&asked_for[0].fingerprint));
+
+        // A known key needs no question; a changed one is refused without one.
+        open(port, KnownHosts::at(&file)).await.expect("known");
+        KnownHosts::at(&file).forget("127.0.0.1", port).unwrap();
+        KnownHosts::at(&file).check_or_add("127.0.0.1", port, "SHA256:other").unwrap();
+        let err = open(port, store).await.unwrap_err().to_string();
+        assert!(err.contains("changed"), "{err}");
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     /// Throwaway keys made only for this test.

@@ -1,17 +1,18 @@
-//! "Copy database / table to different host or database" (MySQL / MariaDB).
+//! "Copy database / table to different host or database", between two
+//! connections of the same engine.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use egui::RichText;
-use sqlvanta_core::backup::DumpObject;
+use sqlvanta_core::backup::{self, DumpObject};
 use sqlvanta_core::copy::{self, CopyOptions, CopyProgress, CopyStats};
 use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::db::CancelToken;
 use sqlvanta_core::profile::EngineKind;
 use uuid::Uuid;
 
-use super::backup::{human_bytes, is_system_schema, ObjectTree};
+use super::backup::{human_bytes, ObjectTree};
 use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
@@ -44,12 +45,14 @@ pub struct CopyTab {
 
 impl CopyTab {
     pub fn new(source: ServerHandle, database: String) -> Self {
+        // An SQLite connection has one database: its file.
+        let target_db = if source.session.kind() == EngineKind::Sqlite { "main".to_string() } else { String::new() };
         Self {
             target: Some(source.id),
             source,
             database,
             tree: ObjectTree::default(),
-            target_db: String::new(),
+            target_db,
             target_dbs: Vec::new(),
             dbs_for: None,
             dbs_task: Task::idle(),
@@ -74,16 +77,13 @@ impl CopyTab {
         let (p2, c2, rctx) = (progress.clone(), cancel.clone(), ctx.clone());
         self.result = None;
         let task = runtime::spawn(ctx, async move {
-            let (Some(from), Some(to)) = (source.as_mysql(), target.session.as_mysql()) else {
-                return Err("Copying works between MySQL and MariaDB servers".to_string());
-            };
             let mut report = move |p: CopyProgress| {
                 if let Ok(mut g) = p2.lock() {
                     *g = Some(p);
                 }
                 rctx.request_repaint();
             };
-            copy::copy_database(from, &db, to, &to_db, &opts, &mut report, &c2).await.map_err(|e| e.to_string())
+            copy::copy_session(&source, &db, &target.session, &to_db, &opts, &mut report, &c2).await.map_err(|e| e.to_string())
         });
         self.run = Some(Running { task, progress, cancel });
     }
@@ -99,10 +99,8 @@ impl CopyTab {
                     let list = async {
                         let mut c = session.conn().await.map_err(|e| e.to_string())?;
                         let l = c.list_databases().await.map_err(|e| e.to_string())?;
-                        Ok(l.into_iter()
-                            .map(|d| d.name)
-                            .filter(|n| !is_system_schema(n) && !sqlvanta_core::db::meta::is_oracle_system(n))
-                            .collect())
+                        let kind = session.kind();
+                        Ok(l.into_iter().map(|d| d.name).filter(|n| !backup::is_system_database_for(kind, n)).collect())
                     }
                     .await;
                     (target, list)
@@ -141,7 +139,11 @@ impl CopyTab {
         if db.is_empty() {
             return Some("Type or pick the target database".into());
         }
-        if target.id == self.source.id && db.eq_ignore_ascii_case(&self.database) {
+        let same_name = match self.source.session.kind() {
+            EngineKind::Postgres => db == self.database,
+            _ => db.eq_ignore_ascii_case(&self.database),
+        };
+        if target.id == self.source.id && same_name {
             return Some("Source and target are the same database".into());
         }
         if self.tree.selection().is_some_and(|s| s.is_empty()) {
@@ -152,7 +154,8 @@ impl CopyTab {
 
     fn target_ui(&mut self, ui: &mut egui::Ui, servers: &HashMap<Uuid, ServerHandle>) {
         ui.label(RichText::new("Copy to host / database").strong());
-        let mut names: Vec<&ServerHandle> = servers.values().filter(|s| s.session.kind() == EngineKind::MySql).collect();
+        let kind = self.source.session.kind();
+        let mut names: Vec<&ServerHandle> = servers.values().filter(|s| s.session.kind() == kind).collect();
         names.sort_by_key(|s| s.name.to_lowercase());
         let current = self.target.and_then(|t| servers.get(&t)).map(|s| s.name.clone()).unwrap_or_else(|| "Choose…".into());
         egui::Grid::new("copy_target").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
@@ -165,6 +168,10 @@ impl CopyTab {
             ui.end_row();
             ui.label("Database");
             ui.horizontal(|ui| {
+                if kind == EngineKind::Sqlite {
+                    ui.label("main (the database file of the connection)");
+                    return;
+                }
                 ui.add(egui::TextEdit::singleline(&mut self.target_db).desired_width(212.0).hint_text("new or existing"));
                 egui::ComboBox::from_id_salt("copy_db").width(20.0).selected_text("").show_ui(ui, |ui| {
                     for d in &self.target_dbs {
@@ -175,6 +182,8 @@ impl CopyTab {
             ui.end_row();
         });
         ui.label(RichText::new("To copy to another server, connect to it first.").small().color(theme::muted(ui)));
+        let other = "Only connections of the same engine are listed. For another engine use \"Import from another connection\".";
+        ui.label(RichText::new(other).small().color(theme::muted(ui)));
 
         ui.add_space(8.0);
         let o = &mut self.opts;
@@ -183,8 +192,12 @@ impl CopyTab {
         ui.add_space(4.0);
         ui.checkbox(&mut o.drop_if_exists, "Drop if exists in target");
         ui.checkbox(&mut o.triggers, "Copy associated triggers");
-        ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
-        ui.checkbox(&mut o.abort_on_error, "Abort on error");
+        if kind == EngineKind::MySql {
+            ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
+            ui.checkbox(&mut o.abort_on_error, "Abort on error");
+        } else {
+            ui.checkbox(&mut o.abort_on_error, "Abort on error and change nothing");
+        }
         ui.horizontal(|ui| {
             ui.label("Bulk insert size");
             ui.add(egui::DragValue::new(&mut o.bulk_kb).range(0..=16384).suffix(" KB"));
@@ -212,17 +225,20 @@ impl CopyTab {
         }
         match &self.result {
             Some(Ok(s)) => {
-                let (colour, state) = if s.cancelled {
-                    (theme::warning(), "Stopped. What was copied stays in the target.")
+                let (colour, state) = if s.rolled_back {
+                    let what = if s.cancelled { "Stopped" } else { "The copy failed" };
+                    (theme::warning(), format!("{what}. Nothing was copied: the objects in the target are as they were."))
+                } else if s.cancelled {
+                    (theme::warning(), "Stopped. What was copied stays in the target.".to_string())
                 } else if s.aborted {
-                    (theme::danger(), "Aborted at the first error. What was copied stays in the target.")
+                    (theme::danger(), "Aborted at the first error. What was copied stays in the target.".to_string())
                 } else if s.failed.is_empty() {
-                    (theme::success(), "Copy finished")
+                    (theme::success(), "Copy finished".to_string())
                 } else {
-                    (theme::warning(), "Copy finished with errors")
+                    (theme::warning(), "Copy finished with errors".to_string())
                 };
                 ui.colored_label(colour, state);
-                if !s.cancelled {
+                if !s.cancelled && !s.rolled_back {
                     ui.label(format!(
                         "{} tables, {} rows, {} views, {} routines, {} triggers, {} events in {:.1}s",
                         s.tables,
@@ -267,8 +283,8 @@ impl TabView for CopyTab {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        if self.source.session.kind() != EngineKind::MySql {
-            ui.label(RichText::new("Copying works between MySQL and MariaDB servers").color(theme::muted(ui)));
+        if let Some(why) = copy::unavailable(self.source.session.kind()) {
+            ui.label(RichText::new(why).color(theme::muted(ui)));
             return;
         }
         let egui_ctx = ui.ctx().clone();

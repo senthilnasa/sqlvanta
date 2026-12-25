@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{self, AuthKind};
 use crate::profile::{ConnectionProfile, SslMode};
-use crate::sql::{quote_literal, split_statements};
+use crate::sql::{quote_literal, split_statements, BACKSLASH_ESCAPES_ON};
 use crate::{Error, Result};
 
 /// Which server family we are talking to.
@@ -152,11 +152,20 @@ fn ssl_opts(profile: &ConnectionProfile) -> Option<SslOpts> {
         (!cert.is_empty() && !key.is_empty()).then(|| ClientIdentity::new(PathBuf::from(cert).into(), PathBuf::from(key).into()));
     let opts = match profile.ssl_mode {
         SslMode::Disabled => None,
-        SslMode::Preferred => Some(SslOpts::default().with_danger_accept_invalid_certs(true).with_danger_skip_domain_validation(true)),
-        SslMode::VerifyCa => Some(SslOpts::default().with_root_certs(ca()).with_danger_skip_domain_validation(true)),
-        SslMode::VerifyIdentity => Some(SslOpts::default().with_root_certs(ca())),
+        SslMode::Preferred | SslMode::Required => {
+            Some(SslOpts::default().with_danger_accept_invalid_certs(true).with_danger_skip_domain_validation(true))
+        }
+        SslMode::VerifyCa | SslMode::VerifyIdentity => Some(
+            SslOpts::default()
+                .with_root_certs(ca())
+                // With a CA file, only that one is trusted.
+                .with_disable_built_in_roots(!profile.ssl_ca_path.trim().is_empty())
+                .with_danger_skip_domain_validation(!profile.checks_host_name()),
+        ),
     };
-    opts.map(|o| o.with_client_identity(identity))
+    // Through a tunnel the certificate names the real server, not 127.0.0.1.
+    let name = profile.via_tunnel.as_ref().map(|(host, _)| host.clone());
+    opts.map(|o| o.with_client_identity(identity).with_danger_tls_hostname_override(name))
 }
 
 /// Statements run on every new session and again after the pool resets one,
@@ -178,6 +187,16 @@ fn session_statements(profile: &ConnectionProfile) -> Vec<String> {
     }
     v.extend(split_statements(&profile.init_sql).into_iter().map(|s| s.sql));
     v
+}
+
+/// Pooled connections run the program's own statements only, so they always
+/// read backslashes the way those are written. Query tabs and scripts use
+/// [`Session::dedicated`], which keeps the server's `sql_mode`.
+fn pool_of(opts: Opts) -> Pool {
+    let mut setup = opts.setup().to_vec();
+    // The driver runs these from the end of the list: this one comes last.
+    setup.insert(0, BACKSLASH_ESCAPES_ON.to_string());
+    Pool::new(OptsBuilder::from_opts(opts).setup(setup))
 }
 
 /// Build driver options. `with_tls` = false forces plain TCP (used for the
@@ -270,6 +289,7 @@ async fn read_server_info(conn: &mut Conn, tls: bool) -> Result<ServerInfo> {
 impl Session {
     /// Test a profile without keeping the connection.
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         profile.validate()?;
         let started = Instant::now();
         let secret = auth::secret(profile, password.unwrap_or_default()).await?;
@@ -287,6 +307,7 @@ impl Session {
     /// Open a session. The first connection is made eagerly so that errors
     /// (wrong password, unreachable host) surface immediately.
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
+        crate::init_tls();
         profile.validate()?;
         let secret = auth::secret(&profile, password.unwrap_or_default()).await?;
         let token = profile.auth.is_token();
@@ -295,7 +316,7 @@ impl Session {
         let info = read_server_info(&mut conn, tls).await?;
         let _ = conn.disconnect().await;
         let kept = if token { secret.clone() } else { Default::default() };
-        let pool = Mutex::new((kept, Pool::new(opts.clone())));
+        let pool = Mutex::new((kept, pool_of(opts.clone())));
         tracing::info!("connected to {} ({})", profile.display_target(), info.version);
         Ok(Session { profile, info, opts, pool })
     }
@@ -333,7 +354,7 @@ impl Session {
         let (opts, token) = self.current_opts().await?;
         let mut pool = self.pool.lock().unwrap();
         if pool.0 != token {
-            let old = std::mem::replace(&mut *pool, (token, Pool::new(opts))).1;
+            let old = std::mem::replace(&mut *pool, (token, pool_of(opts))).1;
             tokio::spawn(old.disconnect());
         }
         Ok(pool.1.clone())

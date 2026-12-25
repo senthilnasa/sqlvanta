@@ -214,7 +214,7 @@ pub fn literal(d: Dialect, v: &str) -> String {
     if is_plain_number(v) {
         v.trim().to_string()
     } else {
-        d.quote_literal(v)
+        d.text_literal(v)
     }
 }
 

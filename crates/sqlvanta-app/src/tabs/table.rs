@@ -256,7 +256,7 @@ impl TableTab {
         self.preview = Some(runtime::handle().block_on(async move {
             match s.conn().await {
                 Ok(c) => c.preview_changes(&db, &t, &changes, whole, &numeric),
-                Err(e) => format!("-- {e}"),
+                Err(e) => format!("-- {}", sqlvanta_core::sql::comment_text(&e.to_string())),
             }
         }));
     }
@@ -335,6 +335,8 @@ impl TableTab {
         let editable: Vec<bool> = rs.columns.iter().map(|_| !ro).collect();
         let (order, filters) = (self.req.order_by.clone(), self.req.filters.clone());
         let opts = DataOpts {
+            paging_off: None,
+            locked: None,
             id: egui::Id::unique(self.id).with("data"),
             font_size: ctx.settings.font_size,
             editable: &editable,

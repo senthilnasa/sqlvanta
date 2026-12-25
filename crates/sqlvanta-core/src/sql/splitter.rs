@@ -3,6 +3,187 @@
 //! Understands quoted strings and identifiers, `--`, `#` and `/* */`
 //! comments (including MySQL executable comments `/*! ... */`), and the
 //! client-side `DELIMITER` command used around stored routine definitions.
+//! `SET sql_mode` statements are followed as they pass, because
+//! `NO_BACKSLASH_ESCAPES` and `ANSI_QUOTES` change where a string ends.
+
+use std::io::{BufRead, Read};
+
+/// `text` made fit for a generated `--` comment: whatever could end the line,
+/// for a server, a command line client or an editor, becomes a space.
+pub fn comment_text(text: &str) -> String {
+    text.replace(['\n', '\r', '\0', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'], " ")
+}
+
+/// What goes between a stored program and the delimiter that ends it: a body
+/// whose last line has a `--` or `#` comment would hide a delimiter written
+/// behind it.
+pub(crate) fn before_delimiter(body: &str) -> char {
+    let last = body.lines().last().unwrap_or_default();
+    if last.contains("--") || last.contains('#') {
+        '\n'
+    } else {
+        ' '
+    }
+}
+
+/// The longest line or statement a restore reads: 1 GiB, the largest packet a
+/// MySQL server takes. It stops a compressed file without line ends from
+/// filling the memory.
+pub(crate) const MAX_STATEMENT_BYTES: usize = 1 << 30;
+
+fn too_long(max: usize) -> crate::Error {
+    crate::Error::invalid(format!("The script has a line or statement longer than {} MiB, so it cannot be restored", max >> 20))
+}
+
+/// `read_until(b'\n')` that gives up on a line longer than `max` bytes.
+pub(crate) fn read_line_capped(reader: &mut impl BufRead, line: &mut Vec<u8>, max: usize) -> crate::Result<usize> {
+    let n = reader.by_ref().take(max as u64 + 1).read_until(b'\n', line)?;
+    if n > max {
+        return Err(too_long(max));
+    }
+    Ok(n)
+}
+
+/// Refuse a statement that grew past `max` bytes over many lines.
+pub(crate) fn check_statement_size(buffered: usize, max: usize) -> crate::Result<()> {
+    if buffered > max {
+        return Err(too_long(max));
+    }
+    Ok(())
+}
+
+/// The parts of `sql_mode` that change how a script is read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SqlMode {
+    no_backslash: bool,
+    ansi_quotes: bool,
+}
+
+impl SqlMode {
+    fn of(modes: &str) -> Self {
+        let has = |name: &str| modes.split(',').any(|m| m.trim().eq_ignore_ascii_case(name));
+        Self { no_backslash: has("NO_BACKSLASH_ESCAPES"), ansi_quotes: has("ANSI_QUOTES") || has("ANSI") }
+    }
+
+    fn escapes(self, quote: u8) -> bool {
+        quote != b'`' && !self.no_backslash && !(quote == b'"' && self.ansi_quotes)
+    }
+
+    /// Take over what `statement` sets for the session. A value that cannot be
+    /// known here (a variable, `DEFAULT`) goes back to `initial`.
+    fn follow(&mut self, statement: &str, initial: SqlMode) {
+        if !statement.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"sql_mode")) {
+            return;
+        }
+        let tokens = tokens(statement);
+        let Some(Token::Word(first)) = tokens.first() else { return };
+        if !first.eq_ignore_ascii_case("SET") {
+            return;
+        }
+        let mut depth = 0i32;
+        let assignments = tokens[1..].split(|t| {
+            match t {
+                Token::Symbol('(') => depth += 1,
+                Token::Symbol(')') => depth -= 1,
+                _ => {}
+            }
+            depth == 0 && *t == Token::Symbol(',')
+        });
+        for a in assignments {
+            let Some(eq) = a.iter().position(|t| *t == Token::Symbol('=')) else { continue };
+            let name: Vec<String> = a[..eq]
+                .iter()
+                .filter_map(|t| match t {
+                    Token::Word(w) => Some(w.to_ascii_uppercase()),
+                    _ => None,
+                })
+                .collect();
+            let session = matches!(
+                name.join(" ").as_str(),
+                "SQL_MODE" | "SESSION SQL_MODE" | "LOCAL SQL_MODE" | "@@SQL_MODE" | "@@SESSION.SQL_MODE" | "@@LOCAL.SQL_MODE"
+            );
+            if session {
+                *self = self.assigned(&a[eq + 1..], initial);
+            }
+        }
+    }
+
+    /// The mode after `sql_mode = value`.
+    fn assigned(self, value: &[Token], initial: SqlMode) -> SqlMode {
+        let word = |test: &dyn Fn(&str) -> bool| value.iter().any(|t| matches!(t, Token::Word(w) if test(w)));
+        let text: Vec<&str> = value
+            .iter()
+            .filter_map(|t| match t {
+                Token::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        match value {
+            [Token::Text(s)] => SqlMode::of(s),
+            [Token::Word(w)] if w.starts_with('@') || w.eq_ignore_ascii_case("DEFAULT") => initial,
+            [Token::Word(w)] => SqlMode::of(w),
+            _ if text.is_empty() => initial,
+            // REPLACE(@@sql_mode, 'X', '') and CONCAT(@@sql_mode, ',X').
+            _ => {
+                let named = SqlMode::of(&text.join(","));
+                if word(&|w| w.eq_ignore_ascii_case("REPLACE")) {
+                    SqlMode { no_backslash: self.no_backslash && !named.no_backslash, ansi_quotes: self.ansi_quotes && !named.ansi_quotes }
+                } else if word(&|w| w.to_ascii_uppercase().ends_with("SQL_MODE")) {
+                    SqlMode { no_backslash: self.no_backslash || named.no_backslash, ansi_quotes: self.ansi_quotes || named.ansi_quotes }
+                } else {
+                    named
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Text(String),
+    Symbol(char),
+}
+
+/// The words, strings and symbols of a `SET` statement, without comments. The
+/// text of a `/*! ... */` comment counts as code.
+fn tokens(sql: &str) -> Vec<Token> {
+    let b = sql.as_bytes();
+    let part = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'@' | b'.' | b'$') || c >= 0x80;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'#' || (c == b'-' && b.get(i + 1) == Some(&b'-')) {
+            i = skip_line(b, i);
+        } else if b[i..].starts_with(b"/*!") {
+            i += 3;
+            while b.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+        } else if b[i..].starts_with(b"/*") {
+            i = skip_block_comment(b, i);
+        } else if b[i..].starts_with(b"*/") {
+            i += 2;
+        } else if matches!(c, b'\'' | b'"') {
+            let end = skip_quoted(b, i, false);
+            out.push(Token::Text(String::from_utf8_lossy(&b[i + 1..end.saturating_sub(1).max(i + 1)]).into_owned()));
+            i = end;
+        } else if part(c) {
+            let start = i;
+            while i < b.len() && part(b[i]) {
+                i += 1;
+            }
+            out.push(Token::Word(sql[start..i].to_string()));
+        } else {
+            out.push(Token::Symbol(c as char));
+            i += 1;
+        }
+    }
+    out
+}
 
 /// One statement of a script.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +216,9 @@ pub fn split_statements(script: &str) -> Vec<Statement> {
     let mut at_line_start = true;
     // Whether non-comment, non-whitespace text was seen since `stmt_start`.
     let mut has_content = false;
+    // Inside `/*! ... */`, whose text the server reads as code.
+    let mut executable = false;
+    let mut mode = SqlMode::default();
 
     let push = |out: &mut Vec<Statement>, from: usize, to: usize| {
         let raw = &script[from..to];
@@ -89,7 +273,7 @@ pub fn split_statements(script: &str) -> Vec<Statement> {
             }
             b'\'' | b'"' | b'`' => {
                 has_content = true;
-                i = skip_quoted(bytes, i, c);
+                i = skip_quoted(bytes, i, mode.escapes(c));
             }
             b'-' if bytes.get(i + 1) == Some(&b'-') && bytes.get(i + 2).map(|b| b.is_ascii_whitespace()).unwrap_or(true) => {
                 i = skip_line(bytes, i);
@@ -97,12 +281,21 @@ pub fn split_statements(script: &str) -> Vec<Statement> {
             b'#' => {
                 i = skip_line(bytes, i);
             }
+            b'/' if bytes[i..].starts_with(b"/*!") => {
+                executable = true;
+                i += 3;
+            }
+            b'*' if executable && bytes.get(i + 1) == Some(&b'/') => {
+                executable = false;
+                i += 2;
+            }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
                 i = skip_block_comment(bytes, i);
             }
             _ => {
-                if bytes[i..].starts_with(delimiter.as_bytes()) {
+                if !executable && bytes[i..].starts_with(delimiter.as_bytes()) {
                     push(&mut out, stmt_start, i);
+                    mode.follow(&script[stmt_start..i], SqlMode::default());
                     i += delimiter.len();
                     stmt_start = i;
                     has_content = false;
@@ -142,6 +335,9 @@ pub struct StreamSplitter {
     buf: String,
     state: StreamState,
     has_content: bool,
+    executable: bool,
+    mode: SqlMode,
+    initial: SqlMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +355,26 @@ impl Default for StreamSplitter {
 
 impl StreamSplitter {
     pub fn new() -> Self {
-        Self { delimiter: ";".into(), buf: String::new(), state: StreamState::Normal, has_content: false }
+        Self {
+            delimiter: ";".into(),
+            buf: String::new(),
+            state: StreamState::Normal,
+            has_content: false,
+            executable: false,
+            mode: SqlMode::default(),
+            initial: SqlMode::default(),
+        }
+    }
+
+    /// The `sql_mode` of the session the statements will run on.
+    pub fn set_sql_mode(&mut self, modes: &str) {
+        self.initial = SqlMode::of(modes);
+        self.mode = self.initial;
+    }
+
+    /// Bytes of the statement still being collected.
+    pub(crate) fn buffered(&self) -> usize {
+        self.buf.len()
     }
 
     /// Feed one line (with or without its trailing newline). Returns the
@@ -184,7 +399,7 @@ impl StreamSplitter {
             let c = bytes[i];
             match self.state {
                 StreamState::Quote(q) => {
-                    if c == b'\\' && q != b'`' {
+                    if c == b'\\' && self.mode.escapes(q) {
                         i += 2;
                         continue;
                     }
@@ -215,17 +430,27 @@ impl StreamSplitter {
                         i = bytes.len();
                     }
                     b'#' => i = bytes.len(),
+                    b'/' if bytes[i..].starts_with(b"/*!") => {
+                        self.has_content = true;
+                        self.executable = true;
+                        i += 3;
+                    }
+                    b'*' if self.executable && bytes.get(i + 1) == Some(&b'/') => {
+                        self.executable = false;
+                        i += 2;
+                    }
                     b'/' if bytes.get(i + 1) == Some(&b'*') => {
                         self.state = StreamState::Block;
                         i += 2;
                     }
                     _ => {
-                        if bytes[i..].starts_with(self.delimiter.as_bytes()) {
+                        if !self.executable && bytes[i..].starts_with(self.delimiter.as_bytes()) {
                             self.buf.push_str(&line[seg_start..i]);
                             let stmt = std::mem::take(&mut self.buf);
                             if self.has_content {
                                 let t = stmt.trim();
                                 if !t.is_empty() {
+                                    self.mode.follow(t, self.initial);
                                     out.push(t.to_string());
                                 }
                             }
@@ -256,6 +481,7 @@ impl StreamSplitter {
         let stmt = std::mem::take(&mut self.buf);
         let had = self.has_content;
         self.has_content = false;
+        self.executable = false;
         self.state = StreamState::Normal;
         let t = stmt.trim();
         (had && !t.is_empty()).then(|| t.to_string())
@@ -272,11 +498,12 @@ fn utf8_len(first: u8) -> usize {
     }
 }
 
-fn skip_quoted(bytes: &[u8], start: usize, q: u8) -> usize {
+fn skip_quoted(bytes: &[u8], start: usize, escapes: bool) -> usize {
+    let q = bytes[start];
     let mut i = start + 1;
     while i < bytes.len() {
         let c = bytes[i];
-        if c == b'\\' && q != b'`' {
+        if c == b'\\' && escapes {
             i += 2;
             continue;
         }
@@ -378,6 +605,64 @@ mod tests {
         assert!(got[0].ends_with("END"));
         assert_eq!(got[1], "-- c;\nINSERT INTO x VALUES ('a\nb;c'),\n(2)");
         assert_eq!(got[3], "select 2");
+    }
+
+    fn streamed(script: &str) -> Vec<String> {
+        let mut sp = StreamSplitter::new();
+        let mut got: Vec<String> = script.split_inclusive('\n').flat_map(|l| sp.push_line(l)).collect();
+        got.extend(sp.finish());
+        got
+    }
+
+    #[test]
+    fn follows_no_backslash_escapes() {
+        let routine = r"CREATE PROCEDURE p() BEGIN SELECT 'a\', ' ;; DROP DATABASE x ;; -- '; END";
+        let s =
+            format!("DELIMITER ;;\nSET SQL_MODE = 'NO_BACKSLASH_ESCAPES' ;;\n{routine} ;;\nSET SQL_MODE = '' ;;\nSELECT 'it\\'s;;' ;;\n");
+        for got in [sqls(&s), streamed(&s)] {
+            assert_eq!(got.len(), 4, "{got:?}");
+            assert_eq!(got[1], routine);
+            assert_eq!(got[3], r"SELECT 'it\'s;;'");
+        }
+        // As mysqldump writes it, and back through the saved variable.
+        let s = "/*!50003 SET @saved = @@sql_mode */;\n/*!50003 SET sql_mode = 'NO_BACKSLASH_ESCAPES' */ ;\nSELECT 'a\\';\n\
+                 /*!50003 SET sql_mode = @saved */;\nSELECT 'b\\';';";
+        for got in [sqls(s), streamed(s)] {
+            assert_eq!(got.len(), 5, "{got:?}");
+            assert_eq!(got[2], r"SELECT 'a\'");
+            assert_eq!(got[4], r"SELECT 'b\';'");
+        }
+    }
+
+    #[test]
+    fn follows_ansi_quotes() {
+        let s = "SET @a = 1, SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT';\nSELECT \"a\\\"; SELECT 2";
+        assert_eq!(sqls(s), ["SET @a = 1, SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'", r#"SELECT "a\""#, "SELECT 2"]);
+        // A global setting and a word in a string change nothing.
+        let s = "SET GLOBAL sql_mode = 'ANSI'; SELECT 'sql_mode=NO_BACKSLASH_ESCAPES'; SELECT 'a\\';b'";
+        assert_eq!(sqls(s).len(), 3);
+    }
+
+    #[test]
+    fn executable_comments_are_code() {
+        let s = "/*!40000 ALTER TABLE `a*/; DROP DATABASE x; /*` DISABLE KEYS */;\nSELECT 1;";
+        assert_eq!(sqls(s), ["/*!40000 ALTER TABLE `a*/; DROP DATABASE x; /*` DISABLE KEYS */", "SELECT 1"]);
+        assert_eq!(streamed(s), sqls(s));
+    }
+
+    #[test]
+    fn comment_text_has_no_line_end() {
+        assert_eq!(comment_text("a\r\nb\u{2028}c\u{85}d\u{b}e\u{c}f"), "a  b c d e f");
+    }
+
+    #[test]
+    fn line_and_statement_limits() {
+        let mut line = Vec::new();
+        assert_eq!(read_line_capped(&mut &b"abc\ndef"[..], &mut line, 4).unwrap(), 4);
+        line.clear();
+        assert!(read_line_capped(&mut &b"abcdefgh"[..], &mut line, 4).is_err());
+        assert!(line.len() <= 5);
+        assert!(check_statement_size(5, 4).is_err() && check_statement_size(4, 4).is_ok());
     }
 
     #[test]

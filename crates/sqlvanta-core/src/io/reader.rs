@@ -1,7 +1,7 @@
 //! Readers for the files that can be imported: delimited text (CSV), JSON,
 //! XML and spreadsheets (.xls, .xlsx, .xlsm, .xlsb, .ods).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -463,8 +463,8 @@ fn attributes(e: &BytesStart) -> Result<Vec<(String, String)>> {
     e.attributes()
         .map(|a| {
             let a = a.map_err(xml_error)?;
-            let name = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-            let value = String::from_utf8_lossy(&a.value);
+            let name = a.key.as_ref().to_string();
+            let value = a.value;
             let value = quick_xml::escape::unescape(&value).map_err(xml_error)?.into_owned();
             Ok((name, value))
         })
@@ -501,7 +501,7 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
         match event {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let empty = matches!(event, Event::Empty(_));
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let name = e.name().as_ref().to_string();
                 if row.is_none() && name == tag {
                     let at = (reader.buffer_position() as usize).min(text.len());
                     counted.1 += text.as_bytes()[counted.0..at].iter().filter(|b| **b == b'\n').count() as u64;
@@ -532,17 +532,17 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
             }
             Event::Text(t) => {
                 if let Some(f) = &mut field {
-                    f.2.push_str(&t.decode().map_err(xml_error)?);
+                    f.2.push_str(&t);
                 }
             }
             Event::CData(t) => {
                 if let Some(f) = &mut field {
-                    f.2.push_str(&String::from_utf8_lossy(&t));
+                    f.2.push_str(&t);
                 }
             }
             Event::GeneralRef(r) => {
                 if let Some(f) = &mut field {
-                    let name = r.decode().map_err(xml_error)?;
+                    let name: &str = &r;
                     let entity = format!("&{name};");
                     f.2.push_str(&quick_xml::escape::unescape(&entity).map_err(xml_error)?);
                 }
@@ -557,7 +557,7 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
                     } else {
                         f.1 -= 1;
                     }
-                } else if e.name().as_ref() == tag.as_bytes() {
+                } else if e.name().as_ref() == tag {
                     rows.extend(row.take());
                 }
             }
@@ -614,7 +614,75 @@ fn excel_cell(d: &Data) -> Cell {
     }
 }
 
+/// The most cells a spreadsheet may take in memory: a million rows of forty
+/// columns. A small file can claim billions, which would end the program.
+const MAX_SHEET_CELLS: u64 = 40_000_000;
+
+fn too_large() -> Error {
+    Error::invalid(format!(
+        "The spreadsheet is too large to import: more than {} million cells (rows times columns). \
+         Delete stray values far from the data, split the file, or save it as CSV.",
+        MAX_SHEET_CELLS / 1_000_000
+    ))
+}
+
+/// An `.ods` file is unpacked into full rows and columns as it is opened, so
+/// its repeat counts are added up first. Other files pass.
+fn check_ods_size(path: &Path) -> Result<()> {
+    let Ok(mut zip) = zip::ZipArchive::new(BufReader::new(File::open(path)?)) else { return Ok(()) };
+    let Ok(content) = zip.by_name("content.xml") else { return Ok(()) };
+    let mut xml = quick_xml::Reader::from_reader(BufReader::new(content));
+    let mut buf = Vec::new();
+    // Cells of the sheets done, and of the rows of this sheet.
+    let (mut total, mut rows) = (0u64, 0u64);
+    // This sheet: the row at hand, the rows that hold values and the widest.
+    let (mut row, mut first, mut last, mut width) = (0u64, None, 0u64, 0u64);
+    let (mut column, mut used, mut row_repeats) = (0u64, 0u64, 1u64);
+    loop {
+        buf.clear();
+        // A file that cannot be read is left to the spreadsheet reader to report.
+        let Ok(event) = xml.read_event_into(&mut buf) else { return Ok(()) };
+        let repeats = |e: &BytesStart, name: &str| -> u64 {
+            let value = e.try_get_attribute(name).ok().flatten();
+            value.and_then(|a| a.value.parse().ok()).unwrap_or(1).min(1 << 21)
+        };
+        let has = |e: &BytesStart, name: &str| e.try_get_attribute(name).ok().flatten().is_some();
+        match &event {
+            Event::Start(e) | Event::Empty(e) => match e.name().as_ref() {
+                "table:table-row" => (column, used, row_repeats) = (0, 0, repeats(e, "table:number-rows-repeated")),
+                "table:table-cell" | "table:covered-table-cell" => {
+                    column = (column + repeats(e, "table:number-columns-repeated")).min(16_384);
+                    if matches!(event, Event::Start(_)) || has(e, "office:value-type") || has(e, "table:formula") {
+                        used = column;
+                    }
+                }
+                _ => {}
+            },
+            Event::End(e) if e.name().as_ref() == "table:table-row" => {
+                if used > 0 {
+                    first.get_or_insert(row);
+                    last = row.saturating_add(row_repeats);
+                    width = width.max(used);
+                    rows = rows.saturating_add(used);
+                }
+                row = row.saturating_add(row_repeats);
+            }
+            Event::End(e) if e.name().as_ref() == "table:table" => {
+                let dense = first.map_or(0, |f| (last - f).min(1 << 20) * width);
+                total = total.saturating_add(dense.max(rows));
+                (rows, row, first, last, width) = (0, 0, None, 0, 0);
+            }
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+        if total.max(rows) > MAX_SHEET_CELLS {
+            return Err(too_large());
+        }
+    }
+}
+
 fn workbook(path: &Path) -> Result<calamine::Sheets<BufReader<File>>> {
+    check_ods_size(path)?;
     calamine::open_workbook_auto(path).map_err(|e| Error::invalid(format!("Cannot open {}: {e}", path.display())))
 }
 
@@ -623,16 +691,91 @@ pub fn sheet_names(path: &Path) -> Result<Vec<String>> {
     Ok(workbook(path)?.sheet_names())
 }
 
+/// The cells of one sheet that hold something, by row and column.
+#[derive(Default)]
+struct Sparse {
+    rows: BTreeMap<u32, Vec<(u32, Cell)>>,
+    cells: u64,
+    /// First and last column used.
+    columns: Option<(u32, u32)>,
+}
+
+impl Sparse {
+    fn add(&mut self, row: u32, column: u32, data: &Data) -> Result<()> {
+        if matches!(data, Data::Empty) {
+            return Ok(());
+        }
+        let (first, last) = self.columns.unwrap_or((column, column));
+        self.columns = Some((first.min(column), last.max(column)));
+        self.rows.entry(row).or_default().push((column, excel_cell(data)));
+        self.cells += 1;
+        // Rows without cells are dropped, so only the others are filled out.
+        let width = self.width() as u64;
+        match self.cells.max(self.rows.len() as u64 * width) > MAX_SHEET_CELLS {
+            true => Err(too_large()),
+            false => Ok(()),
+        }
+    }
+
+    fn width(&self) -> usize {
+        self.columns.map_or(0, |(first, last)| (last - first) as usize + 1)
+    }
+
+    /// The used rows as records, each as wide as the sheet.
+    fn into_records(self) -> impl Iterator<Item = Record> {
+        let (width, left) = (self.width(), self.columns.map_or(0, |c| c.0));
+        self.rows.into_iter().map(move |(row, cells)| {
+            let mut values = vec![Cell::Null; width];
+            for (column, cell) in cells {
+                values[(column - left) as usize] = cell;
+            }
+            Record { line: row as u64 + 1, values }
+        })
+    }
+}
+
+/// Read a sheet cell by cell. The library's own sheet table has a place for
+/// every cell between the first and the last used one.
+fn sheet_cells(book: &mut calamine::Sheets<BufReader<File>>, sheet: &str) -> Result<Sparse> {
+    let bad = |e: &dyn std::fmt::Display| Error::invalid(format!("Sheet {sheet}: {e}"));
+    let mut out = Sparse::default();
+    match book {
+        calamine::Sheets::Xlsx(x) => {
+            let mut cells = x.worksheet_cells_reader(sheet).map_err(|e| bad(&e))?;
+            while let Some(c) = cells.next_cell().map_err(|e| bad(&e))? {
+                let (row, column) = c.get_position();
+                out.add(row, column, &Data::from(c.get_value().clone()))?;
+            }
+        }
+        calamine::Sheets::Xlsb(x) => {
+            let mut cells = x.worksheet_cells_reader(sheet).map_err(|e| bad(&e))?;
+            while let Some(c) = cells.next_cell().map_err(|e| bad(&e))? {
+                let (row, column) = c.get_position();
+                out.add(row, column, &Data::from(c.get_value().clone()))?;
+            }
+        }
+        // `.xls` and `.ods` are read whole on opening; their size is bounded
+        // by the format and by `check_ods_size`.
+        book => {
+            let range = book.worksheet_range(sheet).map_err(|e| bad(&e))?;
+            let (top, left) = range.start().unwrap_or_default();
+            for (row, column, data) in range.used_cells() {
+                out.add(top + row as u32, left + column as u32, data)?;
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn excel(path: &Path, opts: &FileOptions) -> Result<Records> {
     let mut book = workbook(path)?;
     let sheet = match opts.sheet.is_empty() {
         true => book.sheet_names().first().cloned().ok_or_else(|| Error::invalid("The workbook has no sheets"))?,
         false => opts.sheet.clone(),
     };
-    let range = book.worksheet_range(&sheet).map_err(|e| Error::invalid(format!("Sheet {sheet}: {e}")))?;
-    let first_row = range.start().map_or(0, |s| s.0) as u64;
-    let mut rows =
-        range.rows().enumerate().map(|(i, r)| Record { line: first_row + i as u64 + 1, values: r.iter().map(excel_cell).collect() });
+    let cells = sheet_cells(&mut book, &sheet)?;
+    let width = cells.width();
+    let mut rows = cells.into_records();
     let mut columns = Vec::new();
     let mut data = Vec::new();
     if opts.has_header {
@@ -645,7 +788,7 @@ fn excel(path: &Path, opts: &FileOptions) -> Result<Records> {
                 .collect();
         }
     } else {
-        columns = numbered(range.width());
+        columns = numbered(width);
     }
     data.extend(rows.filter(|r| r.values.iter().any(|c| !c.is_null())));
     Ok(from_vec(columns, data, opts.skip_rows))
@@ -766,5 +909,74 @@ mod tests {
         assert_eq!(r.columns, ["id", "name", "born"]);
         let rows: Vec<Record> = r.rows.map(|r| r.unwrap()).collect();
         assert_eq!(rows, [Record { line: 2, values: vec![text("7"), text("é"), text("2024-02-29")] }]);
+    }
+
+    fn excel_of(path: &Path) -> Result<Records> {
+        open(path, &FileOptions { format: ImportFormat::Excel, ..Default::default() })
+    }
+
+    #[test]
+    fn far_apart_cells_do_not_fill_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("wide.xlsx");
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let sheet = book.add_worksheet();
+        sheet.write_string(0, 0, "a").unwrap();
+        sheet.write_string(1_048_575, 16_383, "z").unwrap();
+        book.save(&p).unwrap();
+        // Two used rows: 32 thousand cells, not 17 billion.
+        let r = excel_of(&p).unwrap();
+        assert_eq!(r.columns.len(), 16_384);
+        let rows: Vec<Record> = r.rows.map(|r| r.unwrap()).collect();
+        assert_eq!((rows.len(), rows[0].line, rows[0].values[16_383].clone()), (1, 1_048_576, Cell::Text("z".into())));
+
+        // Values at both ends of very many rows are refused.
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let sheet = book.add_worksheet();
+        for row in 0..3000 {
+            sheet.write_number(row, 0, 1.0).unwrap();
+            sheet.write_number(row, 16_383, 1.0).unwrap();
+        }
+        book.save(&p).unwrap();
+        let e = excel_of(&p).map(drop).unwrap_err().to_string();
+        assert!(e.contains("too large to import"), "{e}");
+    }
+
+    fn ods(path: &Path, rows: &str) {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("mimetype", options).unwrap();
+        zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+        zip.start_file("META-INF/manifest.xml", options).unwrap();
+        zip.write_all(b"<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"/>").unwrap();
+        zip.start_file("content.xml", options).unwrap();
+        let content = format!(
+            "<office:document-content xmlns:office=\"o\" xmlns:table=\"t\" xmlns:text=\"x\"><office:body><office:spreadsheet>\
+             <table:table table:name=\"S\">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"
+        );
+        zip.write_all(content.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn ods_repeat_counts_are_checked_before_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.ods");
+        let cell = |v: &str| format!("<table:table-cell office:value-type=\"string\"><text:p>{v}</text:p></table:table-cell>");
+        let empty = "<table:table-cell table:number-columns-repeated=\"16000\"/>";
+        // The padding office programs write at the end of rows and sheets.
+        let padding = format!("<table:table-row table:number-rows-repeated=\"1048000\">{empty}</table:table-row>");
+        ods(
+            &p,
+            &format!("<table:table-row>{}{empty}</table:table-row><table:table-row>{}</table:table-row>{padding}", cell("h"), cell("v")),
+        );
+        let r = excel_of(&p).unwrap();
+        assert_eq!((r.columns, r.rows.count()), (vec!["h".to_string()], 1));
+        // A few hundred bytes that claim sixteen billion cells.
+        let bomb = format!("<table:table-row table:number-rows-repeated=\"1048000\">{}{empty}{}</table:table-row>", cell("a"), cell("z"));
+        ods(&p, &bomb);
+        let e = excel_of(&p).map(drop).unwrap_err().to_string();
+        assert!(e.contains("too large to import"), "{e}");
     }
 }

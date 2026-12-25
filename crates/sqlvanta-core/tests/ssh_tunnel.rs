@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sqlvanta_core::db::Session;
 use sqlvanta_core::profile::{ConnectionProfile, SshConfig};
-use sqlvanta_core::tunnel::{apply_tunnel, KnownHosts, Tunnel};
+use sqlvanta_core::tunnel::{apply_tunnel, set_host_key_asker, KnownHosts, Tunnel};
 use sqlvanta_core::Error;
 
 struct Env {
@@ -22,6 +22,8 @@ struct Env {
 }
 
 fn env() -> Option<Env> {
+    // The test servers' keys are new on every run.
+    set_host_key_asker(|_| true);
     let ssh = std::env::var("SQLVANTA_TEST_SSH").ok()?;
     let target = std::env::var("SQLVANTA_TEST_SSH_TARGET").ok()?;
     let mysql_password = std::env::var("SQLVANTA_TEST_MYSQL_PASSWORD").ok()?;

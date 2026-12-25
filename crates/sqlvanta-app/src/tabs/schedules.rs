@@ -486,6 +486,11 @@ impl Editor {
                 }
             });
             ui.end_row();
+            if let Some(note) = t.options.mode.limit_note() {
+                ui.label("");
+                ui.label(note);
+                ui.end_row();
+            }
             match t.source.format {
                 ImportFormat::Csv => {
                     ui.label("Fields separated by");
@@ -510,11 +515,12 @@ impl Editor {
         ui.checkbox(&mut t.options.disable_fk_checks, "Disable foreign key checks");
     }
 
-    fn mail_ui(&mut self, ui: &mut egui::Ui, m: &mut MailSettings, toasts: &mut Toasts) {
+    fn mail_ui(&mut self, ui: &mut egui::Ui, m: &mut MailSettings, query: bool, toasts: &mut Toasts) {
         ui.horizontal(|ui| {
             ui.label("Send mail");
             egui::ComboBox::from_id_salt("job_mail_when").selected_text(m.when.label()).show_ui(ui, |ui| {
-                for w in NotifyWhen::ALL {
+                // Only a query job has rows to go by.
+                for w in NotifyWhen::ALL.into_iter().filter(|w| query || *w != NotifyWhen::OnRows) {
                     ui.selectable_value(&mut m.when, w, w.label());
                 }
             });
@@ -651,7 +657,7 @@ impl Editor {
 
     fn save(&mut self, data_dir: &Path, toasts: &mut Toasts) -> Option<PathBuf> {
         let job = self.job.as_ref()?;
-        match jobs::store(data_dir, job, self.path.as_deref()) {
+        match jobs::check_unattended(data_dir, job).and_then(|()| jobs::store(data_dir, job, self.path.as_deref())) {
             Ok(path) => {
                 self.path = Some(path.clone());
                 self.saved = Some(job.clone());
@@ -714,9 +720,10 @@ impl Editor {
             }
         }
         ui.separator();
+        let query = matches!(job.task, JobTask::Query(_));
         egui::CollapsingHeader::new("E-mail notification")
-            .default_open(job.mail.when != NotifyWhen::Never || matches!(job.task, JobTask::Query(_)))
-            .show(ui, |ui| self.mail_ui(ui, &mut job.mail, ctx.toasts));
+            .default_open(job.mail.when != NotifyWhen::Never || query)
+            .show(ui, |ui| self.mail_ui(ui, &mut job.mail, query, ctx.toasts));
         egui::CollapsingHeader::new("Unattended passwords").default_open(system).show(ui, |ui| self.secrets_ui(ui, ctx, &mut job.task));
 
         ui.add_space(8.0);

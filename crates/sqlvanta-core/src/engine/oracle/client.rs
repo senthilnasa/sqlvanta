@@ -138,10 +138,13 @@ pub(super) fn connect_string(p: &ConnectionProfile) -> Result<String> {
     let protocol = if tls { "TCPS" } else { "TCP" };
     let mut security = String::new();
     if tls {
-        let matching = p.ssl_mode == SslMode::VerifyIdentity;
+        // Without a wallet of its own, "Verify CA" checks the name as well.
+        let matching = p.checks_host_name();
         if matching && p.via_tunnel.is_some() {
             return Err(Error::Config(
-                "The server's host name cannot be checked through an SSH tunnel. Choose \"Verify CA\" instead.".into(),
+                "Oracle cannot check the server's host name through an SSH tunnel. Choose \"Verify CA\" and give the wallet folder \
+                 with the server's CA."
+                    .into(),
             ));
         }
         security = format!("(SSL_SERVER_DN_MATCH={})", if matching { "TRUE" } else { "FALSE" });

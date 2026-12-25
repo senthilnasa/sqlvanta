@@ -118,11 +118,11 @@ async fn options(profile: &ConnectionProfile, password: &str) -> Result<ClientOp
         SslMode::Disabled => Some(Tls::Disabled),
         mode => {
             let mut t = TlsOptions::default();
-            if mode == SslMode::Preferred {
+            if !mode.verifies() {
                 t.allow_invalid_certificates = Some(true);
             }
             let ca = profile.ssl_ca_path.trim();
-            if !ca.is_empty() && mode != SslMode::Preferred {
+            if !ca.is_empty() && mode.verifies() {
                 t.ca_file_path = Some(PathBuf::from(ca));
             }
             let cert = profile.ssl_cert_path.trim();
@@ -164,12 +164,14 @@ async fn open(profile: &ConnectionProfile, password: &str) -> Result<(Client, Se
 
 impl MongoSession {
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Self> {
+        crate::init_tls();
         let (client, info) = open(&profile, password.unwrap_or("")).await?;
         tracing::info!("connected to {} (MongoDB {})", profile.display_target(), info.version);
         Ok(Self { profile, info, client })
     }
 
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         let started = Instant::now();
         let (client, info) = open(profile, password.unwrap_or("")).await?;
         let connect_time = started.elapsed();

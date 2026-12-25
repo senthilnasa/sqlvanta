@@ -192,6 +192,11 @@ impl Dialect {
     pub fn split_statements(self, script: &str) -> Vec<crate::sql::splitter::Statement> {
         match self {
             Dialect::Oracle => oracle::split(script),
+            Dialect::Postgres => postgres::split_pg(script)
+                .into_iter()
+                .map(|s| crate::sql::splitter::Statement { sql: s.sql, start: s.start, end: s.end, line: s.line })
+                .collect(),
+            Dialect::Sqlite => sqlite::split_sqlite(script),
             _ => crate::sql::split_statements(script),
         }
     }
@@ -200,7 +205,12 @@ impl Dialect {
     pub fn statement_at(self, script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
         match self {
             Dialect::Oracle => oracle::statement_at(script, cursor),
-            _ => crate::sql::splitter::statement_at(script, cursor),
+            // A procedure or trigger body has semicolons of its own: its batch is one statement.
+            Dialect::SqlServer => mssql::module_batch_at(script, cursor).or_else(|| crate::sql::splitter::statement_at(script, cursor)),
+            // The one the cursor is in, or else the one before it.
+            _ => {
+                self.split_statements(script).into_iter().enumerate().take_while(|(i, s)| *i == 0 || s.start <= cursor).last().map(|x| x.1)
+            }
         }
     }
 
@@ -213,6 +223,14 @@ impl Dialect {
         match self {
             Dialect::Oracle if plain => name.to_ascii_uppercase(),
             _ => name.to_string(),
+        }
+    }
+
+    /// The line a `.sql` file with this dialect's literals starts with.
+    pub fn script_setup(self) -> String {
+        match self {
+            Dialect::MySql => format!("{};\n", crate::sql::BACKSLASH_ESCAPES_ON),
+            _ => String::new(),
         }
     }
 
@@ -232,8 +250,20 @@ impl Dialect {
     pub fn quote_literal(self, value: &str) -> String {
         match self {
             Dialect::MySql => crate::sql::quote_literal(value),
+            Dialect::Postgres => crate::engine::postgres::quote_literal(value),
             // Standard SQL: only quotes are doubled.
             _ => format!("'{}'", value.replace('\'', "''")),
+        }
+    }
+
+    /// A literal for text the user typed or a table holds. SQL Server reads a
+    /// literal without `N` in the database's code page and turns the letters
+    /// that page lacks into `?`. Not [`Dialect::quote_literal`], which some
+    /// callers put the `N` in front of themselves.
+    pub fn text_literal(self, value: &str) -> String {
+        match self {
+            Dialect::SqlServer => format!("N{}", self.quote_literal(value)),
+            _ => self.quote_literal(value),
         }
     }
 
@@ -249,8 +279,8 @@ impl Dialect {
                     chars.chunks(1000).map(|c| format!("TO_CLOB({})", self.quote_literal(&c.iter().collect::<String>()))).collect();
                 parts.join(" || ")
             }
-            Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.quote_literal(s),
-            Cell::Bytes(b) if self == Dialect::Postgres => format!("'\\x{}'", hex(b)),
+            Cell::Text(s) if !(numeric && crate::db::value::looks_numeric(s)) => self.text_literal(s),
+            Cell::Bytes(b) if self == Dialect::Postgres => self.quote_literal(&format!("\\x{}", hex(b))),
             Cell::Bytes(b) if self == Dialect::SqlServer => format!("0x{}", hex(b)),
             Cell::Bytes(b) if self == Dialect::Oracle => format!("HEXTORAW('{}')", hex(b)),
             other => other.to_sql_literal(numeric),
@@ -285,17 +315,56 @@ pub enum Backend {
     Redis(crate::kv::RedisSession),
 }
 
+/// Asking for a plan must not be a way to run something.
+pub(crate) fn check_plan_only(sql: &str, d: Dialect) -> Result<()> {
+    if crate::sql::classify::is_plan_only(sql, d) {
+        return Ok(());
+    }
+    Err(Error::invalid("Only a single query or data change can be explained"))
+}
+
 /// One live connection: a query tab, a browse view or a background job.
 pub enum Connection {
-    MySql(mysql_async::Conn),
+    MySql(MyConn),
     Postgres(postgres::PgConn),
     SqlServer(mssql::MsConn),
     Sqlite(sqlite::LiteConn),
     Oracle(oracle::OraConn),
 }
 
+/// A MySQL / MariaDB connection and the time its statements may take.
+pub struct MyConn {
+    conn: mysql_async::Conn,
+    timeout: Option<std::time::Duration>,
+}
+
+impl From<mysql_async::Conn> for MyConn {
+    fn from(conn: mysql_async::Conn) -> Self {
+        MyConn { conn, timeout: None }
+    }
+}
+
+impl std::ops::Deref for MyConn {
+    type Target = mysql_async::Conn;
+
+    fn deref(&self) -> &Self::Target {
+        &self.conn
+    }
+}
+
+impl std::ops::DerefMut for MyConn {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.conn
+    }
+}
+
+fn time_limit(secs: u64) -> Option<std::time::Duration> {
+    (secs > 0).then(|| std::time::Duration::from_secs(secs))
+}
+
 impl Session {
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         match profile.engine {
             EngineKind::MySql => crate::db::Session::test(profile, password).await,
             EngineKind::Postgres => postgres::PgSession::test(profile, password).await,
@@ -327,6 +396,7 @@ impl Session {
     }
 
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Session> {
+        crate::init_tls();
         Self::connect_with_ssh(profile, password, None).await
     }
 
@@ -357,6 +427,15 @@ impl Session {
             Backend::Oracle(s) => &s.profile,
             Backend::Mongo(s) => &s.profile,
             Backend::Redis(s) => &s.profile,
+        }
+    }
+
+    /// The database the browser and new tabs open. On PostgreSQL the browser
+    /// lists schemas, so there it is the schema the server starts in.
+    pub fn start_database(&self) -> String {
+        match &self.backend {
+            Backend::Postgres(s) => s.schema.clone(),
+            _ => self.profile().start_database(),
         }
     }
 
@@ -434,7 +513,7 @@ impl Session {
     /// A short-lived connection for metadata and background work.
     pub async fn conn(&self) -> Result<Connection> {
         Ok(match &self.backend {
-            Backend::MySql(s) => Connection::MySql(s.conn().await?),
+            Backend::MySql(s) => Connection::MySql(s.conn().await?.into()),
             Backend::Postgres(s) => Connection::Postgres(s.conn().await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.conn().await?),
             Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
@@ -450,11 +529,11 @@ impl Session {
             Backend::MySql(s) => {
                 let mut c = s.dedicated().await?;
                 crate::db::session::prepare_tab_conn(&mut c, &s.info, timeout_secs).await?;
-                Connection::MySql(c)
+                Connection::MySql(MyConn { conn: c, timeout: time_limit(timeout_secs) })
             }
             Backend::Postgres(s) => Connection::Postgres(s.dedicated(timeout_secs).await?),
             Backend::SqlServer(s) => Connection::SqlServer(s.dedicated(timeout_secs).await?),
-            Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?),
+            Backend::Sqlite(s) => Connection::Sqlite(s.conn().await?.with_timeout(time_limit(timeout_secs))),
             Backend::Oracle(s) => Connection::Oracle(s.dedicated(timeout_secs).await?),
             Backend::Mongo(_) | Backend::Redis(_) => return Err(unsupported(self.kind(), "SQL")),
         })
@@ -520,12 +599,24 @@ impl Connection {
         on_progress: impl FnMut(usize, usize) + Send,
     ) -> Vec<StatementOutcome> {
         match self {
-            Connection::MySql(c) => crate::db::query::execute_script(c, script, opts, cancel, on_progress).await,
+            Connection::MySql(c) => {
+                let timeout = c.timeout;
+                crate::db::query::execute_script_within(c, timeout, script, opts, cancel, on_progress).await
+            }
             Connection::Postgres(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::SqlServer(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::Sqlite(c) => c.execute_script(script, opts, cancel, on_progress).await,
             Connection::Oracle(c) => c.execute_script(script, opts, cancel, on_progress).await,
         }
+    }
+
+    /// Before running SQL the program wrote on a connection of its own:
+    /// see [`crate::sql::BACKSLASH_ESCAPES_ON`]. Nothing to do for other servers.
+    pub async fn backslash_escapes(&mut self) -> Result<()> {
+        if let Connection::MySql(c) = self {
+            mysql_async::prelude::Queryable::query_drop(&mut c.conn, crate::sql::BACKSLASH_ESCAPES_ON).await?;
+        }
+        Ok(())
     }
 
     pub async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {
@@ -678,10 +769,18 @@ impl Connection {
     /// Round trip to the server, to keep an idle connection open.
     pub async fn ping(&mut self) -> Result<()> {
         match self {
-            Connection::MySql(c) => mysql_async::prelude::Queryable::ping(c).await.map_err(Error::from),
+            Connection::MySql(c) => mysql_async::prelude::Queryable::ping(&mut **c).await.map_err(Error::from),
             Connection::Sqlite(_) => Ok(()),
             Connection::Oracle(c) => c.ping().await,
             _ => self.current_database().await.map(drop),
+        }
+    }
+
+    /// Ask for the source table and key of query result columns, needed to
+    /// edit them. Only SQL Server needs asking; the others always tell.
+    pub fn describe_results(&mut self, on: bool) {
+        if let Connection::SqlServer(c) = self {
+            c.describe_results = on;
         }
     }
 
@@ -707,6 +806,7 @@ impl Connection {
 
     /// Execution plan as a tabular result.
     pub async fn explain(&mut self, sql: &str) -> Result<ResultSet> {
+        check_plan_only(sql, self.dialect())?;
         match self {
             Connection::MySql(c) => crate::db::query::explain(c, sql).await,
             Connection::Postgres(c) => c.explain(sql).await,
@@ -719,6 +819,7 @@ impl Connection {
     /// Execution plan as JSON text (`EXPLAIN FORMAT=JSON` / `EXPLAIN (FORMAT JSON)`)
     /// for the visual plan view.
     pub async fn explain_json(&mut self, sql: &str) -> Result<String> {
+        check_plan_only(sql, self.dialect())?;
         match self {
             Connection::MySql(c) => {
                 let rs = crate::db::query::explain_json(c, sql).await?;
@@ -751,6 +852,18 @@ impl Connection {
     }
 
     /// Server status counters for dashboards, as `(name, value)`.
+    /// Server settings as `(name, value)`, to read. `global` (rather than
+    /// this session's values) is a distinction of MySQL and MariaDB.
+    pub async fn variables(&mut self, global: bool) -> Result<Vec<(String, String)>> {
+        match self {
+            Connection::MySql(c) => crate::db::admin::variables(c, global).await,
+            Connection::Postgres(c) => c.variables().await,
+            Connection::SqlServer(c) => c.variables().await,
+            Connection::Sqlite(c) => c.variables().await,
+            Connection::Oracle(c) => c.variables().await,
+        }
+    }
+
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         match self {
             Connection::MySql(c) => crate::db::admin::status(c).await,
@@ -828,7 +941,7 @@ mod tests {
         assert_eq!(Dialect::SqlServer.quote_ident("a]b"), "[a]]b]");
         assert_eq!(Dialect::SqlServer.qualified("db", "sales.orders"), "[db].[sales].[orders]");
         assert_eq!(Dialect::SqlServer.qualified("db", "orders"), "[db].[dbo].[orders]");
-        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "'a\\''b'");
+        assert_eq!(Dialect::Postgres.quote_literal("a\\'b"), "E'a\\\\''b'");
         assert_eq!(Dialect::SqlServer.select_limit("d", "t", 5), "SELECT TOP (5) * FROM [d].[dbo].[t]");
     }
 

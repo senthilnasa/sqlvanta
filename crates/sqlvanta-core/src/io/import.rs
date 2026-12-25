@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 pub use super::reader::{FileOptions, ImportFormat, LineEnd, Record, Records};
-use crate::compare::data::{batch, exec, literal};
+use crate::compare::data::{batch, exec, fetch, literal};
 use crate::db::ddl::{ColumnDef, DefaultValue, ForeignKeyDef, IndexDef, IndexKind, IndexPart, TableDesign};
 use crate::db::meta::ColumnInfo;
 use crate::db::value::{looks_numeric, ColumnMeta};
@@ -73,7 +73,7 @@ fn readable(cell: Cell, meta: &ColumnMeta) -> Cell {
 
 /// The columns and the first `limit` rows of a query on a connected server.
 pub async fn query_preview(session: &Session, db: &str, sql: &str, limit: usize) -> Result<(Vec<String>, Vec<Record>)> {
-    if !is_read_only(sql) {
+    if !is_read_only(sql, session.dialect()) {
         return Err(Error::invalid("The source query must be a SELECT"));
     }
     let mut conn = session.dedicated(0).await?;
@@ -100,7 +100,7 @@ pub async fn query_preview(session: &Session, db: &str, sql: &str, limit: usize)
 /// Run a query on the source server. MySQL / MariaDB rows are streamed; other
 /// engines read the whole result first.
 pub async fn query_source(session: Arc<Session>, db: String, sql: String) -> Result<(Vec<String>, RowSource)> {
-    if !is_read_only(&sql) {
+    if !is_read_only(&sql, session.dialect()) {
         return Err(Error::invalid("The source query must be a SELECT"));
     }
     if session.as_mysql().is_none() {
@@ -575,7 +575,8 @@ pub async fn describe_table(conn: &mut Connection, db: &str, table: &str, target
                         DefaultValue::None => String::new(),
                         DefaultValue::Null => "NULL".into(),
                         DefaultValue::Literal(v) if looks_numeric(v) => v.clone(),
-                        DefaultValue::Literal(v) => from.quote_literal(v),
+                        // Read back by `default_value`, not SQL yet: only the quotes.
+                        DefaultValue::Literal(v) => format!("'{}'", v.replace('\'', "''")),
                         // Sequences belong to the source; identity replaces them.
                         DefaultValue::Expression(e) if e.contains("nextval(") => String::new(),
                         DefaultValue::Expression(e) => e.clone(),
@@ -648,10 +649,14 @@ impl ImportMode {
     }
     pub fn supported(self, d: Dialect) -> bool {
         match self {
-            ImportMode::Insert | ImportMode::InsertIgnore => true,
+            ImportMode::Insert | ImportMode::InsertIgnore | ImportMode::Upsert => true,
             ImportMode::Replace => matches!(d, Dialect::MySql | Dialect::Sqlite),
-            ImportMode::Upsert => d != Dialect::SqlServer,
         }
+    }
+
+    /// Where a mode that not every server has can be used.
+    pub fn limit_note(self) -> Option<&'static str> {
+        (self == ImportMode::Replace).then_some("Replacing rows is possible on MySQL, MariaDB and SQLite only.")
     }
 }
 
@@ -832,6 +837,8 @@ struct Writer<'a> {
     no_offset: Vec<NoOffset>,
     key: Vec<String>,
     identity: bool,
+    /// SQL Server: the identity column, which an update cannot set.
+    identity_column: Option<String>,
     overriding: bool,
     max_bytes: usize,
     report: ImportReport,
@@ -876,6 +883,9 @@ impl Writer<'_> {
         if d == Dialect::Oracle {
             return self.oracle_statements(rows);
         }
+        if d == Dialect::SqlServer && mode == ImportMode::Upsert {
+            return rows.iter().map(|r| self.merge(&cols, r)).collect();
+        }
         if d == Dialect::SqlServer && mode == ImportMode::InsertIgnore {
             let one = |r: &Record| {
                 let v = self.values(r);
@@ -889,9 +899,11 @@ impl Writer<'_> {
                     true => String::new(),
                     false => format!(" WHERE NOT EXISTS (SELECT 1 FROM {t} WHERE {})", cond.join(" AND ")),
                 };
-                format!("INSERT INTO {t} ({cols}) SELECT {}{guard}", v.join(", "))
+                format!("INSERT INTO {t} ({cols}) SELECT {}{guard};\nSET @sv_rows += @@ROWCOUNT;", v.join(", "))
             };
-            return self.identity_wrap(vec![rows.iter().map(one).collect::<Vec<_>>().join(";\n")]);
+            // The server would only report the last statement's rows.
+            let all = rows.iter().map(one).collect::<Vec<_>>().join("\n");
+            return vec![format!("DECLARE @sv_rows bigint = 0;\n{all}\nSELECT @sv_rows;")];
         }
         let verb = match (d, mode) {
             (Dialect::MySql, ImportMode::InsertIgnore) => "INSERT IGNORE INTO",
@@ -921,7 +933,33 @@ impl Writer<'_> {
         };
         let head = format!("{verb} {t} ({cols}){overriding} VALUES ");
         let tuples = rows.iter().map(|r| format!("({})", self.values(r).join(", ")));
-        self.identity_wrap(batch(&head, tuples, ", ", &tail, self.max_bytes).into_iter().map(|s| s.0).collect())
+        batch(&head, tuples, ", ", &tail, self.max_bytes).into_iter().map(|s| s.0).collect()
+    }
+
+    /// SQL Server: update the row with this key or insert it, as one
+    /// statement. `HOLDLOCK` keeps another writer from adding the same key in
+    /// between. The values are written where they are used, so that each
+    /// takes the type of its column, `NULL` included.
+    fn merge(&self, cols: &str, r: &Record) -> String {
+        let d = self.dialect;
+        let v = self.values(r);
+        let (mut on, mut set) = (Vec::new(), Vec::new());
+        for (column, value) in self.columns.iter().zip(&v) {
+            let name = d.quote_ident(column);
+            if self.key.contains(column) {
+                on.push(format!("d.{name} = {value}"));
+            } else if self.identity_column.as_ref() != Some(column) {
+                set.push(format!("d.{name} = {value}"));
+            }
+        }
+        let update = if set.is_empty() { String::new() } else { format!(" WHEN MATCHED THEN UPDATE SET {}", set.join(", ")) };
+        format!(
+            "MERGE INTO {} WITH (HOLDLOCK) AS d USING (SELECT 1 AS one) AS s ON {}{update} \
+             WHEN NOT MATCHED THEN INSERT ({cols}) VALUES ({});",
+            self.table,
+            on.join(" AND "),
+            v.join(", ")
+        )
     }
 
     /// Oracle takes one row per `VALUES`. Plain inserts go in one PL/SQL
@@ -990,14 +1028,6 @@ impl Writer<'_> {
         }
     }
 
-    fn identity_wrap(&self, sql: Vec<String>) -> Vec<String> {
-        if !self.identity {
-            return sql;
-        }
-        let t = &self.table;
-        sql.into_iter().map(|s| format!("SET IDENTITY_INSERT {t} ON; {s}; SET IDENTITY_INSERT {t} OFF")).collect()
-    }
-
     /// Send rows as one unit; in a PostgreSQL transaction a savepoint keeps
     /// the transaction usable after an error.
     async fn send(&mut self, rows: &[Record]) -> Result<u64> {
@@ -1008,16 +1038,33 @@ impl Writer<'_> {
         let mut n = 0;
         let mut outcome = Ok(());
         self.blocks = 0;
+        // SQL Server: switched around the statements, not in their batch,
+        // where the `SET` would hide the row count.
+        let identity = self.identity && self.dialect == Dialect::SqlServer;
+        let counted_by_batch = self.dialect == Dialect::SqlServer && self.opts.mode == ImportMode::InsertIgnore;
+        if identity {
+            exec(self.conn, &format!("SET IDENTITY_INSERT {} ON", self.table)).await?;
+        }
         for sql in self.statements(rows) {
             if sql.starts_with("DECLARE\n") {
                 self.blocks += 1;
             }
-            match exec(self.conn, &sql).await {
+            let done = match counted_by_batch {
+                true => fetch(self.conn, &sql).await.map(|rs| rs.rows.first().and_then(|r| r[0].display().parse().ok()).unwrap_or(0)),
+                false => exec(self.conn, &sql).await,
+            };
+            match done {
                 Ok(a) => n += a,
                 Err(e) => {
                     outcome = Err(e);
                     break;
                 }
+            }
+        }
+        if identity {
+            let off = exec(self.conn, &format!("SET IDENTITY_INSERT {} OFF", self.table)).await;
+            if outcome.is_ok() {
+                off?;
             }
         }
         // A block reports no affected rows; a plain insert takes all or nothing.
@@ -1113,6 +1160,7 @@ pub async fn import_table(
     cancel: &CancelToken,
     progress: &mut (dyn FnMut(ImportProgress) + Send),
 ) -> Result<ImportReport> {
+    conn.backslash_escapes().await?;
     let dialect = conn.dialect();
     let mut report = ImportReport { table: job.name.clone(), ..Default::default() };
     if !opts.mode.supported(dialect) {
@@ -1182,6 +1230,7 @@ pub async fn import_table(
         no_offset: Vec::new(),
         key: conn.primary_key(db, &name).await?,
         identity: false,
+        identity_column: None,
         overriding: false,
         max_bytes: crate::compare::sync::max_statement_bytes(conn).await,
         report,
@@ -1210,10 +1259,17 @@ pub async fn import_table(
         w.empty_null.push(w.report.created && typed);
         w.no_offset.push(NoOffset::of(dialect, &c.column_type));
         let extra = c.extra.to_ascii_lowercase();
-        w.identity |= dialect == Dialect::SqlServer && extra.contains("auto_increment");
+        if dialect == Dialect::SqlServer && extra.contains("auto_increment") {
+            w.identity = true;
+            w.identity_column = Some(c.name.clone());
+        }
         w.overriding |= extra.contains("identity always");
     }
 
+    let has_key = !w.key.is_empty() && w.key.iter().all(|k| w.columns.contains(k));
+    if dialect == Dialect::SqlServer && opts.mode == ImportMode::Upsert && !has_key {
+        return Err(Error::invalid("Insert or update needs a table with a primary key, and all its columns in the import"));
+    }
     if opts.disable_fk_checks {
         match dialect {
             Dialect::MySql => exec(w.conn, "SET FOREIGN_KEY_CHECKS = 0").await.map(|_| ())?,
@@ -1344,6 +1400,7 @@ pub async fn run_source_action(
         return Err(Error::invalid("The source connection is read-only"));
     }
     let mut conn = session.dedicated(0).await?;
+    conn.backslash_escapes().await?;
     let d = conn.dialect();
     let sql = source_action_sql(action, &d.qualified(db, table), |k| d.quote_ident(k), |c| literal(d, c, false), key, rows);
     let (begin, commit, rollback) = crate::compare::sync::transaction_sql(d);

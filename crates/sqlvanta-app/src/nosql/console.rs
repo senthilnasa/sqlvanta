@@ -266,7 +266,7 @@ impl TabView for ConsoleTab {
     fn snapshot(&self) -> Option<SavedTab> {
         // Only the line being typed: it may be a command not run yet.
         let sql = if self.input.to_ascii_lowercase().starts_with("auth") { String::new() } else { self.input.clone() };
-        Some(SavedTab { title: self.title.clone(), sql, file: None, database: Some(self.db.to_string()) })
+        Some(SavedTab { title: self.title.clone(), sql, file: None, database: Some(self.db.to_string()), ..Default::default() })
     }
 
     fn busy(&mut self) -> bool {

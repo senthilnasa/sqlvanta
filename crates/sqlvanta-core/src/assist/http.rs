@@ -1,9 +1,12 @@
 //! The little of HTTP/1.1 the assistant needs: one `POST` whose answer is
 //! read as it arrives, over rustls. Plain HTTP goes to this computer only.
+//! Certificates are checked against the operating system's roots as well as
+//! the bundled ones, and `HTTPS_PROXY`/`NO_PROXY` are followed.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use base64::Engine as _;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
 
@@ -94,6 +97,9 @@ enum Body {
 pub struct Response {
     pub status: u16,
     pub retry_after: Option<u64>,
+    /// `Content-Type` in lower case, and where a redirect points.
+    pub content_type: String,
+    pub location: Option<String>,
     io: Box<dyn Stream>,
     /// Read past the head, not yet handed out.
     pending: Vec<u8>,
@@ -106,18 +112,143 @@ fn offline(url: &Url, e: impl std::fmt::Display) -> AssistError {
     AssistError::Offline { host: url.authority(), reason: e.to_string() }
 }
 
+/// The bundled roots and those of the operating system, so that a company's
+/// own authority (an internal gateway, TLS inspection) is accepted.
+fn roots() -> Arc<rustls::RootCertStore> {
+    static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
+    ROOTS
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            Arc::new(roots)
+        })
+        .clone()
+}
+
+#[derive(PartialEq, Eq)]
+struct Proxy {
+    host: String,
+    port: u16,
+    /// The `Proxy-Authorization` value.
+    auth: Option<Zeroizing<String>>,
+}
+
+/// The proxy for `url` as the environment names it. This computer is never
+/// reached through one.
+fn proxy_for(url: &Url, var: impl Fn(&str) -> Option<String>) -> Result<Option<Proxy>, AssistError> {
+    let get = |names: [&str; 2]| names.iter().filter_map(|n| var(n)).map(|v| v.trim().to_string()).find(|v| !v.is_empty());
+    if url.is_local() || get(["NO_PROXY", "no_proxy"]).is_some_and(|list| excepted(url, &list)) {
+        return Ok(None);
+    }
+    let Some(text) = get(["HTTPS_PROXY", "https_proxy"]) else { return Ok(None) };
+    // What is wrong with it is not quoted: it may hold a password.
+    let bad = || AssistError::Invalid("HTTPS_PROXY is not usable: it must be like http://host:port".into());
+    let rest = match text.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => rest,
+        Some(_) => return Err(bad()),
+        None => &text,
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let (user, address) = match authority.rsplit_once('@') {
+        Some((user, address)) => (Some(user), address),
+        None => (None, authority),
+    };
+    let parsed = Url::parse(&format!("https://{address}")).map_err(|_| bad())?;
+    let port = if address.ends_with(']') || !address.contains(':') { 80 } else { parsed.port };
+    let auth = user.map(|u| {
+        let (name, password) = u.split_once(':').unwrap_or((u, ""));
+        let mut pair = Zeroizing::new(unescape(name));
+        pair.push(b':');
+        pair.extend(unescape(password));
+        Zeroizing::new(format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(&*pair)))
+    });
+    Ok(Some(Proxy { host: parsed.host, port, auth }))
+}
+
+/// Whether `NO_PROXY` covers the address: `*`, a host, or a domain and what
+/// is under it, each with or without a port.
+fn excepted(url: &Url, list: &str) -> bool {
+    list.split(',').map(str::trim).filter(|e| !e.is_empty()).any(|entry| {
+        let (name, port) = match entry.rsplit_once(':') {
+            Some((name, port)) if !name.contains(':') || name.ends_with(']') => (name, port.parse::<u16>().ok()),
+            _ => (entry, None),
+        };
+        let name = name.trim_matches(['[', ']']).trim_start_matches('*').trim_start_matches('.').to_ascii_lowercase();
+        port.is_none_or(|p| p == url.port)
+            && (entry == "*" || (!name.is_empty() && (url.host == name || url.host.ends_with(&format!(".{name}")))))
+    })
+}
+
+/// `%xx` as the bytes they stand for.
+fn unescape(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = text.as_bytes();
+    while let Some((&b, after)) = rest.split_first() {
+        let hex = after.get(..2).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex.filter(|_| b == b'%') {
+            Some(byte) => {
+                out.push(byte);
+                rest = &after[2..];
+            }
+            None => {
+                out.push(b);
+                rest = after;
+            }
+        }
+    }
+    out
+}
+
+/// Ask the proxy to connect through to `url`. TLS then runs inside, so the
+/// proxy sees neither the request nor the key.
+async fn tunnel<S: AsyncRead + AsyncWrite + Unpin>(io: &mut S, url: &Url, proxy: &Proxy) -> Result<(), AssistError> {
+    let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
+    let target = format!("{host}:{}", url.port);
+    let mut head = Zeroizing::new(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: SQLvanta\r\n"));
+    if let Some(auth) = &proxy.auth {
+        head.push_str("Proxy-Authorization: ");
+        head.push_str(auth);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    let through = |why: String| offline(url, format!("through the proxy {}:{}: {why}", proxy.host, proxy.port));
+    io.write_all(head.as_bytes()).await.map_err(|e| through(e.to_string()))?;
+    io.flush().await.map_err(|e| through(e.to_string()))?;
+    // Byte by byte: nothing after the answer may be taken.
+    let mut got = Vec::new();
+    while !got.ends_with(b"\r\n\r\n") {
+        let byte = io.read_u8().await.map_err(|e| through(e.to_string()))?;
+        got.push(byte);
+        if got.len() > MAX_HEAD {
+            return Err(through("its answer is too long".into()));
+        }
+    }
+    let text = String::from_utf8_lossy(&got);
+    let status = text.lines().next().unwrap_or_default();
+    match status.split_whitespace().nth(1) {
+        Some(code) if code.starts_with('2') => Ok(()),
+        _ => Err(through(format!("it answered \"{}\"", status.chars().take(100).collect::<String>()))),
+    }
+}
+
 async fn connect(url: &Url) -> Result<Box<dyn Stream>, AssistError> {
-    let tcp = tokio::net::TcpStream::connect((url.host.as_str(), url.port)).await.map_err(|e| offline(url, e))?;
+    let proxy = proxy_for(url, |name| std::env::var(name).ok())?;
+    let (host, port) = proxy.as_ref().map_or((url.host.as_str(), url.port), |p| (p.host.as_str(), p.port));
+    let mut tcp = tokio::net::TcpStream::connect((host, port)).await.map_err(|e| match proxy {
+        Some(_) => offline(url, format!("the proxy {host}:{port}: {e}")),
+        None => offline(url, e),
+    })?;
+    if let Some(p) = &proxy {
+        tunnel(&mut tcp, url, p).await?;
+    }
     if !url.tls {
         return Ok(Box::new(tcp));
     }
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| offline(url, format!("TLS setup failed: {e}")))?
-        .with_root_certificates(roots)
+        .with_root_certificates(roots())
         .with_no_client_auth();
     let name = rustls_pki_types::ServerName::try_from(url.host.clone()).map_err(|e| offline(url, e))?;
     let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.map_err(|e| offline(url, e))?;
@@ -126,9 +257,25 @@ async fn connect(url: &Url) -> Result<Box<dyn Stream>, AssistError> {
 
 /// Send `body` as JSON. `path` is appended to the address's own path.
 pub async fn post(url: &Url, path: &str, headers: &[(&str, &str)], body: &[u8], idle: Duration) -> Result<Response, AssistError> {
+    exchange("POST", url, path, headers, body, idle).await
+}
+
+/// Ask for `path`, below the address's own path.
+pub async fn get(url: &Url, path: &str, headers: &[(&str, &str)], idle: Duration) -> Result<Response, AssistError> {
+    exchange("GET", url, path, headers, &[], idle).await
+}
+
+async fn exchange(
+    method: &str,
+    url: &Url,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    idle: Duration,
+) -> Result<Response, AssistError> {
     let host = url.authority();
     let mut head = Zeroizing::new(format!(
-        "POST {}{path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SQLvanta\r\nContent-Type: application/json\r\n\
+        "{method} {}{path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SQLvanta\r\nContent-Type: application/json\r\n\
          Accept: text/event-stream\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
         url.path,
         body.len()
@@ -183,6 +330,7 @@ pub async fn post(url: &Url, path: &str, headers: &[(&str, &str)], body: &[u8], 
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| AssistError::Protocol("this is not an HTTP server".into()))?;
     let (mut length, mut chunked, mut retry_after) = (None, false, None);
+    let (mut content_type, mut location) = (String::new(), None);
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
@@ -190,6 +338,9 @@ pub async fn post(url: &Url, path: &str, headers: &[(&str, &str)], body: &[u8], 
             "content-length" => length = value.parse().ok(),
             "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
             "retry-after" => retry_after = value.parse().ok(),
+            "content-type" => content_type = value.to_ascii_lowercase(),
+            // Without its query, which may hold a token.
+            "location" => location = value.split('?').next().map(|v| v.chars().take(200).collect()),
             _ => {}
         }
     }
@@ -199,7 +350,7 @@ pub async fn post(url: &Url, path: &str, headers: &[(&str, &str)], body: &[u8], 
         (false, None) => Body::UntilClose,
     };
     let pending = got.split_off(end + 4);
-    Ok(Response { status, retry_after, io, pending, body, idle, host })
+    Ok(Response { status, retry_after, content_type, location, io, pending, body, idle, host })
 }
 
 impl Response {
@@ -324,6 +475,60 @@ mod tests {
         ] {
             assert!(Url::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    fn env(pairs: &'static [(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| pairs.iter().find(|p| p.0 == name).map(|p| p.1.to_string())
+    }
+
+    #[test]
+    fn proxy_from_the_environment() {
+        let api = Url::parse("https://api.example.com/v1").unwrap();
+        let p = proxy_for(&api, env(&[("HTTPS_PROXY", "http://me:p%40ss@proxy.corp:3128/")])).unwrap().unwrap();
+        assert_eq!((p.host.as_str(), p.port), ("proxy.corp", 3128));
+        assert_eq!(p.auth.as_deref().map(String::as_str), Some("Basic bWU6cEBzcw=="));
+        let p = proxy_for(&api, env(&[("https_proxy", "proxy.corp")])).unwrap().unwrap();
+        assert!((p.host.as_str(), p.port, p.auth.is_none()) == ("proxy.corp", 80, true));
+        for none in ["*", "api.example.com", ".example.com", "other, example.com:443"] {
+            let list: &'static [(&str, &str)] = Box::leak(Box::new([("HTTPS_PROXY", "http://p:1"), ("NO_PROXY", none)]));
+            assert!(proxy_for(&api, env(list)).unwrap().is_none(), "{none}");
+        }
+        assert!(proxy_for(&api, env(&[("HTTPS_PROXY", "http://p:1"), ("NO_PROXY", "ample.com,example.com:8443")])).unwrap().is_some());
+        let local = Url::parse("http://localhost:11434/v1").unwrap();
+        assert!(proxy_for(&local, env(&[("HTTPS_PROXY", "http://p:1")])).unwrap().is_none());
+        let why = proxy_for(&api, env(&[("HTTPS_PROXY", "socks5://me:hunter2@p:1")])).err().unwrap().to_string();
+        assert!(why.contains("HTTPS_PROXY") && !why.contains("hunter2"), "{why}");
+        assert!(proxy_for(&api, env(&[])).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_proxy_is_asked_to_connect_through() {
+        let api = Url::parse("https://api.example.com/v1").unwrap();
+        let proxy = Proxy { host: "p".into(), port: 1, auth: Some(Zeroizing::new("Basic eA==".into())) };
+        for (answer, ok) in [("HTTP/1.1 200 Connection established\r\n\r\nTLS", true), ("HTTP/1.1 407 Auth\r\n\r\n", false)] {
+            let (mut ours, mut theirs) = tokio::io::duplex(1024);
+            theirs.write_all(answer.as_bytes()).await.unwrap();
+            let got = tunnel(&mut ours, &api, &proxy).await;
+            assert_eq!(got.is_ok(), ok, "{got:?}");
+            let mut asked = [0u8; 1024];
+            let n = theirs.read(&mut asked).await.unwrap();
+            let asked = String::from_utf8_lossy(&asked[..n]);
+            assert!(asked.starts_with("CONNECT api.example.com:443 HTTP/1.1\r\n") && asked.contains("Proxy-Authorization: Basic eA==\r\n"));
+            if ok {
+                // What follows the answer is left for TLS.
+                let mut rest = [0u8; 3];
+                ours.read_exact(&mut rest).await.unwrap();
+                assert_eq!(&rest, b"TLS");
+            }
+        }
+    }
+
+    #[test]
+    fn the_systems_certificates_are_trusted_too() {
+        let system = rustls_native_certs::load_native_certs().certs.len();
+        assert!(
+            roots().len() >= webpki_roots::TLS_SERVER_ROOTS.len() && (system == 0 || roots().len() > webpki_roots::TLS_SERVER_ROOTS.len())
+        );
     }
 
     #[test]

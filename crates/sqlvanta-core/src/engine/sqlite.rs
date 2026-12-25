@@ -44,13 +44,14 @@ use crate::profile::{ConnectionProfile, EngineKind};
 use crate::sql::classify::{is_read_only, leading_keywords};
 use crate::sql::ident::{validate_data_type, validate_ident};
 use crate::sql::splitter::Statement;
+use crate::sql::text::name_tokens;
 use crate::{Error, Result};
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         match e {
             rusqlite::Error::SqliteFailure(f, msg) => Error::Server {
-                code: (f.extended_code & 0xFFFF) as u16,
+                code: (f.extended_code.get() & 0xFFFF) as u16,
                 state: format!("{:?}", f.code),
                 message: msg.unwrap_or_else(|| f.to_string()),
             },
@@ -200,7 +201,8 @@ impl LiteSession {
 
     /// A handle to the session's connection (all handles share it).
     pub async fn conn(&self) -> Result<LiteConn> {
-        Ok(LiteConn { db: self.db.clone(), current: "main".into(), version: (self.info.major, self.info.minor, self.info.patch) })
+        let version = (self.info.major, self.info.minor, self.info.patch);
+        Ok(LiteConn { db: self.db.clone(), current: "main".into(), version, timeout: None })
     }
 
     /// A connection of its own on the same file, so that a dump or restore has
@@ -238,7 +240,7 @@ impl LiteSession {
                     }
                 }
             }
-            c.backup("main", &dst, None)?;
+            c.backup("main", &dst, None::<fn(rusqlite::backup::Progress)>)?;
             Ok(())
         })
         .await
@@ -264,6 +266,41 @@ pub struct LiteConn {
     db: Shared,
     current: String,
     version: (u16, u16, u16),
+    /// How long a statement of a script may run.
+    timeout: Option<Duration>,
+}
+
+/// Run `f`, interrupting the connection when it takes longer than `limit`.
+/// Returns whether that happened. Call it with the connection locked: the
+/// watching thread has ended when it returns, so it cannot stop a later
+/// statement.
+fn within<T>(c: &Connection, limit: Option<Duration>, f: impl FnOnce() -> Result<T>) -> (Result<T>, bool) {
+    let Some(limit) = limit else { return (f(), false) };
+    let interrupt = c.get_interrupt_handle();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(move || {
+            let mut wait = limit;
+            let mut fired = false;
+            // Repeated: an interrupt between two steps is lost.
+            while finished.recv_timeout(wait) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                interrupt.interrupt();
+                fired = true;
+                wait = Duration::from_millis(50);
+            }
+            fired
+        });
+        let result = f();
+        drop(done);
+        let fired = watcher.join().unwrap_or(false);
+        (result, fired)
+    })
+}
+
+/// What to say about a statement stopped by its time limit.
+fn timed_out(limit: Duration, rolled_back: bool) -> Error {
+    let note = if rolled_back { " The open transaction was rolled back." } else { "" };
+    Error::invalid(format!("The statement timed out after {} s and was stopped.{note}", limit.as_secs()))
 }
 
 // ---------------------------------------------------------------------------
@@ -823,10 +860,8 @@ fn numeric_affinity(decl_upper: &str) -> bool {
 }
 
 fn metas_of(stmt: &rusqlite::Statement<'_>) -> Vec<ColumnMeta> {
-    let cols = stmt.columns();
-    let md = stmt.columns_with_metadata();
-    cols.iter()
-        .zip(md.iter())
+    stmt.columns()
+        .zip(stmt.columns_with_metadata())
         .map(|(col, m)| {
             let up = col.decl_type().unwrap_or("").to_ascii_uppercase();
             ColumnMeta {
@@ -864,6 +899,17 @@ fn fill_flags(c: &Connection, metas: &mut [ColumnMeta]) {
     }
 }
 
+/// Whether `sql` may read a view; true when that cannot be ruled out.
+fn reads_view(c: &Connection, sql: &str) -> bool {
+    let views = || -> rusqlite::Result<Vec<String>> {
+        let mut stmt = c.prepare("SELECT name FROM pragma_table_list WHERE type = 'view'")?;
+        let names = stmt.query_map([], |r| r.get(0))?;
+        names.collect()
+    };
+    let (Some(tokens), Ok(views)) = (name_tokens(sql), views()) else { return true };
+    tokens.iter().any(|t| views.iter().any(|v| v.to_lowercase() == t.to_lowercase()))
+}
+
 fn query_rs(
     c: &Connection,
     stmt: &mut rusqlite::Statement<'_>,
@@ -873,6 +919,11 @@ fn query_rs(
 ) -> Result<ResultSet> {
     let mut metas = metas_of(stmt);
     fill_flags(c, &mut metas);
+    // Column origins are traced through views, which hides how often a table is
+    // read: no alias tells the grid that it cannot know the row.
+    if metas.iter().any(|m| m.primary_key) && stmt.expanded_sql().is_none_or(|sql| reads_view(c, &sql)) {
+        metas.iter_mut().for_each(|m| m.table.clear());
+    }
     let ncols = metas.len();
     let mut rs = ResultSet { columns: metas, ..Default::default() };
     let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
@@ -941,7 +992,7 @@ fn run_one(c: &Connection, sql: &str, row_limit: usize, cancel: &CancelToken, re
 // Script splitting (knows CREATE TRIGGER ... BEGIN ... END)
 // ---------------------------------------------------------------------------
 
-fn split_sqlite(script: &str) -> Vec<Statement> {
+pub(crate) fn split_sqlite(script: &str) -> Vec<Statement> {
     let b = script.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1162,13 +1213,21 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
         if key.is_empty() {
             return Err(Error::invalid("Cannot identify the row: no key values"));
         }
+        // Without a key, the column's collation must not widen the match.
+        let exact = if whole_row { " COLLATE BINARY" } else { "" };
         let mut parts = Vec::new();
         for (c, v) in key {
             // `IS` is NULL-safe equality.
-            parts.push(format!("{} IS {}", q(c), ph(c, v)));
+            parts.push(format!("{}{exact} IS {}", q(c), ph(c, v)));
         }
         let cond = parts.join(" AND ");
-        Ok(if whole_row { format!("rowid IN (SELECT rowid FROM {t} WHERE {cond} LIMIT 1)") } else { cond })
+        if !whole_row {
+            return Ok(cond);
+        }
+        // A column of the table hides the row id that has its name.
+        let id = ["rowid", "_rowid_", "oid"].into_iter().find(|id| !key.iter().any(|(c, _)| c.eq_ignore_ascii_case(id)));
+        let id = id.ok_or_else(|| Error::invalid("Cannot identify the row: the table hides its row id"))?;
+        Ok(format!("{id} IN (SELECT {id} FROM {t} WHERE {cond} LIMIT 1)"))
     }
     Ok(match ch {
         RowChange::Insert { values } => {
@@ -1201,6 +1260,24 @@ fn build_change(db: &str, table: &str, ch: &RowChange, whole_row: bool, ph: Plac
     })
 }
 
+/// Rows that match a whole-row key must be identical, or nobody can say which
+/// one was meant (`1` and `1.0` compare equal).
+fn check_identical(c: &Connection, table: &str, key: &[(String, Cell)]) -> Result<()> {
+    let cond: Vec<String> = key.iter().map(|(name, _)| format!("{} COLLATE BINARY IS ?", q(name))).collect();
+    let mut stmt = c.prepare(&format!("SELECT * FROM {table} WHERE {}", cond.join(" AND ")))?;
+    let width = stmt.column_count();
+    let mut rows = stmt.query(rusqlite::params_from_iter(key.iter().map(|(_, v)| cell_to_sql(v))))?;
+    let mut first: Option<Vec<SqlValue>> = None;
+    while let Some(row) = rows.next()? {
+        let row = (0..width).map(|i| row.get::<_, SqlValue>(i)).collect::<std::result::Result<Vec<_>, _>>()?;
+        if first.as_ref().is_some_and(|f| *f != row) {
+            return Err(crate::db::data::ambiguous_row());
+        }
+        first = Some(row);
+    }
+    Ok(())
+}
+
 fn apply_changes_impl(c: &mut Connection, db: &str, table: &str, changes: &[RowChange], whole_row: bool) -> Result<ApplyReport> {
     let db = check_schema(c, db)?;
     let columns = columns_impl(c, &db, table)?;
@@ -1226,6 +1303,9 @@ fn apply_changes_impl(c: &mut Connection, db: &str, table: &str, changes: &[RowC
             }
             other => build_change(&db, table, other, whole_row, &mut ph)?,
         };
+        if let (true, RowChange::Update { key, .. } | RowChange::Delete { key }) = (whole_row, &resolved) {
+            check_identical(&sp, &qt(&db, table), key)?;
+        }
         let n = sp.execute(&sql, rusqlite::params_from_iter(params.iter()))?;
         match ch {
             RowChange::Insert { .. } => {
@@ -1845,6 +1925,54 @@ impl LiteConn {
         1
     }
 
+    pub(crate) fn with_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The pragmas that only report a setting.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        const PRAGMAS: [&str; 25] = [
+            "application_id",
+            "auto_vacuum",
+            "automatic_index",
+            "busy_timeout",
+            "cache_size",
+            "cell_size_check",
+            "defer_foreign_keys",
+            "encoding",
+            "foreign_keys",
+            "freelist_count",
+            "journal_mode",
+            "journal_size_limit",
+            "legacy_alter_table",
+            "locking_mode",
+            "max_page_count",
+            "mmap_size",
+            "page_count",
+            "page_size",
+            "recursive_triggers",
+            "schema_version",
+            "secure_delete",
+            "synchronous",
+            "temp_store",
+            "user_version",
+            "wal_autocheckpoint",
+        ];
+        blocking(&self.db, |c| {
+            let mut out = Vec::new();
+            for name in PRAGMAS {
+                // Some have no value for some databases (mmap_size in memory).
+                let value = c.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, SqlValue>(0));
+                if let Ok(value) = value {
+                    out.push((name.to_string(), value_to_string(value)));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Run `f` with the database locked, on a blocking thread.
     pub(crate) async fn locked<T: Send + 'static>(&self, f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static) -> Result<T> {
         blocking(&self.db, f).await
@@ -1859,6 +1987,8 @@ impl LiteConn {
     ) -> Vec<StatementOutcome> {
         let statements = split_sqlite(script);
         let total = statements.len();
+        let texts: Vec<String> = statements.iter().map(|s| s.sql.clone()).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let mut out = Vec::with_capacity(total);
         for (idx, st) in statements.into_iter().enumerate() {
             if cancel.is_cancelled() {
@@ -1883,12 +2013,20 @@ impl LiteConn {
             };
             let (db, sql, cancel2) = (self.db.clone(), st.sql.clone(), cancel.clone());
             let (row_limit, read_only) = (opts.row_limit, opts.read_only);
+            let timeout = self.timeout;
             let res = tokio::task::spawn_blocking(move || {
-                if read_only && !is_read_only(&sql) {
+                if read_only && !is_read_only(&sql, Dialect::Sqlite) {
                     return Err(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed"));
                 }
                 let g = lock(&db);
-                run_one(&g, &sql, row_limit, &cancel2, read_only)
+                let in_transaction = !g.is_autocommit();
+                let (result, expired) = within(&g, timeout, || run_one(&g, &sql, row_limit, &cancel2, read_only));
+                match (result, timeout) {
+                    (Err(e), Some(limit)) if expired && e.server_code() == Some(SQLITE_INTERRUPT) && !cancel2.is_cancelled() => {
+                        Err(timed_out(limit, in_transaction && g.is_autocommit()))
+                    }
+                    (result, _) => result,
+                }
             })
             .await
             .map_err(join_err)
@@ -1909,6 +2047,13 @@ impl LiteConn {
                     });
                     out.push(outcome);
                     on_progress(idx + 1, total);
+                    if let Some(rollback) = crate::db::scripts::replace_failed(&texts, idx) {
+                        if rollback && !lock(&self.db).is_autocommit() {
+                            let error = lock(&self.db).execute_batch("ROLLBACK").err().map(|e| e.to_string());
+                            out.push(crate::db::StatementOutcome::rollback(&out[out.len() - 1], error));
+                        }
+                        break;
+                    }
                     if opts.stop_on_error {
                         break;
                     }
@@ -2309,7 +2454,10 @@ mod tests {
         assert_eq!(params.len(), 2);
         let del = RowChange::Delete { key: vec![("a".into(), Cell::Null)] };
         let sql = build_change("main", "t", &del, true, &mut |_, _| "?".into()).unwrap();
-        assert_eq!(sql, "DELETE FROM \"main\".\"t\" WHERE rowid IN (SELECT rowid FROM \"main\".\"t\" WHERE \"a\" IS ? LIMIT 1)");
+        assert_eq!(
+            sql,
+            "DELETE FROM \"main\".\"t\" WHERE rowid IN (SELECT rowid FROM \"main\".\"t\" WHERE \"a\" COLLATE BINARY IS ? LIMIT 1)"
+        );
         assert!(build_change("m", "t", &RowChange::Delete { key: vec![] }, false, &mut |_, _| "?".into()).is_err());
     }
 }

@@ -130,8 +130,7 @@ impl DashboardTab {
         self.vars = None;
         self.vars_task = runtime::spawn(egui_ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
-            let my = c.as_mysql().map_err(|e| e.to_string())?;
-            sqlvanta_core::db::admin::variables(my, global).await.map_err(|e| e.to_string())
+            c.variables(global).await.map_err(|e| e.to_string())
         });
     }
 
@@ -169,9 +168,7 @@ impl DashboardTab {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.view, View::Overview, "Overview");
             ui.selectable_value(&mut self.view, View::Status, format!("Status ({})", self.raw.len()));
-            if self.server.session.kind() == EngineKind::MySql {
-                ui.selectable_value(&mut self.view, View::Variables, "Server variables");
-            }
+            ui.selectable_value(&mut self.view, View::Variables, "Server variables");
             ui.separator();
             ui.label("Refresh every");
             egui::ComboBox::from_id_salt(("dash-interval", self.id)).selected_text(format!("{} s", self.interval)).width(60.0).show_ui(
@@ -273,11 +270,12 @@ impl DashboardTab {
             self.start_vars(egui_ctx);
         }
         ui.horizontal(|ui| {
-            let mut scope = self.var_global;
-            ui.selectable_value(&mut scope, true, "Global");
-            ui.selectable_value(&mut scope, false, "Session");
-            if scope != self.var_global {
-                self.var_global = scope;
+            // Only MySQL and MariaDB keep the two apart.
+            if self.server.session.kind() == EngineKind::MySql {
+                ui.selectable_value(&mut self.var_global, true, "Global");
+                ui.selectable_value(&mut self.var_global, false, "Session");
+            } else {
+                ui.label(RichText::new("Read only").color(theme::muted(ui)));
             }
             if ui.button("↻ Reload").clicked() || self.var_global != self.vars_for_global {
                 self.start_vars(egui_ctx);

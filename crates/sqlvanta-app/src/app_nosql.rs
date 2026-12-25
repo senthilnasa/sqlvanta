@@ -37,6 +37,7 @@ impl SqlVantaApp {
                 | Cmd::Uncomment
                 | Cmd::Find
                 | Cmd::FindNext
+                | Cmd::FindPrevious
                 | Cmd::Replace
                 | Cmd::Goto
                 | Cmd::NextView
@@ -73,7 +74,7 @@ impl SqlVantaApp {
             Recent::add(&self.data_dir, false, &p);
             w.counter += 1;
             let title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let saved = SavedTab { title, sql: text, file: Some(p), database: browser.database() };
+            let saved = SavedTab { title, sql: text, file: Some(p), database: browser.database(), ..Default::default() };
             tabs.push(browser.restore_tab(server, saved, w.counter));
         }
         for t in tabs {
@@ -162,6 +163,7 @@ impl SqlVantaApp {
                     ui.separator();
                     add(ui, shell, Some(Icon::Search), "Find…", t(Cmd::Find));
                     add(ui, shell, None, "Find next", t(Cmd::FindNext));
+                    add(ui, shell, None, "Find previous", t(Cmd::FindPrevious));
                     add(ui, shell, None, "Replace…", t(Cmd::Replace));
                     add(ui, shell, None, "Go to line…", t(Cmd::Goto));
                     ui.menu_button(crate::icons::indented("Advanced"), |ui| {

@@ -36,7 +36,7 @@ impl ScriptPane {
     }
 
     pub fn snapshot(&self, database: Option<String>) -> SavedTab {
-        SavedTab { title: self.title.clone(), sql: self.text.clone(), file: self.file.clone(), database }
+        SavedTab { title: self.title.clone(), sql: self.text.clone(), file: self.file.clone(), database, ..Default::default() }
     }
 
     pub fn dirty(&self) -> bool {
@@ -114,6 +114,7 @@ impl ScriptPane {
                 self.editor.find = Some(f);
             }
             Cmd::FindNext => self.editor.find_from_cursor(text),
+            Cmd::FindPrevious => self.editor.find_backwards(text),
             Cmd::Goto => self.editor.goto = Some(String::new()),
             Cmd::Insert(s) => self.editor.insert(text, s),
             Cmd::FocusEditor => self.editor.focus(egui),

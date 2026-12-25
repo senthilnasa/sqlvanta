@@ -68,8 +68,7 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
             Cell::Double(d) if d.is_finite() => d.to_string(),
             Cell::Double(_) => "NULL".into(),
             Cell::Text(t) if numeric && looks_numeric(t) => t.clone(),
-            Cell::Text(t) if dialect == Dialect::SqlServer => format!("N{}", dialect.quote_literal(t)),
-            Cell::Text(t) => dialect.quote_literal(t),
+            Cell::Text(t) => dialect.text_literal(t),
             Cell::Bytes(b) => match dialect {
                 Dialect::SqlServer => {
                     let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
@@ -77,7 +76,7 @@ pub fn literal(dialect: Dialect, cell: &Cell, numeric: bool) -> String {
                 }
                 Dialect::Postgres => {
                     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-                    format!("'\\x{h}'::bytea")
+                    format!("{}::bytea", dialect.quote_literal(&format!("\\x{h}")))
                 }
                 _ => hex_literal(b),
             },
@@ -663,6 +662,7 @@ pub async fn apply_both(source: &AnySession, target: &AnySession, on_target: &[S
         }
         let mut conn = session.dedicated(0).await?;
         prepare(&mut conn).await?;
+        conn.backslash_escapes().await?;
         match conn.dialect() {
             Dialect::MySql => {
                 exec(&mut conn, "SET FOREIGN_KEY_CHECKS = 0").await?;
@@ -737,6 +737,9 @@ pub struct DataStatement {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataDiff {
+    /// The kind of server, for how the script is written.
+    #[serde(default)]
+    pub dialect: Dialect,
     pub target_db: String,
     pub table: String,
     pub key_columns: Vec<String>,
@@ -766,10 +769,16 @@ impl DataDiff {
     pub fn script(&self) -> String {
         let mut stmts: Vec<&DataStatement> = self.statements.iter().collect();
         stmts.sort_by_key(|s| s.op);
-        let mut out = format!("-- Data synchronisation for {}\n", Dialect::MySql.qualified(&self.target_db, &self.table));
+        let table = self.dialect.qualified(&self.target_db, &self.table);
+        let mut out = format!(
+            "-- Data synchronisation for {}
+",
+            crate::sql::comment_text(&table)
+        );
         if self.truncated {
             out.push_str("-- WARNING: statement list truncated\n");
         }
+        out.push_str(&Dialect::MySql.script_setup());
         for s in stmts {
             out.push_str(&terminated(&s.sql));
             out.push('\n');
@@ -813,10 +822,38 @@ pub async fn compare_table(
     opts: &DataCompareOptions,
     cancel: &CancelToken,
 ) -> Result<DataDiff> {
-    let mut sconn = Connection::MySql(src.dedicated().await?);
-    let mut dconn = Connection::MySql(dst.dedicated().await?);
+    let sconn = Connection::MySql(src.dedicated().await?.into());
+    let dconn = Connection::MySql(dst.dedicated().await?.into());
+    compare_on(sconn, src_db, dconn, dst_db, table, opts, cancel).await
+}
+
+/// [`compare_table`] between two servers of the same kind, for every SQL
+/// engine.
+pub async fn compare_table_any(
+    src: &AnySession,
+    src_db: &str,
+    dst: &AnySession,
+    dst_db: &str,
+    table: &str,
+    opts: &DataCompareOptions,
+    cancel: &CancelToken,
+) -> Result<DataDiff> {
+    compare_on(src.dedicated(0).await?, src_db, dst.dedicated(0).await?, dst_db, table, opts, cancel).await
+}
+
+async fn compare_on(
+    mut sconn: Connection,
+    src_db: &str,
+    mut dconn: Connection,
+    dst_db: &str,
+    table: &str,
+    opts: &DataCompareOptions,
+    cancel: &CancelToken,
+) -> Result<DataDiff> {
     prepare(&mut sconn).await?;
     prepare(&mut dconn).await?;
+    sconn.backslash_escapes().await?;
+    dconn.backslash_escapes().await?;
     let columns = opts.columns.clone().unwrap_or_default();
     let spec = TableSpec {
         table: table.into(),
@@ -827,6 +864,7 @@ pub async fn compare_table(
     };
     let plan = TablePlan::load(&mut sconn, src_db, &mut dconn, dst_db, &spec).await?;
     let mut diff = DataDiff {
+        dialect: plan.dialect,
         target_db: dst_db.to_string(),
         table: table.to_string(),
         key_columns: plan.key_names(),
@@ -886,6 +924,7 @@ impl DataDiff {
         stmts.sort_by_key(|s| s.op);
         let mut report = DataApplyReport::default();
         let mut conn = target.dedicated().await?;
+        conn.query_drop(crate::sql::BACKSLASH_ESCAPES_ON).await?;
         conn.query_drop("SET time_zone = '+00:00'").await?;
         conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
         conn.query_drop("SET UNIQUE_CHECKS = 0").await?;
@@ -942,14 +981,18 @@ pub fn chunk_inserts(statements: Vec<DataStatement>, rows: usize) -> Vec<DataSta
     let mut out: Vec<DataStatement> = Vec::with_capacity(statements.len());
     let (mut head, mut count) = (String::new(), 0);
     for s in statements {
+        // SQL Server: what switches identity inserts off again stays last.
+        let tail = match s.sql.starts_with("SET IDENTITY_INSERT ") {
+            true => s.sql.rfind("; SET IDENTITY_INSERT ").map_or(0, |p| s.sql.len() - p),
+            false => 0,
+        };
         let split = s.sql.find(") VALUES (").map(|p| p + ") VALUES ".len());
         match split {
             Some(at) if s.op == DataOp::Insert => {
-                let (h, values) = s.sql.split_at(at);
+                let (h, values) = s.sql[..s.sql.len() - tail].split_at(at);
                 match out.last_mut() {
                     Some(last) if last.op == DataOp::Insert && head == h && count < rows && last.sql.len() < 1 << 20 => {
-                        last.sql.push_str(", ");
-                        last.sql.push_str(values);
+                        last.sql.insert_str(last.sql.len() - tail, &format!(", {values}"));
                         count += 1;
                     }
                     _ => {
@@ -1020,7 +1063,7 @@ mod tests {
     fn literals_per_dialect() {
         let bytes = Cell::Bytes(vec![0, 255]);
         assert_eq!(literal(Dialect::SqlServer, &bytes, false), "0x00FF");
-        assert_eq!(literal(Dialect::Postgres, &bytes, false), "'\\x00ff'::bytea");
+        assert_eq!(literal(Dialect::Postgres, &bytes, false), "E'\\\\x00ff'::bytea");
         assert_eq!(literal(Dialect::Sqlite, &bytes, false), "X'00FF'");
         assert_eq!(literal(Dialect::SqlServer, &Cell::Text("é'".into()), false), "N'é'''");
         assert_eq!(literal(Dialect::Postgres, &Cell::Text("12".into()), true), "12");

@@ -9,6 +9,7 @@ use mysql_async::{Conn, LocalInfileError, WhiteListFsHandler};
 use serde::{Deserialize, Serialize};
 
 use super::value::{Cell, ColumnMeta};
+use crate::engine::{check_plan_only, Dialect};
 use crate::sql::classify::is_allowed_read_only;
 use crate::sql::split_statements;
 use crate::sql::text::local_infile_path;
@@ -69,6 +70,24 @@ pub struct StatementOutcome {
 impl StatementOutcome {
     pub fn ok(&self) -> bool {
         self.error.is_none()
+    }
+
+    /// The `ROLLBACK` run after `failed`, so that the messages show it.
+    pub(crate) fn rollback(failed: &Self, error: Option<String>) -> Self {
+        Self {
+            sql: "ROLLBACK".into(),
+            duration: Duration::ZERO,
+            result_sets: Vec::new(),
+            affected_rows: 0,
+            last_insert_id: None,
+            warnings: 0,
+            info: String::new(),
+            error,
+            error_code: None,
+            warning_list: Vec::new(),
+            transfer: Duration::ZERO,
+            ..*failed
+        }
     }
 
     /// One-line summary for the messages panel.
@@ -191,6 +210,34 @@ pub async fn run_statement(conn: &mut Conn, sql: &str, row_limit: usize, cancel:
     Ok((sets, affected, last_id, warnings, info, answered.elapsed()))
 }
 
+/// How long after the server's own limit the statement is killed, so that the
+/// server's clearer error comes first where it applies.
+const KILL_GRACE: Duration = Duration::from_millis(500);
+
+async fn run_within(conn: &mut Conn, timeout: Option<Duration>, sql: &str, row_limit: usize, cancel: &CancelToken) -> Result<Ran> {
+    let Some(limit) = timeout else { return run_statement(conn, sql, row_limit, cancel).await };
+    let (opts, id) = (conn.opts().clone(), conn.id());
+    let run = run_statement(conn, sql, row_limit, cancel);
+    tokio::pin!(run);
+    if let Ok(done) = tokio::time::timeout(limit + KILL_GRACE, &mut run).await {
+        return done;
+    }
+    // Awaited before the next statement starts, so it cannot hit that one.
+    let killed = kill_from_outside(opts, id).await;
+    let secs = limit.as_secs();
+    run.await.map_err(|e| match &killed {
+        Ok(()) if !e.is_connection_lost() => Error::invalid(format!("The statement timed out after {secs} s and was stopped ({e})")),
+        _ => e,
+    })
+}
+
+async fn kill_from_outside(opts: mysql_async::Opts, id: u32) -> Result<()> {
+    let mut other = Conn::new(opts).await?;
+    other.query_drop(format!("KILL QUERY {id}")).await?;
+    other.disconnect().await?;
+    Ok(())
+}
+
 /// Let the server read the file named in the user's `LOAD DATA LOCAL INFILE`
 /// statement, and only that one. Any other request for a local file is refused.
 async fn allow_infile(conn: &mut Conn, path: &str) -> Result<()> {
@@ -210,11 +257,54 @@ fn refuse_infile(conn: &mut Conn) {
     conn.set_infile_handler(async { Err(LocalInfileError::NoHandler.into()) });
 }
 
+/// Let the server count the statements: preparing a string that holds more
+/// than one is a syntax error there, whatever this client made of it.
+async fn single_statement(conn: &mut Conn, sql: &str) -> Result<()> {
+    // ER_UNSUPPORTED_PS: one statement, of a kind that cannot be prepared.
+    const UNSUPPORTED: u16 = 1295;
+    if !sql.contains(';') {
+        return Ok(());
+    }
+    match conn.prep(sql).await {
+        Ok(_) => Ok(()),
+        Err(mysql_async::Error::Server(e)) if e.code == UNSUPPORTED => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The checks of a statement on a read-only connection.
+async fn check_read_only(conn: &mut Conn, sql: &str) -> Result<()> {
+    if !is_allowed_read_only(sql, Dialect::MySql) {
+        return Err(Error::invalid("This connection is read-only: statements that change data or the server are not sent"));
+    }
+    single_statement(conn, sql).await
+}
+
+/// Before `EXPLAIN` of the user's text, which must not run anything.
+async fn check_explained(conn: &mut Conn, sql: &str) -> Result<()> {
+    check_plan_only(sql, Dialect::MySql)?;
+    single_statement(conn, sql).await
+}
+
 /// Execute every statement of `script` in order on `conn`.
 ///
 /// `on_progress` is called after each statement with `(done, total)`.
 pub async fn execute_script(
     conn: &mut Conn,
+    script: &str,
+    opts: &ExecOptions,
+    cancel: &CancelToken,
+    on_progress: impl FnMut(usize, usize),
+) -> Vec<StatementOutcome> {
+    execute_script_within(conn, None, script, opts, cancel, on_progress).await
+}
+
+/// [`execute_script`] with a time limit per statement. The server's own limit
+/// stops only some statements (on MySQL nothing but `SELECT`), so one that is
+/// still running after it is killed from a second connection.
+pub async fn execute_script_within(
+    conn: &mut Conn,
+    timeout: Option<Duration>,
     script: &str,
     opts: &ExecOptions,
     cancel: &CancelToken,
@@ -246,8 +336,9 @@ pub async fn execute_script(
             warning_list: Vec::new(),
             transfer: Duration::ZERO,
         };
-        let res = if opts.read_only && !is_allowed_read_only(&st.sql, true) {
-            Err(Error::invalid("This connection is read-only: statements that change data or the server are not sent"))
+        let checked = if opts.read_only { check_read_only(conn, &st.sql).await } else { Ok(()) };
+        let res = if let Err(e) = checked {
+            Err(e)
         } else if let Some(path) = local_infile_path(&st.sql) {
             let r = match allow_infile(conn, &path).await {
                 Ok(()) => run_statement(conn, &st.sql, opts.row_limit, cancel).await,
@@ -259,7 +350,7 @@ pub async fn execute_script(
             if let Some(s) = super::ops::Saved::before(conn, &st.sql).await {
                 saved = Some(s);
             }
-            run_statement(conn, &st.sql, opts.row_limit, cancel).await
+            run_within(conn, timeout, &st.sql, opts.row_limit, cancel).await
         };
         outcome.duration = started.elapsed();
         match res {
@@ -324,12 +415,14 @@ pub async fn use_database(conn: &mut Conn, db: &str) -> Result<()> {
 
 /// `EXPLAIN` a statement and return the plan as a result set.
 pub async fn explain(conn: &mut Conn, sql: &str) -> Result<ResultSet> {
+    check_explained(conn, sql).await?;
     let (mut sets, ..) = run_statement(conn, &format!("EXPLAIN {sql}"), 0, &CancelToken::new()).await?;
     Ok(sets.pop().unwrap_or_default())
 }
 
 /// `EXPLAIN FORMAT=JSON` text (MySQL 5.6+, MariaDB 10.1+).
 pub async fn explain_json(conn: &mut Conn, sql: &str) -> Result<String> {
+    check_explained(conn, sql).await?;
     let row: Option<String> = conn.query_first(format!("EXPLAIN FORMAT=JSON {sql}")).await?;
     row.ok_or_else(|| Error::invalid("EXPLAIN returned no plan"))
 }
@@ -460,6 +553,9 @@ pub fn profile_by_state(rows: &[(String, f64)]) -> Vec<Vec<String>> {
 
 /// `EXPLAIN` and the optimizer's rewritten statement.
 pub async fn explain_sections(conn: &mut Conn, sql: &str) -> Vec<ProfileSection> {
+    if let Err(e) = check_explained(conn, sql).await {
+        return vec![ProfileSection::note("EXPLAIN Result", e.to_string())];
+    }
     // MySQL 8 dropped EXTENDED, older servers and MariaDB need it for the note.
     let explained = match run_statement(conn, &format!("EXPLAIN EXTENDED {sql}"), 0, &CancelToken::new()).await {
         Ok(r) => Ok(r),

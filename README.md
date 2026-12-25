@@ -37,8 +37,8 @@ starts in well under a second.
 
 **Connections**
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Oracle needs the free [Oracle Instant Client](#oracle).
-- TLS modes (disabled, preferred, verify CA, verify identity) with a custom CA file.
-- SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from `~/.ssh/config`.
+- TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file.
+- SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from `~/.ssh/config`.
 - Sign-in beyond passwords: see [Sign-in methods](#sign-in-methods).
 - Team connections in a shared file (a network or synchronized folder). Passwords stay personal, or are encrypted with a team passphrase.
 - A connection dialog with Server, SSH, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
@@ -50,8 +50,9 @@ starts in well under a second.
 - Syntax highlighting, line numbers, code folding, and formatting (F12).
 - Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.
 - Run the statement at the cursor (F9), the selection (Ctrl+F9) or everything (Shift+F9), including `DELIMITER` blocks and `GO` batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.
-- Cancel a running query (Esc), with a statement timeout and row limit.
+- Cancel a running query (Esc), with a statement timeout (on every SQL engine) and row limit.
 - Before running, asks for confirmation on `DROP`/`TRUNCATE` and on `DELETE`/`UPDATE` without `WHERE`.
+- Find and replace with whole word, regular expressions and "in selection"; line bookmarks (Ctrl+F2, Ctrl+F3).
 - Execute and edit the result (F8). Transactions with savepoints and isolation levels from the menu.
 - A query profiler, and EXPLAIN as a plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.
 - Numbered result tabs, Profiler, Messages, Table Data, Info and History panes below the editor (Alt+1 to Alt+9).
@@ -63,14 +64,14 @@ starts in well under a second.
 - Inline editing, adding and deleting rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.
 - **Charts** of any result or table page (Ctrl+Shift+G): column, bar, line, area, scatter, pie, donut and single values, chosen automatically and adjustable. Hover, zoom and filter by the legend; export to PNG or SVG.
 - Copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL `INSERT`, Markdown, HTML or XLSX.
-- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert/ignore/replace/upsert modes.
+- Import CSV, JSON, XML and Excel files, tables or queries of another connection, and ODBC sources (Windows), into any engine. New tables are created with detected types; column mapping, preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite.
 - Data search across databases, tables and columns.
 - Test-data generator: names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.
 
 **Schema**
 - Object browser with filter (names or regular expressions), multiple selection, drag and drop, and a full right-click menu: databases/schemas, tables, views, procedures, functions, triggers and events.
 - Visual table designer: columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when `ALTER TABLE` can't make the change.
-- Create, alter, rename, duplicate, truncate and drop tables and databases; edit views, routines, triggers and events as SQL.
+- Create, alter, rename, duplicate, truncate and drop tables; rename, truncate, empty and drop databases on MySQL/MariaDB and SQL Server and schemas on PostgreSQL (altering a database is MySQL/MariaDB only); create and edit views, routines, triggers and events as SQL.
 - **ER diagram** across databases and across connections:
   - Layout: drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.
   - Relationships: foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.
@@ -94,18 +95,20 @@ starts in well under a second.
 - Server information, slow log, clients with kill, pub/sub, ACL users, and export/import of keys as JSON.
 
 **AI assistant** (optional, off by default)
-- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones.
-- It sends your question, the SQL concerned and the names of the tables and columns involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement and "Explain table" in the object browser.
+- It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+- The model is picked from the server's own list or typed. Ollama is told how much to read, so a long request is never cut silently; you are told when something is shortened or left out.
+- Follows `HTTPS_PROXY` and `NO_PROXY`, and trusts the operating system's certificates.
 
 **Administration** (MySQL/MariaDB unless noted)
 - Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke.
 - Users, roles and permissions on PostgreSQL (role attributes, memberships, default privileges, safe drop of roles that own objects), SQL Server (logins, database users and roles, GRANT/DENY, orphaned users) and Oracle (users, quotas, roles, system, object and column privileges), with the SQL shown before it runs.
 - Process list with auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).
-- Server dashboard: live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.
+- Server dashboard: live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
-- Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports. They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
-- Copy tables or a database to another server.
-- Table diagnostics, flush, redundant-index finder, and schema documentation as HTML.
+- Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows). They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
+- Copy tables or a database to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server and SQLite. The last three copy in one transaction.
+- Table diagnostics on every SQL engine: check, analyze, optimize, vacuum or rebuild, as the engine has them. Flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
 - Schema synchronization on every SQL engine, between databases or servers of the same type: pick objects, see both definitions side by side, then run or save the script.
 - Data synchronization and visual data compare between two servers of the same type (one-way or two-way), with row-by-row choices.
@@ -185,13 +188,16 @@ sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" -
 sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
-sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop > sync.sql    # --exit-code: 1 if different, 2 on error
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli query  "oracle://app@db:1521/FREEPDB1" -e "select * from orders"
-sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"
+sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 100 } })"   # no --format (jsonl only); Redis: none
 sqlvanta-cli query  "redis://db:6379/0" -e "hgetall user:1"
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
+sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
+sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password of the job's mail
+sqlvanta-cli job forget-password "Production"
 ```
 
 URLs start with `mysql://`, `postgres://`, `sqlserver://`, `sqlite://`, `oracle://` (`?sid=NAME` for a SID), `mongodb://`,
@@ -200,7 +206,74 @@ SQLite. `schema-diff` needs the same engine on both sides, and compares schemas 
 
 Passwords come from the URL, `SQLVANTA_PASSWORD`, an environment profile, the vault
 (`SQLVANTA_MASTER_PASSWORD` or a prompt), or an interactive prompt. They are never printed.
+
+A job that runs without you takes each password from the operating system's credential store (the `set-password`
+commands, or "Unattended passwords" in the job editor) or from an environment variable named in the job. This is also
+needed for a scheduled job on a team connection, which the app otherwise refuses to save.
 Destructive commands ask for confirmation unless you pass `--yes`.
+The key of a new SSH server is confirmed on the terminal; where nothing can be asked (scripts, jobs) the
+connection is refused unless you pass `--accept-new-host-key`.
+
+## AI apps (MCP)
+
+`sqlvanta-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over standard input and output,
+so that Claude Desktop, Claude Code, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you
+allow it, in **Preferences > AI apps** or on the command line:
+
+```bash
+sqlvanta-cli mcp allow "Production"            # read only
+sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp deny "Scratch"                # stops working at once
+sqlvanta-cli mcp list
+sqlvanta-cli job set-password "Production"     # the server never asks for a password
+```
+
+Claude Code:
+
+```bash
+claude mcp add sqlvanta -- sqlvanta-cli mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`mcp.json`); use the full path of `sqlvanta-cli` if the app
+does not find it. `sqlvanta-cli mcp config` and the preferences page give these with the right path.
+
+```json
+{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }
+```
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{ "servers": { "sqlvanta": { "type": "stdio", "command": "sqlvanta-cli", "args": ["mcp"] } } }
+```
+
+The tools list connections, databases and tables, describe tables, show definitions, search names, run queries and
+explain them, and (only for connections with write access) change data or schema. Protocol revisions 2026-07-28 and
+2024-11-05 to 2025-11-25 are spoken.
+
+**Security notes**
+
+- What a tool returns goes to the AI app and its model. Allow only connections whose data may go there.
+- Text stored in a database can try to instruct the model. The server marks results as data and says so to the model,
+  but cannot make the model obey that: keep your app's confirmation of tool calls on, above all for `execute`.
+- Queries are read only in two ways: one checked statement, and a read-only transaction on the server (MySQL, MariaDB,
+  PostgreSQL, Oracle) that is rolled back. SQLite files are opened read only. SQL Server has no read-only transaction,
+  so everything runs in a transaction that is rolled back; that does not undo what leaves the transaction, such as
+  sequence values or what a linked server does. A function with side effects outside the database can get past any of
+  this. The strongest protection is a database user that may only read.
+- A connection marked read-only in SQLvanta is never writable. Write access is as wide as the database user's rights.
+- Passwords come from the credential store (`job set-password`), the vault through `SQLVANTA_MASTER_PASSWORD`, or the
+  environment. Passwords, host names and connection strings are not put into results or errors, except where they are
+  data in your tables. SSH servers with unknown keys are refused.
+- The app cannot change which connections are allowed. An AI app that can also run commands or edit files on your
+  computer could, as you could: the list is `mcp.json` in the data folder.
+- What was run is kept in `mcp-activity.jsonl` in the data folder (passwords removed, about 2 MiB at most) and shown in
+  the preferences.
+- No network port is opened.
+
+Results are limited to 200 rows by default (5,000 at most) and about 200 KB, values to 4,000 characters, and calls to
+30 seconds by default (300 at most). MongoDB (find, aggregate without `$out`/`$merge`) and Redis (common read commands)
+are read only.
 
 ## Docker
 
@@ -275,7 +348,7 @@ collations are checked against whitelists, and errors and logs never contain pas
 | Table designer | ✓ | ✓ | ✓ | ✓ (rebuilds when needed) | ✓ |
 | ER diagram, query builder, autocomplete, test data | ✓ | ✓ | ✓ | ✓ | ✓ |
 | EXPLAIN | JSON tree | JSON tree | estimated plan (text) | query plan | estimated plan (text) |
-| Procedures / functions / triggers | ✓ | ✓ | ✓ | triggers | ✓, and packages |
+| Create and edit views, procedures, functions, triggers | ✓ | ✓ | ✓ | views and triggers | ✓; packages are edit only |
 | Events | ✓ | – | – | – | – |
 | Process list / kill | ✓ | ✓ | ✓ (kill ends the session) | – | ✓ (kill ends the session) |
 | Dashboard | ✓ | ✓ | ✓ | basic | ✓ |
@@ -308,6 +381,9 @@ Features an engine doesn't support are hidden or show a short note, rather than 
   finishes or is cancelled.
 - Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call `sqlvanta-cli job run` from cron.
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
+- Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.
+- SQL Server results are paged for a single SELECT with its own ORDER BY.
+- Copying tables or a database is not available for Oracle.
 - Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.
 - MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no
   types; use JSON to keep them.

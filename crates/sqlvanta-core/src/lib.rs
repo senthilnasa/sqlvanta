@@ -24,6 +24,7 @@ pub mod jobs;
 mod krb;
 pub mod kv;
 pub mod mail;
+pub mod mcp;
 pub mod mongo;
 pub mod msix;
 mod nosql_url;
@@ -42,3 +43,11 @@ pub mod users;
 pub mod vault;
 
 pub use error::{Error, Result};
+
+/// Choose the TLS implementation for the drivers that take the process-wide
+/// default. The drivers bring two, and rustls panics rather than guess between
+/// them. This one also knows the post-quantum key exchange.
+pub(crate) fn init_tls() {
+    // An error only says that it was chosen before.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}

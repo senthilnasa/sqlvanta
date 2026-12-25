@@ -36,7 +36,7 @@ use crate::db::meta::{
 use crate::db::value::looks_numeric;
 use crate::db::{CancelToken, Cell, ColumnMeta, ExecOptions, Flavor, ResultSet, ServerInfo, StatementOutcome, TestReport};
 use crate::profile::{ConnectionProfile, EngineKind, SslMode};
-use crate::sql::classify::is_allowed_read_only;
+use crate::sql::classify::{is_allowed_read_only, leading_keywords};
 use crate::{Error, Result};
 
 // ---------------------------------------------------------------------------
@@ -184,13 +184,12 @@ fn root_store(profile: &ConnectionProfile) -> Result<RootCertStore> {
 }
 
 fn tls_config(profile: &ConnectionProfile) -> Result<rustls::ClientConfig> {
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Config(format!("TLS setup failed: {e}")))?;
     let builder = match profile.ssl_mode {
-        SslMode::VerifyIdentity => builder.with_root_certificates(root_store(profile)?),
+        _ if profile.checks_host_name() => builder.with_root_certificates(root_store(profile)?),
         SslMode::VerifyCa => {
             let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(root_store(profile)?), provider)
                 .build()
@@ -228,12 +227,13 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
     let target = target_of(profile);
     let timeout = Duration::from_secs(profile.connect_timeout_secs.max(1));
     let mut cfg = Config::new();
-    cfg.host(profile.host.trim())
-        .port(profile.port)
-        .user(profile.username.trim())
-        .dbname(database_of(profile))
-        .application_name("SQLvanta")
-        .connect_timeout(timeout);
+    // Through a tunnel: connect to its local end, but check the certificate
+    // against the real server's name.
+    match (&profile.via_tunnel, profile.host.trim().parse::<std::net::IpAddr>()) {
+        (Some((name, _)), Ok(local)) => cfg.host(name).hostaddr(local),
+        _ => cfg.host(profile.host.trim()),
+    };
+    cfg.port(profile.port).user(profile.username.trim()).dbname(database_of(profile)).application_name("SQLvanta").connect_timeout(timeout);
     // Tokens and Kerberos: what is sent is made for this connection.
     let secret = crate::auth::secret(profile, password).await?;
     if !secret.is_empty() {
@@ -284,6 +284,12 @@ async fn connect_client(profile: &ConnectionProfile, password: &str) -> Result<C
 /// Connect and run the profile's init SQL.
 async fn open(profile: &ConnectionProfile, password: &str) -> Result<Client> {
     let client = connect_client(profile, password).await?;
+    // A database or role may default to reading backslashes as escapes, which
+    // changes the meaning of the SQL the program writes.
+    client.batch_execute("SET standard_conforming_strings = on").await.map_err(map_err)?;
+    if profile.read_only {
+        client.batch_execute("SET default_transaction_read_only = on").await.map_err(map_err)?;
+    }
     let init = profile.init_sql.trim();
     if !init.is_empty() {
         client.batch_execute(init).await.map_err(map_err)?;
@@ -303,11 +309,13 @@ pub(crate) fn parse_pg_version(v: &str) -> (u16, u16, u16) {
     (major, minor, patch)
 }
 
-async fn read_info(client: &Client) -> Result<ServerInfo> {
+/// The server, and the schema that unqualified names go to.
+async fn read_info(client: &Client) -> Result<(ServerInfo, String)> {
     let rows = client
         .query(
             "SELECT current_setting('server_version'), current_user::text, \
-             COALESCE((SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false')",
+             COALESCE((SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'), \
+             COALESCE(current_schema()::text, '')",
             &[],
         )
         .await
@@ -316,8 +324,9 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
     let full: String = r.try_get(0).map_err(map_err)?;
     let user: String = r.try_get(1).map_err(map_err)?;
     let tls: String = r.try_get(2).map_err(map_err)?;
+    let schema: String = r.try_get(3).map_err(map_err)?;
     let (major, minor, patch) = parse_pg_version(&full);
-    Ok(ServerInfo {
+    let info = ServerInfo {
         version: full.split_whitespace().next().unwrap_or("").to_string(),
         flavor: Flavor::Postgres,
         major,
@@ -325,7 +334,8 @@ async fn read_info(client: &Client) -> Result<ServerInfo> {
         patch,
         tls: tls == "true",
         current_user: user,
-    })
+    };
+    Ok((info, schema))
 }
 
 /// A PostgreSQL server session: a connection factory (no pool; connections
@@ -336,6 +346,8 @@ pub struct PgSession {
     /// Where to connect: the local end of the SSH tunnel when one is used.
     link: Box<ConnectionProfile>,
     pub info: ServerInfo,
+    /// `current_schema()` after connecting: where the browser and new tabs start.
+    pub schema: String,
     password: Zeroizing<String>,
 }
 
@@ -348,7 +360,7 @@ impl PgSession {
         let p = Instant::now();
         client.simple_query("SELECT 1").await.map_err(map_err)?;
         let ping_time = p.elapsed();
-        let info = read_info(&client).await?;
+        let (info, _) = read_info(&client).await?;
         Ok(TestReport { info, connect_time, ping_time })
     }
 
@@ -356,10 +368,10 @@ impl PgSession {
         profile.validate()?;
         let password = Zeroizing::new(password.unwrap_or("").to_string());
         let client = open(&profile, &password).await?;
-        let info = read_info(&client).await?;
+        let (info, schema) = read_info(&client).await?;
         drop(client);
         tracing::info!("connected to {} (PostgreSQL {})", profile.display_target(), info.version);
-        Ok(PgSession { link: Box::new(profile.clone()), profile, info, password })
+        Ok(PgSession { link: Box::new(profile.clone()), profile, info, schema, password })
     }
 
     /// A connection for metadata and background work.
@@ -420,9 +432,14 @@ pub fn qualified(schema: &str, name: &str) -> String {
     format!("{}.{}", quote_ident(schema), quote_ident(name))
 }
 
-/// String literal (assumes `standard_conforming_strings = on`, the default).
+/// String literal that reads the same whether `standard_conforming_strings`
+/// is on or off: text with a backslash takes the `E''` form.
 pub fn quote_literal(v: &str) -> String {
-    format!("'{}'", v.replace('\'', "''"))
+    let quoted = v.replace('\'', "''");
+    match quoted.contains('\\') {
+        true => format!("E'{}'", quoted.replace('\\', "\\\\")),
+        false => format!("'{quoted}'"),
+    }
 }
 
 fn check_ident(name: &str, what: &str) -> Result<()> {
@@ -525,7 +542,7 @@ pub(crate) fn split_pg(script: &str) -> Vec<PgStatement> {
         let c = b[i];
         match c {
             b'-' if i + 1 < n && b[i + 1] == b'-' => {
-                while i < n && b[i] != b'\n' {
+                while i < n && b[i] != b'\n' && b[i] != b'\r' {
                     i += 1;
                 }
                 continue;
@@ -753,6 +770,36 @@ impl PgConn {
         Ok(RunResult { sets, affected })
     }
 
+    /// Have the server itself keep `sql` from writing: it has to parse as one
+    /// statement, and runs in a read-only transaction that is rolled back.
+    async fn run_read_only(&self, sql: &str, row_limit: usize) -> Result<RunResult> {
+        // Parsing refuses a string that holds several statements.
+        self.client.prepare(sql).await.map_err(map_err)?;
+        let first = leading_keywords(sql, 1).into_iter().next().unwrap_or_default();
+        // Rolling these back would undo them; the classifier has checked them.
+        if matches!(first.as_str(), "SET" | "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE") {
+            let done = self.run(sql, row_limit).await?;
+            if matches!(first.as_str(), "BEGIN" | "START") {
+                self.batch("SET TRANSACTION READ ONLY").await?;
+            }
+            return Ok(done);
+        }
+        // Inside the user's own transaction only this statement is undone.
+        // The two times are equal only outside one, over the simple protocol.
+        let nested = self.run("SELECT transaction_timestamp() <> statement_timestamp()", 0).await?;
+        let nested = nested.sets.first().and_then(|r| r.rows.first()).and_then(|r| r[0].as_text());
+        let (begin, end) = if nested.as_deref() == Some("t") {
+            ("SAVEPOINT sqlvanta_ro; SET TRANSACTION READ ONLY", "ROLLBACK TO SAVEPOINT sqlvanta_ro; RELEASE SAVEPOINT sqlvanta_ro")
+        } else {
+            ("BEGIN READ ONLY", "ROLLBACK")
+        };
+        self.batch(begin).await?;
+        let done = self.run(sql, row_limit).await;
+        let ended = self.batch(end).await;
+        let done = done?;
+        ended.map(|()| done)
+    }
+
     /// Fill type, numeric flag and source table of result columns using a
     /// prepared description of `sql` (best effort).
     async fn describe(&self, sql: &str, set: &mut ResultSet) {
@@ -815,6 +862,8 @@ impl PgConn {
     ) -> Vec<StatementOutcome> {
         let statements = split_pg(script);
         let total = statements.len();
+        let texts: Vec<String> = statements.iter().map(|s| s.sql.clone()).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let mut out = Vec::with_capacity(total);
         for (idx, st) in statements.into_iter().enumerate() {
             if cancel.is_cancelled() {
@@ -837,10 +886,12 @@ impl PgConn {
                 warning_list: Vec::new(),
                 transfer: Duration::ZERO,
             };
-            let res = if opts.read_only && !is_allowed_read_only(&st.sql, false) {
-                Err(Error::invalid("This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed"))
-            } else {
+            let res = if !opts.read_only {
                 self.run(&st.sql, opts.row_limit).await
+            } else if is_allowed_read_only(&st.sql, Dialect::Postgres) {
+                self.run_read_only(&st.sql, opts.row_limit).await
+            } else {
+                Err(Error::invalid("This connection is read-only: only SELECT, SHOW, EXPLAIN and similar statements are allowed"))
             };
             match res {
                 Ok(mut r) => {
@@ -867,6 +918,13 @@ impl PgConn {
                     let lost = e.is_connection_lost();
                     out.push(outcome);
                     on_progress(idx + 1, total);
+                    if let Some(rollback) = crate::db::scripts::replace_failed(&texts, idx) {
+                        if rollback && !lost {
+                            let error = self.run("ROLLBACK", 0).await.err().map(|e| e.to_string());
+                            out.push(crate::db::StatementOutcome::rollback(&out[out.len() - 1], error));
+                        }
+                        break;
+                    }
                     if opts.stop_on_error || lost || cancelled {
                         break;
                     }
@@ -1447,14 +1505,20 @@ impl PgConn {
         Ok(r.first().and_then(|r| r[0].clone()))
     }
 
+    /// Run `EXPLAIN …`, which the server must parse as a single statement.
+    async fn run_explain(&self, sql: String) -> Result<RunResult> {
+        self.client.prepare(&sql).await.map_err(map_err)?;
+        self.run(&sql, 0).await
+    }
+
     pub async fn explain(&mut self, sql: &str) -> Result<ResultSet> {
-        let mut r = self.run(&format!("EXPLAIN {sql}"), 0).await?;
+        let mut r = self.run_explain(format!("EXPLAIN {sql}")).await?;
         Ok(r.sets.pop().unwrap_or_default())
     }
 
     /// `EXPLAIN (FORMAT JSON)` plan text (the statement is not executed).
     pub async fn explain_json(&mut self, sql: &str) -> Result<String> {
-        let r = self.run(&format!("EXPLAIN (FORMAT JSON) {sql}"), 0).await?;
+        let r = self.run_explain(format!("EXPLAIN (FORMAT JSON) {sql}")).await?;
         r.sets
             .first()
             .and_then(|s| s.rows.first())
@@ -1494,6 +1558,12 @@ impl PgConn {
         } else {
             Err(Error::invalid(format!("No backend with id {id} could be signalled")))
         }
+    }
+
+    /// The settings of `pg_settings` with their units.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        let rows = self.rows("SELECT name, current_setting(name) FROM pg_settings ORDER BY name", &[]).await?;
+        Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
     }
 
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
@@ -1860,7 +1930,13 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
         }
         let mut parts = Vec::new();
         for (c, v) in key {
-            parts.push(format!("{} IS NOT DISTINCT FROM {}", quote_ident(c), ph(c, v)?));
+            let (column, value) = (quote_ident(c), ph(c, v)?);
+            parts.push(match whole_row {
+                // Without a key, compare the text that was read, byte for byte:
+                // a case-insensitive collation would also take other rows.
+                true => format!("{column}::text COLLATE \"C\" IS NOT DISTINCT FROM ({value})::text"),
+                false => format!("{column} IS NOT DISTINCT FROM {value}"),
+            });
         }
         Ok(parts.join(" AND "))
     };
@@ -1887,7 +1963,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
             }
             let w = where_of(key, ph)?;
             if whole_row {
-                format!("UPDATE {t} SET {} WHERE ctid = (SELECT ctid FROM {t} WHERE {w} LIMIT 1)", assigns.join(", "))
+                format!("UPDATE {t} SET {} WHERE (tableoid, ctid) = (SELECT tableoid, ctid FROM {t} WHERE {w} LIMIT 1)", assigns.join(", "))
             } else {
                 format!("UPDATE {t} SET {} WHERE {w}", assigns.join(", "))
             }
@@ -1895,7 +1971,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool, ph: &m
         RowChange::Delete { key } => {
             let w = where_of(key, ph)?;
             if whole_row {
-                format!("DELETE FROM {t} WHERE ctid = (SELECT ctid FROM {t} WHERE {w} LIMIT 1)")
+                format!("DELETE FROM {t} WHERE (tableoid, ctid) = (SELECT tableoid, ctid FROM {t} WHERE {w} LIMIT 1)")
             } else {
                 format!("DELETE FROM {t} WHERE {w}")
             }
@@ -2447,7 +2523,7 @@ mod tests {
         assert_eq!(quote_ident("a\"b"), "\"a\"\"b\"");
         assert_eq!(qualified("public", "Users"), "\"public\".\"Users\"");
         assert_eq!(quote_literal("it's"), "'it''s'");
-        assert_eq!(quote_literal("a\\b"), "'a\\b'");
+        assert_eq!(quote_literal("a\\b"), "E'a\\\\b'");
     }
 
     #[test]
@@ -2488,7 +2564,9 @@ mod tests {
             Ok(format!("${n2}"))
         };
         let sql = change_sql("s", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Null)] }, true, &mut ph2).unwrap();
-        assert_eq!(sql, "DELETE FROM \"s\".\"t\" WHERE ctid = (SELECT ctid FROM \"s\".\"t\" WHERE \"a\" IS NOT DISTINCT FROM $1 LIMIT 1)");
+        let want = "DELETE FROM \"s\".\"t\" WHERE (tableoid, ctid) = (SELECT tableoid, ctid FROM \"s\".\"t\" \
+                    WHERE \"a\"::text COLLATE \"C\" IS NOT DISTINCT FROM ($1)::text LIMIT 1)";
+        assert_eq!(sql, want);
         assert!(change_sql("s", "t", &RowChange::Delete { key: vec![] }, false, &mut ph2).is_err());
         let sql = change_sql("s", "t", &RowChange::Insert { values: vec![] }, false, &mut ph2).unwrap();
         assert_eq!(sql, "INSERT INTO \"s\".\"t\" DEFAULT VALUES");

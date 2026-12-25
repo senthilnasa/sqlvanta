@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::RichText;
+use sqlvanta_core::jobs::secret;
 use sqlvanta_core::profile::ConnectionProfile;
 use sqlvanta_core::shared::{self, Attachment, Attachments, Entry, Saved, SharedFile};
 use sqlvanta_core::vault::{Cost, TeamKey, Vault};
@@ -207,9 +208,9 @@ impl TeamHub {
     }
 
     pub fn accept(&mut self, r: TeamRef) {
-        let Some(mark) = self.entry(r).map(|e| shared::fingerprint(&e.connection)) else { return };
+        let Some(c) = self.entry(r).map(|e| e.connection.clone()) else { return };
         if let Some(a) = self.list.files.iter_mut().find(|a| a.id == r.attachment) {
-            a.overlays.entry(r.shared).or_default().accepted = mark;
+            a.agree(&c);
         }
         self.save_list();
     }
@@ -268,28 +269,30 @@ impl TeamHub {
         }
     }
 
-    /// Keep the person's own parts of the shown connection.
-    pub fn save_personal(&mut self, r: TeamRef, draft: &ConnectionProfile) {
-        let accepted = self.entry(r).map(|e| shared::fingerprint(&e.connection)).filter(|_| self.accepted(r)).unwrap_or_default();
-        if let Some(a) = self.list.files.iter_mut().find(|a| a.id == r.attachment) {
-            a.overlays.insert(r.shared, shared::personal(draft, accepted));
-        }
-        self.save_list();
+    /// The shared secrets as they are in the file, agreed to or not: for the
+    /// one who saves the connection and keeps them.
+    pub fn file_secrets(&self, r: TeamRef) -> Result<Secrets, String> {
+        let Some(e) = self.entry(r).filter(|e| !e.secrets.is_empty()) else { return Ok(Secrets::new()) };
+        let key = self.state.get(&r.attachment).and_then(|s| s.key.as_ref());
+        let key = key.ok_or("Open the team passphrase (Team…) first")?;
+        shared::open_secrets(key, e).map_err(|e| e.to_string())
     }
 
-    /// What the draft would write to the file.
-    fn shared_form(&self, r: TeamRef, draft: &ConnectionProfile, share_login: bool) -> ConnectionProfile {
-        let mut c = shared::strip(draft, share_login);
-        c.id = r.shared;
-        c
+    /// Keep the person's own parts of the shown connection.
+    pub fn save_personal(&mut self, r: TeamRef, draft: &ConnectionProfile) {
+        let Some(entry) = self.entry(r).cloned() else { return };
+        if let Some(a) = self.list.files.iter_mut().find(|a| a.id == r.attachment) {
+            a.keep_personal(&entry, draft);
+        }
+        self.save_list();
     }
 
     /// Whether the draft differs from the file in what everyone sees.
     pub fn differs(&self, r: TeamRef, draft: &ConnectionProfile, share_login: bool) -> bool {
         let Some(e) = self.entry(r) else { return false };
-        let new = serde_json::to_value(self.shared_form(r, draft, share_login)).ok();
+        let new = serde_json::to_value(shared::publication(draft, e, share_login)).ok();
         let old = serde_json::to_value(&e.connection).ok();
-        new != old || share_login != shares_login(e)
+        new != old || (!share_login && shares_login(e))
     }
 
     /// Write the draft to the file. `secrets` are the draft's, by suffix.
@@ -306,7 +309,8 @@ impl TeamHub {
             return Err("This team file is attached read-only".into());
         }
         let path = a.path.clone();
-        let connection = self.shared_form(r, draft, share_login);
+        let entry = self.entry(r).ok_or("The connection is no longer in the team file")?;
+        let connection = shared::publication(draft, entry, share_login);
         let key = if share_login {
             let (has, open) = self.lock_state(r.attachment);
             if !has || !open {
@@ -319,7 +323,7 @@ impl TeamHub {
         let base = Some(r.rev);
         // The person who wrote it agrees to it.
         if let Some(a) = self.list.files.iter_mut().find(|a| a.id == r.attachment) {
-            a.overlays.entry(r.shared).or_default().accepted = shared::fingerprint(&connection);
+            a.agree(&connection);
         }
         self.save_list();
         self.job = runtime::spawn(ctx, async move {
@@ -429,9 +433,7 @@ impl TeamHub {
         // The person's passwords for these connections go with it.
         if let (Some(v), Some(a)) = (vault, self.attachment(id)) {
             for (_, p) in self.connections(a) {
-                for suffix in p.secret_suffixes() {
-                    let _ = v.remove(&format!("{}{suffix}", p.id));
-                }
+                forget_secrets(&p, v, secret::delete);
             }
             let _ = v.remove(&a.passphrase_key());
         }
@@ -468,7 +470,9 @@ impl TeamHub {
         let connection = shared::strip(profile, share_login);
         // Keep this person's own parts for the new team connection.
         if let Some(a) = self.list.files.iter_mut().find(|a| a.id == attachment) {
-            a.overlays.insert(connection.id, shared::personal(profile, shared::fingerprint(&connection)));
+            a.agree(&connection);
+            let entry = Entry { rev: 0, updated: Default::default(), connection: connection.clone(), secrets: Default::default() };
+            a.keep_personal(&entry, profile);
         }
         self.save_list();
         let name = connection.name.clone();
@@ -633,11 +637,180 @@ impl TeamHub {
     }
 }
 
-/// Whether the file holds a user name or passwords for a connection.
+/// Whether the file holds a login secret for a connection.
 pub fn shares_login(e: &Entry) -> bool {
-    !e.secrets.is_empty() || !e.connection.username.is_empty()
+    !e.secrets.is_empty()
+}
+
+/// What saving `draft` would put into, or take out of, the shared login of
+/// `entry`; the person is asked before. `secrets` are the draft's, `shared`
+/// the file's as opened (empty while the passphrase is closed).
+pub fn login_changes(entry: &Entry, draft: &ConnectionProfile, share_login: bool, secrets: &Secrets, shared: &Secrets) -> Vec<String> {
+    let (old, new) = (&entry.connection, shared::publication(draft, entry, share_login));
+    let hop = |id: &str| {
+        let at = new.ssh.jumps.iter().position(|j| j.id.to_string() == id);
+        at.map_or_else(|| "a removed jump host".to_string(), |i| format!("jump host {}", i + 1))
+    };
+    let what = |suffix: &str| match suffix {
+        "" => "the database password".to_string(),
+        ":ssh" => "the SSH password or key passphrase".to_string(),
+        other => format!("the password of {}", hop(other.trim_start_matches(":ssh:"))),
+    };
+    let mut out = Vec::new();
+    let mut name = |label: String, was: &str, now: &str| match (was, now) {
+        _ if was == now => {}
+        ("", _) => out.push(format!("Adds {label} “{now}”")),
+        (_, "") => out.push(format!("Removes {label} “{was}”")),
+        _ => out.push(format!("Replaces {label} “{was}” with “{now}”")),
+    };
+    name("the user name".into(), &old.username, &new.username);
+    name("the SSH user name".into(), &old.ssh.username, &new.ssh.username);
+    for j in &new.ssh.jumps {
+        let was = old.ssh.jumps.iter().find(|o| o.id == j.id).map_or("", |o| o.username.as_str());
+        name(format!("the user name of {}", hop(&j.id.to_string())), was, &j.username);
+    }
+    if !share_login {
+        if shares_login(entry) {
+            out.push("Removes the shared passwords".into());
+        }
+        return out;
+    }
+    for (suffix, s) in secrets {
+        match shared.get(suffix) {
+            Some(old) if old == s => {}
+            Some(_) => out.push(format!("Replaces {} with yours", what(suffix))),
+            None => out.push(format!("Shares {}", what(suffix))),
+        }
+    }
+    out.extend(shared.keys().filter(|k| !secrets.contains_key(*k)).map(|k| format!("Removes {}", what(k))));
+    out
+}
+
+/// What to do with the person's own vault entry of a team connection.
+#[derive(Debug, PartialEq)]
+pub enum Own {
+    Set,
+    Remove,
+    Leave,
+}
+
+/// `mine` is what the dialog holds, `theirs` what the file holds. Connecting
+/// never drops an entry only because its field is empty.
+pub fn own_entry(mine: Option<&str>, theirs: Option<&str>, save_password: bool, connecting: bool) -> Own {
+    match mine {
+        _ if !save_password => Own::Remove,
+        // The file's own password is not copied, so that a change by the team
+        // reaches this computer.
+        Some(m) if theirs == Some(m) => Own::Remove,
+        Some(_) => Own::Set,
+        None if connecting => Own::Leave,
+        None => Own::Remove,
+    }
+}
+
+/// Drop everything saved for a connection: the vault's entries and those of the
+/// operating system's credential store.
+pub fn forget_secrets(p: &ConnectionProfile, vault: &mut Vault, delete: impl Fn(&str) -> sqlvanta_core::Result<()>) {
+    for suffix in p.secret_suffixes() {
+        if let Err(e) = vault.remove(&format!("{}{suffix}", p.id)) {
+            tracing::warn!("cannot remove a saved password: {e}");
+        }
+    }
+    forget_stored(p, delete);
+}
+
+/// The credential store's part of [`forget_secrets`].
+pub fn forget_stored(p: &ConnectionProfile, delete: impl Fn(&str) -> sqlvanta_core::Result<()>) {
+    for key in p.credential_store_keys() {
+        if let Err(e) = delete(&key) {
+            tracing::warn!("cannot remove a password from the credential store: {e}");
+        }
+    }
 }
 
 fn display(path: &Path) -> String {
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlvanta_core::profile::{JumpHost, Secret, SshConfig};
+
+    fn secrets(list: &[(&str, &str)]) -> Secrets {
+        list.iter().map(|(k, v)| (k.to_string(), Zeroizing::new(v.to_string()))).collect()
+    }
+
+    fn entry(username: &str, shared: bool) -> Entry {
+        let connection = ConnectionProfile { username: username.into(), ..Default::default() };
+        let mut e = Entry { rev: 1, updated: Default::default(), connection, secrets: Default::default() };
+        if shared {
+            let (key, _) = TeamKey::create("a long team phrase", Cost { m_cost_kib: 256, t_cost: 1, p_cost: 1 }).unwrap();
+            e.secrets = shared::seal_secrets(&key, &e.connection, &secrets(&[("", "team")])).unwrap();
+        }
+        e
+    }
+
+    #[test]
+    fn a_user_name_alone_is_not_a_shared_login() {
+        assert!(!shares_login(&entry("app", false)));
+        assert!(shares_login(&entry("app", true)));
+    }
+
+    #[test]
+    fn publishing_a_login_is_announced() {
+        // Only the server changed: nothing to ask.
+        let e = entry("app", true);
+        let mut draft = e.connection.clone();
+        draft.port = 4000;
+        assert!(login_changes(&e, &draft, true, &secrets(&[("", "team")]), &secrets(&[("", "team")])).is_empty());
+        // The person's own password in the field would replace the team's.
+        let mine = login_changes(&e, &draft, true, &secrets(&[("", "mine")]), &secrets(&[("", "team")]));
+        assert_eq!(mine, ["Replaces the database password with yours"]);
+        assert!(mine.iter().all(|line| !line.contains("mine,")));
+        let unshare = login_changes(&e, &draft, false, &secrets(&[("", "mine")]), &secrets(&[("", "team")]));
+        assert_eq!(unshare, ["Removes the user name “app”", "Removes the shared passwords"]);
+        // A first share, and another user name.
+        let e = entry("app", false);
+        draft = e.connection.clone();
+        draft.username = "bob".into();
+        draft.ssh =
+            SshConfig { enabled: true, jumps: vec![JumpHost { secret: Secret::new("hop"), ..Default::default() }], ..Default::default() };
+        let hop = format!(":ssh:{}", draft.ssh.jumps[0].id);
+        let first = login_changes(&e, &draft, true, &secrets(&[("", "mine"), (&hop, "hop")]), &Secrets::new());
+        assert_eq!(
+            first,
+            ["Replaces the user name “app” with “bob”", "Shares the database password", "Shares the password of jump host 1"]
+        );
+        // Without "share login" the person's name stays theirs.
+        assert!(login_changes(&e, &draft, false, &secrets(&[("", "mine")]), &Secrets::new()).is_empty());
+    }
+
+    #[test]
+    fn connecting_keeps_the_own_password() {
+        assert_eq!(own_entry(Some("mine"), Some("team"), true, true), Own::Set);
+        assert_eq!(own_entry(Some("mine"), None, true, true), Own::Set);
+        assert_eq!(own_entry(None, None, true, true), Own::Leave);
+        assert_eq!(own_entry(None, Some("team"), true, true), Own::Leave);
+        assert_eq!(own_entry(Some("team"), Some("team"), true, true), Own::Remove);
+        assert_eq!(own_entry(Some("mine"), None, false, true), Own::Remove);
+        assert_eq!(own_entry(None, None, true, false), Own::Remove);
+    }
+
+    #[test]
+    fn deleting_forgets_both_stores() {
+        let dir = std::env::temp_dir().join(format!("sqlvanta-forget-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut vault = Vault::create(&dir, "a long master password", Cost { m_cost_kib: 256, t_cost: 1, p_cost: 1 }).unwrap();
+        let p = ConnectionProfile::default();
+        vault.set(&p.id.to_string(), "secret").unwrap();
+        let gone = std::cell::RefCell::new(Vec::new());
+        forget_secrets(&p, &mut vault, |k| {
+            gone.borrow_mut().push(k.to_string());
+            Ok(())
+        });
+        assert!(vault.get(&p.id.to_string()).unwrap().is_none());
+        assert_eq!(*gone.borrow(), [format!("db:{}", p.id), format!("ssh:{}", p.id)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

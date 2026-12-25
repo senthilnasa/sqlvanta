@@ -13,7 +13,8 @@ use crate::backup::{collapse_whitespace, show_create_full, strip_auto_increment_
 use crate::db::ddl::{alter_table_sql, TableDesign};
 use crate::db::meta::{self, ObjectKind};
 use crate::db::{CancelToken, Session};
-use crate::sql::{qualified, quote_ident};
+use crate::sql::splitter::before_delimiter;
+use crate::sql::{comment_text, qualified, quote_ident, quote_literal};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,20 +289,27 @@ impl SchemaDiff {
             let items: Vec<usize> = chosen.iter().map(|(i, _)| *i).collect();
             return generic::script(self, p, &items, include_drops);
         }
-        let mut s = format!("-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n", self.source_db, self.target_db);
+        let mut s = format!(
+            "-- SQLvanta schema synchronisation\n-- Source: {}\n-- Target: {}\n\n",
+            comment_text(&self.source_db),
+            comment_text(&self.target_db)
+        );
         if chosen.is_empty() {
             s.push_str("-- Nothing to do: the schemas are identical.\n");
             return s;
         }
+        s.push_str(&crate::engine::Dialect::MySql.script_setup());
         s.push_str(&format!("USE {};\nSET FOREIGN_KEY_CHECKS = 0;\n\n", quote_ident(&self.target_db)));
         for (_, it) in chosen {
-            s.push_str(&format!("-- {} {}: {}\n", it.kind.keyword(), quote_ident(&it.name), it.summary));
+            let line = format!("{} {}: {}", it.kind.keyword(), quote_ident(&it.name), it.summary);
+            s.push_str(&format!("-- {}\n", comment_text(&line)));
             let program = matches!(it.kind, DiffKind::Procedure | DiffKind::Function | DiffKind::Trigger | DiffKind::Event);
             if program {
                 s.push_str("DELIMITER ;;\n");
                 for st in it.sql(include_drops) {
                     s.push_str(st);
-                    s.push_str(" ;;\n");
+                    s.push(before_delimiter(st));
+                    s.push_str(";;\n");
                 }
                 s.push_str("DELIMITER ;\n");
             } else {
@@ -328,6 +336,7 @@ impl SchemaDiff {
         let chosen = self.chosen(selected, opts.include_drops);
         let mut report = ApplyReport::default();
         let mut conn = target.dedicated().await?;
+        conn.query_drop(crate::sql::BACKSLASH_ESCAPES_ON).await?;
         conn.query_drop(format!("USE {}", quote_ident(&self.target_db))).await?;
         if opts.disable_fk_checks {
             conn.query_drop("SET FOREIGN_KEY_CHECKS = 0").await?;
@@ -348,6 +357,8 @@ impl SchemaDiff {
                         }
                         report.failures.push(ApplyFailure { item: idx, sql: st.clone(), error: err.to_string() });
                         failed = true;
+                        // The item may have changed the mode for its own text.
+                        let _ = conn.query_drop("SET SQL_MODE = COALESCE(@sqlvanta_sql_mode, @@sql_mode)").await;
                         if opts.stop_on_error {
                             break 'items;
                         }
@@ -375,6 +386,9 @@ struct Side {
     events: BTreeMap<String, String>,
     /// Table name -> (row format, next auto increment value).
     extras: BTreeMap<String, (String, u64)>,
+    /// (kind, name) -> the `sql_mode` a routine, trigger or event was made
+    /// with, when it changes how its text is read.
+    modes: BTreeMap<(&'static str, String), String>,
     warnings: Vec<String>,
 }
 
@@ -451,6 +465,7 @@ async fn load_side(session: &Session, db: &str, opts: &SchemaCompareOptions) -> 
         triggers: BTreeMap::new(),
         events: BTreeMap::new(),
         extras: BTreeMap::new(),
+        modes: BTreeMap::new(),
         warnings: Vec::new(),
     };
     if opts.tables {
@@ -494,7 +509,11 @@ async fn load_side(session: &Session, db: &str, opts: &SchemaCompareOptions) -> 
             continue;
         }
         match show_create_full(&mut conn, kind, db, &name).await {
-            Ok((text, _)) => {
+            Ok((text, mode)) => {
+                // Read in the default mode, such a body would end elsewhere.
+                if let Some(mode) = mode.filter(|m| m.contains("NO_BACKSLASH_ESCAPES") || m.contains("ANSI_QUOTES")) {
+                    side.modes.insert((kind.keyword(), name.clone()), mode);
+                }
                 let map = match kind {
                     ObjectKind::View => &mut side.views,
                     ObjectKind::Procedure => &mut side.procedures,
@@ -801,6 +820,10 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
                 }
                 (None, None) => continue,
             }
+            if let Some(mode) = a.modes.get(&(kind.keyword(), name.clone())) {
+                under_mode(mode, &mut item.statements);
+                under_mode(mode, &mut item.with_drops);
+            }
             created.push(item);
         }
         if kind == ObjectKind::View {
@@ -820,6 +843,16 @@ pub async fn compare_schemas(src: &Session, src_db: &str, dst: &Session, dst_db:
     diff.items.extend(rest);
     diff.items.extend(table_drops);
     Ok(diff)
+}
+
+/// Run `statements` under `mode`, then go back to the mode before.
+fn under_mode(mode: &str, statements: &mut Vec<String>) {
+    if statements.is_empty() {
+        return;
+    }
+    let set = ["SET @sqlvanta_sql_mode = @@sql_mode".to_string(), format!("SET SQL_MODE = {}", quote_literal(mode))];
+    statements.splice(0..0, set);
+    statements.push("SET SQL_MODE = @sqlvanta_sql_mode".into());
 }
 
 fn same(kind: ObjectKind, name: &str) -> DiffItem {

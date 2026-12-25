@@ -74,8 +74,7 @@ pub async fn post(url: &str, body: &str) -> Result<(u16, Zeroizing<Vec<u8>>)> {
     if !u.tls {
         return exchange(tcp, &request).await.map_err(bad);
     }
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

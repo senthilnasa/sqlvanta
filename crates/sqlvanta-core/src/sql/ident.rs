@@ -93,6 +93,12 @@ pub fn qualified(db: &str, object: &str) -> String {
     format!("{}.{}", quote_ident(db), quote_ident(object))
 }
 
+/// Makes the MySQL or MariaDB session read `\` in strings as an escape, which
+/// the SQL written by the program relies on: with `NO_BACKSLASH_ESCAPES` every
+/// backslash would be stored twice. The mode name is split so that statement
+/// splitters do not take this for switching it on.
+pub const BACKSLASH_ESCAPES_ON: &str = "SET SESSION sql_mode = REPLACE(@@sql_mode, CONCAT('NO_BACKSLASH', '_ESCAPES'), '')";
+
 /// Quote a string literal so that it is safe whether or not the server runs
 /// with `NO_BACKSLASH_ESCAPES`: single quotes are doubled and backslashes are
 /// escaped, and control characters that would corrupt a dump file are

@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{build_schema, AssistConfig, Chat, Message, Redactor, Role, Schema, SchemaContext, MAX_SCHEMA_CHARS};
+use super::context::{build_styled, Style};
+use super::{AssistConfig, Chat, Message, Redactor, Role, Schema, SchemaContext};
 use crate::db::ResultSet;
-use crate::sql::{split_statements, text::words};
+use crate::engine::Dialect;
+use crate::sql::classify::is_plan_only;
 
 /// Longest SQL, error or plan put into a request.
 pub const MAX_PART_CHARS: usize = 16_000;
@@ -14,6 +16,10 @@ const MAX_HISTORY_CHARS: usize = 30_000;
 const MAX_PLAN_ROWS: usize = 100;
 /// Most tables whose rows are sent, when that is allowed.
 const MAX_SAMPLED: usize = 5;
+/// Most tables whose indexes are read for a request.
+const MAX_INDEXED: usize = 20;
+/// Bytes a token is taken to be worth when fitting a request into a model.
+const BYTES_PER_TOKEN: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Action {
@@ -69,7 +75,8 @@ fn clip(s: &str) -> String {
 
 /// The user's message, or why the action cannot be sent yet.
 pub fn user_message(action: Action, input: &Inputs, redactor: &Redactor) -> Result<String, &'static str> {
-    let prompt = input.prompt.trim();
+    // What the user typed is cleaned like everything else that is sent.
+    let prompt = redactor.clean(input.prompt.trim());
     let part = |tag: &str, text: &str| format!("<{tag}>\n{}\n</{tag}>\n", clip(&redactor.clean(text)));
     let sql = input.sql.trim();
     let need_sql = || if sql.is_empty() { Err("Write or select a statement in the editor first.") } else { Ok(()) };
@@ -78,16 +85,18 @@ pub fn user_message(action: Action, input: &Inputs, redactor: &Redactor) -> Resu
             if prompt.is_empty() {
                 return Err(if action == Action::Write { "Describe what the SQL should do." } else { "Type a question." });
             }
-            let mut out = if action == Action::Write {
+            let out = if action == Action::Write {
                 format!("Write SQL for this, with a short explanation:\n{prompt}\n")
             } else {
                 format!("{prompt}\n")
             };
+            // Cut before the SQL is wrapped, so that its closing tag stays.
+            let mut out = format!("{}\n", clip(&out));
             if !sql.is_empty() {
                 out.push_str("\nIn my editor:\n");
                 out.push_str(&part("sql", sql));
             }
-            return Ok(clip(&out));
+            return Ok(out);
         }
         Action::Explain => {
             need_sql()?;
@@ -137,6 +146,16 @@ pub struct Materials<'a> {
     pub history: &'a [Turn],
     pub action: Action,
     pub inputs: Inputs<'a>,
+    pub fit: Fit,
+    /// Tables the user picked to be described.
+    pub picked: &'a [String],
+}
+
+/// What limits the size of a request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Fit {
+    /// Most tokens the model reads, when known (see [`super::probe`]).
+    pub window: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,16 +167,54 @@ pub struct Prepared {
     pub tables: (usize, usize),
     /// Tables whose sample rows belong to this request but are not read yet.
     pub missing_samples: Vec<String>,
+    /// Tables described without their indexes, which are not read yet.
+    pub missing_indexes: Vec<String>,
+    /// What was shortened or left out, for the user.
+    pub notes: Vec<String>,
 }
 
 /// Put a request together.
 pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'static str> {
     let message = user_message(m.action, &m.inputs, m.redactor)?;
     let table = (m.action == Action::Table).then_some(m.inputs.table);
-    let context = m
-        .schema
-        .filter(|_| config.share_schema)
-        .map(|s| build_schema(s, &[m.inputs.prompt, m.inputs.sql, m.inputs.error], table, MAX_SCHEMA_CHARS));
+    // Bytes the model can take, leaving it room for an answer.
+    let room = m.fit.window.map(|w| (w as usize).saturating_sub(super::provider::LEAST_ANSWER_TOKENS) * BYTES_PER_TOKEN);
+    let bare = chat_request(m.dialect, m.server_version, None, "", &[], 0, message.clone());
+    let left = room.map(|r| r.checked_sub(bare.system.len() + bare.messages.iter().map(|x| x.text.len()).sum::<usize>() + 200));
+    let left = match left {
+        Some(None) => return Err("This is too long for the model's context window. Send less, or choose a model with a longer context."),
+        other => other.flatten(),
+    };
+    let history_limit = left.map_or(MAX_HISTORY_CHARS, |l| MAX_HISTORY_CHARS.min(l / 2));
+    let history = chat_request(m.dialect, m.server_version, None, "", m.history, history_limit, message.clone());
+    let used = history.messages.iter().map(|x| x.text.len()).sum::<usize>() - message.len();
+    let most = config.schema_limit();
+    let schema_limit = left.map_or(most, |l| most.min(l.saturating_sub(used)));
+    let clean = |s: &str| m.redactor.clean(s);
+    // PostgreSQL folds unquoted names to lower case.
+    let style = Style { picked: m.picked, clean: &clean, quote_mixed_case: m.dialect == "PostgreSQL" };
+    let mentions = [m.inputs.prompt, m.inputs.sql, m.inputs.error];
+    let context = m.schema.filter(|_| config.share_schema).map(|s| build_styled(s, &mentions, table, schema_limit, &style));
+    let mut notes = recent(m.history, history_limit).1;
+    if let (Some(window), Some(c)) = (m.fit.window, &context) {
+        if schema_limit < most && c.included < c.total {
+            notes.push(format!(
+                "To fit the model's {window} token context, the schema is shortened: {} of {} tables described.",
+                c.included, c.total
+            ));
+        }
+    }
+    // Indexes are read only for the tables a request is about.
+    let missing_indexes = match (&context, m.schema) {
+        (Some(c), Some(s)) => c
+            .relevant
+            .iter()
+            .filter(|name| s.tables.iter().any(|t| t.name == **name && !t.is_view && t.indexes.is_none()))
+            .take(MAX_INDEXED)
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
     let mut samples = String::new();
     let mut missing_samples = Vec::new();
     // Rows go only with the schema they belong to.
@@ -169,9 +226,56 @@ pub fn compose(config: &AssistConfig, m: &Materials) -> Result<Prepared, &'stati
             }
         }
     }
+    if left.is_some_and(|l| samples.len() + used + context.as_ref().map_or(0, |c| c.text.len()) > l) {
+        samples.clear();
+        notes.push("The sample rows do not fit the model's context window and are not sent.".into());
+    }
     let tables = context.as_ref().map(|c| (c.included, c.total)).unwrap_or_default();
-    let chat = chat_request(m.dialect, m.server_version, context.as_ref(), &samples, m.history, message.clone());
-    Ok(Prepared { chat, message, tables, missing_samples })
+    let chat = chat_request(m.dialect, m.server_version, context.as_ref(), &samples, m.history, history_limit, message.clone());
+    Ok(Prepared { chat, message, tables, missing_samples, missing_indexes, notes })
+}
+
+/// The first `limit` bytes of `text`, saying that it was cut.
+fn shortened(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let end = (0..=limit).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    format!("{}\n… (cut off here)", &text[..end])
+}
+
+/// The earlier turns that go along, oldest first, and what to tell the user
+/// about the others. The last turn always goes, shortened if need be: without
+/// it "change that to last month" means nothing. A turn without an answer is
+/// not sent.
+fn recent(history: &[Turn], limit: usize) -> (Vec<Message>, Vec<String>) {
+    let mut turns = history.iter().rev().filter(|t| !t.answer.is_empty());
+    let (mut messages, mut notes) = (Vec::new(), Vec::new());
+    let Some(last) = turns.next() else { return (messages, notes) };
+    let (mut sent, mut answer) = (last.sent.clone(), last.answer.clone());
+    if sent.len() + answer.len() > limit {
+        sent = shortened(&sent, limit / 3);
+        answer = shortened(&answer, limit.saturating_sub(sent.len()));
+        notes.push("The last exchange is long and is sent shortened.".to_string());
+    }
+    let mut size = sent.len() + answer.len();
+    messages.push(Message { role: Role::Assistant, text: answer });
+    messages.push(Message { role: Role::User, text: sent });
+    let mut left_out = 0;
+    for t in turns {
+        size += t.sent.len() + t.answer.len();
+        if left_out > 0 || size > limit {
+            left_out += 1;
+            continue;
+        }
+        messages.push(Message { role: Role::Assistant, text: t.answer.clone() });
+        messages.push(Message { role: Role::User, text: t.sent.clone() });
+    }
+    if left_out > 0 {
+        notes.push(format!("{left_out} earlier exchange(s) are too long together and are not sent."));
+    }
+    messages.reverse();
+    (messages, notes)
 }
 
 /// The whole request: instructions with the schema, earlier turns that fit,
@@ -182,6 +286,7 @@ fn chat_request(
     schema: Option<&SchemaContext>,
     samples: &str,
     history: &[Turn],
+    history_limit: usize,
     message: String,
 ) -> Chat {
     let version: String = server_version.chars().filter(|c| !c.is_control()).take(100).collect();
@@ -200,30 +305,17 @@ fn chat_request(
     if !samples.is_empty() {
         system.push_str(&format!("\n\n<samples>\n{samples}</samples>"));
     }
-    let mut messages = Vec::new();
-    let mut size = 0;
-    // Newest first, while they fit; a turn without an answer is not sent.
-    for t in history.iter().rev().filter(|t| !t.answer.is_empty()) {
-        size += t.sent.len() + t.answer.len();
-        if size > MAX_HISTORY_CHARS {
-            break;
-        }
-        messages.push(Message { role: Role::Assistant, text: t.answer.clone() });
-        messages.push(Message { role: Role::User, text: t.sent.clone() });
-    }
-    messages.reverse();
+    let mut messages = recent(history, history_limit).0;
     messages.push(Message { role: Role::User, text: message });
     Chat { system, messages }
 }
 
 /// The statement to ask the server to explain: a single query or data change.
 /// Anything else is refused, so that asking for a plan cannot run anything.
-pub fn explainable(sql: &str) -> Option<String> {
-    let list = split_statements(sql);
+pub fn explainable(sql: &str, dialect: Dialect) -> Option<String> {
+    let list = dialect.split_statements(sql);
     let [one] = list.as_slice() else { return None };
-    let w = words(&one.sql);
-    matches!(w.first().map(String::as_str), Some("SELECT" | "WITH" | "INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "("))
-        .then(|| one.sql.trim().trim_end_matches(';').to_string())
+    is_plan_only(&one.sql, dialect).then(|| one.sql.trim().trim_end_matches(';').to_string())
 }
 
 /// An execution plan as text.
@@ -244,10 +336,25 @@ mod tests {
 
     #[test]
     fn only_single_queries_and_changes_are_explained() {
+        let explainable = |sql: &str| explainable(sql, Dialect::Postgres);
         assert_eq!(explainable("-- c\nSELECT 1;").map(|s| s.ends_with("SELECT 1")), Some(true));
         assert!(explainable("update t set a = 1").is_some());
+        assert!(explainable("select 'a\\'; delete from t; --'").is_none());
         for q in ["select 1; drop table t", "drop table t", "analyze select 1", "set @a = 1", "call p()", ""] {
             assert!(explainable(q).is_none(), "{q}");
+        }
+    }
+
+    #[test]
+    fn the_typed_question_is_redacted() {
+        let r = Redactor::new(&["db.internal", "shop_admin"]);
+        for action in [Action::Chat, Action::Write, Action::Explain] {
+            let prompt = "why can shop_admin on db.internal not run IDENTIFIED BY 'hunter2'?";
+            let input = Inputs { prompt, sql: "select 1", ..Default::default() };
+            let out = user_message(action, &input, &r).unwrap();
+            for secret in ["db.internal", "shop_admin", "hunter2"] {
+                assert!(!out.contains(secret), "{action:?}: {out}");
+            }
         }
     }
 
@@ -267,9 +374,30 @@ mod tests {
     }
 
     #[test]
+    fn the_last_turn_always_goes_along() {
+        let turn = |n: usize| Turn { sent: format!("q{n}"), answer: "é".repeat(20_000) };
+        let (messages, notes) = recent(&[turn(1), turn(2)], MAX_HISTORY_CHARS);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text, "q2");
+        assert!(messages[1].text.ends_with("(cut off here)") && messages[1].text.len() <= MAX_HISTORY_CHARS + 30);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("shortened") && notes[1].starts_with("1 earlier exchange"));
+        let short = Turn { sent: "q".into(), answer: "a".into() };
+        assert!(recent(&[short.clone(), short], MAX_HISTORY_CHARS).1.is_empty());
+    }
+
+    #[test]
+    fn a_long_question_keeps_the_sql_whole() {
+        let long = "w".repeat(MAX_PART_CHARS * 2);
+        let i = Inputs { prompt: &long, sql: &long, ..Default::default() };
+        let out = user_message(Action::Chat, &i, &Redactor::default()).unwrap();
+        assert!(out.trim_end().ends_with("</sql>") && out.len() < 2 * MAX_PART_CHARS + 200);
+    }
+
+    #[test]
     fn history_is_limited_and_alternates() {
         let turns: Vec<Turn> = (0..100).map(|i| Turn { sent: format!("q{i}"), answer: "a".repeat(1000) }).collect();
-        let c = chat_request("MySQL", "8.4", None, "", &turns, "now".into());
+        let c = chat_request("MySQL", "8.4", None, "", &turns, MAX_HISTORY_CHARS, "now".into());
         assert!(c.messages.iter().map(|m| m.text.len()).sum::<usize>() < MAX_HISTORY_CHARS + 100);
         assert!(c.messages.iter().enumerate().all(|(i, m)| (m.role == Role::User) == (i % 2 == 0)));
         assert_eq!(c.messages.last().unwrap().text, "now");

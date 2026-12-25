@@ -23,15 +23,26 @@ struct Reply {
 }
 
 /// A server answering every connection with `reply`; returns its address and
-/// the requests it got.
+/// the requests it got. It is not an Ollama server: that question gets 404.
 async fn serve(reply: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_by(move |request| match request.starts_with("GET ") && request.contains("/api/version ") {
+        true => (status("404 Not Found", "", "{}"), false),
+        false => (reply.clone(), true),
+    })
+    .await
+}
+
+/// A server whose answer depends on the request; `false` keeps a request out
+/// of the list of those it got.
+async fn serve_by(route: impl Fn(&str) -> (Reply, bool) + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
+    let route = Arc::new(route);
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
-            let (reply, log) = (reply.clone(), log.clone());
+            let (route, log) = (route.clone(), log.clone());
             tokio::spawn(async move {
                 let mut got = Vec::new();
                 let mut buf = [0u8; 4096];
@@ -50,7 +61,11 @@ async fn serve(reply: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
                         return;
                     }
                 }
-                log.lock().unwrap().push(String::from_utf8_lossy(&got).into_owned());
+                let request = String::from_utf8_lossy(&got).into_owned();
+                let (reply, kept) = route(&request);
+                if kept {
+                    log.lock().unwrap().push(request);
+                }
                 let _ = sock.set_nodelay(true);
                 for (i, piece) in reply.pieces.iter().enumerate() {
                     let _ = sock.write_all(piece).await;
@@ -327,6 +342,8 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
         samples: &samples,
         redactor: &redactor,
         history: &history,
+        fit: Fit::default(),
+        picked: &[],
         action: Action::Fix,
         inputs: Inputs {
             sql: "GRANT SELECT ON orders TO 'acme_admin'@'10.0.0.7' IDENTIFIED BY 'pa55word';",
@@ -369,6 +386,211 @@ async fn secrets_stay_here_and_rows_go_only_when_allowed() {
     assert_eq!(prepared.tables, (1, 1));
 }
 
+#[tokio::test]
+async fn other_servers_shapes_are_understood() {
+    let url_of = |reply: Reply| async move { serve(reply).await.0 };
+    for (body, want) in [
+        (r#"[{"error":{"code":400,"message":"API key not valid"}}]"#, "API key not valid"),
+        (r#"{"detail":"Unsupported model"}"#, "Unsupported model"),
+        (r#"{"detail":[{"loc":["body"],"msg":"field required"}]}"#, "field required"),
+        (r#"{"code":7,"why":"quota"}"#, r#"{"code":7,"why":"quota"}"#),
+    ] {
+        let url = url_of(status("418 Teapot", "", body)).await;
+        let want = AssistError::Server { status: 418, message: want.into() };
+        assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await.0, Err(want));
+    }
+    // A redirect is named, not followed.
+    let url = url_of(status("307 Temporary Redirect", "Location: https://elsewhere.example/v1?t=1\r\n", "")).await;
+    let shown = ask(ProviderKind::OpenAiCompatible, &url, Some("k")).await.0.unwrap_err().to_string();
+    assert!(shown.contains("moved to https://elsewhere.example/v1.") && !shown.contains("t=1"), "{shown}");
+    // A server that does not stream.
+    let json = "Content-Type: application/json\r\n";
+    let body = r#"{"choices":[{"message":{"role":"assistant","content":"<think>hm</think>whole"},"finish_reason":"stop"}]}"#;
+    let url = url_of(status("200 OK", json, body)).await;
+    assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await, (Ok(Finish::Complete), "whole".into()));
+    let body = r#"{"content":[{"type":"text","text":"whole"}],"stop_reason":"max_tokens"}"#;
+    let url = url_of(status("200 OK", json, body)).await;
+    assert_eq!(ask(ProviderKind::Anthropic, &url, Some("k")).await, (Ok(Finish::Truncated), "whole".into()));
+    // A refusal in its own field.
+    let body = "data: {\"choices\":[{\"delta\":{\"refusal\":\"I will not.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let url = url_of(streamed(body, 64)).await;
+    assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await, (Ok(Finish::Refused), "I will not.".into()));
+}
+
+#[tokio::test]
+async fn inline_reasoning_is_not_shown() {
+    let event = |t: &str| format!("data: {}\n\n", serde_json::json!({"choices": [{"delta": {"content": t}}]}));
+    for (pieces, want) in [
+        (vec!["<th", "ink>a <b> c</thi", "nk>\n\nSELECT", " 1"], "SELECT 1"),
+        (vec!["<", "p> is html"], "<p> is html"),
+        (vec!["x <think>kept</think>"], "x <think>kept</think>"),
+        (vec!["<thi"], "<thi"),
+    ] {
+        let body: String = pieces.iter().map(|p| event(p)).collect();
+        let (url, _) = serve(streamed(&format!("{body}data: [DONE]\n\n"), 4096)).await;
+        assert_eq!(ask(ProviderKind::OpenAiCompatible, &url, None).await, (Ok(Finish::Complete), want.into()), "{pieces:?}");
+    }
+}
+
+/// An Ollama server with a model that reads `context` tokens.
+async fn ollama(context: u32, answer: Reply) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_by(move |request| {
+        let line = request.lines().next().unwrap_or_default();
+        let reply = match line {
+            "GET /api/version HTTP/1.1" => status("200 OK", "", r#"{"version":"0.40.0"}"#),
+            "POST /api/show HTTP/1.1" => {
+                status("200 OK", "", &format!(r#"{{"model_info":{{"general.architecture":"qwen2","qwen2.context_length":{context}}}}}"#))
+            }
+            "POST /api/chat HTTP/1.1" => answer.clone(),
+            _ => status("404 Not Found", "", r#"{"error":"the compatible API would cut the request"}"#),
+        };
+        (reply, true)
+    })
+    .await
+}
+
+fn ndjson(reason: &str) -> String {
+    format!(
+        "{}\n{}\n{}\n",
+        r#"{"message":{"role":"assistant","content":"","thinking":"hidden"},"done":false}"#,
+        r#"{"message":{"role":"assistant","content":"Héllo 😀\n```sql\nSELECT 1;\n```"},"done":false}"#,
+        format_args!(r#"{{"message":{{"role":"assistant","content":""}},"done":true,"done_reason":"{reason}","prompt_eval_count":3}}"#),
+    )
+}
+
+fn long(bytes: usize) -> Chat {
+    Chat { system: "x".repeat(bytes), ..hello() }
+}
+
+async fn ask_with(url: &str, key: Option<&str>, chat: &Chat) -> (Result<Finish, AssistError>, String, String) {
+    let endpoint = Endpoint::new(ProviderKind::OpenAiCompatible, &format!("{url}/v1"), "qwen2.5:3b");
+    let (mut text, mut notes) = (String::new(), String::new());
+    let result = stream_noted(&endpoint, key, chat, &CancellationToken::new(), |t| text.push_str(t), |n| notes.push_str(&n)).await;
+    (result, text, notes)
+}
+
+#[tokio::test]
+async fn ollama_is_told_how_much_to_read() {
+    for (size, reason, want) in [(1, "stop", Finish::Complete), (37, "length", Finish::Truncated), (4096, "stop", Finish::Complete)] {
+        let (url, seen) = ollama(32_768, streamed(&ndjson(reason), size)).await;
+        let (result, text, notes) = ask_with(&url, Some("test-key"), &long(30_000)).await;
+        assert_eq!((result, text.as_str(), notes.as_str()), (Ok(want), ANSWER, ""), "size {size}");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|r| r.contains("Authorization: Bearer test-key")));
+        let body = body_of(seen.last().unwrap());
+        // Room for all of it and an answer: (30000 / 3 + 4096) in steps of 2048.
+        assert_eq!(body["options"]["num_ctx"], 14_336);
+        assert_eq!((&body["truncate"], &body["shift"]), (&serde_json::json!(false), &serde_json::json!(false)));
+        assert_eq!(body["messages"][0]["content"].as_str().unwrap().len(), 30_000);
+    }
+    // No more than the model has.
+    let (url, seen) = ollama(12_000, streamed(&ndjson("stop"), 64)).await;
+    assert_eq!(ask_with(&url, None, &long(30_000)).await.0, Ok(Finish::Complete));
+    assert_eq!(body_of(seen.lock().unwrap().last().unwrap())["options"]["num_ctx"], 12_000);
+    // What cannot fit is not sent at all.
+    let (url, seen) = ollama(4096, streamed(&ndjson("stop"), 64)).await;
+    let (result, _, _) = ask_with(&url, None, &long(30_000)).await;
+    assert!(matches!(&result, Err(AssistError::Invalid(m)) if m.contains("4096")), "{result:?}");
+    assert!(!seen.lock().unwrap().iter().any(|r| r.starts_with("POST /api/chat")));
+}
+
+#[tokio::test]
+async fn the_models_are_the_ones_the_server_has() {
+    let listed = |body: &'static str| {
+        serve_by(move |request| match request.starts_with("GET ") && request.contains("/api/version ") {
+            true => (status("404 Not Found", "", "{}"), false),
+            false => (status("200 OK", "", body), true),
+        })
+    };
+    let (url, seen) = listed(r#"{"data":[{"id":"models/gemini-x"},{"id":"gpt-y"}]}"#).await;
+    let e = Endpoint::new(ProviderKind::OpenAiCompatible, &format!("{url}/v1"), "");
+    assert_eq!(list_models(&e, Some("k")).await.unwrap(), ["gemini-x", "gpt-y"]);
+    assert!(seen.lock().unwrap()[0].starts_with("GET /v1/models HTTP/1.1\r\n"));
+    assert!(seen.lock().unwrap()[0].contains("Authorization: Bearer k"));
+
+    let (url, seen) = listed(r#"{"data":[{"id":"claude-z"}]}"#).await;
+    let e = Endpoint::new(ProviderKind::Anthropic, &url, "");
+    assert_eq!(list_models(&e, Some("k")).await.unwrap(), ["claude-z"]);
+    assert!(seen.lock().unwrap()[0].contains("x-api-key: k") && seen.lock().unwrap()[0].contains("anthropic-version: "));
+    let e = Endpoint::new(ProviderKind::Anthropic, ANTHROPIC_URL, "");
+    assert_eq!(list_models(&e, None).await, Err(AssistError::NoKey));
+
+    let (url, seen) = serve_by(|request| {
+        let reply = match request.lines().next().unwrap_or_default() {
+            "GET /api/version HTTP/1.1" => status("200 OK", "", r#"{"version":"0.40.0"}"#),
+            "GET /api/tags HTTP/1.1" => status("200 OK", "", r#"{"models":[{"name":"qwen2.5:3b"}]}"#),
+            _ => status("404 Not Found", "", "{}"),
+        };
+        (reply, true)
+    })
+    .await;
+    let e = Endpoint::new(ProviderKind::OpenAiCompatible, &format!("{url}/v1"), "llama3.2");
+    assert_eq!(list_models(&e, None).await.unwrap(), ["qwen2.5:3b"]);
+    assert!(seen.lock().unwrap().iter().any(|r| r.starts_with("GET /api/tags ")));
+}
+
+#[tokio::test]
+async fn a_server_that_reads_only_part_of_a_request_is_reported() {
+    let body = |read: u32| {
+        format!(
+            "{}data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{read}}}}}\n\ndata: [DONE]\n\n",
+            openai_body("stop").replace("data: [DONE]\r\n\r\n", "")
+        )
+    };
+    let (url, seen) = serve(streamed(&body(2050), 512)).await;
+    let (result, text, notes) = ask_with(&url, None, &long(25_000)).await;
+    assert_eq!((result, text.as_str()), (Ok(Finish::Complete), ANSWER));
+    assert!(notes.contains("read only 2050 tokens"), "{notes}");
+    assert_eq!(body_of(&seen.lock().unwrap()[0])["stream_options"]["include_usage"], true);
+    let (url, _) = serve(streamed(&body(7000), 512)).await;
+    assert_eq!(ask_with(&url, None, &long(25_000)).await.2, "");
+    // A server that refuses to be asked for the count is asked without.
+    let (url, seen) = serve_by(|request| {
+        let reply = match request {
+            r if r.starts_with("GET ") => status("404 Not Found", "", "{}"),
+            r if r.contains("stream_options") => status("400 Bad Request", "", r#"{"error":{"message":"unknown field stream_options"}}"#),
+            _ => streamed(&openai_body("stop"), 64),
+        };
+        (reply, request.starts_with("POST "))
+    })
+    .await;
+    assert_eq!(ask_with(&url, None, &hello()).await.0, Ok(Finish::Complete));
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn the_schema_shrinks_to_fit_a_small_model() {
+    let tables = (0..400).map(|i| TableInfo {
+        name: format!("table_number_{i}"),
+        columns: (0..10).map(|c| (format!("column_{c}"), "varchar(200)".into(), c == 0)).collect(),
+        ..Default::default()
+    });
+    let schema = Schema { tables: tables.collect() };
+    let config = AssistConfig { enabled: true, ..Default::default() };
+    let none = BTreeMap::new();
+    let redactor = Redactor::default();
+    let history = [Turn { sent: "q".repeat(5000), answer: "a".repeat(5000) }];
+    let materials = |window| Materials {
+        dialect: "MySQL",
+        server_version: "8.4.0",
+        schema: Some(&schema),
+        samples: &none,
+        redactor: &redactor,
+        history: &history,
+        fit: Fit { window },
+        picked: &[],
+        action: Action::Chat,
+        inputs: Inputs { prompt: "count table_number_7", ..Default::default() },
+    };
+    let full = compose(&config, &materials(None)).unwrap();
+    assert!(full.notes.is_empty() && full.chat.estimated_tokens() > 4096);
+    let fitted = compose(&config, &materials(Some(4096))).unwrap();
+    assert!(fitted.chat.estimated_tokens() + 1024 <= 4096, "{}", fitted.chat.estimated_tokens());
+    assert!(fitted.tables.0 < full.tables.0 && fitted.chat.system.contains("table table_number_7 ("));
+    assert!(fitted.notes.iter().any(|n| n.contains("the schema is shortened")), "{:?}", fitted.notes);
+    assert!(compose(&config, &materials(Some(1100))).is_err());
+}
+
 fn server_profile(var: &str) -> Option<(ConnectionProfile, String)> {
     let url = std::env::var(var).ok()?;
     let (scheme, rest) = url.split_once("://")?;
@@ -407,6 +629,10 @@ async fn check(session: Arc<Session>, db: &str) {
     assert_eq!(child.foreign_keys.iter().map(|f| f.ref_table.as_str()).collect::<Vec<_>>(), ["sv_parent"]);
     let context = build_schema(&schema, &["rows of sv_child"], None, MAX_SCHEMA_CHARS);
     assert_eq!(context.relevant, ["sv_child", "sv_parent"]);
+    let parent = schema.tables.iter().find(|t| t.name == "sv_parent").expect("the table");
+    assert!(parent.columns.iter().any(|c| c.0 == "name" && c.1.ends_with(" not null")), "{:?}", parent.columns);
+    let indexes = read_indexes(session.clone(), db.to_string(), vec!["sv_parent".into()]).await;
+    assert!(indexes[0].1.iter().any(|i| i.contains("sv_parent_name (name)")), "{indexes:?}");
 
     let rows = read_samples(session.clone(), db.to_string(), vec!["sv_parent".into(), "sv_child".into(), "sv_missing".into()]).await;
     assert!(rows[0].1.starts_with("sample rows of sv_parent:\nid | name\n"), "{rows:?}");
@@ -415,7 +641,7 @@ async fn check(session: Arc<Session>, db: &str) {
 
     let mut c = session.conn().await.expect("connection");
     c.use_database(db).await.expect("use");
-    let sql = explainable("SELECT * FROM sv_parent WHERE name = 'a';").expect("explainable");
+    let sql = explainable("SELECT * FROM sv_parent WHERE name = 'a';", session.dialect()).expect("explainable");
     let sql = if session.kind() == EngineKind::Postgres { sql.replace("sv_parent", &format!("{db}.sv_parent")) } else { sql };
     let plan = read_plan(&mut c, &sql).await.expect("plan");
     assert!(plan.lines().count() >= 2, "{plan}");
@@ -427,13 +653,14 @@ async fn check(session: Arc<Session>, db: &str) {
     assert_eq!(again[0].1.lines().count(), 5);
 }
 
-fn fill(prefix: &str) -> [String; 3] {
+fn fill(prefix: &str) -> [String; 4] {
     [
-        format!("CREATE TABLE {prefix}sv_parent (id INT PRIMARY KEY, name VARCHAR(20))"),
+        format!("CREATE TABLE {prefix}sv_parent (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL)"),
         format!(
             "CREATE TABLE {prefix}sv_child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES {prefix}sv_parent(id))"
         ),
         format!("INSERT INTO {prefix}sv_parent VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')"),
+        format!("CREATE INDEX sv_parent_name ON {prefix}sv_parent (name)"),
     ]
 }
 

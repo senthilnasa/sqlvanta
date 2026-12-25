@@ -1840,7 +1840,7 @@ pub fn builtin_signature(name: &str) -> Option<&'static str> {
 
 /// Query returning `(routine, parameter)` rows of a database, in order.
 pub fn routine_params_sql(dialect: Dialect, db: &str) -> Option<String> {
-    let lit = dialect.quote_literal(db);
+    let lit = dialect.text_literal(db);
     Some(match dialect {
         Dialect::MySql => format!(
             "SELECT SPECIFIC_NAME, CONCAT_WS(' ', PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER) \

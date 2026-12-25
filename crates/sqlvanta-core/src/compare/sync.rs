@@ -166,9 +166,9 @@ impl Files {
             File::create(p).map(BufWriter::new).map_err(|e| Error::invalid(format!("Cannot write {}: {e}", p.display())))
         };
         let preamble = |w: &mut BufWriter<File>, what: &str| -> Result<()> {
-            writeln!(w, "-- SQLvanta data synchronisation: run on the {what}")?;
+            writeln!(w, "-- SQLvanta data synchronisation: run on the {}", crate::sql::comment_text(what))?;
             if dialect == Dialect::MySql {
-                writeln!(w, "SET time_zone = '+00:00';\nSET NAMES utf8mb4;")?;
+                writeln!(w, "SET time_zone = '+00:00';\nSET NAMES utf8mb4;\n{};", crate::sql::BACKSLASH_ESCAPES_ON)?;
             }
             if let (true, Some(sql)) = (job.disable_fk_checks, fk_off(dialect)) {
                 writeln!(w, "{sql};")?;
@@ -408,6 +408,8 @@ pub async fn run(
     let mut dst = target.dedicated(0).await?;
     data::prepare(&mut src).await?;
     data::prepare(&mut dst).await?;
+    src.backslash_escapes().await?;
+    dst.backslash_escapes().await?;
     if job.disable_fk_checks {
         if let Some(sql) = fk_off(target.dialect()) {
             exec(&mut dst, sql).await?;

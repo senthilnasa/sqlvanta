@@ -5,12 +5,22 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{http, sse, AssistError, CancellationToken, ProviderKind};
+use super::{http, server, sse, AssistError, CancellationToken, ProviderKind, ServerInfo};
 
-const ANTHROPIC_VERSION: &str = "2026-10-21";
+pub(super) const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// Lets the API answer with another model when the safety classifiers of the
 /// chosen one decline a harmless request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// Room kept for an answer when sizing Ollama's context, and the least that
+/// is still worth asking with.
+const ANSWER_TOKENS: usize = 4096;
+pub(super) const LEAST_ANSWER_TOKENS: usize = 1024;
+/// Ollama reloads the model when the size changes, so sizes come in steps.
+const CONTEXT_STEP: usize = 2048;
+const LEAST_CONTEXT: usize = 8192;
+/// Fewer bytes per token than this is what real tokenisers give; a server
+/// that counted far fewer tokens has not read everything.
+const CUT_BYTES_PER_TOKEN: usize = 6;
 const FALLBACK_MODELS: [&str; 7] = [
     "claude-fable-5-2",
     "claude-fable-5-1",
@@ -50,6 +60,15 @@ pub struct Chat {
 }
 
 impl Chat {
+    fn bytes(&self) -> usize {
+        self.system.len() + self.messages.iter().map(|m| m.text.len()).sum::<usize>()
+    }
+
+    /// About how many tokens a model reads for this, erring upwards.
+    pub fn estimated_tokens(&self) -> usize {
+        self.bytes() / 3 + 8 * (self.messages.len() + 1)
+    }
+
     /// Everything that is sent, as text for the user to read.
     pub fn preview(&self) -> String {
         let mut out = format!("=== Instructions ===\n{}\n", self.system);
@@ -73,11 +92,13 @@ pub struct Endpoint {
     pub idle_timeout: Duration,
     /// Most tokens of an answer (Anthropic requires a limit).
     pub max_tokens: u32,
+    /// What a compatible address is; `None` = ask it first.
+    pub server: Option<ServerInfo>,
 }
 
 impl Endpoint {
     pub fn new(kind: ProviderKind, url: &str, model: &str) -> Self {
-        Self { kind, url: url.into(), model: model.into(), idle_timeout: Duration::from_secs(180), max_tokens: 32_000 }
+        Self { kind, url: url.into(), model: model.into(), idle_timeout: Duration::from_secs(180), max_tokens: 32_000, server: None }
     }
 }
 
@@ -95,6 +116,10 @@ pub enum Finish {
 struct State {
     finish: Option<Finish>,
     done: bool,
+    /// The model said it will not, in the field for that.
+    refused: bool,
+    /// Tokens of the request, as the server counted them.
+    read: Option<u64>,
 }
 
 struct Request {
@@ -111,6 +136,23 @@ trait Provider: Send + Sync {
 
 struct Anthropic;
 struct OpenAi;
+struct Ollama {
+    context: Option<u32>,
+}
+
+/// The size of context to ask Ollama for, or why the request cannot fit.
+fn context_size(endpoint: &Endpoint, chat: &Chat, most: Option<u32>) -> Result<usize, AssistError> {
+    let needed = chat.estimated_tokens();
+    let answer = ANSWER_TOKENS.min(endpoint.max_tokens as usize);
+    let wanted = (needed + answer).next_multiple_of(CONTEXT_STEP).max(LEAST_CONTEXT);
+    let Some(most) = most.map(|m| m as usize) else { return Ok(wanted) };
+    if needed + LEAST_ANSWER_TOKENS > most {
+        return Err(AssistError::Invalid(format!(
+            "The request (about {needed} tokens) does not fit the {most} tokens this model can read. Clear the conversation, send less, or choose a model with a longer context."
+        )));
+    }
+    Ok(wanted.min(most))
+}
 
 impl Provider for Anthropic {
     fn request(&self, endpoint: &Endpoint, key: Option<&str>, chat: &Chat) -> Request {
@@ -168,16 +210,26 @@ impl Provider for OpenAi {
     fn request(&self, endpoint: &Endpoint, key: Option<&str>, chat: &Chat) -> Request {
         let mut messages = vec![json!({"role": "system", "content": chat.system})];
         messages.extend(chat.messages.iter().map(|m| json!({"role": m.role.name(), "content": m.text})));
-        let headers = key.map(|k| ("Authorization", format!("Bearer {k}"))).into_iter().collect();
-        Request { path: "/chat/completions", headers, body: json!({"model": endpoint.model, "stream": true, "messages": messages}) }
+        let headers = server::auth(ProviderKind::OpenAiCompatible, key);
+        let body = json!({"model": endpoint.model, "stream": true, "messages": messages, "stream_options": {"include_usage": true}});
+        Request { path: "/chat/completions", headers, body }
     }
 
     fn event(&self, data: &Value, state: &mut State, text: &mut String) -> Result<(), AssistError> {
         if !data["error"].is_null() {
             return Err(AssistError::Server { status: 200, message: message_of(data) });
         }
+        if let Some(n) = data["usage"]["prompt_tokens"].as_u64() {
+            state.read = Some(n);
+        }
         let choice = &data["choices"][0];
-        text.push_str(choice["delta"]["content"].as_str().unwrap_or_default());
+        // A server that does not stream sends a `message` instead.
+        let said = if choice["delta"].is_null() { &choice["message"] } else { &choice["delta"] };
+        text.push_str(said["content"].as_str().unwrap_or_default());
+        if let Some(refusal) = said["refusal"].as_str().filter(|r| !r.is_empty()) {
+            text.push_str(refusal);
+            state.refused = true;
+        }
         match choice["finish_reason"].as_str() {
             Some("length") => state.finish = Some(Finish::Truncated),
             Some("content_filter") => state.finish = Some(Finish::Refused),
@@ -188,11 +240,106 @@ impl Provider for OpenAi {
     }
 }
 
+impl Ollama {
+    fn request(&self, endpoint: &Endpoint, key: Option<&str>, chat: &Chat) -> Result<Request, AssistError> {
+        let mut messages = vec![json!({"role": "system", "content": chat.system})];
+        messages.extend(chat.messages.iter().map(|m| json!({"role": m.role.name(), "content": m.text})));
+        let body = json!({
+            "model": endpoint.model,
+            "stream": true,
+            "messages": messages,
+            // Fail rather than drop part of the request without a word.
+            "truncate": false,
+            "shift": false,
+            "options": {"num_ctx": context_size(endpoint, chat, self.context)?},
+        });
+        Ok(Request { path: "/api/chat", headers: server::auth(ProviderKind::OpenAiCompatible, key), body })
+    }
+
+    /// One line of the answer.
+    fn event(&self, data: &Value, state: &mut State, text: &mut String) -> Result<(), AssistError> {
+        if !data["error"].is_null() {
+            return Err(AssistError::Server { status: 200, message: message_of(data) });
+        }
+        text.push_str(data["message"]["content"].as_str().unwrap_or_default());
+        if data["done"] == true {
+            state.done = true;
+            state.finish = Some(if data["done_reason"] == "length" { Finish::Truncated } else { Finish::Complete });
+        }
+        Ok(())
+    }
+}
+
 /// The message of an error body, in any of the shapes servers use.
 fn message_of(v: &Value) -> String {
+    // Gemini wraps the error in a list.
+    let v = v.get(0).unwrap_or(v);
     let e = &v["error"];
-    let text = e["message"].as_str().or(e.as_str()).or(v["message"].as_str()).unwrap_or("no details");
+    let detail = &v["detail"];
+    let known = e["message"].as_str().or(e.as_str()).or(v["message"].as_str());
+    let text = known.or(detail.as_str()).or(detail[0]["msg"].as_str()).map(str::to_string);
+    let text =
+        text.unwrap_or_else(
+            || if v.is_null() || v.as_object().is_some_and(|o| o.is_empty()) { "no details".into() } else { v.to_string() },
+        );
     text.chars().take(300).collect()
+}
+
+/// Drops the reasoning some servers put at the start of an answer, between
+/// `<think>` and `</think>`, however it is cut into pieces.
+#[derive(Default)]
+struct Thinking {
+    held: String,
+    state: Think,
+}
+
+#[derive(Default, PartialEq)]
+enum Think {
+    #[default]
+    Start,
+    Inside,
+    Over,
+}
+
+impl Thinking {
+    const OPEN: &'static str = "<think>";
+    const CLOSE: &'static str = "</think>";
+
+    /// What of `piece` belongs to the answer.
+    fn feed(&mut self, piece: String) -> String {
+        if self.state == Think::Over {
+            return piece;
+        }
+        self.held.push_str(&piece);
+        if self.state == Think::Start {
+            let start = self.held.trim_start();
+            if start.starts_with(Self::OPEN) {
+                self.state = Think::Inside;
+            } else if Self::OPEN.starts_with(start) {
+                return String::new();
+            } else {
+                self.state = Think::Over;
+                return std::mem::take(&mut self.held);
+            }
+        }
+        match self.held.find(Self::CLOSE) {
+            Some(i) => {
+                self.state = Think::Over;
+                let rest = self.held[i + Self::CLOSE.len()..].trim_start().to_string();
+                self.held.clear();
+                rest
+            }
+            None => String::new(),
+        }
+    }
+
+    /// Text held back that turned out to be no reasoning.
+    fn finish(&mut self) -> String {
+        match self.state {
+            Think::Start => std::mem::take(&mut self.held),
+            _ => String::new(),
+        }
+    }
 }
 
 /// Send `chat` and pass the answer to `on_text` as it arrives. Cancelling
@@ -202,13 +349,26 @@ pub async fn stream(
     key: Option<&str>,
     chat: &Chat,
     cancel: &CancellationToken,
+    on_text: impl FnMut(&str) + Send,
+) -> Result<Finish, AssistError> {
+    stream_noted(endpoint, key, chat, cancel, on_text, |_| {}).await
+}
+
+/// [`stream`], and pass to `on_note` what the user should know about how the
+/// request was handled.
+pub async fn stream_noted(
+    endpoint: &Endpoint,
+    key: Option<&str>,
+    chat: &Chat,
+    cancel: &CancellationToken,
     mut on_text: impl FnMut(&str) + Send,
+    mut on_note: impl FnMut(String) + Send,
 ) -> Result<Finish, AssistError> {
     let key = key.map(str::trim).filter(|k| !k.is_empty());
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(AssistError::Cancelled),
-        r = run(endpoint, key, chat, &mut on_text) => r,
+        r = run(endpoint, key, chat, &mut on_text, &mut on_note) => r,
     };
     // Some servers quote the key back in their complaint.
     result.map_err(|e| scrub(e, key))
@@ -228,7 +388,13 @@ fn scrub(error: AssistError, key: Option<&str>) -> AssistError {
     }
 }
 
-async fn run(endpoint: &Endpoint, key: Option<&str>, chat: &Chat, on_text: &mut (impl FnMut(&str) + Send)) -> Result<Finish, AssistError> {
+async fn run(
+    endpoint: &Endpoint,
+    key: Option<&str>,
+    chat: &Chat,
+    on_text: &mut (impl FnMut(&str) + Send),
+    on_note: &mut (impl FnMut(String) + Send),
+) -> Result<Finish, AssistError> {
     if endpoint.model.is_empty() {
         return Err(AssistError::Invalid("No model is set. Choose one in Preferences, Assistant.".into()));
     }
@@ -236,20 +402,36 @@ async fn run(endpoint: &Endpoint, key: Option<&str>, chat: &Chat, on_text: &mut 
     if key.is_none() && (endpoint.kind == ProviderKind::Anthropic && !url.is_local()) {
         return Err(AssistError::NoKey);
     }
+    let info = match &endpoint.server {
+        Some(info) => info.clone(),
+        None => server::probe(endpoint, key).await,
+    };
+    let ollama = Ollama { context: info.context };
     let provider: &dyn Provider = match endpoint.kind {
         ProviderKind::Anthropic => &Anthropic,
         ProviderKind::OpenAiCompatible => &OpenAi,
     };
-    let request = provider.request(endpoint, key, chat);
-    let headers: Vec<(&str, &str)> = request.headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    let body = serde_json::to_vec(&request.body).map_err(|e| AssistError::Protocol(e.to_string()))?;
-    let mut response = http::post(&url, request.path, &headers, &body, endpoint.idle_timeout).await?;
+    let (url, mut request) = match info.ollama && endpoint.kind == ProviderKind::OpenAiCompatible {
+        true => (server::ollama_root(&url), ollama.request(endpoint, key, chat)?),
+        false => (url, provider.request(endpoint, key, chat)),
+    };
+    let mut response = send(&url, &request, endpoint.idle_timeout).await?;
+    // Not every server takes the request for a token count.
+    if matches!(response.status, 400 | 422) && request.body.as_object_mut().is_some_and(|b| b.remove("stream_options").is_some()) {
+        response = send(&url, &request, endpoint.idle_timeout).await?;
+    }
     if response.status != 200 {
         return Err(failure(&mut response, key.is_some()).await);
     }
+    // A server that ignores `stream` sends the whole answer as one body.
+    if response.content_type.starts_with("application/json") && request.path != "/api/chat" {
+        return whole(&mut response, provider, endpoint.kind, on_text).await;
+    }
 
-    let mut events = sse::Decoder::default();
+    let lines = request.path == "/api/chat";
+    let mut events = if lines { sse::Decoder::lines() } else { sse::Decoder::default() };
     let mut state = State::default();
+    let mut thinking = Thinking::default();
     let mut ended = false;
     while !state.done && !ended {
         let (batch, cut) = match response.chunk().await {
@@ -271,11 +453,17 @@ async fn run(endpoint: &Endpoint, key: Option<&str>, chat: &Chat, on_text: &mut 
                 break;
             }
             let value: Value = serde_json::from_str(&data).map_err(|e| AssistError::Protocol(e.to_string()))?;
-            let read = provider.event(&value, &mut state, &mut text);
+            let read = if lines { ollama.event(&value, &mut state, &mut text) } else { provider.event(&value, &mut state, &mut text) };
             if read.is_err() {
                 on_text(&text);
             }
             read?;
+        }
+        if endpoint.kind == ProviderKind::OpenAiCompatible {
+            text = thinking.feed(text);
+        }
+        if state.done || ended {
+            text.push_str(&thinking.finish());
         }
         if !text.is_empty() {
             on_text(&text);
@@ -284,7 +472,16 @@ async fn run(endpoint: &Endpoint, key: Option<&str>, chat: &Chat, on_text: &mut 
             return Err(e);
         }
     }
+    if let Some(note) = state.read.and_then(|read| cut_short(chat, read)) {
+        on_note(note);
+    }
+    // A server that finishes without `[DONE]` or a closing line.
+    let held = thinking.finish();
+    if !held.is_empty() {
+        on_text(&held);
+    }
     match state.finish {
+        _ if state.refused => Ok(Finish::Refused),
         Some(f) => Ok(f),
         // `[DONE]` without a reason is how a few servers finish.
         None if state.done && endpoint.kind == ProviderKind::OpenAiCompatible => Ok(Finish::Complete),
@@ -292,15 +489,78 @@ async fn run(endpoint: &Endpoint, key: Option<&str>, chat: &Chat, on_text: &mut 
     }
 }
 
-/// What a status other than 200 means.
-async fn failure(response: &mut http::Response, had_key: bool) -> AssistError {
+async fn read_body(response: &mut http::Response, most: usize) -> Vec<u8> {
     let mut body = Vec::new();
-    while body.len() < 64 * 1024 {
+    while body.len() < most {
         match response.chunk().await {
             Ok(Some(b)) => body.extend(b),
             _ => break,
         }
     }
+    body
+}
+
+/// An answer that came in one piece.
+async fn whole(
+    response: &mut http::Response,
+    provider: &dyn Provider,
+    kind: ProviderKind,
+    on_text: &mut (impl FnMut(&str) + Send),
+) -> Result<Finish, AssistError> {
+    let body = read_body(response, 4 * 1024 * 1024).await;
+    let value: Value = serde_json::from_slice(&body).map_err(|e| AssistError::Protocol(e.to_string()))?;
+    let mut state = State::default();
+    let mut text = String::new();
+    match kind {
+        ProviderKind::OpenAiCompatible => {
+            provider.event(&value, &mut state, &mut text)?;
+            let mut thinking = Thinking::default();
+            text = thinking.feed(text);
+            text.push_str(&thinking.finish());
+        }
+        ProviderKind::Anthropic => {
+            if !value["error"].is_null() {
+                return Err(AssistError::Server { status: 200, message: message_of(&value) });
+            }
+            let blocks = value["content"].as_array().into_iter().flatten();
+            text = blocks.filter_map(|b| b["text"].as_str()).collect();
+            let data = json!({"type": "message_delta", "delta": {"stop_reason": value["stop_reason"]}});
+            provider.event(&data, &mut state, &mut String::new())?;
+        }
+    }
+    on_text(&text);
+    match state.finish {
+        _ if state.refused => Ok(Finish::Refused),
+        Some(f) => Ok(f),
+        None => Err(AssistError::Cut),
+    }
+}
+
+async fn send(url: &http::Url, request: &Request, idle: Duration) -> Result<http::Response, AssistError> {
+    let headers: Vec<(&str, &str)> = request.headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let body = serde_json::to_vec(&request.body).map_err(|e| AssistError::Protocol(e.to_string()))?;
+    http::post(url, request.path, &headers, &body, idle).await
+}
+
+/// A warning when the server counted far fewer tokens than were sent.
+fn cut_short(chat: &Chat, read: u64) -> Option<String> {
+    let least = chat.bytes() / CUT_BYTES_PER_TOKEN;
+    (least > 1000 && read < least as u64).then(|| {
+        format!(
+            "The server read only {read} tokens of a request of about {}. It probably cut the request, so the answer may ignore the instructions or the schema. Raise the server's context length.",
+            chat.estimated_tokens()
+        )
+    })
+}
+
+/// What a status other than 200 means.
+async fn failure(response: &mut http::Response, had_key: bool) -> AssistError {
+    if let (300..=399, Some(to)) = (response.status, &response.location) {
+        // Not followed: the key belongs to the address it was saved for.
+        let message = format!("the address moved to {to}. If that is right, put it in Preferences, Assistant.");
+        return AssistError::Server { status: response.status, message };
+    }
+    let body = read_body(response, 64 * 1024).await;
     let message = match serde_json::from_slice::<Value>(&body) {
         Ok(v) => message_of(&v),
         Err(_) => String::from_utf8_lossy(&body).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(),

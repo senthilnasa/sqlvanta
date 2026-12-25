@@ -40,7 +40,7 @@
       {
         "@type": "Question",
         "name": "How do I run a query in SQLvanta?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Press Ctrl+Enter to run the statement at the cursor, or Ctrl+Shift+Enter to run the whole script. Press Esc to cancel a running query and Ctrl+Shift+F to format." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Press Ctrl+Enter to run the statement at the cursor, or Ctrl+Shift+Enter to run the whole script. Press Esc to cancel a running query and F12 to format." }
       },
       {
         "@type": "Question",
@@ -169,6 +169,7 @@
         <a href="#admin">Administration</a>
         <a href="#nosql">MongoDB &amp; Redis</a>
         <a href="#assistant">AI Assistant</a>
+        <a href="#mcp">AI Apps (MCP)</a>
         <a href="#cli">Command Line</a>
 
         <div class="toc-section">Reference</div>
@@ -213,8 +214,8 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
-          <li><strong>TLS modes</strong> — disabled, preferred, verify CA or verify identity, with a custom CA file.</li>
-          <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with trust-on-first-use host-key checking. Servers can be imported from <code>~/.ssh/config</code>.</li>
+          <li><strong>TLS modes</strong> — disabled, preferred (may fall back to plain text), required, verify CA or verify identity, with a custom CA file. Token and LDAP sign-in need one of the verify modes, except on this computer.</li>
+          <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from <code>~/.ssh/config</code>.</li>
           <li><strong>Sign-in methods</strong> — LDAP/PAM, Kerberos (PostgreSQL), Windows accounts and NTLM (SQL Server, on Windows), AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</li>
           <li><strong>Team connections</strong> — share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</li>
           <li><strong>Oracle</strong> — install the free 64-bit <a href="https://www.oracle.com/database/technologies/instant-client/downloads.html" rel="noopener" target="_blank" style="color:var(--brand-primary)">Oracle Instant Client</a> (Basic or Basic Light) and set its folder in <strong>Tools → Preferences → Others</strong> or in <code>SQLVANTA_ORACLE_CLIENT</code>. No other database needs extra software.</li>
@@ -232,7 +233,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <p>Syntax highlighting, line numbers, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         <h3>Running SQL</h3>
         <p>Run the statement at the cursor with <kbd>F9</kbd>, the selection with <kbd>Ctrl+F9</kbd> or everything with <kbd>Shift+F9</kbd>. <kbd>F8</kbd> runs a query and lets you edit its result. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
-        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
+        <p>Cancel a running query with <kbd>Esc</kbd>; a statement timeout (on every SQL engine) and row limit apply. Before running, SQLvanta asks for confirmation on <code>DROP</code>/<code>TRUNCATE</code> and on <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
         <h3>Formatting, EXPLAIN, history</h3>
         <p>Format with <kbd>F12</kbd>. EXPLAIN shows a plan tree that flags full table scans (JSON plans on MySQL and PostgreSQL). Query history is searchable; open and save <code>.sql</code> files; work in multiple tabs, which warn before closing with unsaved changes.</p>
         <h3>Snippets</h3>
@@ -247,8 +248,8 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
           <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</li>
-          <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</li>
-          <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert/ignore/replace/upsert modes; new tables get detected types.</li>
+          <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX. For spreadsheets, CSV export can keep text that starts with <code>= + - @</code> from running as a formula by putting an apostrophe in front; it is on in the "Excel friendly" preset and in "TSV (for Excel)" copy. The apostrophe is part of the file, so importing it again keeps it.</li>
+          <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite; new tables get detected types.</li>
           <li><strong>Data search</strong> — find a value across databases, tables and columns.</li>
           <li><strong>Test-data generator</strong> — names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</li>
         </ul>
@@ -260,7 +261,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Object browser</strong> with a filter, multiple selection, drag and drop and right-click menus: databases/schemas, tables, views, procedures, functions, triggers and events.</li>
           <li><strong>Visual table designer</strong> — columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when <code>ALTER TABLE</code> can't make the change.</li>
-          <li><strong>Create, alter, rename, duplicate, truncate and drop</strong> tables and databases; edit views, routines, triggers and events as SQL.</li>
+          <li><strong>Create, alter, rename, duplicate, truncate and drop</strong> tables; rename, truncate, empty and drop databases on MySQL/MariaDB and SQL Server and schemas on PostgreSQL (altering a database is MySQL/MariaDB only); create and edit views, routines, triggers and events as SQL.</li>
         </ul>
       </section>
 
@@ -294,10 +295,12 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Users and privileges</strong> — create, clone, rename, drop, limits, grant and revoke, down to columns and routines. Users, roles and permissions on PostgreSQL, SQL Server and Oracle too, with the SQL shown first.</li>
           <li><strong>Process list</strong> — auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).</li>
-          <li><strong>Server dashboard</strong> — live queries/s, connections, traffic and buffer-pool hit-ratio charts, plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
+          <li><strong>Server dashboard</strong> — live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
           <li><strong>Backup</strong> to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle. <strong>Restore</strong> with progress and a report of failed statements.</li>
-          <li><strong>Scheduled jobs</strong> — backups with retention, data synchronization, imports, and queries mailed as reports; in the app, through Windows Task Scheduler, or with <code>sqlvanta-cli job run</code>.</li>
+          <li><strong>Scheduled jobs</strong> — backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows); in the app, through Windows Task Scheduler, or with <code>sqlvanta-cli job run</code>.</li>
           <li><strong>SQLite</strong> — online file backup and restore.</li>
+          <li><strong>Copy tables or a database</strong> — to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server and SQLite.</li>
+          <li><strong>Table diagnostics</strong> — check, analyze, optimize, vacuum or rebuild, as the engine has them, on every SQL engine.</li>
           <li><strong>Schema synchronization</strong>, <strong>data synchronization</strong> and <strong>visual data compare</strong> between servers of the same type.</li>
         </ul>
       </section>
@@ -319,7 +322,22 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="assistant">
         <h2>AI Assistant</h2>
         <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL and suggests indexes.</p>
-        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names of the tables and columns involved. Sample rows are sent only if you allow it. The assistant never runs SQL by itself.</p>
+        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs SQL by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
+        <h3>Provider and model</h3>
+        <ul>
+          <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer only. A key is sent only to the address it was saved for.</li>
+          <li>The list beside <strong>Model</strong> is read from the server; you can also type a name.</li>
+          <li>Ollama is used through its own API, with a context sized to the request and no larger than the model's. When a request does not fit, the schema is shortened and the panel says so. Other servers are asked how many tokens they read, and you are warned when that is far too few.</li>
+          <li>Set <code>HTTPS_PROXY</code> and <code>NO_PROXY</code> to use a proxy (<code>http://</code> proxies). Certificates from the operating system's store are trusted, as for an internal gateway.</li>
+        </ul>
+        <h3>In the panel</h3>
+        <ul>
+          <li><strong>Fix with AI</strong> beside a failed statement in Messages, and <strong>Explain table with AI</strong> in the object browser, open the panel ready to send.</li>
+          <li><strong>Tables</strong> lets you pick tables to describe whatever you ask. The size of the schema that goes along is set in the preferences.</li>
+          <li>The last exchange always goes along, shortened if it is very long; older ones while they fit.</li>
+          <li>A failed question stays in the box. <strong>Retry</strong> sends the same request again, <strong>Regenerate</strong> asks for another answer.</li>
+          <li>Each query tab keeps its conversation across restarts, in the session file next to the tab's SQL (it may contain data; never the key). It is not put in a session you save elsewhere. <strong>New chat</strong> forgets it.</li>
+        </ul>
       </section>
 
       <!-- CLI -->
@@ -327,15 +345,48 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <h2>Command Line</h2>
         <p><code>sqlvanta-cli</code> ships next to the app and works on URLs or on saved connections by name.</p>
         <pre>sqlvanta-cli test   "mysql://root@127.0.0.1:3306/"          # version, TLS, latency
-sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv
+sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv   # MongoDB: jsonl only; Redis: no --format
 sqlvanta-cli query  "Production" -f report.sql --format json     # a saved connection by name
 sqlvanta-cli dump   "mysql://root@db/" shop crm -o nightly.sql.gz
 sqlvanta-cli restore "mysql://root@staging/" nightly.sql.gz --database shop_copy
-sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql
-sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers
+sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &gt; sync.sql    # --exit-code: 1 if different, 2 on error
+sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli job list                                       # scheduled jobs of the app
-sqlvanta-cli job run "Nightly backup"</pre>
+sqlvanta-cli job run "Nightly backup"
+sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
+sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password of the job's mail
+sqlvanta-cli job forget-password "Production"</pre>
         <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
+        <p>A job that runs without you takes each password from the operating system's credential store (<code>job set-password</code> and <code>job set-mail-password</code>, or <strong>Unattended passwords</strong> in the job editor) or from an environment variable named in the job. This is also needed for a scheduled job on a team connection, which the app otherwise refuses to save.</p>
+      </section>
+
+      <!-- AI apps -->
+      <section id="mcp">
+        <h2>AI Apps (MCP)</h2>
+        <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that Claude Desktop, Claude Code, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, in <strong>Preferences &gt; AI apps</strong> or on the command line:</p>
+        <pre>sqlvanta-cli mcp allow "Production"            # read only
+sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp deny "Scratch"                # stops working at once
+sqlvanta-cli mcp list
+sqlvanta-cli job set-password "Production"     # the server never asks for a password</pre>
+        <h3>Setting up an app</h3>
+        <p><code>sqlvanta-cli mcp config</code> and the preferences page give the text with the right path. Claude Code:</p>
+        <pre>claude mcp add sqlvanta -- sqlvanta-cli mcp</pre>
+        <p>Claude Desktop (<code>claude_desktop_config.json</code>) and Cursor (<code>mcp.json</code>):</p>
+        <pre>{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
+        <p>VS Code (<code>.vscode/mcp.json</code>):</p>
+        <pre>{ "servers": { "sqlvanta": { "type": "stdio", "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
+        <p>The tools list connections, databases and tables, describe tables, show definitions, search names, run queries and explain them, and, only for connections with write access, change data or schema. Results are limited to 200 rows by default (5,000 at most) and about 200 KB, values to 4,000 characters, and calls to 30 seconds by default (300 at most). MongoDB and Redis are read only.</p>
+        <h3>Security notes</h3>
+        <ul>
+          <li>What a tool returns goes to the AI app and its model. Allow only connections whose data may go there.</li>
+          <li>Text stored in a database can try to instruct the model. Results are marked as data, but keep your app's confirmation of tool calls on, above all for <code>execute</code>.</li>
+          <li>Queries are one checked statement, run in a read-only transaction on the server (MySQL, MariaDB, PostgreSQL, Oracle) that is rolled back; SQLite files are opened read only. SQL Server has no read-only transaction, so everything is rolled back, which does not undo what leaves the transaction. A database user that may only read is the strongest protection.</li>
+          <li>A connection marked read-only is never writable. Write access is as wide as the database user's rights.</li>
+          <li>Passwords, host names and connection strings are not put into results or errors, except where they are data in your tables. SSH servers with unknown keys are refused.</li>
+          <li>An AI app that can also run commands or edit files on your computer could change the list of allowed connections (<code>mcp.json</code> in the data folder), as you could.</li>
+          <li>What was run is kept in <code>mcp-activity.jsonl</code> in the data folder, without passwords. No network port is opened.</li>
+        </ul>
       </section>
 
       <!-- Shortcuts -->
@@ -357,6 +408,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
             <tr><td>Create or alter a table</td><td><kbd>F4</kbd> / <kbd>F6</kbd></td></tr>
             <tr><td>Indexes, foreign keys</td><td><kbd>F7</kbd> / <kbd>F10</kbd></td></tr>
             <tr><td>Rename, drop, empty the selected object</td><td><kbd>F2</kbd> / <kbd>Del</kbd> / <kbd>Shift+Del</kbd></td></tr>
+            <tr><td>Bookmark a line, next, previous</td><td><kbd>Ctrl+F2</kbd> / <kbd>Ctrl+F3</kbd> / <kbd>Ctrl+Shift+F3</kbd></td></tr>
             <tr><td>Refresh the object browser</td><td><kbd>F5</kbd></td></tr>
             <tr><td>Filter the object browser</td><td><kbd>Ctrl+Shift+B</kbd></td></tr>
             <tr><td>Backup, run a script, export data</td><td><kbd>Ctrl+Alt+E</kbd> / <kbd>Ctrl+Shift+Q</kbd> / <kbd>Ctrl+Alt+C</kbd></td></tr>
@@ -383,6 +435,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
             <tr><td><code>SQLVANTA_PASSWORD_&lt;n&gt;</code></td><td>Password for the n-th entry of <code>SQLVANTA_CONNECTIONS</code>.</td></tr>
             <tr><td><code>SQLVANTA_PASSWORD</code></td><td>Password for CLI targets.</td></tr>
             <tr><td><code>SQLVANTA_MASTER_PASSWORD</code></td><td>Vault master password for the CLI (otherwise prompted).</td></tr>
+            <tr><td><code>SQLVANTA_ORACLE_CLIENT</code></td><td>Folder of the Oracle Instant Client.</td></tr>
             <tr><td><code>RUST_LOG</code></td><td>Log level (<code>info</code>, <code>debug</code>, …). The app also writes <code>sqlvanta.log</code> in the data folder.</td></tr>
             <tr><td><code>SQLVANTA_SCREENSHOT</code></td><td>Save one rendered frame as PNG and exit (startup checks and documentation).</td></tr>
           </tbody>
@@ -430,6 +483,9 @@ sqlvanta-cli job run "Nightly backup"</pre>
           <li>SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it finishes or is cancelled.</li>
           <li>Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call <code>sqlvanta-cli job run</code> from cron.</li>
           <li>Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.</li>
+          <li>Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.</li>
+          <li>SQL Server results are paged for a single SELECT with its own ORDER BY.</li>
+          <li>Copying tables or a database is not available for Oracle.</li>
           <li>Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.</li>
           <li>MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no types; use JSON to keep them.</li>
           <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.</li>
@@ -484,7 +540,7 @@ sqlvanta-cli job run "Nightly backup"</pre>
           </details>
           <details>
             <summary>Can I connect through an SSH tunnel?</summary>
-            <p>Yes. SSH tunnels work with a password, a private key or an SSH agent, and through jump hosts, with trust-on-first-use host-key checking. The agent itself is not forwarded.</p>
+            <p>Yes. SSH tunnels work with a password, a private key or an SSH agent, and through jump hosts, with host keys you confirm on first use. The agent itself is not forwarded.</p>
           </details>
           <details>
             <summary>How do I report a bug or request a feature?</summary>

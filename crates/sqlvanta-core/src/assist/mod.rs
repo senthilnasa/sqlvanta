@@ -10,13 +10,15 @@ mod http;
 mod prompts;
 mod provider;
 mod redact;
+mod server;
 mod sse;
 
 pub use context::{build_schema, render_samples, Schema, SchemaContext, TableFk, TableInfo, MAX_SCHEMA_CHARS};
-pub use gather::{read_plan, read_samples, read_schema};
-pub use prompts::{compose, explainable, plan_text, user_message, Action, Inputs, Materials, Prepared, Turn, MAX_PART_CHARS};
-pub use provider::{stream, Chat, Endpoint, Finish, Message, Role};
+pub use gather::{read_indexes, read_plan, read_samples, read_schema};
+pub use prompts::{compose, explainable, plan_text, user_message, Action, Fit, Inputs, Materials, Prepared, Turn, MAX_PART_CHARS};
+pub use provider::{stream, stream_noted, Chat, Endpoint, Finish, Message, Role};
 pub use redact::Redactor;
+pub use server::{list_models, preselect, probe, ServerInfo};
 pub use tokio_util::sync::CancellationToken;
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,14 @@ pub const ANTHROPIC_MODEL: &str = "claude-opus-5-6";
 /// A local Ollama server.
 pub const OPENAI_URL: &str = "http://localhost:11434/v1";
 pub const OPENAI_MODEL: &str = "llama3.2";
+/// Addresses of common compatible servers, to start from.
+pub const ADDRESS_PRESETS: [(&str, &str); 5] = [
+    ("Ollama", OPENAI_URL),
+    ("LM Studio", "http://localhost:1234/v1"),
+    ("OpenAI", "https://api.openai.com/v1"),
+    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    ("Azure OpenAI (put your resource name in)", "https://YOUR-RESOURCE.openai.azure.com/openai/v1"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +70,8 @@ pub struct AssistConfig {
     pub share_schema: bool,
     /// Send a few rows of the tables a request is about.
     pub share_samples: bool,
+    /// Most characters of schema in a request; 0 = chosen by where it goes.
+    pub schema_chars: usize,
 }
 
 impl Default for AssistConfig {
@@ -72,6 +84,7 @@ impl Default for AssistConfig {
             openai_url: OPENAI_URL.into(),
             share_schema: true,
             share_samples: false,
+            schema_chars: 0,
         }
     }
 }
@@ -106,6 +119,16 @@ impl AssistConfig {
     /// The host requests go to, or why the address cannot be used.
     pub fn host(&self) -> Result<String, AssistError> {
         http::Url::parse(&self.endpoint().url).map(|u| u.authority())
+    }
+
+    /// Most characters of schema in a request: more for a hosted model,
+    /// which reads far more than a local one.
+    pub fn schema_limit(&self) -> usize {
+        match self.schema_chars {
+            0 if self.is_local() => MAX_SCHEMA_CHARS,
+            0 => 4 * MAX_SCHEMA_CHARS,
+            n => n.clamp(2_000, 400_000),
+        }
     }
 
     pub fn is_local(&self) -> bool {
@@ -155,6 +178,13 @@ mod tests {
         let c = AssistConfig::default();
         assert!(!c.enabled && !c.share_samples && c.share_schema);
         assert_eq!(c.anthropic_model, "claude-opus-5-6");
+    }
+
+    #[test]
+    fn the_presets_are_usable_addresses() {
+        for (name, url) in ADDRESS_PRESETS {
+            assert!(http::Url::parse(url).is_ok(), "{name}");
+        }
     }
 
     #[test]

@@ -56,6 +56,7 @@ use crate::profile::{ConnectionProfile, EngineKind, SslMode};
 use crate::sql::classify::{is_batch_read_only, leading_keywords};
 use crate::sql::ident::{validate_data_type, validate_ident};
 use crate::sql::split_statements;
+use crate::sql::text::tsql_outer;
 use crate::{Error, Result};
 
 pub(crate) type MsClient = Client<Compat<TcpStream>>;
@@ -113,7 +114,7 @@ enum Enc {
 fn encryption_for(mode: SslMode) -> Enc {
     match mode {
         SslMode::Disabled => Enc::Off,
-        SslMode::Preferred => Enc::TrustAll,
+        SslMode::Preferred | SslMode::Required => Enc::TrustAll,
         SslMode::VerifyCa | SslMode::VerifyIdentity => Enc::Verify,
     }
 }
@@ -133,7 +134,9 @@ fn auth_method(p: &ConnectionProfile, secret: &str) -> AuthMethod {
 fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     let p = &link.profile;
     let mut cfg = Config::new();
-    cfg.host(p.host.trim());
+    // The name the certificate must carry: the real server, also through a
+    // tunnel. The TCP connection is made separately, see `address`.
+    cfg.host(p.endpoint().0);
     cfg.port(p.port);
     let db = p.first_database();
     if !db.is_empty() {
@@ -141,6 +144,10 @@ fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     }
     cfg.authentication(auth_method(p, secret));
     cfg.application_name("SQLvanta");
+    // `connect_timeout` and the statement timeout of the settings apply. The
+    // driver's own limit would end every query that is silent for 30 seconds.
+    cfg.handshake_timeout(None);
+    cfg.command_timeout(None);
     match enc {
         Enc::Off => cfg.encryption(EncryptionLevel::NotSupported),
         Enc::TrustAll => {
@@ -158,12 +165,21 @@ fn build_config(link: &Link, secret: &str, enc: Enc) -> Config {
     cfg
 }
 
+/// Where to open the TCP connection.
+fn address(p: &ConnectionProfile) -> (String, u16) {
+    let host = match p.host.trim() {
+        "." => "localhost",
+        h => h,
+    };
+    (host.to_string(), p.port)
+}
+
 async fn connect_once(link: &Link, enc: Enc) -> std::result::Result<MsClient, OpenErr> {
     let secret = crate::auth::secret(&link.profile, &link.password).await.map_err(OpenErr::Auth)?;
     let cfg = build_config(link, &secret, enc);
-    let addr = cfg.get_addr();
+    let addr = address(&link.profile);
     let work = async {
-        let tcp = TcpStream::connect(&addr).await.map_err(|e| OpenErr::Tcp(e.to_string()))?;
+        let tcp = TcpStream::connect((addr.0.as_str(), addr.1)).await.map_err(|e| OpenErr::Tcp(e.to_string()))?;
         let _ = tcp.set_nodelay(true);
         Client::connect(cfg, tcp.compat_write()).await.map_err(OpenErr::Tds)
     };
@@ -265,6 +281,7 @@ fn make_link(profile: &ConnectionProfile, password: Option<&str>) -> Link {
 
 impl MsSession {
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
+        crate::init_tls();
         profile.validate()?;
         let link = make_link(profile, password);
         let started = Instant::now();
@@ -279,6 +296,7 @@ impl MsSession {
     }
 
     pub async fn connect(profile: ConnectionProfile, password: Option<&str>) -> Result<Self> {
+        crate::init_tls();
         profile.validate()?;
         let link = make_link(&profile, password);
         let (mut client, tls) = open(&link).await?;
@@ -297,6 +315,7 @@ impl MsSession {
             link: self.link.clone(),
             timeout: (timeout_secs > 0).then(|| Duration::from_secs(timeout_secs)),
             broken: false,
+            describe_results: false,
         })
     }
 
@@ -331,6 +350,8 @@ pub struct MsConn {
     link: Arc<Link>,
     timeout: Option<Duration>,
     broken: bool,
+    /// Look up which table columns query results come from.
+    pub(crate) describe_results: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -695,6 +716,20 @@ pub(crate) fn split_batches(script: &str) -> Vec<Batch> {
     out
 }
 
+/// The batch at byte `cursor` when it defines a view, procedure, function or
+/// trigger.
+pub(crate) fn module_batch_at(script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
+    let b = split_batches(script).into_iter().take_while(|b| b.start <= cursor).last()?;
+    let w = leading_keywords(&b.sql, 4);
+    let kind = match w.first().map(String::as_str) {
+        Some("CREATE") if w.get(1).is_some_and(|x| x == "OR") => w.get(3),
+        Some("CREATE" | "ALTER") => w.get(1),
+        _ => None,
+    };
+    let module = matches!(kind.map(String::as_str), Some("VIEW" | "PROC" | "PROCEDURE" | "FUNCTION" | "TRIGGER"));
+    module.then_some(crate::sql::splitter::Statement { sql: b.sql, start: b.start, end: b.end, line: b.line })
+}
+
 fn is_comment_only(text: &str) -> bool {
     let mut rest = text.trim_start();
     loop {
@@ -728,6 +763,11 @@ fn qualified(db: &str, table: &str) -> String {
 }
 
 /// `(schema, name)` of an API object name.
+/// `nvarchar(20)` -> `nvarchar`.
+fn base_type(data_type: &str) -> String {
+    data_type.split('(').next().unwrap_or_default().trim().to_ascii_lowercase()
+}
+
 fn split_obj(name: &str) -> (String, String) {
     match name.split_once('.') {
         Some((sch, t)) => (sch.to_string(), t.to_string()),
@@ -1091,6 +1131,18 @@ impl MsConn {
         }
     }
 
+    /// SQL Server has no read-only session, so what a read-only connection
+    /// sends runs in a transaction that is rolled back.
+    async fn run_rolled_back(&mut self, sql: &str, row_limit: usize, cancel: &CancelToken) -> (Vec<ResultSet>, u64, Option<Error>) {
+        if let Err(e) = self.exec("BEGIN TRANSACTION").await {
+            return (Vec::new(), 0, Some(e));
+        }
+        let (sets, affected, err) = self.run_batch(sql, row_limit, cancel).await;
+        // A failed batch may have ended the transaction already.
+        let ended = if self.broken { Ok(()) } else { self.exec("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await };
+        (sets, affected, err.or(ended.err()))
+    }
+
     /// Execute a script: batches separated by `GO` lines, each sent as one
     /// batch with all of its result sets collected.
     pub async fn execute_script(
@@ -1132,9 +1184,17 @@ impl MsConn {
                         0,
                         Some(Error::invalid("This connection is read-only: only SELECT, SHOW, DESCRIBE and EXPLAIN are allowed")),
                     )
+                } else if opts.read_only {
+                    self.run_rolled_back(&b.sql, opts.row_limit, cancel).await
                 } else {
                     self.run_batch(&b.sql, opts.row_limit, cancel).await
                 };
+                let mut sets = sets;
+                if self.describe_results && err.is_none() {
+                    if let Some(first) = sets.first_mut() {
+                        self.describe(&b.sql, first).await;
+                    }
+                }
                 outcome.duration = started.elapsed();
                 outcome.result_sets = sets;
                 outcome.affected_rows = affected;
@@ -1158,6 +1218,61 @@ impl MsConn {
             }
         }
         out
+    }
+
+    /// Fill the source table and key of the result columns of `sql`, so the
+    /// result can be edited. Best effort: what the server cannot describe
+    /// (temporary tables, dynamic SQL) stays read-only. Only tables whose
+    /// whole key is in the result get the information.
+    async fn describe(&mut self, sql: &str, set: &mut ResultSet) {
+        // After a `USE` the names could resolve in another database.
+        if tsql_outer(sql).iter().any(|w| w.0 == "USE") {
+            return;
+        }
+        // The function reports errors as rows; the procedure would raise them
+        // and could end the user's transaction.
+        let query = "SELECT is_hidden, name, source_database, source_schema, source_table, source_column, \
+                     is_computed_column, is_identity_column, is_nullable, error_number, source_server \
+                     FROM sys.dm_exec_describe_first_result_set(@P1, NULL, 1) ORDER BY is_hidden, column_ordinal";
+        let Ok(rows) = self.fetch(query, &[Param::Text(sql.to_string())]).await else { return };
+        let visible = rows.iter().take_while(|r| !flag(r, 0)).count();
+        let same_shape = visible == set.columns.len() && set.columns.iter().zip(&rows).all(|(c, r)| c.name == s(r, 1));
+        if !same_shape || rows.iter().any(|r| opt(r, 9).is_some()) {
+            return;
+        }
+        // (database, schema, table) of a local table column.
+        let table_of = |r: &[Cell]| (opt(r, 10).is_none() && opt(r, 5).is_some()).then(|| (s(r, 2), s(r, 3), s(r, 4)));
+        let mut tables: Vec<(String, String, String)> = rows[..visible].iter().filter_map(|r| table_of(r)).collect();
+        tables.sort();
+        tables.dedup();
+        for table in tables {
+            let of_table: Vec<usize> = (0..rows.len()).filter(|&i| table_of(&rows[i]).as_ref() == Some(&table)).collect();
+            // A column that occurs twice (the server adds the keys as hidden
+            // columns) means the table is joined to itself: no telling which
+            // row a value belongs to.
+            let mut names: Vec<String> = of_table.iter().map(|&i| s(&rows[i], 5)).collect();
+            names.sort();
+            if names.windows(2).any(|w| w[0] == w[1]) {
+                continue;
+            }
+            let (db, schema, name) = table;
+            let api_name = display_name(&schema, &name);
+            let Ok(keys) = self.primary_key(&db, &api_name).await else { continue };
+            let columns: Vec<usize> = of_table.into_iter().filter(|&i| i < visible && !flag(&rows[i], 6)).collect();
+            if keys.is_empty() || !keys.iter().all(|k| columns.iter().any(|&i| s(&rows[i], 5) == *k)) {
+                continue;
+            }
+            for i in columns {
+                let (r, m) = (&rows[i], &mut set.columns[i]);
+                m.schema = db.clone();
+                m.table = name.clone();
+                m.org_table = api_name.clone();
+                m.org_name = s(r, 5);
+                m.primary_key = keys.contains(&m.org_name);
+                m.auto_increment = flag(r, 7);
+                m.not_null = !flag(r, 8);
+            }
+        }
     }
 
     pub async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {
@@ -1410,6 +1525,10 @@ impl MsConn {
     pub async fn browse(&mut self, req: &BrowseRequest) -> Result<Page> {
         let key_columns = self.primary_key(&req.db, &req.table).await?;
         let (sql, params) = browse_select_sql(req, &key_columns);
+        // The typed filter is SQL, and this server takes several statements.
+        if self.link.profile.read_only && !is_batch_read_only(&sql) {
+            return Err(Error::invalid("This connection is read-only: the filter may not change data"));
+        }
         let mut result = self.query_set(&sql, &params, 0).await?;
         let (w, p) = browse_where(req);
         let count_sql = format!("SELECT COUNT_BIG(*) FROM {}{w}", qualified(&req.db, &req.table));
@@ -1448,9 +1567,10 @@ impl MsConn {
         nested: bool,
     ) -> Result<ApplyReport> {
         // Build everything first so that invalid input never opens a transaction.
+        let columns = if whole_row { self.columns(db, table).await? } else { Vec::new() };
         let mut built = Vec::with_capacity(changes.len());
         for ch in changes {
-            built.push(change_sql(db, table, ch, whole_row)?);
+            built.push(change_sql(db, table, ch, whole_row, &columns)?);
         }
         // With IMPLICIT_TRANSACTIONS on, BEGIN can count twice.
         let (begin, commit, rollback) = if nested {
@@ -1570,6 +1690,35 @@ impl MsConn {
         let _ = query_only;
         let id = i32::try_from(id).map_err(|_| Error::invalid("Invalid session id"))?;
         self.exec(&format!("KILL {id}")).await
+    }
+
+    /// Server properties, then the settings in use from `sys.configurations`.
+    pub async fn variables(&mut self) -> Result<Vec<(String, String)>> {
+        const PROPERTIES: [&str; 10] = [
+            "ServerName",
+            "MachineName",
+            "Edition",
+            "ProductVersion",
+            "ProductLevel",
+            "Collation",
+            "IsClustered",
+            "IsHadrEnabled",
+            "IsIntegratedSecurityOnly",
+            "IsFullTextInstalled",
+        ];
+        let properties = PROPERTIES
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("SELECT {i} AS o, N'{p}' AS name, CAST(SERVERPROPERTY(N'{p}') AS nvarchar(256)) AS value"))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let sql = format!(
+            "SELECT name, value FROM ({properties} UNION ALL \
+             SELECT {}, name, CAST(value_in_use AS nvarchar(256)) FROM sys.configurations) AS v ORDER BY o, name",
+            PROPERTIES.len()
+        );
+        let rows = self.fetch(&sql, &[]).await?;
+        Ok(rows.iter().map(|r| (s(r, 0), s(r, 1))).collect())
     }
 
     /// A few server counters for dashboards, as `(name, value)`.
@@ -1827,7 +1976,16 @@ fn value_sql(v: &Cell, param: impl FnOnce() -> usize) -> Result<String> {
 }
 
 /// SQL, parameters and the column name of each parameter (for previews).
-fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Result<(String, Vec<Param>, Vec<String>)> {
+/// `columns` are those of a table without a key (else empty). Strings are
+/// compared byte for byte, as `=` follows the collation and ignores trailing
+/// spaces; a `real` against a `real`, or the number read from it never matches.
+fn change_sql(
+    db: &str,
+    table: &str,
+    change: &RowChange,
+    whole_row: bool,
+    columns: &[ColumnInfo],
+) -> Result<(String, Vec<Param>, Vec<String>)> {
     let t = qualified(db, table);
     let mut params: Vec<Param> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -1838,6 +1996,7 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
     };
     fn where_of(
         key: &[(String, Cell)],
+        columns: &[ColumnInfo],
         params: &mut Vec<Param>,
         add: &mut dyn FnMut(&mut Vec<Param>, &str, &Cell) -> usize,
     ) -> Result<String> {
@@ -1851,7 +2010,14 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
                 parts.push(format!("{q} IS NULL"));
             } else {
                 let n = add(params, c, v);
-                parts.push(format!("{q} = @P{n}"));
+                let data_type = columns.iter().find(|k| k.name == *c).map(|k| base_type(&k.data_type)).unwrap_or_default();
+                parts.push(match data_type.as_str() {
+                    "char" | "varchar" | "nchar" | "nvarchar" | "text" | "ntext" | "sysname" | "xml" => {
+                        format!("CONVERT(varbinary(max), CONVERT(nvarchar(max), {q})) = CONVERT(varbinary(max), @P{n})")
+                    }
+                    "real" => format!("{q} = CAST(@P{n} AS real)"),
+                    _ => format!("{q} = @P{n}"),
+                });
             }
         }
         Ok(parts.join(" AND "))
@@ -1877,11 +2043,11 @@ fn change_sql(db: &str, table: &str, change: &RowChange, whole_row: bool) -> Res
             for (c, v) in set {
                 assigns.push(format!("{} = {}", qi(c), value_sql(v, || add(&mut params, c, v))?));
             }
-            let w = where_of(key, &mut params, &mut add)?;
+            let w = where_of(key, columns, &mut params, &mut add)?;
             format!("UPDATE {}{t} SET {} WHERE {w}", if whole_row { "TOP (1) " } else { "" }, assigns.join(", "))
         }
         RowChange::Delete { key } => {
-            let w = where_of(key, &mut params, &mut add)?;
+            let w = where_of(key, columns, &mut params, &mut add)?;
             format!("DELETE {}FROM {t} WHERE {w}", if whole_row { "TOP (1) " } else { "" })
         }
     };
@@ -1965,7 +2131,7 @@ fn inline_params(sql: &str, literals: &[String]) -> String {
 fn preview_sql(db: &str, table: &str, changes: &[RowChange], whole_row: bool, numeric: &[String]) -> String {
     let mut out = String::new();
     for ch in changes {
-        if let Ok((sql, params, names)) = change_sql(db, table, ch, whole_row) {
+        if let Ok((sql, params, names)) = change_sql(db, table, ch, whole_row, &[]) {
             let lits: Vec<String> = params.iter().zip(&names).map(|(p, n)| ms_literal(p, numeric.contains(n))).collect();
             out.push_str(&inline_params(&sql, &lits));
             out.push_str(";\n");
@@ -2513,6 +2679,14 @@ mod tests {
     }
 
     #[test]
+    fn the_driver_does_not_end_long_queries() {
+        let profile = ConnectionProfile { engine: EngineKind::SqlServer, host: "db".into(), ..Default::default() };
+        let link = Link { profile, password: Zeroizing::new(String::new()) };
+        let cfg = build_config(&link, "", Enc::TrustAll);
+        assert_eq!((cfg.get_command_timeout(), cfg.get_handshake_timeout()), (None, None));
+    }
+
+    #[test]
     fn go_separator_detection() {
         assert_eq!(go_line("GO"), Some(1));
         assert_eq!(go_line("  go  "), Some(1));
@@ -2653,15 +2827,16 @@ mod tests {
                 set: vec![("name".into(), Cell::Text("x".into()))],
             },
             true,
+            &[],
         )
         .unwrap();
         assert_eq!(sql, "UPDATE TOP (1) [d].[dbo].[t] SET [name] = @P1 WHERE [id] = @P2 AND [n] IS NULL");
         assert_eq!(p.len(), 2);
         assert_eq!(names, vec!["name", "id"]);
 
-        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, false).unwrap();
+        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, false, &[]).unwrap();
         assert_eq!(sql, "DELETE FROM [d].[dbo].[t] WHERE [a] = @P1");
-        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, true).unwrap();
+        let (sql, ..) = change_sql("d", "t", &RowChange::Delete { key: vec![("a".into(), Cell::Int(1))] }, true, &[]).unwrap();
         assert_eq!(sql, "DELETE TOP (1) FROM [d].[dbo].[t] WHERE [a] = @P1");
 
         let (sql, p, _) = change_sql(
@@ -2669,13 +2844,14 @@ mod tests {
             "t",
             &RowChange::Insert { values: vec![("a".into(), Cell::Text("1".into())), ("b]".into(), Cell::Null)] },
             false,
+            &[],
         )
         .unwrap();
         assert_eq!(sql, "INSERT INTO [d].[dbo].[t] ([a], [b]]]) VALUES (@P1, NULL)");
         assert_eq!(p.len(), 1);
-        let (sql, ..) = change_sql("d", "t", &RowChange::Insert { values: vec![] }, false).unwrap();
+        let (sql, ..) = change_sql("d", "t", &RowChange::Insert { values: vec![] }, false, &[]).unwrap();
         assert_eq!(sql, "INSERT INTO [d].[dbo].[t] DEFAULT VALUES");
-        assert!(change_sql("d", "t", &RowChange::Delete { key: vec![] }, false).is_err());
+        assert!(change_sql("d", "t", &RowChange::Delete { key: vec![] }, false, &[]).is_err());
     }
 
     #[test]
@@ -2881,6 +3057,7 @@ mod tests {
     fn ssl_mode_mapping() {
         assert!(encryption_for(SslMode::Disabled) == Enc::Off);
         assert!(encryption_for(SslMode::Preferred) == Enc::TrustAll);
+        assert!(encryption_for(SslMode::Required) == Enc::TrustAll);
         assert!(encryption_for(SslMode::VerifyCa) == Enc::Verify);
         assert!(encryption_for(SslMode::VerifyIdentity) == Enc::Verify);
     }
