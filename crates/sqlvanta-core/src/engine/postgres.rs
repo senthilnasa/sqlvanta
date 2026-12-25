@@ -815,6 +815,8 @@ impl PgConn {
     ) -> Vec<StatementOutcome> {
         let statements = split_pg(script);
         let total = statements.len();
+        let texts: Vec<String> = statements.iter().map(|s| s.sql.clone()).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let mut out = Vec::with_capacity(total);
         for (idx, st) in statements.into_iter().enumerate() {
             if cancel.is_cancelled() {
@@ -867,6 +869,13 @@ impl PgConn {
                     let lost = e.is_connection_lost();
                     out.push(outcome);
                     on_progress(idx + 1, total);
+                    if let Some(rollback) = crate::db::scripts::replace_failed(&texts, idx) {
+                        if rollback && !lost {
+                            let error = self.run("ROLLBACK", 0).await.err().map(|e| e.to_string());
+                            out.push(crate::db::StatementOutcome::rollback(&out[out.len() - 1], error));
+                        }
+                        break;
+                    }
                     if opts.stop_on_error || lost || cancelled {
                         break;
                     }

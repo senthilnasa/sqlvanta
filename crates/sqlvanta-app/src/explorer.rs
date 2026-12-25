@@ -14,6 +14,7 @@ use sqlvanta_core::db::maintenance::Maintenance;
 use sqlvanta_core::db::meta::{self, ColumnInfo, DatabaseInfo, DbObjects, ForeignKeyInfo, IndexInfo, ObjectKind};
 use sqlvanta_core::db::ops::{self, Diagnostic};
 use sqlvanta_core::db::rename;
+use sqlvanta_core::db::scripts;
 use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
@@ -1263,6 +1264,10 @@ impl Explorer {
         let db = self.selected.database().is_some_and(|d| !d.is_empty());
         let table = self.selected.table().is_some_and(|t| !t.2);
         let object = matches!(self.selected, Node::Object(..));
+        // Rename, truncate and empty: MySQL, PostgreSQL schemas and SQL Server.
+        let dialect = s.session.dialect();
+        let manageable = matches!(dialect, Dialect::MySql | Dialect::Postgres | Dialect::SqlServer)
+            && !scripts::is_system_database(dialect, self.selected.database().unwrap_or_default());
         let part = matches!(self.selected, Node::Column(..) | Node::Index(..) | Node::ForeignKey(..));
         let trigger = matches!(self.selected, Node::TableTrigger(..));
         let tables = !self.target_tables().is_empty();
@@ -1274,9 +1279,20 @@ impl Explorer {
             ObjCmd::Paste(_) => table,
             ObjCmd::CreateDatabase => caps.create_database && !ro,
             ObjCmd::DropDatabase => caps.create_database && db && !ro,
-            ObjCmd::AlterDatabase | ObjCmd::RenameDatabase | ObjCmd::TruncateDatabase | ObjCmd::EmptyDatabase => mysql && db && !ro,
-            ObjCmd::Create(ObjectKind::Table) => caps.table_designer && db && !ro,
-            ObjCmd::Create(_) => mysql && db && !ro,
+            ObjCmd::AlterDatabase => mysql && db && !ro,
+            ObjCmd::RenameDatabase | ObjCmd::TruncateDatabase | ObjCmd::EmptyDatabase => manageable && db && !ro,
+            ObjCmd::Create(kind) => {
+                let has = match kind {
+                    ObjectKind::Table => caps.table_designer,
+                    ObjectKind::View => true,
+                    ObjectKind::Procedure => caps.procedures,
+                    ObjectKind::Function => caps.functions,
+                    ObjectKind::Trigger => caps.triggers,
+                    ObjectKind::Event => caps.events,
+                    _ => false,
+                };
+                has && db && !ro
+            }
             ObjCmd::Add => !ro && caps.table_designer && table && (part || matches!(self.selected, Node::Parts(..))),
             ObjCmd::Alter => (table && caps.table_designer || object || trigger) && !ro,
             ObjCmd::ManageColumns | ObjCmd::ManageIndexes | ObjCmd::ForeignKeys => table && caps.table_designer && !ro,
@@ -1404,7 +1420,8 @@ impl Explorer {
                     self.dialogs.push(Box::new(objects::DatabaseDialog::new(ctx, s.clone(), current)));
                 }
             }
-            ObjCmd::RenameDatabase => self.prompt_rename_database(s, db),
+            ObjCmd::RenameDatabase if dialect == Dialect::MySql => self.prompt_rename_database(s, db),
+            ObjCmd::RenameDatabase => self.prompt_rename_other_database(sid, dialect, db),
             ObjCmd::TruncateDatabase => {
                 let Some(o) = self.objects_for(cmd, ctx, s) else { return };
                 let tables = names(&o, ObjectKind::Table);
@@ -1413,7 +1430,12 @@ impl Explorer {
                     message: format!("Delete ALL rows of all {} tables in “{db}”?\n\nThis cannot be undone.", tables.len()),
                     confirm_label: "Truncate all tables".into(),
                     danger: true,
-                    then: Box::new(run(sid, Some(db.clone()), ops::truncate_database_sql(&db, &tables), format!("Truncated {db}"))),
+                    then: Box::new(run(
+                        sid,
+                        Some(db.clone()),
+                        scripts::truncate_database_sql(dialect, &db, &tables),
+                        format!("Truncated {db}"),
+                    )),
                 });
             }
             ObjCmd::EmptyDatabase => {
@@ -1461,7 +1483,7 @@ impl Explorer {
                     actions.push(tab(Box::new(tab_)));
                 }
                 (_, Some((d, ObjectKind::Table, t))) => actions.push(tab(Box::new(Self::designer(s, d, t)))),
-                (_, Some((d, k, n))) => self.open_definition(ctx, s, &d, &n, k),
+                (_, Some((d, k, n))) => self.open_definition(ctx, s, &d, &n, k, true),
                 _ => {}
             },
             ObjCmd::ManageColumns | ObjCmd::ManageIndexes | ObjCmd::ForeignKeys => {
@@ -1535,7 +1557,7 @@ impl Explorer {
             ObjCmd::Flush => self.dialogs.push(Box::new(objects::FlushDialog::new(s.clone()))),
             ObjCmd::ShowCreate => {
                 if let Some((d, k, n)) = target {
-                    self.open_definition(ctx, s, &d, &n, k);
+                    self.open_definition(ctx, s, &d, &n, k, false);
                 }
             }
             ObjCmd::Backup | ObjCmd::BackupTable | ObjCmd::Restore => {
@@ -1610,12 +1632,7 @@ impl Explorer {
     fn confirm_drop(&self, sid: Uuid, dialect: Dialect, actions: &mut Vec<Action>) {
         let objects = self.targets();
         let Some((db, kind, name)) = objects.first().cloned() else { return };
-        let drop = |k: ObjectKind, d: &str, n: &str| match dialect {
-            Dialect::MySql => admin::drop_object_sql(k, d, n),
-            // `IF EXISTS` needs Oracle 23.
-            Dialect::Oracle => format!("DROP {} {}", k.keyword(), dialect.qualified(d, n)),
-            _ => format!("DROP {} IF EXISTS {}", k.keyword(), dialect.qualified(d, n)),
-        };
+        let drop = |k: ObjectKind, d: &str, n: &str| scripts::drop_sql(dialect, k, d, n);
         let (title, message, statements, success) = if objects.len() == 1 {
             let word = kind.keyword().to_lowercase();
             (
@@ -1789,15 +1806,46 @@ impl Explorer {
         );
     }
 
-    /// Load an object's definition and open it in a query tab for editing.
-    fn open_definition(&mut self, ctx: &egui::Context, s: &ServerHandle, db: &str, name: &str, kind: ObjectKind) {
+    /// PostgreSQL schemas and SQL Server databases are renamed by one statement.
+    fn prompt_rename_other_database(&mut self, sid: Uuid, dialect: Dialect, db: String) {
+        let (word, note) = match dialect {
+            Dialect::Postgres => ("schema", "Code in functions that names the old schema has to be changed by hand."),
+            _ => (
+                "database",
+                "It fails while anything else is connected to the database. Saved connections and jobs that name it have to be changed.",
+            ),
+        };
+        self.prompt(
+            format!("Rename {word} {db}"),
+            db.clone(),
+            Box::new(move |to, _| {
+                let sql = scripts::rename_database_sql(dialect, &db, to).map_err(|e| e.to_string())?;
+                Ok(Done::Now(Action::Confirm {
+                    title: format!("Rename {word}"),
+                    message: format!("Rename “{db}” to “{to}”?\n\n{note}\n\nThis runs:\n{sql}"),
+                    confirm_label: "Rename".into(),
+                    danger: true,
+                    then: Box::new(run(sid, None, vec![sql], format!("Renamed to {to}"))),
+                }))
+            }),
+        );
+    }
+
+    /// Load an object's definition and open it in a query tab: as the server
+    /// gives it, or with `alter` as a script that changes the object.
+    fn open_definition(&mut self, ctx: &egui::Context, s: &ServerHandle, db: &str, name: &str, kind: ObjectKind, alter: bool) {
         let session = s.session.clone();
         let (d, n) = (db.to_string(), name.to_string());
         let mysql = matches!(s.session.dialect(), Dialect::MySql);
         self.edit_tasks.push(runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
-            let ddl = c.show_create(kind, &d, &n).await.map_err(|e| e.to_string())?;
-            let sql = if mysql { admin::edit_script(kind, &d, &n, &ddl) } else { ddl };
+            // MySQL has always shown the editable script for both.
+            let sql = if alter || mysql {
+                scripts::edit_definition(&mut c, session.info(), kind, &d, &n).await
+            } else {
+                c.show_create(kind, &d, &n).await
+            }
+            .map_err(|e| e.to_string())?;
             Ok(Pending::Query { database: d, sql })
         }));
     }
@@ -1937,25 +1985,26 @@ pub fn item(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option
 fn item_as(ui: &mut egui::Ui, ex: &Explorer, s: &ServerHandle, out: &mut Option<ObjCmd>, cmd: ObjCmd, label: &str) {
     let (_, icon, key) = describe(cmd);
     let key = if cmd == ObjCmd::Refresh && theme::execute_f5() { "F9" } else { key };
-    let why = if s.session.dialect() != Dialect::MySql && mysql_only(cmd) { " (MySQL only)" } else { "" };
+    let why = why_not(s.session.dialect(), cmd);
     if menu_item(ui, ex.enabled(cmd, s), icon, &format!("{label}{why}"), key) {
         *out = Some(cmd);
     }
 }
 
-fn mysql_only(cmd: ObjCmd) -> bool {
+/// Why this engine never offers `cmd`, for the menu entry.
+fn why_not(dialect: Dialect, cmd: ObjCmd) -> &'static str {
     use ObjCmd as C;
-    matches!(
-        cmd,
-        C::AlterDatabase
-            | C::RenameDatabase
-            | C::TruncateDatabase
-            | C::EmptyDatabase
-            | C::ReorderColumns
-            | C::ChangeType
-            | C::Optimizer
-            | C::Flush
-    ) || matches!(cmd, C::Create(k) if k != ObjectKind::Table)
+    use ObjectKind as K;
+    match (cmd, dialect) {
+        (_, Dialect::MySql) => "",
+        (C::RenameDatabase | C::TruncateDatabase | C::EmptyDatabase, Dialect::Sqlite) => " (not for SQLite files)",
+        (C::RenameDatabase | C::TruncateDatabase | C::EmptyDatabase, Dialect::Oracle) => " (not on Oracle)",
+        (C::Create(K::Procedure | K::Function), Dialect::Sqlite) => " (not on SQLite)",
+        (C::AlterDatabase | C::ReorderColumns | C::ChangeType | C::Optimizer | C::Flush | C::Create(K::Event), _) => {
+            " (MySQL only)"
+        }
+        _ => "",
+    }
 }
 
 /// `old` without the column, index or foreign key of `node`, with the word

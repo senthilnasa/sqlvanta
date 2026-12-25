@@ -11,6 +11,7 @@ use sqlvanta_core::db::ddl::TableDesign;
 use sqlvanta_core::db::meta::{self, ObjectKind};
 use sqlvanta_core::db::ops::{self, Diagnostic, DiagnosticRow, DuplicateOptions, EventSchedule};
 use sqlvanta_core::db::optimize::{self, Proposal};
+use sqlvanta_core::db::scripts;
 use sqlvanta_core::engine::{Connection, Dialect};
 use sqlvanta_core::io::export::{export_result, ExportFormat, ExportOptions};
 use tokio::sync::Mutex;
@@ -287,6 +288,7 @@ pub struct NewObjectDialog {
 impl NewObjectDialog {
     pub fn new(server: ServerHandle, database: String, kind: ObjectKind, tables: Vec<String>, table: Option<String>) -> Self {
         let table = table.or_else(|| tables.first().cloned()).unwrap_or_default();
+        let time = scripts::trigger_times(server.session.dialect())[0].into();
         Self {
             server,
             database,
@@ -294,7 +296,7 @@ impl NewObjectDialog {
             name: String::new(),
             tables,
             table,
-            time: "BEFORE".into(),
+            time,
             event: "INSERT".into(),
             schedule: EventSchedule::default(),
             error: None,
@@ -304,18 +306,19 @@ impl NewObjectDialog {
 
     fn template(&self) -> Result<String, String> {
         sqlvanta_core::sql::ident::validate_ident(&self.name)?;
-        let (db, n) = (&self.database, &self.name);
+        let (db, name) = (self.database.as_str(), self.name.as_str());
         match self.kind {
-            ObjectKind::View => Ok(ops::view_template(db, n)),
-            ObjectKind::Procedure | ObjectKind::Function => Ok(ops::routine_template(self.kind, db, n)),
-            ObjectKind::Trigger => ops::trigger_template(db, n, &self.table, &self.time, &self.event).map_err(err),
-            ObjectKind::Event => ops::event_template(db, n, &self.schedule).map_err(err),
+            ObjectKind::Event => ops::event_template(db, name, &self.schedule).map_err(err),
             ObjectKind::Table => Err("Tables are made in the table designer".into()),
-            _ => Err("Write the statement in a query tab".into()),
+            kind => {
+                let object = scripts::NewObject { kind, db, name, table: &self.table, time: &self.time, event: &self.event };
+                scripts::new_object_script(self.server.session.dialect(), &object).map_err(err)
+            }
         }
     }
 
     fn form(&mut self, ui: &mut egui::Ui) -> bool {
+        let times = scripts::trigger_times(self.server.session.dialect());
         let mut enter = false;
         egui::Grid::new("new-object").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ui.label("Name");
@@ -333,8 +336,7 @@ impl NewObjectDialog {
                     }
                 });
                 ui.end_row();
-                for (label, value, choices) in
-                    [("Time", &mut self.time, &ops::TRIGGER_TIMES[..]), ("Event", &mut self.event, &ops::TRIGGER_EVENTS[..])]
+                for (label, value, choices) in [("Time", &mut self.time, &times[..]), ("Event", &mut self.event, &ops::TRIGGER_EVENTS[..])]
                 {
                     ui.label(label);
                     ui.horizontal(|ui| {
@@ -1049,13 +1051,25 @@ impl Dialog for EmptyDialog {
             let ok = format!("Drop {} object(s)", chosen.len());
             let choice = buttons(ui, &ok, !chosen.is_empty());
             if choice == Some(true) {
-                out.actions.push(Action::RunSql {
-                    server: self.server.id,
-                    database: Some(self.database.clone()),
-                    statements: ops::drop_objects_sql(&self.database, &chosen),
-                    success: format!("Emptied {}", self.database),
-                    refresh: true,
-                });
+                let (db, success) = (self.database.clone(), format!("Emptied {}", self.database));
+                if self.server.session.dialect() == Dialect::MySql {
+                    out.actions.push(Action::RunSql {
+                        server: self.server.id,
+                        database: Some(db.clone()),
+                        statements: ops::drop_objects_sql(&db, &chosen),
+                        success,
+                        refresh: true,
+                    });
+                } else {
+                    let reload = Some(db.clone());
+                    let task = with_conn(ui.ctx(), &self.server, |c| {
+                        Box::pin(async move {
+                            scripts::drop_objects(c, &db, &chosen).await.map_err(err)?;
+                            Ok(success)
+                        })
+                    });
+                    out.jobs.push(Job { task, reload });
+                }
                 done = true;
             }
             choice != Some(false)

@@ -956,7 +956,7 @@ fn run_one(c: &Connection, sql: &str, row_limit: usize, cancel: &CancelToken, re
 // Script splitting (knows CREATE TRIGGER ... BEGIN ... END)
 // ---------------------------------------------------------------------------
 
-fn split_sqlite(script: &str) -> Vec<Statement> {
+pub(crate) fn split_sqlite(script: &str) -> Vec<Statement> {
     let b = script.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1874,6 +1874,8 @@ impl LiteConn {
     ) -> Vec<StatementOutcome> {
         let statements = split_sqlite(script);
         let total = statements.len();
+        let texts: Vec<String> = statements.iter().map(|s| s.sql.clone()).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let mut out = Vec::with_capacity(total);
         for (idx, st) in statements.into_iter().enumerate() {
             if cancel.is_cancelled() {
@@ -1924,6 +1926,13 @@ impl LiteConn {
                     });
                     out.push(outcome);
                     on_progress(idx + 1, total);
+                    if let Some(rollback) = crate::db::scripts::replace_failed(&texts, idx) {
+                        if rollback && !lock(&self.db).is_autocommit() {
+                            let error = lock(&self.db).execute_batch("ROLLBACK").err().map(|e| e.to_string());
+                            out.push(crate::db::StatementOutcome::rollback(&out[out.len() - 1], error));
+                        }
+                        break;
+                    }
                     if opts.stop_on_error {
                         break;
                     }

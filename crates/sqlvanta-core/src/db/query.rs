@@ -71,6 +71,24 @@ impl StatementOutcome {
         self.error.is_none()
     }
 
+    /// The `ROLLBACK` run after `failed`, so that the messages show it.
+    pub(crate) fn rollback(failed: &Self, error: Option<String>) -> Self {
+        Self {
+            sql: "ROLLBACK".into(),
+            duration: Duration::ZERO,
+            result_sets: Vec::new(),
+            affected_rows: 0,
+            last_insert_id: None,
+            warnings: 0,
+            info: String::new(),
+            error,
+            error_code: None,
+            warning_list: Vec::new(),
+            transfer: Duration::ZERO,
+            ..*failed
+        }
+    }
+
     /// One-line summary for the messages panel.
     pub fn summary(&self) -> String {
         let ms = self.duration.as_secs_f64() * 1000.0;

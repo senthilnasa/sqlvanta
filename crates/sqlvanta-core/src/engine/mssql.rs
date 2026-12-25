@@ -705,6 +705,20 @@ pub(crate) fn split_batches(script: &str) -> Vec<Batch> {
     out
 }
 
+/// The batch at byte `cursor` when it defines a view, procedure, function or
+/// trigger.
+pub(crate) fn module_batch_at(script: &str, cursor: usize) -> Option<crate::sql::splitter::Statement> {
+    let b = split_batches(script).into_iter().take_while(|b| b.start <= cursor).last()?;
+    let w = leading_keywords(&b.sql, 4);
+    let kind = match w.first().map(String::as_str) {
+        Some("CREATE") if w.get(1).is_some_and(|x| x == "OR") => w.get(3),
+        Some("CREATE" | "ALTER") => w.get(1),
+        _ => None,
+    };
+    let module = matches!(kind.map(String::as_str), Some("VIEW" | "PROC" | "PROCEDURE" | "FUNCTION" | "TRIGGER"));
+    module.then_some(crate::sql::splitter::Statement { sql: b.sql, start: b.start, end: b.end, line: b.line })
+}
+
 fn is_comment_only(text: &str) -> bool {
     let mut rest = text.trim_start();
     loop {
