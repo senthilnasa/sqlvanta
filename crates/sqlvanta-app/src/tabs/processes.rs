@@ -1,5 +1,6 @@
 //! Process monitor: live process list with filtering, sorting and kill.
 
+use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
 use egui::RichText;
@@ -117,7 +118,7 @@ impl ProcessTab {
         self.kill_task = runtime::spawn(ctx, async move {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             c.kill(k.id, k.query_only).await.map_err(|e| e.to_string())?;
-            Ok(if k.query_only { format!("Query of process {} killed", k.id) } else { format!("Connection {} killed", k.id) })
+            Ok(if k.query_only { tr!("Query of process {id} killed", id = k.id) } else { tr!("Connection {id} killed", id = k.id) })
         });
     }
 }
@@ -133,7 +134,7 @@ fn row_matches(cells: impl Iterator<Item = String>, needle: &str) -> bool {
 
 impl TabView for ProcessTab {
     fn title(&self) -> String {
-        format!("Processes · {}", self.server.name)
+        tr!("Processes · {name}", name = self.server.name)
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Clock
@@ -150,7 +151,7 @@ impl TabView for ProcessTab {
         let caps = self.server.session.capabilities();
         if !caps.processlist {
             ui.add_space(20.0);
-            ui.label(format!("The process list is not available for {}.", self.server.session.kind().label()));
+            ui.label(tr!("The process list is not available for {kind}.", kind = self.server.session.kind().label()));
             return;
         }
 
@@ -191,11 +192,11 @@ impl TabView for ProcessTab {
 
         // Toolbar.
         ui.horizontal(|ui| {
-            if ui.button("⟳ Refresh").clicked() {
+            if ui.button(tr("⟳ Refresh")).clicked() {
                 self.last_load = None;
                 self.reload(&egui_ctx);
             }
-            ui.checkbox(&mut self.auto, "Auto-refresh");
+            ui.checkbox(&mut self.auto, tr("Auto-refresh"));
             ui.add_enabled_ui(self.auto, |ui| {
                 egui::ComboBox::from_id_salt(self.uid.to_string() + "iv")
                     .selected_text(format!("{} s", self.interval))
@@ -207,14 +208,14 @@ impl TabView for ProcessTab {
                     });
             });
             ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter…").desired_width(180.0));
-            ui.checkbox(&mut self.hide_sleeping, "Hide sleeping");
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Filter…")).desired_width(180.0));
+            ui.checkbox(&mut self.hide_sleeping, tr("Hide sleeping"));
             if self.load.is_running() {
                 ui.spinner();
             }
             let n = self.view.rows.len();
             let total = self.data.as_ref().map(|d| d.rows.len()).unwrap_or(0);
-            ui.label(RichText::new(format!("{n} of {total} processes")).color(theme::muted(ui)));
+            ui.label(RichText::new(tr!("{n} of {total} processes", n = n, total = total)).color(theme::muted(ui)));
         });
         ui.horizontal(|ui| {
             let sel = self.selected_row().cloned();
@@ -222,16 +223,16 @@ impl TabView for ProcessTab {
             let busy = self.kill_task.is_running();
             let read_only = self.server.session.profile().read_only;
             let can_kill = caps.kill_query && id.is_some() && !busy && !read_only;
-            if ui.add_enabled(can_kill, egui::Button::new("⏹ Kill query")).clicked() {
+            if ui.add_enabled(can_kill, egui::Button::new(tr("⏹ Kill query"))).clicked() {
                 self.confirm = id.map(|id| PendingKill { id, query_only: true });
             }
-            if ui.add_enabled(can_kill, egui::Button::new("✖ Kill connection")).clicked() {
+            if ui.add_enabled(can_kill, egui::Button::new(tr("✖ Kill connection"))).clicked() {
                 self.confirm = id.map(|id| PendingKill { id, query_only: false });
             }
             if read_only {
-                ui.label(RichText::new("Read-only connection").color(theme::warning()));
+                ui.label(RichText::new(tr("Read-only connection")).color(theme::warning()));
             } else if id.is_none() {
-                ui.label(RichText::new("Select a process").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Select a process")).color(theme::muted(ui)));
             }
             if busy {
                 ui.spinner();
@@ -253,16 +254,16 @@ impl TabView for ProcessTab {
         });
         egui::Panel::bottom(self.uid.to_string() + "info").resizable(true).default_size(130.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Statement").strong());
+                ui.label(RichText::new(tr("Statement")).strong());
                 let has = info.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-                if ui.add_enabled(has, egui::Button::new("🖹 Open in query tab")).clicked() {
+                if ui.add_enabled(has, egui::Button::new(tr("🖹 Open in query tab"))).clicked() {
                     ctx.push(Action::OpenQuery {
                         server: self.server.id,
                         database: db.clone().filter(|d| !d.is_empty()),
                         sql: info.clone().unwrap_or_default(),
                     });
                 }
-                if ui.add_enabled(has, egui::Button::new("📋 Copy")).clicked() {
+                if ui.add_enabled(has, egui::Button::new(tr("📋 Copy"))).clicked() {
                     ui.ctx().copy_text(info.clone().unwrap_or_default());
                 }
             });
@@ -273,7 +274,7 @@ impl TabView for ProcessTab {
                     ui.add(egui::Label::new(job).selectable(true));
                 }
                 _ => {
-                    ui.label(RichText::new("No statement running").color(theme::muted(ui)));
+                    ui.label(RichText::new(tr("No statement running")).color(theme::muted(ui)));
                 }
             });
         });
@@ -297,19 +298,20 @@ impl TabView for ProcessTab {
             let mut run = false;
             egui::Modal::new(egui::Id::unique(self.uid).with("kill")).show(&egui_ctx, |ui| {
                 ui.set_width(380.0);
-                ui.heading(if k.query_only { "Kill query" } else { "Kill connection" });
+                ui.heading(if k.query_only { tr("Kill query") } else { tr("Kill connection") });
                 ui.add_space(6.0);
                 ui.label(if k.query_only {
-                    format!("Stop the statement currently running in process {}? The connection stays open.", k.id)
+                    tr!("Stop the statement currently running in process {id}? The connection stays open.", id = k.id)
                 } else {
-                    format!("Terminate connection {}? Its session, open transactions and temporary tables are lost.", k.id)
+                    tr!("Terminate connection {id}? Its session, open transactions and temporary tables are lost.", id = k.id)
                 });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new(if k.query_only { "Kill query" } else { "Kill connection" }).color(egui::Color32::WHITE),
+                                RichText::new(if k.query_only { tr("Kill query") } else { tr("Kill connection") })
+                                    .color(egui::Color32::WHITE),
                             )
                             .fill(theme::danger()),
                         )
@@ -318,7 +320,7 @@ impl TabView for ProcessTab {
                         run = true;
                         keep = false;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         keep = false;
                     }
                 });

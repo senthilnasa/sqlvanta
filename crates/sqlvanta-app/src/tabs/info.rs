@@ -2,6 +2,7 @@
 //! server, database, table, view, routine, trigger or event — as formatted
 //! text or plain text, with a search box.
 
+use crate::i18n::tr;
 use egui::RichText;
 use sqlvanta_core::db::meta::{ColumnInfo, DbObjects, ForeignKeyInfo, IndexInfo, ObjectKind, TableInfo};
 use sqlvanta_core::engine::{Connection, Dialect};
@@ -62,7 +63,7 @@ pub fn redundant(table: &str, idx: &[IndexInfo]) -> Vec<String> {
                 && (ca.len() < cb.len() || (b.unique && !a.unique) || (b.unique == a.unique && *m < n))
         });
         if let Some((_, b)) = by {
-            out.push(format!("{table}: index “{}” is covered by “{}”", a.name, b.name));
+            out.push(tr!("{table}: index “{index}” is covered by “{other}”", table = table, index = a.name, other = b.name));
         }
     }
     out
@@ -107,12 +108,12 @@ impl Section {
     }
 
     fn pairs(title: &str, rows: Vec<(String, String)>) -> Self {
-        Self::new(title, &["Property", "Value"], rows.into_iter().map(|(k, v)| vec![k, v]).collect())
+        Self::new(title, &[tr("Property"), tr("Value")], rows.into_iter().map(|(k, v)| vec![k, v]).collect())
     }
 }
 
 fn sections(info: &Info) -> Vec<Section> {
-    let names = |t: &str, v: Vec<String>| Section::new(t, &["Name"], v.into_iter().map(|n| vec![n]).collect());
+    let names = |t: &str, v: Vec<String>| Section::new(t, &[tr("Name")], v.into_iter().map(|n| vec![n]).collect());
     match info {
         Info::Server(v) => v.clone(),
         Info::Object { extra, .. } => extra.clone(),
@@ -127,18 +128,26 @@ fn sections(info: &Info) -> Vec<Section> {
                     human_bytes(t.data_length + t.index_length),
                 ]
             };
-            let head = ["Name", "Engine", "Rows (approx.)", "Data size", "Index size", "Total size"];
-            let tables = Section::new(format!("Tables ({})", o.tables.len()), &head, o.tables.iter().map(row).collect());
+            let head = [tr("Name"), tr("Engine"), tr("Rows (approx.)"), tr("Data size"), tr("Index size"), tr("Total size")];
+            let tables = Section::new(tr!("Tables ({count})", count = o.tables.len()), &head, o.tables.iter().map(row).collect());
             let mut v = vec![tables];
             // MySQL gives more about views and routines than their names.
             if extra.is_empty() {
-                v.push(names("Views", o.views.clone()));
-                v.push(names("Stored procedures", o.procedures.iter().map(|r| r.name.clone()).collect()));
-                v.push(names("Functions", o.functions.iter().map(|r| r.name.clone()).collect()));
+                v.push(names(tr("Views"), o.views.clone()));
+                v.push(names(tr("Stored procedures"), o.procedures.iter().map(|r| r.name.clone()).collect()));
+                v.push(names(tr("Functions"), o.functions.iter().map(|r| r.name.clone()).collect()));
             }
             v.extend(extra.clone());
-            v.push(names("Triggers", o.triggers.iter().map(|t| format!("{} ({} {} on {})", t.name, t.timing, t.event, t.table)).collect()));
-            v.push(names("Events", o.events.iter().map(|e| e.name.clone()).collect()));
+            v.push(names(
+                tr("Triggers"),
+                o.triggers
+                    .iter()
+                    .map(|t| {
+                        tr!("{name} ({timing} {event} on {table})", name = t.name, timing = t.timing, event = t.event, table = t.table)
+                    })
+                    .collect(),
+            ));
+            v.push(names(tr("Events"), o.events.iter().map(|e| e.name.clone()).collect()));
             v
         }
         Info::Table { columns, indexes, fks, extra, .. } => {
@@ -157,16 +166,16 @@ fn sections(info: &Info) -> Vec<Section> {
                     ]
                 })
                 .collect();
-            let head = ["Name", "Type", "Collation", "Null", "Key", "Default", "Extra", "Comment"];
-            let mut v = vec![Section::new("Columns", &head, cols)];
+            let head = [tr("Name"), tr("Type"), tr("Collation"), tr("Null"), tr("Key"), tr("Default"), tr("Extra"), tr("Comment")];
+            let mut v = vec![Section::new(tr("Columns"), &head, cols)];
             let idx = indexes
                 .iter()
                 .map(|i| {
                     let cols: Vec<String> = i.columns.iter().map(|c| c.name.clone()).collect();
-                    vec![i.name.clone(), cols.join(", "), if i.unique { "Yes" } else { "No" }.into(), i.index_type.clone()]
+                    vec![i.name.clone(), cols.join(", "), if i.unique { tr("Yes") } else { tr("No") }.into(), i.index_type.clone()]
                 })
                 .collect();
-            v.push(Section::new("Indexes", &["Name", "Columns", "Unique", "Type"], idx));
+            v.push(Section::new(tr("Indexes"), &[tr("Name"), tr("Columns"), tr("Unique"), tr("Type")], idx));
             let fk = fks
                 .iter()
                 .map(|f| {
@@ -179,7 +188,7 @@ fn sections(info: &Info) -> Vec<Section> {
                     ]
                 })
                 .collect();
-            v.push(Section::new("Foreign keys", &["Name", "Columns", "References", "On delete", "On update"], fk));
+            v.push(Section::new(tr("Foreign keys"), &[tr("Name"), tr("Columns"), tr("References"), tr("On delete"), tr("On update")], fk));
             v.extend(extra.clone());
             v
         }
@@ -241,8 +250,12 @@ async fn database_extra(c: &mut Connection, db: &str) -> Vec<Section> {
     .await;
     let routines = rows(c, &format!("SELECT ROUTINE_NAME, ROUTINE_TYPE, DEFINER, SECURITY_TYPE, ROUTINE_COMMENT FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = {d} ORDER BY 2 DESC, 1")).await;
     vec![
-        Section::new("Views", &["Name", "Updatable", "Definer", "Security"], views),
-        Section::new("Stored procedures and functions", &["Name", "Type", "Definer", "Security", "Comment"], routines),
+        Section::new(tr("Views"), &[tr("Name"), tr("Updatable"), tr("Definer"), tr("Security")], views),
+        Section::new(
+            tr("Stored procedures and functions"),
+            &[tr("Name"), tr("Type"), tr("Definer"), tr("Security"), tr("Comment")],
+            routines,
+        ),
     ]
 }
 
@@ -261,12 +274,12 @@ async fn object_extra(c: &mut Connection, db: &str, kind: ObjectKind, name: &str
     let (d, n) = (Dialect::MySql.quote_literal(db), Dialect::MySql.quote_literal(name));
     let (title, what, from): (&str, &[&str], String) = match kind {
         ObjectKind::View => (
-            "View",
+            tr("View"),
             &["IS_UPDATABLE", "DEFINER", "SECURITY_TYPE", "CHECK_OPTION"],
             format!("VIEWS WHERE TABLE_SCHEMA = {d} AND TABLE_NAME = {n}"),
         ),
         ObjectKind::Procedure | ObjectKind::Function => (
-            "Routine",
+            tr("Routine"),
             &[
                 "ROUTINE_TYPE",
                 "DTD_IDENTIFIER",
@@ -281,12 +294,12 @@ async fn object_extra(c: &mut Connection, db: &str, kind: ObjectKind, name: &str
             format!("ROUTINES WHERE ROUTINE_SCHEMA = {d} AND ROUTINE_NAME = {n} AND ROUTINE_TYPE = '{}'", kind.keyword()),
         ),
         ObjectKind::Trigger => (
-            "Trigger",
+            tr("Trigger"),
             &["EVENT_OBJECT_TABLE", "ACTION_TIMING", "EVENT_MANIPULATION", "DEFINER", "CREATED"],
             format!("TRIGGERS WHERE TRIGGER_SCHEMA = {d} AND TRIGGER_NAME = {n}"),
         ),
         _ => (
-            "Event",
+            tr("Event"),
             &[
                 "STATUS",
                 "EVENT_TYPE",
@@ -309,14 +322,14 @@ async fn table_properties(c: &mut Connection, db: &str, table: &str) -> Vec<Sect
     let t = c.list_objects(db).await.ok().and_then(|o| o.tables.into_iter().find(|x| x.name == table));
     let Some(t) = t else { return Vec::new() };
     let rows = [
-        ("Engine", t.engine.clone()),
-        ("Rows (approx.)", t.rows.to_string()),
-        ("Data size", human_bytes(t.data_length)),
-        ("Index size", human_bytes(t.index_length)),
-        ("Collation", t.collation.clone()),
-        ("Comment", t.comment.clone()),
+        (tr("Engine"), t.engine.clone()),
+        (tr("Rows (approx.)"), t.rows.to_string()),
+        (tr("Data size"), human_bytes(t.data_length)),
+        (tr("Index size"), human_bytes(t.index_length)),
+        (tr("Collation"), t.collation.clone()),
+        (tr("Comment"), t.comment.clone()),
     ];
-    vec![Section::pairs("Table", rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect())]
+    vec![Section::pairs(tr("Table"), rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect())]
 }
 
 impl InfoPane {
@@ -361,18 +374,22 @@ impl InfoPane {
                 _ => {
                     let i = session.info();
                     let mut v = vec![Section::pairs(
-                        "Server",
+                        tr("Server"),
                         vec![
-                            ("Server".to_string(), i.label()),
-                            ("Connected as".into(), i.current_user.clone()),
-                            ("Encrypted (TLS)".into(), if i.tls { "Yes" } else { "No" }.into()),
+                            (tr("Server").to_string(), i.label()),
+                            (tr("Connected as").into(), i.current_user.clone()),
+                            (tr("Encrypted (TLS)").into(), if i.tls { tr("Yes") } else { tr("No") }.into()),
                         ],
                     )];
-                    v.push(Section::pairs("Status", c.status().await.map_err(e)?));
+                    v.push(Section::pairs(tr("Status"), c.status().await.map_err(e)?));
                     // A missing privilege hides the settings, not the page.
                     v.push(match c.variables(true).await {
-                        Ok(vars) => Section::new("Variables", &["Variable", "Value"], vars.into_iter().map(|(k, v)| vec![k, v]).collect()),
-                        Err(err) => Section::pairs("Variables", vec![("Not available".to_string(), err.to_string())]),
+                        Ok(vars) => Section::new(
+                            tr("Variables"),
+                            &[tr("Variable"), tr("Value")],
+                            vars.into_iter().map(|(k, v)| vec![k, v]).collect(),
+                        ),
+                        Err(err) => Section::pairs(tr("Variables"), vec![(tr("Not available").to_string(), err.to_string())]),
                     });
                     Ok(Info::Server(v))
                 }
@@ -394,7 +411,7 @@ impl InfoPane {
         let title = match (&sel.database, &sel.object, &sel.table) {
             (Some(d), Some((_, n)), _) => format!("{d}.{n}"),
             (Some(d), None, Some((t, _))) => format!("{d}.{t}"),
-            (Some(d), None, None) => format!("Database {d}"),
+            (Some(d), None, None) => tr!("Database {d}", d = d),
             _ => s.session.profile().display_target(),
         };
         let current = self.loaded.as_ref().filter(|(w, _)| *w == sel).map(|(_, r)| r.clone());
@@ -402,20 +419,20 @@ impl InfoPane {
         let database = sel.database.clone().filter(|_| sel.object.is_none() && sel.table.is_none());
         let table = sel.database.clone().zip(sel.table.clone()).filter(|(_, t)| !t.1 && sel.object.is_none());
         ui.horizontal_wrapped(|ui| {
-            ui.label("Format:");
-            ui.selectable_value(&mut self.plain, false, "Formatted");
-            ui.selectable_value(&mut self.plain, true, "Text");
-            if icons::button(ui, Icon::Refresh, 16.0, !self.task.is_running(), false, "Refresh").clicked() {
+            ui.label(tr("Format:"));
+            ui.selectable_value(&mut self.plain, false, tr("Formatted"));
+            ui.selectable_value(&mut self.plain, true, tr("Text"));
+            if icons::button(ui, Icon::Refresh, 16.0, !self.task.is_running(), false, tr("Refresh")).clicked() {
                 self.load(&egui, s, sel.clone());
             }
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search").desired_width(160.0));
-            if ui.add_enabled(shown.is_some(), egui::Button::new("Copy")).clicked() {
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(tr("Search")).desired_width(160.0));
+            if ui.add_enabled(shown.is_some(), egui::Button::new(tr("Copy"))).clicked() {
                 if let Some((v, ddl)) = &shown {
                     egui.copy_text(plain_text(&title, v, *ddl));
                 }
             }
             if let Some(db) = &database {
-                if ui.add_enabled(self.redundant.is_none(), egui::Button::new("Find redundant indexes")).clicked() {
+                if ui.add_enabled(self.redundant.is_none(), egui::Button::new(tr("Find redundant indexes"))).clicked() {
                     let (session, db) = (s.session.clone(), db.clone());
                     self.redundant = Some(runtime::spawn(&egui, async move {
                         let mut out = Vec::new();
@@ -430,12 +447,12 @@ impl InfoPane {
             }
             if let Some((_, (t, _))) = &table {
                 if let Some(Ok(Info::Table { indexes, .. })) = &current {
-                    if ui.button("Find redundant indexes").clicked() {
+                    if ui.button(tr("Find redundant indexes")).clicked() {
                         self.redundant_result = Some(redundant(t, indexes));
                     }
                 }
                 let mysql = s.session.dialect() == Dialect::MySql;
-                if mysql && ui.button("Calculate optimal data types").clicked() {
+                if mysql && ui.button(tr("Calculate optimal data types")).clicked() {
                     ctx.actions.push(Action::Command { server: s.id, cmd: ObjCmd::Optimizer });
                 }
             }
@@ -460,7 +477,7 @@ impl InfoPane {
             ui.heading(&title);
             if let Some(r) = &self.redundant_result {
                 if r.is_empty() {
-                    ui.colored_label(theme::success(), "No redundant indexes found.");
+                    ui.colored_label(theme::success(), tr("No redundant indexes found."));
                 }
                 for l in r {
                     ui.colored_label(theme::danger(), l);

@@ -2,12 +2,17 @@
 
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
+
 mod app;
 mod assets;
 mod assistant_prefs;
 mod conn_auth;
 mod conn_ssh;
 mod connections;
+#[allow(dead_code)]
+mod core_texts;
 mod devscript;
 mod devshot;
 mod explorer;

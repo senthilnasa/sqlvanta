@@ -1,6 +1,7 @@
 //! Creating, editing and dropping real foreign keys from the diagram. The
 //! statements are shown before they run.
 
+use crate::i18n::tr;
 use sqlvanta_core::db::ddl::{ForeignKeyDef, FK_ACTIONS};
 
 use super::super::ServerHandle;
@@ -70,7 +71,7 @@ impl RelDialog {
                     .iter()
                     .position(|f| f.name == x.name && f.columns == x.columns)
                     .or_else(|| new.foreign_keys.iter().position(|f| f.columns == x.columns && f.ref_table == x.ref_table))
-                    .ok_or("The foreign key no longer exists. Refresh the diagram.")?;
+                    .ok_or(tr("The foreign key no longer exists. Refresh the diagram."))?;
                 let original = new.foreign_keys.remove(at).original_name;
                 if !drop {
                     new.foreign_keys.push(ForeignKeyDef { original_name: original, ..fk.clone() });
@@ -85,7 +86,7 @@ impl RelDialog {
     pub fn show(&mut self, egui: &egui::Context, id: egui::Id) -> Outcome {
         if let Some(r) = self.plan.take() {
             match r {
-                Ok(sql) if sql.is_empty() => self.error = Some("Nothing to change".into()),
+                Ok(sql) if sql.is_empty() => self.error = Some(tr("Nothing to change").into()),
                 Ok(sql) => self.sql = Some(sql),
                 Err(e) => self.error = Some(e),
             }
@@ -101,9 +102,9 @@ impl RelDialog {
         egui::Modal::new(id).show(egui, |ui| {
             ui.set_width(520.0);
             ui.heading(match (self.drop, &self.existing) {
-                (true, _) => "Drop relationship",
-                (false, Some(_)) => "Edit relationship",
-                (false, None) => "Create foreign key",
+                (true, _) => tr("Drop relationship"),
+                (false, Some(_)) => tr("Edit relationship"),
+                (false, None) => tr("Create foreign key"),
             });
             let target = if self.fk.ref_schema.is_empty() {
                 self.fk.ref_table.clone()
@@ -119,17 +120,17 @@ impl RelDialog {
             ));
             ui.add_space(6.0);
             if let Some(sql) = &self.sql {
-                ui.label("The following SQL will be executed:");
+                ui.label(tr("The following SQL will be executed:"));
                 let text = sql.iter().map(|s| format!("{s};")).collect::<Vec<_>>().join("\n");
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     ui.add(egui::TextEdit::multiline(&mut text.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
                 });
             } else if !self.drop {
                 egui::Grid::new(id.with("fields")).num_columns(2).show(ui, |ui| {
-                    ui.label("Name");
+                    ui.label(tr("Name"));
                     ui.text_edit_singleline(&mut self.fk.name);
                     ui.end_row();
-                    for (label, value) in [("On delete", &mut self.fk.on_delete), ("On update", &mut self.fk.on_update)] {
+                    for (label, value) in [(tr("On delete"), &mut self.fk.on_delete), (tr("On update"), &mut self.fk.on_update)] {
                         ui.label(label);
                         egui::ComboBox::from_id_salt(id.with(label)).selected_text(value.clone()).show_ui(ui, |ui| {
                             for a in FK_ACTIONS {
@@ -144,14 +145,15 @@ impl RelDialog {
                 ui.colored_label(theme::danger(), e);
             }
             if read_only {
-                ui.colored_label(theme::warning(), "Read-only connection: nothing can be changed.");
+                ui.colored_label(theme::warning(), tr("Read-only connection: nothing can be changed."));
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if self.plan.is_running() || self.run.is_running() {
                     ui.spinner();
                 } else if let Some(sql) = self.sql.clone() {
-                    let label = if self.drop { egui::RichText::new("Drop").color(theme::danger()) } else { egui::RichText::new("Run") };
+                    let label =
+                        if self.drop { egui::RichText::new(tr("Drop")).color(theme::danger()) } else { egui::RichText::new(tr("Run")) };
                     if ui.add_enabled(!read_only, egui::Button::new(label)).clicked() {
                         let session = self.server.session.clone();
                         self.error = None;
@@ -160,13 +162,13 @@ impl RelDialog {
                             conn.apply_ddl(&sql).await.map_err(|e| e.to_string())
                         });
                     }
-                    if !self.drop && ui.button("Back").clicked() {
+                    if !self.drop && ui.button(tr("Back")).clicked() {
                         self.sql = None;
                     }
-                } else if !self.drop && ui.button("Show SQL…").clicked() {
+                } else if !self.drop && ui.button(tr("Show SQL…")).clicked() {
                     self.plan(ui.ctx());
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     outcome = Outcome::Closed;
                 }
             });

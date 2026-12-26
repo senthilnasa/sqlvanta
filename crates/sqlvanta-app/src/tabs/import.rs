@@ -3,6 +3,7 @@
 
 mod source;
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -227,7 +228,7 @@ async fn source_action(spec: &SourceSpec, action: &SourceAction, key: &[String],
         #[cfg(windows)]
         SourceSpec::Odbc { from, .. } => {
             use sqlvanta_core::io::{import::source_action_sql, odbc};
-            let (src, table) = from.table.as_ref().ok_or("No table")?;
+            let (src, table) = from.table.as_ref().ok_or(tr("No table"))?;
             let sql = source_action_sql(
                 action,
                 &src.table_sql(table),
@@ -270,7 +271,7 @@ async fn run_one(
     job.mapping = item.mapping.iter().enumerate().filter_map(|(i, t)| Some((i, t.clone()?))).collect();
     let design = item.design.clone().or_else(|| loaded.as_ref().map(|l| l.design.clone()));
     if create_new {
-        let design = design.as_ref().ok_or("The source has not been read")?;
+        let design = design.as_ref().ok_or(tr("The source has not been read"))?;
         let (table, map) = design_for(design, &source_columns, &item.mapping);
         job.mapping = map;
         job.create = match &item.sql {
@@ -279,7 +280,7 @@ async fn run_one(
         };
         foreign_keys.extend(table.foreign_key_sql(&conn, &plan.database, &item.target).map_err(e)?);
     } else if !item.mapping.is_empty() && job.mapping.is_empty() {
-        return Err("No column is mapped".into());
+        return Err(tr("No column is mapped").into());
     }
     // Primary key of the source, for actions on its rows.
     let key: Vec<String> = match (&loaded, spec.is_table(), &plan.action) {
@@ -293,13 +294,13 @@ async fn run_one(
         import_table(&mut conn, &plan.database, &job, &source_columns, rows, &plan.options, cancel, progress).await.map_err(e)?;
     if plan.action != SourceAction::Keep && spec.is_table() && !item.structure_only {
         report.note = if key.is_empty() {
-            "Source rows kept: the source table has no primary key.".into()
+            tr("Source rows kept: the source table has no primary key.").into()
         } else if !report.ok() || report.rows_failed > 0 {
-            "Source rows kept: not every row was imported.".into()
+            tr("Source rows kept: not every row was imported.").into()
         } else {
             match source_action(spec, &plan.action, &key, &report.keys).await {
-                Ok(n) => format!("{n} source row(s) changed."),
-                Err(e) => format!("Source rows not changed: {e}"),
+                Ok(n) => trn!("{n} source row(s) changed.", "{n} source row(s) changed.", n, n = n),
+                Err(e) => tr!("Source rows not changed: {e}", e = e),
             }
         };
     }
@@ -339,11 +340,11 @@ async fn run_all(
             Ok(mut c) => {
                 for sql in foreign_keys {
                     if let Err(e) = c.apply_ddl(std::slice::from_ref(&sql)).await {
-                        out.push(("Foreign key".into(), Err(format!("{e} -- {sql}"))));
+                        out.push((tr("Foreign key").into(), Err(format!("{e} -- {sql}"))));
                     }
                 }
             }
-            Err(e) => out.push(("Foreign keys".into(), Err(e.to_string()))),
+            Err(e) => out.push((tr("Foreign keys").into(), Err(e.to_string()))),
         }
     }
     out
@@ -437,7 +438,7 @@ impl ImportTab {
         if let Some((items, charset)) = self.picking.take() {
             if self.kind == Kind::Files {
                 if items.is_empty() {
-                    self.error = Some("No data files found.".into());
+                    self.error = Some(tr("No data files found.").into());
                 }
                 (self.items, self.charset_found) = (items, charset);
             }
@@ -620,13 +621,13 @@ impl ImportTab {
     fn blocked(&self) -> Option<&'static str> {
         let chosen: Vec<&Item> = self.items.iter().filter(|i| i.include).collect();
         if self.server.session.profile().read_only {
-            Some("The target connection is read-only.")
+            Some(tr("The target connection is read-only."))
         } else if self.database.is_empty() {
-            Some("Choose the target database.")
+            Some(tr("Choose the target database."))
         } else if chosen.is_empty() {
-            Some("Tick at least one table to import.")
+            Some(tr("Tick at least one table to import."))
         } else if chosen.iter().any(|i| i.target.trim().is_empty()) {
-            Some("Every ticked table needs a target name.")
+            Some(tr("Every ticked table needs a target name."))
         } else {
             None
         }
@@ -663,7 +664,7 @@ impl ImportTab {
             mapping: item.mapping.iter().enumerate().filter_map(|(i, t)| Some((i, t.clone()?))).collect(),
             options: self.options,
         };
-        let job = Job::new(format!("Import {}", item.target), JobTask::Import(Box::new(task)));
+        let job = Job::new(tr!("Import {target}", target = item.target), JobTask::Import(Box::new(task)));
         ctx.push(Action::OpenTab(Box::new(super::schedules::SchedulesTab::editing(job))));
     }
 
@@ -681,13 +682,13 @@ impl ImportTab {
         self.reset_sources();
         if self.kind == Kind::Odbc {
             self.items.clear();
-            self.error = Some("ODBC passwords are not saved: connect to the source again.".into());
+            self.error = Some(tr("ODBC passwords are not saved: connect to the source again.").into());
         }
     }
 
     fn target_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Import into").strong());
+            ui.label(RichText::new(tr("Import into")).strong());
             let mut servers: Vec<&ServerHandle> = ctx.servers.values().filter(|s| s.session.kind().is_sql()).collect();
             servers.sort_by(|a, b| a.name.cmp(&b.name));
             let mut picked = None;
@@ -704,7 +705,7 @@ impl ImportTab {
                 self.tables.clear();
                 self.reread();
             }
-            let text = if self.database.is_empty() { "Choose database…" } else { self.database.as_str() };
+            let text = if self.database.is_empty() { tr("Choose database…") } else { self.database.as_str() };
             let mut db = None;
             egui::ComboBox::from_id_salt("imp_target_db").selected_text(text).width(170.0).show_ui(ui, |ui| {
                 for d in &self.databases {
@@ -718,8 +719,8 @@ impl ImportTab {
                 self.preset = None;
             }
             ui.separator();
-            if ui.button("Load setup…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Import setup", &["json"]).pick_file() {
+            if ui.button(tr("Load setup…")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tr("Import setup"), &["json"]).pick_file() {
                     let read = std::fs::read(&p).map_err(|e| e.to_string());
                     match read.and_then(|b| serde_json::from_slice::<Setup>(&b).map_err(|e| e.to_string())) {
                         Ok(s) => self.apply_setup(ctx, s),
@@ -728,18 +729,18 @@ impl ImportTab {
                 }
             }
             let one = self.kind == Kind::Files && self.items.iter().filter(|i| i.include).count() == 1;
-            let tip = "Run this import from a saved job (one file into one existing table)";
-            if ui.add_enabled(one, egui::Button::new("Schedule…")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+            let tip = tr("Run this import from a saved job (one file into one existing table)");
+            if ui.add_enabled(one, egui::Button::new(tr("Schedule…"))).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
                 self.schedule(ctx);
             }
-            if ui.add_enabled(!self.items.is_empty(), egui::Button::new("Save setup…")).clicked() {
-                if let Some(p) = rfd::FileDialog::new().set_file_name("import.json").add_filter("Import setup", &["json"]).save_file() {
+            if ui.add_enabled(!self.items.is_empty(), egui::Button::new(tr("Save setup…"))).clicked() {
+                if let Some(p) = rfd::FileDialog::new().set_file_name("import.json").add_filter(tr("Import setup"), &["json"]).save_file() {
                     let done = serde_json::to_vec_pretty(&self.setup(ctx))
                         .map_err(|e| e.to_string())
                         .and_then(|b| std::fs::write(&p, b).map_err(|e| e.to_string()));
                     match done {
-                        Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
-                        Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+                        Ok(()) => ctx.toasts.success(tr!("Saved {path}", path = p.display())),
+                        Err(e) => ctx.toasts.error(tr!("Cannot save: {e}", e = e)),
                     }
                 }
             }
@@ -749,12 +750,12 @@ impl ImportTab {
     fn source_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         let before = self.kind;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Source").strong());
-            ui.selectable_value(&mut self.kind, Kind::Files, "Files (CSV, JSON, XML, Excel)");
-            ui.selectable_value(&mut self.kind, Kind::Connection, "Another connection");
+            ui.label(RichText::new(tr("Source")).strong());
+            ui.selectable_value(&mut self.kind, Kind::Files, tr("Files (CSV, JSON, XML, Excel)"));
+            ui.selectable_value(&mut self.kind, Kind::Connection, tr("Another connection"));
             ui.add_enabled_ui(cfg!(windows), |ui| {
-                ui.selectable_value(&mut self.kind, Kind::Odbc, "ODBC source")
-                    .on_disabled_hover_text("ODBC sources are available on Windows");
+                ui.selectable_value(&mut self.kind, Kind::Odbc, tr("ODBC source"))
+                    .on_disabled_hover_text(tr("ODBC sources are available on Windows"));
             });
         });
         if before != self.kind {
@@ -771,21 +772,21 @@ impl ImportTab {
 
     fn files_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose file(s)…").clicked() {
-                let dialog = rfd::FileDialog::new().add_filter("Data files", &TEXT_FILES).add_filter("All files", &["*"]);
+            if ui.button(tr("Choose file(s)…")).clicked() {
+                let dialog = rfd::FileDialog::new().add_filter(tr("Data files"), &TEXT_FILES).add_filter(tr("All files"), &["*"]);
                 if let Some(paths) = dialog.pick_files() {
                     self.set_files(&paths);
                 }
             }
-            if ui.button("Folder of text files…").on_hover_text("One table per file").clicked() {
+            if ui.button(tr("Folder of text files…")).on_hover_text(tr("One table per file")).clicked() {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     self.set_files(&folder_files(&dir));
                 }
             }
             match self.items.as_slice() {
-                [] => ui.label(RichText::new("No file chosen").color(theme::muted(ui))),
+                [] => ui.label(RichText::new(tr("No file chosen")).color(theme::muted(ui))),
                 [one] => ui.label(&one.from),
-                many => ui.label(format!("{} tables", many.len())),
+                many => ui.label(tr!("{count} tables", count = many.len())),
             };
         });
         if self.items.is_empty() {
@@ -797,56 +798,56 @@ impl ImportTab {
         let o = &mut self.file;
         ui.horizontal_wrapped(|ui| {
             if csv {
-                ui.label("Delimiter");
+                ui.label(tr("Delimiter"));
                 let mut shown = o.delimiter.replace('\t', "\\t");
                 if ui.add(egui::TextEdit::singleline(&mut shown).desired_width(30.0)).changed() {
                     o.delimiter = shown.replace("\\t", "\t");
                 }
-                for (label, slot) in [("Enclosed by", &mut o.enclosure), ("Escaped by", &mut o.escape)] {
+                for (label, slot) in [(tr("Enclosed by"), &mut o.enclosure), (tr("Escaped by"), &mut o.escape)] {
                     ui.label(label);
                     let mut text = slot.map(String::from).unwrap_or_default();
                     if ui.add(egui::TextEdit::singleline(&mut text).desired_width(20.0).char_limit(1)).changed() {
                         *slot = text.chars().next();
                     }
                 }
-                ui.label("Line end");
+                ui.label(tr("Line end"));
                 let text = match &o.line_end {
-                    LineEnd::Auto => "Automatic",
+                    LineEnd::Auto => tr("Automatic"),
                     LineEnd::Custom(s) if s == "\n" => "LF",
                     LineEnd::Custom(s) if s == "\r\n" => "CR LF",
                     LineEnd::Custom(s) if s == "\r" => "CR",
-                    LineEnd::Custom(_) => "Other",
+                    LineEnd::Custom(_) => tr("Other"),
                 };
                 egui::ComboBox::from_id_salt("imp_eol").selected_text(text).width(90.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut o.line_end, LineEnd::Auto, "Automatic");
+                    ui.selectable_value(&mut o.line_end, LineEnd::Auto, tr("Automatic"));
                     for (v, l) in [("\n", "LF"), ("\r\n", "CR LF"), ("\r", "CR")] {
                         ui.selectable_value(&mut o.line_end, LineEnd::Custom(v.into()), l);
                     }
                 });
-                ui.label("NULL text");
+                ui.label(tr("NULL text"));
                 let mut null = o.null_token.clone().unwrap_or_default();
                 if ui.add(egui::TextEdit::singleline(&mut null).desired_width(50.0)).changed() {
                     o.null_token = (!null.is_empty()).then_some(null);
                 }
-                ui.checkbox(&mut o.empty_as_null, "Empty is NULL");
+                ui.checkbox(&mut o.empty_as_null, tr("Empty is NULL"));
             }
             if csv || excel {
-                ui.checkbox(&mut o.has_header, "First line has column names");
-                ui.label("Skip rows");
+                ui.checkbox(&mut o.has_header, tr("First line has column names"));
+                ui.label(tr("Skip rows"));
                 ui.add(egui::DragValue::new(&mut o.skip_rows).range(0..=1_000_000));
             }
             if xml {
-                ui.label("Rows identified by");
+                ui.label(tr("Rows identified by"));
                 ui.add(egui::TextEdit::singleline(&mut o.row_tag).desired_width(80.0));
             }
             if !excel {
-                ui.label("Character set");
+                ui.label(tr("Character set"));
                 let text = match o.charset.as_str() {
-                    "" => format!("Detect ({found})"),
+                    "" => tr!("Detect ({found})", found = found),
                     c => c.to_string(),
                 };
                 egui::ComboBox::from_id_salt("imp_charset").selected_text(text).width(140.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut o.charset, String::new(), "Detect");
+                    ui.selectable_value(&mut o.charset, String::new(), tr("Detect"));
                     for c in reader::CHARSETS {
                         ui.selectable_value(&mut o.charset, c.to_string(), c);
                     }
@@ -865,7 +866,7 @@ impl ImportTab {
             let mut servers: Vec<&ServerHandle> = ctx.servers.values().filter(|s| s.session.kind().is_sql()).collect();
             servers.sort_by(|a, b| a.name.cmp(&b.name));
             let current = self.source_server.and_then(|id| ctx.server(id));
-            let text = current.map_or("Choose connection…", |s| s.name.as_str());
+            let text = current.map_or(tr("Choose connection…"), |s| s.name.as_str());
             egui::ComboBox::from_id_salt("imp_source").selected_text(text).width(150.0).show_ui(ui, |ui| {
                 for s in servers {
                     if ui.selectable_label(self.source_server == Some(s.id), &s.name).clicked() {
@@ -875,14 +876,14 @@ impl ImportTab {
                     }
                 }
             });
-            let text = if self.source_db.is_empty() { "Choose database…" } else { self.source_db.as_str() };
+            let text = if self.source_db.is_empty() { tr("Choose database…") } else { self.source_db.as_str() };
             egui::ComboBox::from_id_salt("imp_source_db").selected_text(text).width(170.0).show_ui(ui, |ui| {
                 for d in &self.source_dbs {
                     ui.selectable_value(&mut self.source_db, d.clone(), d);
                 }
             });
             let ready = self.source_server.is_some() && !self.source_db.is_empty();
-            if ui.add_enabled(ready, egui::Button::new("Add a query…")).on_hover_text("Import the result of a SELECT").clicked() {
+            if ui.add_enabled(ready, egui::Button::new(tr("Add a query…"))).on_hover_text(tr("Import the result of a SELECT")).clicked() {
                 self.add_query();
             }
         });
@@ -893,21 +894,21 @@ impl ImportTab {
         self.items.insert(0, item);
         self.reset_sources();
         // Wait for the user to write the query before reading it.
-        self.items[0].loaded = Some(Err("Write the query, then press Read.".into()));
+        self.items[0].loaded = Some(Err(tr("Write the query, then press Read.").into()));
     }
 
     #[cfg(not(windows))]
     fn odbc_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label("ODBC sources are available on Windows.");
+        ui.label(tr("ODBC sources are available on Windows."));
     }
 
     #[cfg(windows)]
     fn odbc_ui(&mut self, ui: &mut egui::Ui) {
         use sqlvanta_core::io::odbc;
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("imp_dsn").selected_text("Data sources (DSN)").width(170.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("imp_dsn").selected_text(tr("Data sources (DSN)")).width(170.0).show_ui(ui, |ui| {
                 if self.odbc.dsns.is_empty() {
-                    ui.label("Press Refresh to list them");
+                    ui.label(tr("Press Refresh to list them"));
                 }
                 for (name, driver) in &self.odbc.dsns {
                     if ui.selectable_label(false, format!("{name}  ({driver})")).clicked() {
@@ -915,7 +916,7 @@ impl ImportTab {
                     }
                 }
             });
-            if ui.button("Refresh").clicked() || self.odbc.dsns.is_empty() && ui.is_visible() && self.odbc.connect.is_empty() {
+            if ui.button(tr("Refresh")).clicked() || self.odbc.dsns.is_empty() && ui.is_visible() && self.odbc.connect.is_empty() {
                 match odbc::data_sources() {
                     Ok(d) => {
                         self.odbc.dsns = d
@@ -929,33 +930,33 @@ impl ImportTab {
                     self.odbc.connect = "DSN=".into();
                 }
             }
-            if ui.button("File DSN…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("File DSN", &["dsn"]).pick_file() {
+            if ui.button(tr("File DSN…")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tr("File DSN"), &["dsn"]).pick_file() {
                     self.odbc.connect = odbc::attribute("FILEDSN", &p.display().to_string());
                 }
             }
-            if ui.button("Access or Excel file…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Access, Excel", &["mdb", "accdb", "xls", "xlsx"]).pick_file() {
+            if ui.button(tr("Access or Excel file…")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tr("Access, Excel"), &["mdb", "accdb", "xls", "xlsx"]).pick_file() {
                     if let Some(c) = odbc::file_connection_string(&p.display().to_string()) {
                         self.odbc.connect = c;
                     }
                 }
             }
-            if ui.button("ODBC administrator").clicked() {
+            if ui.button(tr("ODBC administrator")).clicked() {
                 if let Err(e) = std::process::Command::new("odbcad32.exe").spawn() {
-                    self.error = Some(format!("Cannot open the ODBC administrator: {e}"));
+                    self.error = Some(tr!("Cannot open the ODBC administrator: {e}", e = e));
                 }
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("Connection string");
+            ui.label(tr("Connection string"));
             ui.add(egui::TextEdit::singleline(&mut self.odbc.connect).desired_width(360.0));
-            ui.label("User");
+            ui.label(tr("User"));
             ui.add(egui::TextEdit::singleline(&mut self.odbc.user).desired_width(100.0));
-            ui.label("Password");
+            ui.label(tr("Password"));
             ui.add(egui::TextEdit::singleline(&mut self.odbc.password).password(true).desired_width(100.0));
             let busy = self.odbc.task.is_some();
-            if ui.add_enabled(!busy && !self.odbc.connect.trim().is_empty(), egui::Button::new("Connect")).clicked() {
+            if ui.add_enabled(!busy && !self.odbc.connect.trim().is_empty(), egui::Button::new(tr("Connect"))).clicked() {
                 self.odbc.full = odbc::connection_string(&self.odbc.connect, &self.odbc.user, &self.odbc.password);
                 let full = self.odbc.full.clone();
                 self.error = None;
@@ -965,7 +966,7 @@ impl ImportTab {
                 ui.spinner();
             }
             let connected = self.odbc.source.is_some();
-            if ui.add_enabled(connected, egui::Button::new("Add a query…")).clicked() {
+            if ui.add_enabled(connected, egui::Button::new(tr("Add a query…"))).clicked() {
                 self.add_query();
             }
         });
@@ -973,10 +974,10 @@ impl ImportTab {
 
     fn items_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.small_button("All").clicked() {
+            if ui.small_button(tr("All")).clicked() {
                 self.items.iter_mut().for_each(|i| i.include = true);
             }
-            if ui.small_button("None").clicked() {
+            if ui.small_button(tr("None")).clicked() {
                 self.items.iter_mut().for_each(|i| i.include = false);
             }
         });
@@ -1005,16 +1006,16 @@ impl ImportTab {
         let kind = self.kind;
         let loading = self.loading.as_ref().is_some_and(|l| l.0 == n);
         let Some(item) = self.items.get_mut(n) else {
-            ui.label(RichText::new("Choose a source above.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Choose a source above.")).color(theme::muted(ui)));
             return;
         };
         let mut reread = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label("Target table");
+            ui.label(tr("Target table"));
             if ui.add(egui::TextEdit::singleline(&mut item.target).desired_width(200.0)).changed() {
                 (item.mapping, item.sql) = (Vec::new(), None);
             }
-            egui::ComboBox::from_id_salt("imp_existing_table").selected_text("Existing…").width(90.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("imp_existing_table").selected_text(tr("Existing…")).width(90.0).show_ui(ui, |ui| {
                 for t in &self.tables {
                     if ui.selectable_label(*t == item.target, t).clicked() {
                         item.target = t.clone();
@@ -1023,20 +1024,20 @@ impl ImportTab {
                 }
             });
             if exists {
-                ui.label("The table exists:");
+                ui.label(tr("The table exists:"));
                 let before = item.existing;
-                egui::ComboBox::from_id_salt("imp_existing").selected_text(item.existing.label()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("imp_existing").selected_text(crate::i18n::tr_or(item.existing.label())).show_ui(ui, |ui| {
                     for e in Existing::ALL {
-                        ui.selectable_value(&mut item.existing, e, e.label());
+                        ui.selectable_value(&mut item.existing, e, crate::i18n::tr_or(e.label()));
                     }
                 });
                 if before != item.existing {
                     (item.mapping, item.sql) = (Vec::new(), None);
                 }
             } else {
-                ui.label(RichText::new("new table").color(theme::success()));
+                ui.label(RichText::new(tr("new table")).color(theme::success()));
             }
-            ui.checkbox(&mut item.structure_only, "Structure only");
+            ui.checkbox(&mut item.structure_only, tr("Structure only"));
         });
         if kind != Kind::Files {
             if item.query.is_empty() {
@@ -1044,11 +1045,11 @@ impl ImportTab {
                     ui.label("WHERE");
                     let w = ui.add(egui::TextEdit::singleline(&mut item.where_clause).desired_width(420.0));
                     reread |= w.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    reread |= ui.button("Read").clicked();
+                    reread |= ui.button(tr("Read")).clicked();
                 });
             } else {
                 ui.add(egui::TextEdit::multiline(&mut item.query).code_editor().desired_rows(2).desired_width(f32::INFINITY));
-                reread |= ui.button("Read").clicked();
+                reread |= ui.button(tr("Read")).clicked();
             }
         }
         if reread {
@@ -1124,23 +1125,27 @@ impl ImportTab {
         let item = &mut self.items[n];
         let Some(design) = &mut item.design else { return };
         ui.horizontal(|ui| {
-            ui.label(RichText::new("New table").strong());
+            ui.label(RichText::new(tr("New table")).strong());
             if mysql {
-                ui.label("Engine");
-                let text = if design.engine.is_empty() { "Server default" } else { design.engine.as_str() };
+                ui.label(tr("Engine"));
+                let text = if design.engine.is_empty() { tr("Server default") } else { design.engine.as_str() };
                 egui::ComboBox::from_id_salt("imp_engine").selected_text(text).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut design.engine, String::new(), "Server default");
+                    ui.selectable_value(&mut design.engine, String::new(), tr("Server default"));
                     for e in ["InnoDB", "MyISAM", "MEMORY", "Aria", "ARCHIVE"] {
                         ui.selectable_value(&mut design.engine, e.to_string(), e);
                     }
                 });
             }
             let mut edit = item.sql.is_some();
-            if ui.checkbox(&mut edit, "Edit CREATE TABLE").changed() {
+            if ui.checkbox(&mut edit, tr("Edit CREATE TABLE")).changed() {
                 item.sql = edit.then(|| self.sql_text.1.clone());
             }
             if !design.indexes.is_empty() || !design.foreign_keys.is_empty() {
-                ui.label(format!("{} index(es), {} foreign key(s) come along", design.indexes.len(), design.foreign_keys.len()));
+                ui.label(tr!(
+                    "{count} index(es), {count2} foreign key(s) come along",
+                    count = design.indexes.len(),
+                    count2 = design.foreign_keys.len()
+                ));
             }
         });
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
@@ -1149,11 +1154,11 @@ impl ImportTab {
                 return;
             }
             egui::Grid::new("imp_design").striped(true).spacing([8.0, 3.0]).show(ui, |ui| {
-                let mut heads = vec!["Import", "Column", "Type", "Length", "Default", "PK", "Not null"];
+                let mut heads = vec![tr("Import"), tr("Column"), tr("Type"), tr("Length"), tr("Default"), "PK", tr("Not null")];
                 if mysql {
-                    heads.push("Unsigned");
+                    heads.push(tr("Unsigned"));
                 }
-                heads.push("Auto incr.");
+                heads.push(tr("Auto incr."));
                 for h in heads {
                     ui.label(RichText::new(h).strong());
                 }
@@ -1215,37 +1220,37 @@ impl ImportTab {
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label("Rows");
-            egui::ComboBox::from_id_salt("imp_mode").selected_text(o.mode.label()).show_ui(ui, |ui| {
+            ui.label(tr("Rows"));
+            egui::ComboBox::from_id_salt("imp_mode").selected_text(crate::i18n::tr_or(o.mode.label())).show_ui(ui, |ui| {
                 for m in ImportMode::ALL {
                     ui.add_enabled_ui(m.supported(dialect), |ui| {
-                        let item = ui.selectable_value(&mut o.mode, m, m.label());
+                        let item = ui.selectable_value(&mut o.mode, m, crate::i18n::tr_or(m.label()));
                         if let Some(note) = m.limit_note() {
                             item.on_disabled_hover_text(note);
                         }
                     });
                 }
             });
-            ui.label("Batch");
+            ui.label(tr("Batch"));
             ui.add(egui::DragValue::new(&mut o.batch_size).range(1..=10_000));
-            ui.checkbox(&mut o.transaction, "All or nothing per table");
-            ui.add_enabled(!o.transaction, egui::Checkbox::new(&mut o.stop_on_error, "Stop on first error"));
-            ui.checkbox(&mut o.disable_fk_checks, "Disable foreign key checks");
+            ui.checkbox(&mut o.transaction, tr("All or nothing per table"));
+            ui.add_enabled(!o.transaction, egui::Checkbox::new(&mut o.stop_on_error, tr("Stop on first error")));
+            ui.checkbox(&mut o.disable_fk_checks, tr("Disable foreign key checks"));
         });
         let has_tables = self.kind != Kind::Files;
         if has_tables {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Source rows after import");
+                ui.label(tr("Source rows after import"));
                 let text = match self.action {
-                    SourceAction::Keep => "Keep",
-                    SourceAction::Delete => "Delete them",
-                    SourceAction::Update(_) => "Update them",
+                    SourceAction::Keep => tr("Keep"),
+                    SourceAction::Delete => tr("Delete them"),
+                    SourceAction::Update(_) => tr("Update them"),
                 };
                 egui::ComboBox::from_id_salt("imp_action").selected_text(text).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.action, SourceAction::Keep, "Keep");
-                    ui.selectable_value(&mut self.action, SourceAction::Delete, "Delete them");
+                    ui.selectable_value(&mut self.action, SourceAction::Keep, tr("Keep"));
+                    ui.selectable_value(&mut self.action, SourceAction::Delete, tr("Delete them"));
                     let update = matches!(self.action, SourceAction::Update(_));
-                    if ui.selectable_label(update, "Update them").clicked() {
+                    if ui.selectable_label(update, tr("Update them")).clicked() {
                         self.action = SourceAction::Update(String::new());
                     }
                 });
@@ -1259,23 +1264,25 @@ impl ImportTab {
         }
         ui.horizontal(|ui| {
             if let Some(run) = &self.run {
-                if ui.button("Stop").clicked() {
+                if ui.button(tr("Stop")).clicked() {
                     run.cancel.cancel();
                 }
                 let (n, total, table, p) = run.progress.lock().map(|g| g.clone()).unwrap_or_else(|p| p.into_inner().clone());
                 ui.spinner();
-                ui.label(format!(
-                    "{table} ({}/{total}): {} rows read, {} affected, {} failed",
-                    n + 1,
-                    p.rows_read,
-                    p.rows_affected,
-                    p.rows_failed
+                ui.label(tr!(
+                    "{table} ({n}/{total}): {rows_read} rows read, {rows_affected} affected, {rows_failed} failed",
+                    table = table,
+                    n = n + 1,
+                    total = total,
+                    rows_read = p.rows_read,
+                    rows_affected = p.rows_affected,
+                    rows_failed = p.rows_failed
                 ));
                 return;
             }
             let blocked = self.blocked();
             let incomplete = matches!(&self.action, SourceAction::Update(_)) && self.action_set.trim().is_empty();
-            if ui.add_enabled(blocked.is_none() && !incomplete, egui::Button::new("⬇ Start import")).clicked() {
+            if ui.add_enabled(blocked.is_none() && !incomplete, egui::Button::new(tr("⬇ Start import"))).clicked() {
                 let destructive = self.action != SourceAction::Keep
                     || self.options.mode == ImportMode::Replace
                     || self.items.iter().any(|i| i.include && self.exists(i) && matches!(i.existing, Existing::Drop | Existing::Truncate));
@@ -1300,33 +1307,40 @@ impl ImportTab {
         let mut lines = Vec::new();
         for i in self.items.iter().filter(|i| i.include && self.exists(i)) {
             match i.existing {
-                Existing::Drop => lines.push(format!("Table '{}' is dropped and created again.", i.target)),
-                Existing::Truncate => lines.push(format!("All rows of table '{}' are deleted first.", i.target)),
+                Existing::Drop => lines.push(tr!("Table '{target}' is dropped and created again.", target = i.target)),
+                Existing::Truncate => lines.push(tr!("All rows of table '{target}' are deleted first.", target = i.target)),
                 _ => {}
             }
         }
         if self.options.mode == ImportMode::Replace {
-            lines.push("Rows with the same key as an imported row are replaced.".into());
+            lines.push(tr("Rows with the same key as an imported row are replaced.").into());
         }
         match self.action {
-            SourceAction::Delete => lines.push("The imported rows are DELETED FROM THE SOURCE.".into()),
-            SourceAction::Update(_) => lines.push(format!("The imported rows of the SOURCE are updated: SET {}", self.action_set)),
+            SourceAction::Delete => lines.push(tr("The imported rows are DELETED FROM THE SOURCE.").into()),
+            SourceAction::Update(_) => {
+                lines.push(tr!("The imported rows of the SOURCE are updated: SET {action_set}", action_set = self.action_set))
+            }
             SourceAction::Keep => {}
         }
-        format!("Target: database '{}' on {}.\n{}\nThis cannot be undone.", self.database, self.server.name, lines.join("\n"))
+        tr!(
+            "Target: database '{database}' on {name}.\n{lines}\nThis cannot be undone.",
+            database = self.database,
+            name = self.server.name,
+            lines = lines.join("\n")
+        )
     }
 }
 
 fn mapping_ui(ui: &mut egui::Ui, mapping: &mut [Option<String>], source: &[String], target: &[String]) {
-    ui.label(RichText::new("Column mapping").strong());
+    ui.label(RichText::new(tr("Column mapping")).strong());
     egui::ScrollArea::vertical().id_salt("imp_map").auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new("imp_map_grid").striped(true).num_columns(3).spacing([14.0, 4.0]).show(ui, |ui| {
             for (i, (src, slot)) in source.iter().zip(mapping).enumerate() {
                 ui.label(src);
                 ui.label("➡");
-                let text = slot.clone().unwrap_or_else(|| "(skip)".into());
+                let text = slot.clone().unwrap_or_else(|| tr("(skip)").into());
                 egui::ComboBox::from_id_salt(("imp_col", i)).selected_text(text).width(200.0).show_ui(ui, |ui| {
-                    ui.selectable_value(slot, None, "(skip)");
+                    ui.selectable_value(slot, None, tr("(skip)"));
                     for t in target {
                         ui.selectable_value(slot, Some(t.clone()), t);
                     }
@@ -1338,7 +1352,7 @@ fn mapping_ui(ui: &mut egui::Ui, mapping: &mut [Option<String>], source: &[Strin
 }
 
 fn preview_ui(ui: &mut egui::Ui, loaded: &Loaded) {
-    ui.label(RichText::new(format!("Preview (first {} rows)", loaded.preview.len())).strong());
+    ui.label(RichText::new(tr!("Preview (first {count} rows)", count = loaded.preview.len())).strong());
     if loaded.columns.is_empty() {
         return;
     }
@@ -1382,25 +1396,31 @@ fn report_ui(ui: &mut egui::Ui, report: &[(String, Result<ImportReport, String>)
                 }
                 Ok(r) => {
                     let state = if r.cancelled {
-                        " (stopped)"
+                        tr(" (stopped)")
                     } else if r.rolled_back {
-                        " (rolled back)"
+                        tr(" (rolled back)")
                     } else if r.aborted {
-                        " (stopped at the first error)"
+                        tr(" (stopped at the first error)")
                     } else {
                         ""
                     };
                     let colour = if r.ok() { theme::success() } else { theme::warning() };
-                    let created = if r.created { "created, " } else { "" };
+                    let created = if r.created { tr("created, ") } else { "" };
                     ui.colored_label(
                         colour,
-                        format!(
-                            "{table}: {created}{} rows read, {} affected, {} failed{state} {}",
-                            r.rows_read, r.rows_affected, r.rows_failed, r.note
+                        tr!(
+                            "{table}: {created}{rows_read} rows read, {rows_affected} affected, {rows_failed} failed{state} {note}",
+                            table = table,
+                            created = created,
+                            rows_read = r.rows_read,
+                            rows_affected = r.rows_affected,
+                            rows_failed = r.rows_failed,
+                            state = state,
+                            note = r.note
                         ),
                     );
                     for e in &r.errors {
-                        ui.colored_label(theme::danger(), format!("    line {}: {}", e.line, e.message));
+                        ui.colored_label(theme::danger(), tr!("    line {line}: {message}", line = e.line, message = e.message));
                     }
                 }
             }
@@ -1411,8 +1431,8 @@ fn report_ui(ui: &mut egui::Ui, report: &[(String, Result<ImportReport, String>)
 impl TabView for ImportTab {
     fn title(&self) -> String {
         match &self.preset {
-            Some(t) => format!("Import · {t}"),
-            None => format!("Import · {}", if self.database.is_empty() { &self.server.name } else { &self.database }),
+            Some(t) => tr!("Import · {t}", t = t),
+            None => tr!("Import · {database}", database = if self.database.is_empty() { &self.server.name } else { &self.database }),
         }
     }
     fn icon(&self) -> crate::icons::Icon {
@@ -1461,13 +1481,13 @@ impl TabView for ImportTab {
             let mut decision = None;
             let response = egui::Modal::new(egui::Id::unique("imp_confirm")).show(&egui_ctx, |ui| {
                 ui.set_max_width(460.0);
-                ui.heading("Run the import?");
+                ui.heading(tr("Run the import?"));
                 ui.label(self.warning());
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Import").color(theme::danger())).clicked() {
+                    if ui.button(RichText::new(tr("Import")).color(theme::danger())).clicked() {
                         decision = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         decision = Some(false);
                     }
                 });

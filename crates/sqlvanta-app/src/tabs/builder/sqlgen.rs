@@ -3,6 +3,7 @@
 //! The generator only knows about a [`QuerySpec`] and a [`Dialect`]; it has no
 //! UI or database dependencies so every dialect can be unit tested.
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use sqlvanta_core::engine::Dialect;
 
@@ -296,15 +297,15 @@ pub fn warnings(spec: &QuerySpec) -> Vec<String> {
     let mut w = Vec::new();
     for (i, t) in spec.tables.iter().enumerate() {
         if t.alias.trim().is_empty() {
-            w.push(format!("Table {} has no alias", t.table));
+            w.push(tr!("Table {table} has no alias", table = t.table));
         }
         if spec.tables[..i].iter().any(|o| o.alias == t.alias) {
-            w.push(format!("Alias \"{}\" is used twice", t.alias));
+            w.push(tr!("Alias \"{alias}\" is used twice", alias = t.alias));
         }
     }
     for j in &spec.joins {
         if j.pairs.is_empty() && j.a != j.b {
-            w.push("A join has no column pair".into());
+            w.push(tr("A join has no column pair").into());
         }
     }
     let filtered = |agg: bool| -> std::collections::BTreeSet<usize> {

@@ -1,5 +1,6 @@
 //! The canvas of the query builder: table boxes and join lines.
 
+use crate::i18n::tr;
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 
 use super::sqlgen::JoinKind;
@@ -58,7 +59,7 @@ impl QueryBuilderTab {
                     if t.server == self.server.id && t.database == self.database {
                         self.add_table(&t.table, at);
                     } else {
-                        self.notice = Some(format!("The builder works on {} only", self.database));
+                        self.notice = Some(tr!("The builder works on {database} only", database = self.database));
                     }
                 }
             }
@@ -69,7 +70,7 @@ impl QueryBuilderTab {
         let font = FontId::proportional(12.0);
         let hint = |s: &str| painter.text(rect.center(), Align2::CENTER_CENTER, s, FontId::proportional(15.0), muted);
         if self.nodes.is_empty() {
-            hint("Drag tables here, or double-click them in the list");
+            hint(tr("Drag tables here, or double-click them in the list"));
         }
 
         // Interaction with nodes.
@@ -103,23 +104,23 @@ impl QueryBuilderTab {
             }
             let nid = n.id;
             hresp.context_menu(|ui| {
-                if ui.button("Set alias…").clicked() {
+                if ui.button(tr("Set alias…")).clicked() {
                     evs.push(Ev::Alias(nid));
                     ui.close();
                 }
-                if ui.button("Select all columns").clicked() {
+                if ui.button(tr("Select all columns")).clicked() {
                     evs.push(Ev::All(nid, true));
                     ui.close();
                 }
-                if ui.button("Unselect all columns").clicked() {
+                if ui.button(tr("Unselect all columns")).clicked() {
                     evs.push(Ev::All(nid, false));
                     ui.close();
                 }
                 ui.separator();
                 for (label, which) in [
-                    ("Add parent tables", Related::Parents),
-                    ("Add child tables", Related::Children),
-                    ("Add all related tables", Related::Both),
+                    (tr("Add parent tables"), Related::Parents),
+                    (tr("Add child tables"), Related::Children),
+                    (tr("Add all related tables"), Related::Both),
                 ] {
                     if ui.button(label).clicked() {
                         evs.push(Ev::Related(nid, which));
@@ -127,7 +128,7 @@ impl QueryBuilderTab {
                     }
                 }
                 ui.separator();
-                if ui.button("Remove table").clicked() {
+                if ui.button(tr("Remove table")).clicked() {
                     evs.push(Ev::Remove(nid));
                     ui.close();
                 }
@@ -211,24 +212,24 @@ impl QueryBuilderTab {
         let dialect = self.dialect();
         bg.context_menu(|ui| {
             let Some(ji) = self.menu_join.filter(|&j| j < self.joins.len()) else {
-                if ui.button("Clear the query").clicked() {
+                if ui.button(tr("Clear the query")).clicked() {
                     self.clear();
                     ui.close();
                 }
                 return;
             };
-            ui.label(RichText::new("Join type").strong());
+            ui.label(RichText::new(tr("Join type")).strong());
             for k in JoinKind::ALL {
                 if k.supported(dialect) && ui.radio_value(&mut self.joins[ji].kind, k, k.label()).clicked() {
                     ui.close();
                 }
             }
             ui.separator();
-            if ui.button("Edit columns…").clicked() {
+            if ui.button(tr("Edit columns…")).clicked() {
                 self.edit_join = Some(ji);
                 ui.close();
             }
-            if ui.button("Delete join").clicked() {
+            if ui.button(tr("Delete join")).clicked() {
                 self.joins.remove(ji);
                 self.edit_join = None;
                 self.menu_join = None;

@@ -1,5 +1,6 @@
 //! Transient notifications in the bottom-right corner.
 
+use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
 use egui::{Align2, RichText};
@@ -82,7 +83,7 @@ impl Toasts {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(icon).color(c).strong());
                                 ui.label(&t.text);
-                                if t.level == Level::Error && ui.link("Details").clicked() {
+                                if t.level == Level::Error && ui.link(tr("Details")).clicked() {
                                     details = Some(t.text.clone());
                                     dismiss = Some(i);
                                 }

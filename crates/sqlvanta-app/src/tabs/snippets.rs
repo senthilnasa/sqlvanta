@@ -1,5 +1,6 @@
 //! Snippet library: built-in and user snippets with variables.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use egui::RichText;
@@ -33,7 +34,7 @@ impl Draft {
         Self {
             id: None,
             builtin: false,
-            name: "New snippet".into(),
+            name: tr("New snippet").into(),
             description: String::new(),
             tags: String::new(),
             engine: None,
@@ -113,7 +114,7 @@ pub fn favorites_menu(ui: &mut egui::Ui, data_dir: &std::path::Path, engine: Opt
         folders.entry(folder).or_default().push(s);
     }
     if folders.is_empty() {
-        ui.add_enabled(false, egui::Button::new(crate::icons::indented("No favorites yet")));
+        ui.add_enabled(false, egui::Button::new(crate::icons::indented(tr("No favorites yet"))));
     }
     let mut picked = None;
     let mut entry = |ui: &mut egui::Ui, s: &Snippet| {
@@ -220,7 +221,7 @@ impl SnippetsTab {
         let result = if d.id.is_some() { store.update(snippet.clone()).map(|_| snippet.id) } else { store.add(snippet) };
         match result {
             Ok(id) => {
-                ctx.toasts.success("Snippet saved");
+                ctx.toasts.success(tr("Snippet saved"));
                 self.select(id);
             }
             Err(e) => ctx.toasts.error(e.to_string()),
@@ -232,7 +233,7 @@ impl SnippetsTab {
         let first = ctx.servers.values().find(|s| s.session.kind().is_sql()).map(|s| s.id);
         let server = self.server.or(self.target).filter(|id| ctx.server(*id).is_some_and(|s| s.session.kind().is_sql())).or(first);
         let Some(server) = server else {
-            ctx.toasts.warn("Connect to a server first");
+            ctx.toasts.warn(tr("Connect to a server first"));
             return;
         };
         let vars = snippets::variables(&d.sql);
@@ -245,14 +246,16 @@ impl SnippetsTab {
 
     fn list_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, engine: Option<EngineKind>) {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search snippets").desired_width(ui.available_width() - 70.0));
-            if ui.button("➕ New").clicked() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search).hint_text(tr("Search snippets")).desired_width(ui.available_width() - 70.0),
+            );
+            if ui.button(tr("➕ New")).clicked() {
                 self.selected = None;
                 self.draft = Some(Draft::blank());
             }
         });
         if let Some(e) = engine {
-            ui.checkbox(&mut self.only_engine, format!("Only {}", e.label()));
+            ui.checkbox(&mut self.only_engine, tr!("Only {e}", e = e.label()));
         }
         ui.separator();
         let rows = self.rows(engine);
@@ -265,8 +268,8 @@ impl SnippetsTab {
                 let hint = format!(
                     "{}{}{}",
                     r.description,
-                    if r.prefix.is_empty() { String::new() } else { format!("\nprefix: {}", r.prefix) },
-                    r.engine.map(|e| format!("\nengine: {}", e.label())).unwrap_or_default()
+                    if r.prefix.is_empty() { String::new() } else { tr!("\nprefix: {prefix}", prefix = r.prefix) },
+                    r.engine.map(|e| tr!("\nengine: {e}", e = e.label())).unwrap_or_default()
                 );
                 let resp = if hint.trim().is_empty() { resp } else { resp.on_hover_text(hint) };
                 if resp.clicked() {
@@ -274,7 +277,7 @@ impl SnippetsTab {
                 }
             }
             if rows.is_empty() {
-                ui.label(RichText::new("No snippets match.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("No snippets match.")).color(theme::muted(ui)));
             }
         });
         let _ = ctx;
@@ -286,7 +289,7 @@ impl SnippetsTab {
     fn editor_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let Some(draft) = self.draft.as_mut() else {
             ui.add_space(20.0);
-            ui.label(RichText::new("Select a snippet, or create a new one.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Select a snippet, or create a new one.")).color(theme::muted(ui)));
             return;
         };
         let mut save = false;
@@ -296,44 +299,44 @@ impl SnippetsTab {
         let builtin = draft.builtin;
         ui.horizontal(|ui| {
             if builtin {
-                ui.label(RichText::new("Built-in (read-only)").color(theme::muted(ui)));
-                duplicate = ui.button("🗐 Duplicate to my snippets").clicked();
+                ui.label(RichText::new(tr("Built-in (read-only)")).color(theme::muted(ui)));
+                duplicate = ui.button(tr("🗐 Duplicate to my snippets")).clicked();
             } else {
-                save = ui.add_enabled(draft.dirty(), egui::Button::new("💾 Save")).clicked();
+                save = ui.add_enabled(draft.dirty(), egui::Button::new(tr("💾 Save"))).clicked();
                 if draft.id.is_some() {
-                    duplicate = ui.button("🗐 Duplicate").clicked();
-                    delete = ui.button(RichText::new("🗑 Delete").color(theme::danger())).clicked();
+                    duplicate = ui.button(tr("🗐 Duplicate")).clicked();
+                    delete = ui.button(RichText::new(tr("🗑 Delete")).color(theme::danger())).clicked();
                 }
             }
-            insert = ui.button(RichText::new("▶ Insert into new query tab").color(theme::success())).clicked() || insert;
+            insert = ui.button(RichText::new(tr("▶ Insert into new query tab")).color(theme::success())).clicked() || insert;
         });
         ui.add_space(4.0);
         egui::Grid::new(("snip-meta", self.id)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-            ui.label("Name");
+            ui.label(tr("Name"));
             ui.add_enabled(!builtin, egui::TextEdit::singleline(&mut draft.name).desired_width(360.0));
             ui.end_row();
-            ui.label("Description");
+            ui.label(tr("Description"));
             ui.add_enabled(!builtin, egui::TextEdit::singleline(&mut draft.description).desired_width(360.0));
             ui.end_row();
-            ui.label("Tags");
-            ui.add_enabled(!builtin, egui::TextEdit::singleline(&mut draft.tags).hint_text("comma separated").desired_width(360.0));
+            ui.label(tr("Tags"));
+            ui.add_enabled(!builtin, egui::TextEdit::singleline(&mut draft.tags).hint_text(tr("comma separated")).desired_width(360.0));
             ui.end_row();
-            ui.label("Engine");
+            ui.label(tr("Engine"));
             ui.add_enabled_ui(!builtin, |ui| {
                 egui::ComboBox::from_id_salt(("snip-engine", self.id))
-                    .selected_text(draft.engine.map(|e| e.label()).unwrap_or("Any engine"))
+                    .selected_text(draft.engine.map(|e| e.label()).unwrap_or(tr("Any engine")))
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut draft.engine, None, "Any engine");
+                        ui.selectable_value(&mut draft.engine, None, tr("Any engine"));
                         for e in ENGINES {
                             ui.selectable_value(&mut draft.engine, Some(e), e.label());
                         }
                     });
             });
             ui.end_row();
-            ui.label("Prefix");
+            ui.label(tr("Prefix"));
             ui.add_enabled(
                 !builtin,
-                egui::TextEdit::singleline(&mut draft.prefix).hint_text("autocomplete shortcut, e.g. tsize").desired_width(200.0),
+                egui::TextEdit::singleline(&mut draft.prefix).hint_text(tr("autocomplete shortcut, e.g. tsize")).desired_width(200.0),
             );
             ui.end_row();
         });
@@ -341,7 +344,7 @@ impl SnippetsTab {
         if !vars.is_empty() {
             let names: Vec<String> =
                 vars.iter().map(|(n, d)| if d.is_empty() { format!("${{{n}}}") } else { format!("${{{n}:{d}}}") }).collect();
-            ui.label(RichText::new(format!("Variables: {}", names.join("  "))).small().color(theme::muted(ui)));
+            ui.label(RichText::new(tr!("Variables: {names}", names = names.join("  "))).small().color(theme::muted(ui)));
         }
         ui.add_space(4.0);
         ui.label("SQL");
@@ -364,7 +367,7 @@ impl SnippetsTab {
             if let (Some(id), Some(store)) = (id, self.store.as_mut()) {
                 match store.duplicate(id) {
                     Ok(new) => {
-                        ctx.toasts.success("Duplicated");
+                        ctx.toasts.success(tr("Duplicated"));
                         self.select(new);
                     }
                     Err(e) => ctx.toasts.error(e.to_string()),
@@ -384,14 +387,14 @@ impl SnippetsTab {
             let name = self.store.as_ref().and_then(|s| s.get(id)).map(|s| s.name.clone()).unwrap_or_default();
             let mut close = false;
             egui::Modal::new(egui::Id::unique(self.id).with("snip-del")).show(ui.ctx(), |ui| {
-                ui.heading("Delete snippet");
-                ui.label(format!("Delete \"{name}\"? This cannot be undone."));
+                ui.heading(tr("Delete snippet"));
+                ui.label(tr!("Delete \"{name}\"? This cannot be undone.", name = name));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Delete").color(theme::danger())).clicked() {
+                    if ui.button(RichText::new(tr("Delete")).color(theme::danger())).clicked() {
                         if let Some(store) = self.store.as_mut() {
                             match store.delete(id) {
                                 Ok(()) => {
-                                    ctx.toasts.success("Snippet deleted");
+                                    ctx.toasts.success(tr("Snippet deleted"));
                                     self.selected = None;
                                     self.draft = None;
                                 }
@@ -400,7 +403,7 @@ impl SnippetsTab {
                         }
                         close = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         close = true;
                     }
                 });
@@ -414,7 +417,7 @@ impl SnippetsTab {
             let mut run = false;
             let mut cancel = false;
             egui::Modal::new(egui::Id::unique(self.id).with("snip-fill")).show(ui.ctx(), |ui| {
-                ui.heading("Snippet variables");
+                ui.heading(tr("Snippet variables"));
                 if let Some(f) = self.fill.as_mut() {
                     egui::Grid::new(("snip-fill-grid", self.id)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         for (name, value) in f.vars.iter_mut() {
@@ -426,8 +429,8 @@ impl SnippetsTab {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    run = ui.button(RichText::new("Insert").color(theme::success())).clicked();
-                    cancel = ui.button("Cancel").clicked();
+                    run = ui.button(RichText::new(tr("Insert")).color(theme::success())).clicked();
+                    cancel = ui.button(tr("Cancel")).clicked();
                 });
             });
             if run {
@@ -444,7 +447,7 @@ impl SnippetsTab {
 
 impl TabView for SnippetsTab {
     fn title(&self) -> String {
-        "Snippets".into()
+        tr("Snippets").into()
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Text
@@ -467,14 +470,14 @@ impl TabView for SnippetsTab {
             }
         }
         if let Some(e) = &self.load_error {
-            ui.colored_label(theme::danger(), format!("Cannot load snippets: {e}"));
+            ui.colored_label(theme::danger(), tr!("Cannot load snippets: {e}", e = e));
             return;
         }
         let engine = self.engine(ctx);
         // Without a bound server the insert target is chosen here.
         if self.server.is_none() {
             ui.horizontal(|ui| {
-                ui.label("Insert into server:");
+                ui.label(tr("Insert into server:"));
                 let mut servers: Vec<_> = ctx.servers.values().filter(|s| s.session.kind().is_sql()).collect();
                 servers.sort_by(|a, b| a.name.cmp(&b.name));
                 let current = self.target.and_then(|t| ctx.server(t)).map(|s| s.name.clone()).unwrap_or_else(|| "(none)".into());

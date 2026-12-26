@@ -1,6 +1,7 @@
 //! Menus, toolbar and shortcuts of MongoDB and Redis / Valkey connections.
 //! Only what has a meaning for them is offered.
 
+use crate::i18n::tr;
 use std::path::PathBuf;
 
 use sqlvanta_core::config::Theme;
@@ -57,7 +58,7 @@ impl SqlVantaApp {
     /// Open files into statement tabs of the current MongoDB connection.
     pub(super) fn open_scripts(&mut self, paths: Vec<PathBuf>) {
         if self.nosql_kind() != Some(EngineKind::MongoDb) {
-            self.toasts.info("Redis connections do not open files; use Keys > Import keys.");
+            self.toasts.info(tr("Redis connections do not open files; use Keys > Import keys."));
             return;
         }
         let Some(w) = self.spaces.get_mut(self.cur) else { return };
@@ -67,7 +68,7 @@ impl SqlVantaApp {
             let text = match std::fs::read_to_string(&p) {
                 Ok(t) => t,
                 Err(e) => {
-                    self.toasts.error(format!("Cannot read {}: {e}", p.display()));
+                    self.toasts.error(tr!("Cannot read {path}: {e}", path = p.display(), e = e));
                     continue;
                 }
             };
@@ -117,73 +118,79 @@ impl SqlVantaApp {
             }
         };
         let t = Do::Tab;
-        let new_tab = if mongo { "New query" } else { "New console" };
+        let new_tab = if mongo { tr("New query") } else { tr("New console") };
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                add(ui, true, Some(Icon::Plug), "New connection…", Do::Connect);
-                add(ui, true, None, "New connection using current settings", Do::CloneConnection);
+            ui.menu_button(tr("File"), |ui| {
+                add(ui, true, Some(Icon::Plug), tr("New connection…"), Do::Connect);
+                add(ui, true, None, tr("New connection using current settings"), Do::CloneConnection);
                 ui.separator();
                 add(ui, true, Some(Icon::NewQuery), new_tab, Do::NewQuery);
                 if mongo {
-                    add(ui, true, Some(Icon::Folder), "Open in new tab…", Do::OpenFile);
-                    add(ui, shell, None, "Open in current tab…", t(Cmd::OpenHere));
-                    add(ui, shell, Some(Icon::Save), "Save", t(Cmd::Save));
-                    add(ui, shell, None, "Save as…", t(Cmd::SaveAs));
-                    ui.menu_button(crate::icons::indented("Recent files"), |ui| {
+                    add(ui, true, Some(Icon::Folder), tr("Open in new tab…"), Do::OpenFile);
+                    add(ui, shell, None, tr("Open in current tab…"), t(Cmd::OpenHere));
+                    add(ui, shell, Some(Icon::Save), tr("Save"), t(Cmd::Save));
+                    add(ui, shell, None, tr("Save as…"), t(Cmd::SaveAs));
+                    ui.menu_button(crate::icons::indented(tr("Recent files")), |ui| {
                         for p in recent_menu(ui, Recent::load(&self.data_dir).sql) {
                             add(ui, true, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
                         }
                     });
                 }
-                add(ui, true, None, "Open session…", Do::OpenSession);
-                add(ui, true, None, "Save session as…", Do::SaveSession);
+                add(ui, true, None, tr("Open session…"), Do::OpenSession);
+                add(ui, true, None, tr("Save session as…"), Do::SaveSession);
                 ui.separator();
-                add(ui, editor, None, "Rename tab…", Do::RenameTab);
-                add(ui, true, None, "Close tab", Do::CloseTab);
-                add(ui, true, None, "Close all tabs", Do::CloseAllTabs);
+                add(ui, editor, None, tr("Rename tab…"), Do::RenameTab);
+                add(ui, true, None, tr("Close tab"), Do::CloseTab);
+                add(ui, true, None, tr("Close all tabs"), Do::CloseAllTabs);
                 ui.separator();
-                add(ui, true, None, "Disconnect", Do::Disconnect);
-                add(ui, true, None, "Disconnect all", Do::DisconnectAll);
-                add(ui, true, None, "Lock (disconnect and ask for the master password)", Do::Lock);
+                add(ui, true, None, tr("Disconnect"), Do::Disconnect);
+                add(ui, true, None, tr("Disconnect all"), Do::DisconnectAll);
+                add(ui, true, None, tr("Lock (disconnect and ask for the master password)"), Do::Lock);
                 ui.separator();
-                add(ui, true, None, "Exit", Do::Quit);
+                add(ui, true, None, tr("Exit"), Do::Quit);
             });
-            ui.menu_button("Edit", |ui| {
-                let run = if mongo { "Run statement" } else { "Run command" };
+            ui.menu_button(tr("Edit"), |ui| {
+                let run = if mongo { tr("Run statement") } else { tr("Run command") };
                 add(ui, editor, Some(Icon::Run), run, t(Cmd::RunCurrent));
                 if mongo {
-                    add(ui, shell, Some(Icon::RunAll), "Run all statements", t(Cmd::RunAll));
-                    add(ui, shell, Some(Icon::Stop), "Stop", t(Cmd::Stop));
-                    add(ui, shell, Some(Icon::Chart), "Explain", t(Cmd::Explain));
+                    add(ui, shell, Some(Icon::RunAll), tr("Run all statements"), t(Cmd::RunAll));
+                    add(ui, shell, Some(Icon::Stop), tr("Stop"), t(Cmd::Stop));
+                    add(ui, shell, Some(Icon::Chart), tr("Explain"), t(Cmd::Explain));
                     ui.separator();
-                    for (l, d) in [("Undo", Do::Undo), ("Redo", Do::Redo), ("Cut", Do::Cut), ("Copy", Do::Copy), ("Paste", Do::PasteText)] {
+                    for (l, d) in [
+                        (tr("Undo"), Do::Undo),
+                        (tr("Redo"), Do::Redo),
+                        (tr("Cut"), Do::Cut),
+                        (tr("Copy"), Do::Copy),
+                        (tr("Paste"), Do::PasteText),
+                    ] {
                         add(ui, shell, None, l, d);
                     }
-                    add(ui, shell, None, "Select all", Do::SelectAll);
+                    add(ui, shell, None, tr("Select all"), Do::SelectAll);
                     ui.separator();
-                    add(ui, shell, Some(Icon::Search), "Find…", t(Cmd::Find));
-                    add(ui, shell, None, "Find next", t(Cmd::FindNext));
-                    add(ui, shell, None, "Find previous", t(Cmd::FindPrevious));
-                    add(ui, shell, None, "Replace…", t(Cmd::Replace));
-                    add(ui, shell, None, "Go to line…", t(Cmd::Goto));
-                    ui.menu_button(crate::icons::indented("Advanced"), |ui| {
-                        add(ui, shell, None, "Make selection upper case", t(Cmd::Upper));
-                        add(ui, shell, None, "Make selection lower case", t(Cmd::Lower));
-                        add(ui, shell, None, "Comment lines", t(Cmd::Comment));
-                        add(ui, shell, None, "Remove comment", t(Cmd::Uncomment));
-                        add(ui, shell, None, "Insert from file…", t(Cmd::InsertFile));
+                    add(ui, shell, Some(Icon::Search), tr("Find…"), t(Cmd::Find));
+                    add(ui, shell, None, tr("Find next"), t(Cmd::FindNext));
+                    add(ui, shell, None, tr("Find previous"), t(Cmd::FindPrevious));
+                    add(ui, shell, None, tr("Replace…"), t(Cmd::Replace));
+                    add(ui, shell, None, tr("Go to line…"), t(Cmd::Goto));
+                    ui.menu_button(crate::icons::indented(tr("Advanced")), |ui| {
+                        add(ui, shell, None, tr("Make selection upper case"), t(Cmd::Upper));
+                        add(ui, shell, None, tr("Make selection lower case"), t(Cmd::Lower));
+                        add(ui, shell, None, tr("Comment lines"), t(Cmd::Comment));
+                        add(ui, shell, None, tr("Remove comment"), t(Cmd::Uncomment));
+                        add(ui, shell, None, tr("Insert from file…"), t(Cmd::InsertFile));
                     });
                     ui.separator();
-                    add(ui, tab.is_some(), Some(Icon::Export), "Export documents shown…", t(Cmd::ExportResult));
-                    add(ui, tab.is_some(), None, "Switch table / tree / JSON / chart view", t(Cmd::NextView));
-                    add(ui, tab.is_some(), Some(Icon::Chart), "Chart", t(Cmd::ShowChart));
+                    add(ui, tab.is_some(), Some(Icon::Export), tr("Export documents shown…"), t(Cmd::ExportResult));
+                    add(ui, tab.is_some(), None, tr("Switch table / tree / JSON / chart view"), t(Cmd::NextView));
+                    add(ui, tab.is_some(), Some(Icon::Chart), tr("Chart"), t(Cmd::ShowChart));
                 } else {
-                    add(ui, tab.is_some(), Some(Icon::Save), "Save value", t(Cmd::Save));
+                    add(ui, tab.is_some(), Some(Icon::Save), tr("Save value"), t(Cmd::Save));
                 }
                 ui.separator();
-                add(ui, tab.is_some(), Some(Icon::Refresh), "Refresh tab", t(Cmd::RefreshData));
-                add(ui, true, None, "Refresh browser", Do::Obj(ObjCmd::Refresh));
-                add(ui, true, None, "Collapse all in browser", Do::CollapseAll);
+                add(ui, tab.is_some(), Some(Icon::Refresh), tr("Refresh tab"), t(Cmd::RefreshData));
+                add(ui, true, None, tr("Refresh browser"), Do::Obj(ObjCmd::Refresh));
+                add(ui, true, None, tr("Collapse all in browser"), Do::CollapseAll);
             });
             let items: &[&[Menu]] = if mongo {
                 &[
@@ -201,7 +208,7 @@ impl SqlVantaApp {
                     &[Menu::CopyName],
                 ]
             };
-            ui.menu_button(if mongo { "Database" } else { "Keys" }, |ui| {
+            ui.menu_button(if mongo { tr("Database") } else { tr("Keys") }, |ui| {
                 for (i, group) in items.iter().enumerate() {
                     if i > 0 {
                         ui.separator();
@@ -211,57 +218,57 @@ impl SqlVantaApp {
                     }
                 }
             });
-            ui.menu_button("Tools", |ui| {
+            ui.menu_button(tr("Tools"), |ui| {
                 let server: &[Menu] = if mongo {
                     &[Menu::Users, Menu::Status, Menu::Operations]
                 } else {
                     &[Menu::Info, Menu::SlowLog, Menu::Clients, Menu::PubSub, Menu::Users]
                 };
                 for m in server {
-                    let label = if *m == Menu::Users && !mongo { "Users (ACL)" } else { m.label() };
+                    let label = if *m == Menu::Users && !mongo { tr("Users (ACL)") } else { m.label() };
                     add(ui, on(*m), None, label, Do::Nosql(*m));
                 }
                 ui.separator();
                 if mongo {
-                    add(ui, shell, Some(Icon::Clock), "History", t(Cmd::ShowHistory));
+                    add(ui, shell, Some(Icon::Clock), tr("History"), t(Cmd::ShowHistory));
                 }
-                ui.menu_button(crate::icons::indented("Theme"), |ui| {
-                    for (theme, l) in [(Theme::Light, "Light"), (Theme::Dark, "Dark"), (Theme::System, "Same as the system")] {
+                ui.menu_button(crate::icons::indented(tr("Theme")), |ui| {
+                    for (theme, l) in [(Theme::Light, tr("Light")), (Theme::Dark, tr("Dark")), (Theme::System, tr("Same as the system"))] {
                         if ui.radio(self.settings.theme == theme, l).clicked() {
                             picked_theme(ui, theme);
                         }
                     }
                 });
-                add(ui, true, None, "Larger text", Do::Font(1.0));
-                add(ui, true, None, "Smaller text", Do::Font(-1.0));
+                add(ui, true, None, tr("Larger text"), Do::Font(1.0));
+                add(ui, true, None, tr("Smaller text"), Do::Font(-1.0));
                 ui.separator();
-                add(ui, true, None, "Export connection details…", Do::ExportConnections);
-                add(ui, true, None, "Import connection details…", Do::ImportConnections);
-                add(ui, true, None, "Preferences…", Do::Settings);
+                add(ui, true, None, tr("Export connection details…"), Do::ExportConnections);
+                add(ui, true, None, tr("Import connection details…"), Do::ImportConnections);
+                add(ui, true, None, tr("Preferences…"), Do::Settings);
             });
-            ui.menu_button("Window", |ui| {
-                add(ui, true, None, if self.panes.browser { "Hide browser" } else { "Show browser" }, Do::Pane(1));
+            ui.menu_button(tr("Window"), |ui| {
+                add(ui, true, None, if self.panes.browser { tr("Hide browser") } else { tr("Show browser") }, Do::Pane(1));
                 if mongo {
-                    add(ui, true, None, if self.panes.results { "Hide results" } else { "Show results" }, Do::Pane(2));
-                    add(ui, true, None, if self.panes.editor { "Hide editor" } else { "Show editor" }, Do::Pane(3));
+                    add(ui, true, None, if self.panes.results { tr("Hide results") } else { tr("Show results") }, Do::Pane(2));
+                    add(ui, true, None, if self.panes.editor { tr("Hide editor") } else { tr("Show editor") }, Do::Pane(3));
                 }
                 ui.separator();
-                add(ui, true, None, "Next tab", Do::NextTab(1));
-                add(ui, true, None, "Previous tab", Do::NextTab(-1));
+                add(ui, true, None, tr("Next tab"), Do::NextTab(1));
+                add(ui, true, None, tr("Previous tab"), Do::NextTab(-1));
                 ui.separator();
                 for (i, w) in self.spaces.iter().enumerate() {
-                    let name = w.server.as_ref().map(|s| s.name.as_str()).unwrap_or("Tools");
+                    let name = w.server.as_ref().map(|s| s.name.as_str()).unwrap_or(tr("Tools"));
                     add(ui, true, Some(Icon::Server), name, Do::Connection(i + 1));
                 }
             });
-            ui.menu_button("Help", |ui| {
-                add(ui, true, None, "Help for this screen", Do::Help);
-                add(ui, true, None, "Keyboard shortcuts", Do::Shortcuts);
-                add(ui, true, None, "Documentation", Do::Website("https://sqlvanta.senthilnasa.me"));
+            ui.menu_button(tr("Help"), |ui| {
+                add(ui, true, None, tr("Help for this screen"), Do::Help);
+                add(ui, true, None, tr("Keyboard shortcuts"), Do::Shortcuts);
+                add(ui, true, None, tr("Documentation"), Do::Website("https://sqlvanta.senthilnasa.me"));
                 ui.separator();
-                add(ui, true, None, "Check for updates…", Do::CheckUpdates);
-                add(ui, true, None, "Open log folder", Do::OpenLog);
-                add(ui, true, Some(Icon::Info), "About SQLvanta", Do::About);
+                add(ui, true, None, tr("Check for updates…"), Do::CheckUpdates);
+                add(ui, true, None, tr("Open log folder"), Do::OpenLog);
+                add(ui, true, Some(Icon::Info), tr("About SQLvanta"), Do::About);
             });
         });
         if let Some(t) = ui.data_mut(|d| d.remove_temp::<Theme>(egui::Id::unique("picked-theme"))) {
@@ -275,7 +282,7 @@ impl SqlVantaApp {
         let tab = w.and_then(|w| w.tabs.get(w.active));
         let editor = tab.filter(|t| t.icon() == Icon::NewQuery);
         let q = editor.is_some();
-        let running = editor.is_some_and(|t| t.status().message.starts_with("Running"));
+        let running = editor.is_some_and(|t| t.running());
         let browser = w.and_then(|w| w.nosql.as_ref());
         let mut b = |ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, d: Do| {
             if icons::button(ui, icon, 18.0, enabled, false, tip).clicked() {
@@ -284,17 +291,17 @@ impl SqlVantaApp {
         };
         ui.spacing_mut().item_spacing.x = 1.0;
         let run = if self.settings.execute_f5 { "F5" } else { "F9" };
-        b(ui, Icon::Plug, true, "New connection (Ctrl+M)", Do::Connect);
-        b(ui, Icon::NewQuery, true, if mongo { "New query (Ctrl+T)" } else { "New console (Ctrl+T)" }, Do::NewQuery);
+        b(ui, Icon::Plug, true, tr("New connection (Ctrl+M)"), Do::Connect);
+        b(ui, Icon::NewQuery, true, if mongo { tr("New query (Ctrl+T)") } else { tr("New console (Ctrl+T)") }, Do::NewQuery);
         ui.separator();
-        b(ui, Icon::Run, q && !running, &format!("Run ({run})"), Do::Tab(Cmd::RunCurrent));
+        b(ui, Icon::Run, q && !running, &tr!("Run ({run})", run = run), Do::Tab(Cmd::RunCurrent));
         if mongo {
-            b(ui, Icon::RunAll, q && !running, &format!("Run all statements (Shift+{run})"), Do::Tab(Cmd::RunAll));
-            b(ui, Icon::Stop, running, "Stop (Esc)", Do::Tab(Cmd::Stop));
-            b(ui, Icon::Chart, q && !running, "Explain", Do::Tab(Cmd::Explain));
+            b(ui, Icon::RunAll, q && !running, &tr!("Run all statements (Shift+{run})", run = run), Do::Tab(Cmd::RunAll));
+            b(ui, Icon::Stop, running, tr("Stop (Esc)"), Do::Tab(Cmd::Stop));
+            b(ui, Icon::Chart, q && !running, tr("Explain"), Do::Tab(Cmd::Explain));
         }
         ui.separator();
-        b(ui, Icon::Refresh, true, "Refresh browser", Do::Obj(ObjCmd::Refresh));
+        b(ui, Icon::Refresh, true, tr("Refresh browser"), Do::Obj(ObjCmd::Refresh));
         let cur = editor.and_then(|t| t.database()).or_else(|| browser.and_then(|b| b.database()));
         let mut pick = None;
         let shown = cur.clone().map(|c| if mongo { c } else { format!("db{c}") }).unwrap_or_default();

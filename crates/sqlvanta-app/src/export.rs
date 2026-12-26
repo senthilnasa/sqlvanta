@@ -1,6 +1,7 @@
 //! Export of results and tables: quick copies to the clipboard and the
 //! "Export as…" dialog that writes files.
 
+use crate::i18n::tr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,7 +32,7 @@ impl Format {
     pub fn label(self) -> &'static str {
         match self {
             Format::Csv => "CSV",
-            Format::Tsv => "TSV (for Excel)",
+            Format::Tsv => tr("TSV (for Excel)"),
             Format::Json => "JSON",
             Format::Sql => "SQL INSERT",
             Format::Markdown => "Markdown",
@@ -183,7 +184,7 @@ impl ExportJob {
         let repaint = ctx.clone();
         self.task = runtime::spawn(ctx, async move {
             let rs = match source {
-                ExportSource::Rows => shown.ok_or("Nothing to export")?,
+                ExportSource::Rows => shown.ok_or(tr("Nothing to export"))?,
                 ExportSource::Table { session, req } => {
                     // Written while it is read, so any size fits in memory.
                     let mut c = session.conn().await.map_err(|e| e.to_string())?;
@@ -220,11 +221,11 @@ impl ExportJob {
                     // Re-running must never repeat a change to the data.
                     let o = ExecOptions { row_limit: 0, stop_on_error: true, read_only: true };
                     let out = c.execute_script(&sql, &o, &cancel, |_, _| {}).await;
-                    let out = out.into_iter().next().ok_or("The query returned nothing")?;
+                    let out = out.into_iter().next().ok_or(tr("The query returned nothing"))?;
                     if let Some(e) = out.error {
                         return Err(e);
                     }
-                    Arc::new(out.result_sets.into_iter().next().ok_or("The query returned no rows to export")?)
+                    Arc::new(out.result_sets.into_iter().next().ok_or(tr("The query returned no rows to export"))?)
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -246,10 +247,10 @@ impl ExportJob {
     pub fn ui(&mut self, ctx: &egui::Context, toasts: &mut crate::toast::Toasts) -> bool {
         match self.task.take() {
             Some(Ok((n, p))) => {
-                toasts.success(format!("Exported {n} rows to {}", p.display()));
+                toasts.success(tr!("Exported {n} rows to {path}", n = n, path = p.display()));
                 if self.open_after {
                     if let Err(e) = open_file(&p) {
-                        toasts.error(format!("Could not open the file: {e}"));
+                        toasts.error(tr!("Could not open the file: {e}", e = e));
                     }
                 }
                 return false;
@@ -261,20 +262,20 @@ impl ExportJob {
         let mut start = false;
         egui::Modal::new(egui::Id::unique("export-dialog")).show(ctx, |ui| {
             ui.set_width(540.0);
-            ui.heading("Export as");
+            ui.heading(tr("Export as"));
             ui.add_space(6.0);
             self.format_ui(ui);
             ui.separator();
             if !matches!(self.source, ExportSource::Rows) {
-                ui.radio_value(&mut self.all, true, "All rows (fetched again from the server)");
+                ui.radio_value(&mut self.all, true, tr("All rows (fetched again from the server)"));
                 let n = self.shown.as_ref().map(|r| r.rows.len()).unwrap_or(0);
-                ui.add_enabled_ui(n > 0, |ui| ui.radio_value(&mut self.all, false, format!("Only the {n} rows shown")));
+                ui.add_enabled_ui(n > 0, |ui| ui.radio_value(&mut self.all, false, tr!("Only the {n} rows shown", n = n)));
                 ui.separator();
             }
             self.options_ui(ui);
-            ui.collapsing("Columns", |ui| {
+            egui::CollapsingHeader::new(tr("Columns")).id_salt("export-columns").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (l, v) in [("Select all", true), ("Select none", false)] {
+                    for (l, v) in [(tr("Select all"), true), (tr("Select none"), false)] {
                         if ui.small_button(l).clicked() {
                             self.columns.iter_mut().for_each(|c| c.1 = v);
                         }
@@ -286,7 +287,7 @@ impl ExportJob {
                     }
                 });
             });
-            ui.checkbox(&mut self.open_after, "Open the file when done");
+            ui.checkbox(&mut self.open_after, tr("Open the file when done"));
             if let Some(e) = &self.error {
                 ui.colored_label(theme::danger(), e);
             }
@@ -294,14 +295,14 @@ impl ExportJob {
             ui.horizontal(|ui| {
                 let running = self.task.is_running();
                 let ok = !running && (self.columns.is_empty() || self.columns.iter().any(|c| c.1));
-                start = ui.add_enabled(ok, egui::Button::new("Export…")).clicked();
+                start = ui.add_enabled(ok, egui::Button::new(tr("Export…"))).clicked();
                 if running {
-                    if ui.button("Stop").clicked() {
+                    if ui.button(tr("Stop")).clicked() {
                         self.cancel.cancel();
                     }
                     ui.spinner();
-                    ui.label(format!("Exporting… {} rows", self.written.load(Ordering::Relaxed)));
-                } else if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    ui.label(tr!("Exporting… {rows} rows", rows = self.written.load(Ordering::Relaxed)));
+                } else if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     open = false;
                 }
             });
@@ -327,15 +328,17 @@ impl ExportJob {
         let tsv = csv && !o.fixed_width && o.csv_delimiter == '\t';
         let fixed = csv && o.fixed_width;
         ui.horizontal_wrapped(|ui| {
-            for (label, on, delimiter, width) in
-                [("CSV", csv && !tsv && !fixed, ',', false), ("TSV (tab separated)", tsv, '\t', false), ("Fixed width", fixed, ',', true)]
-            {
+            for (label, on, delimiter, width) in [
+                ("CSV", csv && !tsv && !fixed, ',', false),
+                (tr("TSV (tab separated)"), tsv, '\t', false),
+                (tr("Fixed width"), fixed, ',', true),
+            ] {
                 if ui.radio(on, label).clicked() {
                     (o.format, o.csv_delimiter, o.fixed_width) = (ExportFormat::Csv, delimiter, width);
                 }
             }
             for f in ExportFormat::ALL.into_iter().skip(1) {
-                if ui.radio(o.format == f, f.label()).clicked() {
+                if ui.radio(o.format == f, crate::i18n::tr_or(f.label())).clicked() {
                     o.format = f;
                 }
             }
@@ -348,23 +351,23 @@ impl ExportJob {
             ExportFormat::Csv => delimited_ui(ui, o),
             ExportFormat::Sql => {
                 egui::Grid::new("export-sql").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                    ui.label("Table name");
+                    ui.label(tr("Table name"));
                     ui.text_edit_singleline(&mut o.sql_table);
                     ui.end_row();
-                    ui.label("Rows per INSERT");
+                    ui.label(tr("Rows per INSERT"));
                     ui.add(egui::DragValue::new(&mut o.sql_rows_per_insert).range(1..=10_000));
                     ui.end_row();
                 });
-                ui.checkbox(&mut self.create, "Add CREATE TABLE");
+                ui.checkbox(&mut self.create, tr("Add CREATE TABLE"));
             }
             ExportFormat::Json | ExportFormat::JsonLines => {}
             _ => {
-                ui.checkbox(&mut o.header, "Write the column names");
+                ui.checkbox(&mut o.header, tr("Write the column names"));
             }
         }
         if o.format != ExportFormat::Xlsx {
             ui.horizontal(|ui| {
-                ui.label("Character set");
+                ui.label(tr("Character set"));
                 egui::ComboBox::from_id_salt("export-charset").selected_text(&o.charset).show_ui(ui, |ui| {
                     for c in CHARSETS {
                         ui.selectable_value(&mut o.charset, c.to_string(), c);
@@ -379,24 +382,24 @@ impl ExportJob {
 pub fn delimited_ui(ui: &mut egui::Ui, o: &mut ExportOptions) {
     egui::Grid::new("delimited").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
         ui.label("");
-        ui.checkbox(&mut o.fixed_width, "Fixed width columns");
+        ui.checkbox(&mut o.fixed_width, tr("Fixed width columns"));
         ui.end_row();
-        ui.add_enabled_ui(!o.fixed_width, |ui| ui.label("Fields separated by"));
+        ui.add_enabled_ui(!o.fixed_width, |ui| ui.label(tr("Fields separated by")));
         ui.add_enabled_ui(!o.fixed_width, |ui| char_edit(ui, &mut o.csv_delimiter));
         ui.end_row();
-        ui.label("Fields enclosed by");
+        ui.label(tr("Fields enclosed by"));
         char_edit(ui, &mut o.csv_quote);
         ui.end_row();
-        ui.label("Fields escaped by");
+        ui.label(tr("Fields escaped by"));
         let mut escape = o.csv_escape.unwrap_or('\0');
         ui.horizontal(|ui| {
             char_edit(ui, &mut escape);
-            ui.label(RichText::new("empty: quotes are doubled").small().color(theme::muted(ui)));
+            ui.label(RichText::new(tr("empty: quotes are doubled")).small().color(theme::muted(ui)));
         });
         o.csv_escape = Some(escape).filter(|c| *c != '\0');
         ui.end_row();
-        ui.label("Lines end with");
-        let ends = [("\n", "LF"), ("\r\n", "CR LF (Windows)"), ("\r", "CR")];
+        ui.label(tr("Lines end with"));
+        let ends = [("\n", "LF"), ("\r\n", tr("CR LF (Windows)")), ("\r", "CR")];
         let now = ends.iter().find(|e| e.0 == o.line_end).map(|e| e.1).unwrap_or("LF");
         egui::ComboBox::from_id_salt("line-end").selected_text(now).show_ui(ui, |ui| {
             for (value, label) in ends {
@@ -404,18 +407,17 @@ pub fn delimited_ui(ui: &mut egui::Ui, o: &mut ExportOptions) {
             }
         });
         ui.end_row();
-        ui.label("NULL written as");
+        ui.label(tr("NULL written as"));
         ui.text_edit_singleline(&mut o.null_text);
         ui.end_row();
         ui.label("");
-        ui.checkbox(&mut o.header, "Write the column names");
+        ui.checkbox(&mut o.header, tr("Write the column names"));
         ui.end_row();
     });
-    ui.checkbox(&mut o.csv_no_formulas, "Keep text from turning into formulas").on_hover_text(
-        "Text starting with = + - @ gets a leading apostrophe, so that a spreadsheet does not run it. \
-         The apostrophe is part of the file: importing it again keeps it. Numbers are not changed.",
-    );
-    if ui.button("Excel friendly").on_hover_text("Tab separated, quoted, Windows line ends, no formulas").clicked() {
+    ui.checkbox(&mut o.csv_no_formulas, tr("Keep text from turning into formulas"))
+        .on_hover_text(tr("Text starting with = + - @ gets a leading apostrophe, so that a spreadsheet does not run it. \
+         The apostrophe is part of the file: importing it again keeps it. Numbers are not changed."));
+    if ui.button(tr("Excel friendly")).on_hover_text(tr("Tab separated, quoted, Windows line ends, no formulas")).clicked() {
         o.csv_no_formulas = true;
         (o.csv_delimiter, o.csv_quote, o.csv_escape, o.fixed_width) = ('\t', '"', None, false);
         (o.line_end, o.header, o.csv_bom) = ("\r\n".into(), true, true);

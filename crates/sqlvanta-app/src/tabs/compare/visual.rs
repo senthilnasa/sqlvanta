@@ -1,6 +1,7 @@
 //! Visual data compare: source and target rows side by side, page by page,
 //! with the differing cells highlighted and a direction chosen per row.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -120,8 +121,8 @@ impl Default for VisualPane {
 fn action_label(d: Option<Direction>) -> &'static str {
     match d {
         None => "skip",
-        Some(Direction::ToTarget) => "-> target",
-        Some(Direction::ToSource) => "<- source",
+        Some(Direction::ToTarget) => tr("-> target"),
+        Some(Direction::ToSource) => tr("<- source"),
     }
 }
 
@@ -201,7 +202,9 @@ impl VisualPane {
             }
         }
         if let Some(r) = self.apply.take() {
-            self.message = Some(r.map(|()| format!("{} row(s) synchronized.", self.choices.len())));
+            self.message = Some(r.map(|()| {
+                trn!("{count} row(s) synchronized.", "{count} row(s) synchronized.", self.choices.len(), count = self.choices.len())
+            }));
             if matches!(self.message, Some(Ok(_))) {
                 self.choices.clear();
                 self.reload = true;
@@ -210,10 +213,17 @@ impl VisualPane {
         }
         if let Some(r) = self.whole.take() {
             self.message = Some(r.and_then(|r| {
-                let t = r.tables.into_iter().next().ok_or_else(|| "Nothing was done".to_string())?;
+                let t = r.tables.into_iter().next().ok_or_else(|| tr("Nothing was done").to_string())?;
                 match t.errors.first() {
                     Some(e) => Err(e.clone()),
-                    None => Ok(format!("{}: {} inserted, {} updated, {} deleted. {}", t.table, t.inserted, t.updated, t.deleted, t.note)),
+                    None => Ok(tr!(
+                        "{table}: {inserted} inserted, {updated} updated, {deleted} deleted. {note}",
+                        table = t.table,
+                        inserted = t.inserted,
+                        updated = t.updated,
+                        deleted = t.deleted,
+                        note = t.note
+                    )),
                 }
             }));
             self.choices.clear();
@@ -250,8 +260,8 @@ impl VisualPane {
         }
         let at = self.tables.iter().position(|t| *t == self.table);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Table").strong());
-            let text = if self.table.is_empty() { "Choose table…" } else { self.table.as_str() };
+            ui.label(RichText::new(tr("Table")).strong());
+            let text = if self.table.is_empty() { tr("Choose table…") } else { self.table.as_str() };
             let mut picked = None;
             egui::ComboBox::from_id_salt("vc_table").selected_text(text).width(220.0).show_ui(ui, |ui| {
                 for t in &self.tables {
@@ -260,24 +270,24 @@ impl VisualPane {
                     }
                 }
             });
-            if ui.add_enabled(at.is_some_and(|i| i > 0), egui::Button::new("< Previous table")).clicked() {
+            if ui.add_enabled(at.is_some_and(|i| i > 0), egui::Button::new(tr("< Previous table"))).clicked() {
                 picked = at.map(|i| self.tables[i - 1].clone());
             }
-            if ui.add_enabled(at.is_some_and(|i| i + 1 < self.tables.len()), egui::Button::new("Next table >")).clicked() {
+            if ui.add_enabled(at.is_some_and(|i| i + 1 < self.tables.len()), egui::Button::new(tr("Next table >"))).clicked() {
                 picked = at.map(|i| self.tables[i + 1].clone());
             }
             if let Some(t) = picked {
                 self.open(&t);
             }
-            let changed = ui.checkbox(&mut self.hide_similar, "Hide similar rows").changed();
-            ui.label("Rows per page");
+            let changed = ui.checkbox(&mut self.hide_similar, tr("Hide similar rows")).changed();
+            ui.label(tr("Rows per page"));
             let size = ui.add(egui::DragValue::new(&mut self.page_rows).range(20..=2000));
             if changed || size.drag_stopped() || size.lost_focus() && size.changed() {
                 self.bounds = vec![None];
                 self.page = 0;
                 self.reload = self.current.is_some();
             }
-            if ui.add_enabled(ends.ready() && !self.table.is_empty() && !self.busy(), egui::Button::new("⬌ Compare")).clicked() {
+            if ui.add_enabled(ends.ready() && !self.table.is_empty() && !self.busy(), egui::Button::new(tr("⬌ Compare"))).clicked() {
                 self.restart();
                 self.reload = true;
             }
@@ -327,24 +337,24 @@ impl VisualPane {
         let mut go = None;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(self.page > 0, egui::Button::new("< Previous page")).clicked() {
+            if ui.add_enabled(self.page > 0, egui::Button::new(tr("< Previous page"))).clicked() {
                 go = Some((self.page - 1, false));
             }
-            ui.label(format!("Page {}: {different} different, {same} similar", self.page + 1));
-            if ui.add_enabled(has_next, egui::Button::new("Next page >")).clicked() {
+            ui.label(tr!("Page {page}: {different} different, {same} similar", page = self.page + 1, different = different, same = same));
+            if ui.add_enabled(has_next, egui::Button::new(tr("Next page >"))).clicked() {
                 go = Some((self.page + 1, false));
             }
-            if ui.add_enabled(has_next, egui::Button::new("Next difference >>")).clicked() {
+            if ui.add_enabled(has_next, egui::Button::new(tr("Next difference >>"))).clicked() {
                 go = Some((self.page + 1, true));
             }
             ui.separator();
-            if ui.button("Page -> target").clicked() {
+            if ui.button(tr("Page -> target")).clicked() {
                 self.set_page(Some(Direction::ToTarget));
             }
-            if ui.button("Page <- source").clicked() {
+            if ui.button(tr("Page <- source")).clicked() {
                 self.set_page(Some(Direction::ToSource));
             }
-            if ui.button("Skip page").clicked() {
+            if ui.button(tr("Skip page")).clicked() {
                 self.set_page(None);
             }
         });
@@ -354,17 +364,20 @@ impl VisualPane {
         };
         ui.horizontal_wrapped(|ui| {
             let n = self.choices.len();
-            if ui.add_enabled(n > 0, egui::Button::new("Preview SQL")).clicked() {
+            if ui.add_enabled(n > 0, egui::Button::new(tr("Preview SQL"))).clicked() {
                 self.preview = true;
             }
             let blocked = self.choices.values().any(|c| ro(c.1));
-            let button = egui::Button::new(RichText::new(format!("Synchronize {n} row(s)…")).color(theme::danger()));
+            let button = egui::Button::new(
+                RichText::new(trn!("Synchronize {n} row(s)…", "Synchronize {n} row(s)…", n, n = n)).color(theme::danger()),
+            );
             if ui.add_enabled(n > 0 && !blocked && !self.busy(), button).clicked() {
                 self.ask_apply = true;
             }
             ui.separator();
-            ui.label("Whole table:");
-            for (d, label) in [(Direction::ToTarget, "Make target like source…"), (Direction::ToSource, "Make source like target…")] {
+            ui.label(tr("Whole table:"));
+            for (d, label) in [(Direction::ToTarget, tr("Make target like source…")), (Direction::ToSource, tr("Make source like target…"))]
+            {
                 if ui.add_enabled(!ro(d) && !self.busy(), egui::Button::new(label)).clicked() {
                     self.ask_table = Some(d);
                 }
@@ -379,7 +392,7 @@ impl VisualPane {
     fn grid_ui(&mut self, ui: &mut egui::Ui, dark: bool) {
         let Some(p) = &self.current else { return };
         if p.rows.is_empty() {
-            ui.label(RichText::new("This page has no rows to show. Source and target agree here.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("This page has no rows to show. Source and target agree here.")).color(theme::muted(ui)));
             return;
         }
         let highlight = if dark { Color32::from_rgb(0x6b, 0x51, 0x14) } else { Color32::from_rgb(0xff, 0xe2, 0x8a) };
@@ -399,18 +412,18 @@ impl VisualPane {
             }
             table
                 .header(h * 1.7, |mut row| {
-                    for t in ["Action", "Row"] {
+                    for t in [tr("Action"), tr("Row")] {
                         row.col(|ui| {
                             ui.strong(t);
                         });
                     }
-                    for side in ["Source", "Target"] {
+                    for side in [tr("Source"), tr("Target")] {
                         for (i, c) in columns.iter().enumerate() {
                             row.col(|ui| {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     ui.label(RichText::new(if i == 0 { side } else { " " }).small().color(theme::muted(ui)));
-                                    ui.strong(if keys.contains(&i) { format!("{c} (key)") } else { c.clone() });
+                                    ui.strong(if keys.contains(&i) { tr!("{c} (key)", c = c) } else { c.clone() });
                                 });
                             });
                         }
@@ -488,7 +501,7 @@ impl VisualPane {
             let (target, source) = self.statements();
             let mut text = String::new();
             let count = |v: &[String], verb: &str| v.iter().filter(|s| s.contains(verb)).count();
-            for (name, list) in [("Target", &target), ("Source", &source)] {
+            for (name, list) in [(tr("Target"), &target), (tr("Source"), &source)] {
                 text.push_str(&format!(
                     "-- {name}: {} insert, {} update, {} delete\n",
                     count(list, "INSERT INTO"),
@@ -503,20 +516,20 @@ impl VisualPane {
             }
             let modal = egui::Modal::new(egui::Id::unique("vc_preview")).show(egui_ctx, |ui| {
                 ui.set_width(720.0);
-                ui.heading("Preview SQL");
+                ui.heading(tr("Preview SQL"));
                 egui::ScrollArea::both().max_height(380.0).show(ui, |ui| {
                     let shown: String = text.chars().take(100_000).collect();
                     ui.add(egui::TextEdit::multiline(&mut shown.as_str()).code_editor().desired_width(f32::INFINITY));
                 });
                 let mut close = false;
                 ui.horizontal(|ui| {
-                    if ui.button("Copy").clicked() {
+                    if ui.button(tr("Copy")).clicked() {
                         ui.ctx().copy_text(text.clone());
                     }
-                    if ui.button("Save…").clicked() {
+                    if ui.button(tr("Save…")).clicked() {
                         save_text(ctx, "visual_sync.sql", &text);
                     }
-                    close = ui.button("Close").clicked();
+                    close = ui.button(tr("Close")).clicked();
                 });
                 close
             });
@@ -526,14 +539,8 @@ impl VisualPane {
         }
         if self.ask_apply {
             let (target, source) = self.statements();
-            let question = format!(
-                "{} statement(s) on the target '{}' and {} on the source '{}' will be run in a transaction. This cannot be undone.",
-                target.len(),
-                ends.target.db,
-                source.len(),
-                ends.source.db
-            );
-            match confirm(egui_ctx, "vc_apply", "Synchronize the chosen rows?", &question, "Synchronize") {
+            let question = tr!("{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.", count = target.len(), db = ends.target.db, count2 = source.len(), db2 = ends.source.db);
+            match confirm(egui_ctx, "vc_apply", tr("Synchronize the chosen rows?"), &question, tr("Synchronize")) {
                 Some(true) => {
                     self.ask_apply = false;
                     if let Some((s, t)) = ends.sessions(ctx) {
@@ -551,15 +558,9 @@ impl VisualPane {
                 Direction::ToTarget => (&ends.source, &ends.target),
                 Direction::ToSource => (&ends.target, &ends.source),
             };
-            let question = format!(
-                "Table '{}' in '{}' on {} will be made identical to the one in '{}': rows are inserted, updated and DELETED. \
-                 This cannot be undone.",
-                self.table,
-                to.db,
-                ends.name(ctx, to),
-                from.db
-            );
-            match confirm(egui_ctx, "vc_table_sync", "Synchronize the whole table?", &question, "Synchronize") {
+            let question = tr!("Table '{table}' in '{db}' on {name} will be made identical to the one in '{db2}': rows are inserted, updated and DELETED. \
+                 This cannot be undone.", table = self.table, db = to.db, name = ends.name(ctx, to), db2 = from.db);
+            match confirm(egui_ctx, "vc_table_sync", tr("Synchronize the whole table?"), &question, tr("Synchronize")) {
                 Some(true) => {
                     self.ask_table = None;
                     let end = |ep: &super::Endpoint| JobEnd { connection: ends.name(ctx, ep), database: ep.db.clone() };

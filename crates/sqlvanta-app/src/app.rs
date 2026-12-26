@@ -1,6 +1,7 @@
 //! Application shell: one workspace per connection (object browser and
 //! tabs), menu bar, toolbar, shortcuts, status bar and dialogs.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -234,103 +235,103 @@ fn shortcuts(execute_f5: bool) -> Vec<(Modifiers, Key, Do, &'static str)> {
     let t = Do::Tab;
     let o = Do::Obj;
     let mut v = vec![
-        (CTRL, Key::M, Do::Connect, "New connection"),
-        (CTRL, Key::N, Do::CloneConnection, "New connection with the current settings"),
-        (CTRL, Key::W, Do::Disconnect, "Disconnect"),
-        (CTRL, Key::F4, Do::Disconnect, "Disconnect"),
-        (CTRL, Key::Tab, Do::NextConnection(1), "Next connection"),
-        (cs, Key::Tab, Do::NextConnection(-1), "Previous connection"),
-        (CTRL, Key::T, Do::NewQuery, "New query editor"),
-        (ALT, Key::L, Do::CloseTab, "Close the current tab"),
-        (ALT, Key::F2, Do::RenameTab, "Rename the current tab"),
-        (CTRL, Key::PageDown, Do::NextTab(1), "Next tab"),
-        (CTRL, Key::PageUp, Do::NextTab(-1), "Previous tab"),
-        (CTRL, Key::O, Do::OpenFile, "Open a file in a new tab"),
-        (cs, Key::O, t(Cmd::OpenHere), "Open a file in the current tab"),
-        (CTRL, Key::S, t(Cmd::Save), "Save the file or the edited rows"),
-        (ALT, Key::S, t(Cmd::Save), "Save the file or the edited rows"),
-        (cs, Key::S, t(Cmd::SaveAs), "Save as"),
-        (NONE, Key::F9, t(Cmd::RunCurrent), "Execute the current query"),
-        (CTRL, Key::Enter, t(Cmd::RunCurrent), "Execute the current query"),
-        (CTRL, Key::F9, t(Cmd::RunSelected), "Execute the selected query"),
-        (SHIFT, Key::F9, t(Cmd::RunAll), "Execute all queries"),
-        (cs, Key::Enter, t(Cmd::RunAll), "Execute all queries"),
-        (NONE, Key::F8, t(Cmd::RunEdit), "Execute the query and edit its result"),
-        (NONE, Key::F12, t(Cmd::FormatCurrent), "Format the current query"),
-        (CTRL, Key::F12, t(Cmd::FormatSelected), "Format the selected query"),
-        (SHIFT, Key::F12, t(Cmd::FormatAll), "Format all queries"),
-        (cs, Key::U, t(Cmd::Upper), "Selection to upper case"),
-        (cs, Key::L, t(Cmd::Lower), "Selection to lower case"),
-        (cs, Key::C, t(Cmd::Comment), "Comment lines"),
-        (cs, Key::R, t(Cmd::Uncomment), "Remove comment"),
-        (CTRL, Key::F, t(Cmd::Find), "Find"),
-        (NONE, Key::F3, t(Cmd::FindNext), "Find next"),
-        (SHIFT, Key::F3, t(Cmd::FindPrevious), "Find previous"),
-        (CTRL, Key::F2, t(Cmd::ToggleBookmark), "Set or remove a bookmark"),
-        (CTRL, Key::F3, t(Cmd::NextBookmark), "Next bookmark"),
-        (cs, Key::F3, t(Cmd::PreviousBookmark), "Previous bookmark"),
-        (cs, Key::F2, t(Cmd::ClearBookmarks), "Remove all bookmarks"),
-        (CTRL, Key::H, t(Cmd::Replace), "Replace"),
-        (CTRL, Key::G, t(Cmd::Goto), "Go to line"),
-        (cs, Key::T, t(Cmd::Template), "Insert a SQL template"),
-        (cs, Key::A, t(Cmd::ToggleAssistant), "Show or hide the AI assistant"),
-        (cs, Key::F, t(Cmd::AddFavorite), "Add the statement to the favorites"),
-        (ALT, Key::C, t(Cmd::CopyOneLine), "Copy the statement as one line"),
-        (CTRL, Key::E, t(Cmd::FocusEditor), "Go to the SQL editor"),
-        (CTRL, Key::R, t(Cmd::FocusResults), "Go to the result"),
-        (CTRL, Key::L, t(Cmd::NextView), "Switch grid, form, text and chart view"),
-        (cs, Key::G, t(Cmd::ShowChart), "Chart the result or table data"),
-        (cs, Key::E, t(Cmd::ExportResult), "Export the result or table data"),
-        (ALT, Key::F5, t(Cmd::RefreshData), "Refresh the result or table data"),
-        (cs, Key::I, t(Cmd::ShowInfo), "Show the Info tab"),
-        (cs, Key::H, t(Cmd::ShowHistory), "Show the History tab"),
-        (NONE, Key::F5, o(ObjCmd::Refresh), "Refresh the object browser"),
-        (CTRL, Key::B, Do::Browser, "Go to the object browser"),
-        (cs, Key::B, Do::Filter, "Go to the object browser filter"),
-        (NONE, Key::F11, o(ObjCmd::OpenTable), "Open the selected table"),
-        (CTRL, Key::F11, o(ObjCmd::OpenTableNewTab), "Open the selected table in a new tab"),
-        (sa, Key::I, o(ObjCmd::Paste(Paste::Insert)), "Paste an INSERT statement"),
-        (sa, Key::U, o(ObjCmd::Paste(Paste::Update)), "Paste an UPDATE statement"),
-        (sa, Key::D, o(ObjCmd::Paste(Paste::Delete)), "Paste a DELETE statement"),
-        (sa, Key::S, o(ObjCmd::Paste(Paste::Select)), "Paste a SELECT statement"),
-        (CTRL, Key::D, o(ObjCmd::CreateDatabase), "Create a database"),
-        (NONE, Key::F4, o(ObjCmd::Create(ObjectKind::Table)), "Create a table"),
-        (NONE, Key::F6, o(ObjCmd::Alter), "Alter the selected object"),
-        (NONE, Key::F7, o(ObjCmd::ManageIndexes), "Manage indexes"),
-        (NONE, Key::F10, o(ObjCmd::ForeignKeys), "Relationships / foreign keys"),
-        (ca, Key::E, o(ObjCmd::Backup), "Backup as SQL dump"),
-        (ca, Key::C, o(ObjCmd::ExportData), "Export table data"),
-        (ca, Key::T, o(ObjCmd::Diagnostics(Diagnostic::Analyze)), "Table diagnostics"),
-        (ca, Key::F, o(ObjCmd::Flush), "Flush"),
-        (ca, Key::R, o(ObjCmd::ReorderColumns), "Reorder columns"),
-        (ca | SHIFT, Key::S, o(ObjCmd::SchemaDoc), "Create the schema of a database in HTML"),
-        (cs, Key::Q, o(ObjCmd::Restore), "Execute an SQL script"),
-        (cs, Key::M, o(ObjCmd::Import), "Import data from a file"),
-        (cs, Key::X, o(ObjCmd::Import), "Import XML data"),
-        (ca, Key::O, o(ObjCmd::ImportExternal), "Import external data"),
-        (CTRL, Key::Q, o(ObjCmd::Compare), "Schema synchronization"),
-        (ca, Key::W, o(ObjCmd::DataSync), "Data synchronization"),
-        (ca, Key::D, o(ObjCmd::ErDiagram), "Schema designer"),
-        (CTRL, Key::K, o(ObjCmd::QueryBuilder), "Query builder"),
-        (CTRL, Key::U, o(ObjCmd::AddUser), "Add a new user"),
-        (ca, Key::U, o(ObjCmd::EditUser), "Edit a user"),
-        (cs, Key::W, o(ObjCmd::Privileges), "Manage privileges"),
-        (cs, Key::D, o(ObjCmd::DataSearch), "Data search"),
-        (ca, Key::S, o(ObjCmd::ScheduledBackup), "Scheduled backup"),
-        (ca, Key::N, Do::Report, "SQL scheduler and reporting"),
-        (cs, Key::Num1, Do::Pane(1), "Show or hide the object browser"),
-        (cs, Key::Num2, Do::Pane(2), "Show or hide the results"),
-        (cs, Key::Num3, Do::Pane(3), "Show or hide the SQL editor"),
-        (CTRL, Key::Plus, Do::Font(1.0), "Larger text"),
-        (CTRL, Key::Equals, Do::Font(1.0), "Larger text"),
-        (CTRL, Key::Minus, Do::Font(-1.0), "Smaller text"),
-        (NONE, Key::F1, Do::Help, "Help for this screen"),
-        (SHIFT, Key::F1, Do::Shortcuts, "This list"),
+        (CTRL, Key::M, Do::Connect, tr("New connection")),
+        (CTRL, Key::N, Do::CloneConnection, tr("New connection with the current settings")),
+        (CTRL, Key::W, Do::Disconnect, tr("Disconnect")),
+        (CTRL, Key::F4, Do::Disconnect, tr("Disconnect")),
+        (CTRL, Key::Tab, Do::NextConnection(1), tr("Next connection")),
+        (cs, Key::Tab, Do::NextConnection(-1), tr("Previous connection")),
+        (CTRL, Key::T, Do::NewQuery, tr("New query editor")),
+        (ALT, Key::L, Do::CloseTab, tr("Close the current tab")),
+        (ALT, Key::F2, Do::RenameTab, tr("Rename the current tab")),
+        (CTRL, Key::PageDown, Do::NextTab(1), tr("Next tab")),
+        (CTRL, Key::PageUp, Do::NextTab(-1), tr("Previous tab")),
+        (CTRL, Key::O, Do::OpenFile, tr("Open a file in a new tab")),
+        (cs, Key::O, t(Cmd::OpenHere), tr("Open a file in the current tab")),
+        (CTRL, Key::S, t(Cmd::Save), tr("Save the file or the edited rows")),
+        (ALT, Key::S, t(Cmd::Save), tr("Save the file or the edited rows")),
+        (cs, Key::S, t(Cmd::SaveAs), tr("Save as")),
+        (NONE, Key::F9, t(Cmd::RunCurrent), tr("Execute the current query")),
+        (CTRL, Key::Enter, t(Cmd::RunCurrent), tr("Execute the current query")),
+        (CTRL, Key::F9, t(Cmd::RunSelected), tr("Execute the selected query")),
+        (SHIFT, Key::F9, t(Cmd::RunAll), tr("Execute all queries")),
+        (cs, Key::Enter, t(Cmd::RunAll), tr("Execute all queries")),
+        (NONE, Key::F8, t(Cmd::RunEdit), tr("Execute the query and edit its result")),
+        (NONE, Key::F12, t(Cmd::FormatCurrent), tr("Format the current query")),
+        (CTRL, Key::F12, t(Cmd::FormatSelected), tr("Format the selected query")),
+        (SHIFT, Key::F12, t(Cmd::FormatAll), tr("Format all queries")),
+        (cs, Key::U, t(Cmd::Upper), tr("Selection to upper case")),
+        (cs, Key::L, t(Cmd::Lower), tr("Selection to lower case")),
+        (cs, Key::C, t(Cmd::Comment), tr("Comment lines")),
+        (cs, Key::R, t(Cmd::Uncomment), tr("Remove comment")),
+        (CTRL, Key::F, t(Cmd::Find), tr("Find")),
+        (NONE, Key::F3, t(Cmd::FindNext), tr("Find next")),
+        (SHIFT, Key::F3, t(Cmd::FindPrevious), tr("Find previous")),
+        (CTRL, Key::F2, t(Cmd::ToggleBookmark), tr("Set or remove a bookmark")),
+        (CTRL, Key::F3, t(Cmd::NextBookmark), tr("Next bookmark")),
+        (cs, Key::F3, t(Cmd::PreviousBookmark), tr("Previous bookmark")),
+        (cs, Key::F2, t(Cmd::ClearBookmarks), tr("Remove all bookmarks")),
+        (CTRL, Key::H, t(Cmd::Replace), tr("Replace")),
+        (CTRL, Key::G, t(Cmd::Goto), tr("Go to line")),
+        (cs, Key::T, t(Cmd::Template), tr("Insert a SQL template")),
+        (cs, Key::A, t(Cmd::ToggleAssistant), tr("Show or hide the AI assistant")),
+        (cs, Key::F, t(Cmd::AddFavorite), tr("Add the statement to the favorites")),
+        (ALT, Key::C, t(Cmd::CopyOneLine), tr("Copy the statement as one line")),
+        (CTRL, Key::E, t(Cmd::FocusEditor), tr("Go to the SQL editor")),
+        (CTRL, Key::R, t(Cmd::FocusResults), tr("Go to the result")),
+        (CTRL, Key::L, t(Cmd::NextView), tr("Switch grid, form, text and chart view")),
+        (cs, Key::G, t(Cmd::ShowChart), tr("Chart the result or table data")),
+        (cs, Key::E, t(Cmd::ExportResult), tr("Export the result or table data")),
+        (ALT, Key::F5, t(Cmd::RefreshData), tr("Refresh the result or table data")),
+        (cs, Key::I, t(Cmd::ShowInfo), tr("Show the Info tab")),
+        (cs, Key::H, t(Cmd::ShowHistory), tr("Show the History tab")),
+        (NONE, Key::F5, o(ObjCmd::Refresh), tr("Refresh the object browser")),
+        (CTRL, Key::B, Do::Browser, tr("Go to the object browser")),
+        (cs, Key::B, Do::Filter, tr("Go to the object browser filter")),
+        (NONE, Key::F11, o(ObjCmd::OpenTable), tr("Open the selected table")),
+        (CTRL, Key::F11, o(ObjCmd::OpenTableNewTab), tr("Open the selected table in a new tab")),
+        (sa, Key::I, o(ObjCmd::Paste(Paste::Insert)), tr("Paste an INSERT statement")),
+        (sa, Key::U, o(ObjCmd::Paste(Paste::Update)), tr("Paste an UPDATE statement")),
+        (sa, Key::D, o(ObjCmd::Paste(Paste::Delete)), tr("Paste a DELETE statement")),
+        (sa, Key::S, o(ObjCmd::Paste(Paste::Select)), tr("Paste a SELECT statement")),
+        (CTRL, Key::D, o(ObjCmd::CreateDatabase), tr("Create a database")),
+        (NONE, Key::F4, o(ObjCmd::Create(ObjectKind::Table)), tr("Create a table")),
+        (NONE, Key::F6, o(ObjCmd::Alter), tr("Alter the selected object")),
+        (NONE, Key::F7, o(ObjCmd::ManageIndexes), tr("Manage indexes")),
+        (NONE, Key::F10, o(ObjCmd::ForeignKeys), tr("Relationships / foreign keys")),
+        (ca, Key::E, o(ObjCmd::Backup), tr("Backup as SQL dump")),
+        (ca, Key::C, o(ObjCmd::ExportData), tr("Export table data")),
+        (ca, Key::T, o(ObjCmd::Diagnostics(Diagnostic::Analyze)), tr("Table diagnostics")),
+        (ca, Key::F, o(ObjCmd::Flush), tr("Flush")),
+        (ca, Key::R, o(ObjCmd::ReorderColumns), tr("Reorder columns")),
+        (ca | SHIFT, Key::S, o(ObjCmd::SchemaDoc), tr("Create the schema of a database in HTML")),
+        (cs, Key::Q, o(ObjCmd::Restore), tr("Execute an SQL script")),
+        (cs, Key::M, o(ObjCmd::Import), tr("Import data from a file")),
+        (cs, Key::X, o(ObjCmd::Import), tr("Import XML data")),
+        (ca, Key::O, o(ObjCmd::ImportExternal), tr("Import external data")),
+        (CTRL, Key::Q, o(ObjCmd::Compare), tr("Schema synchronization")),
+        (ca, Key::W, o(ObjCmd::DataSync), tr("Data synchronization")),
+        (ca, Key::D, o(ObjCmd::ErDiagram), tr("Schema designer")),
+        (CTRL, Key::K, o(ObjCmd::QueryBuilder), tr("Query builder")),
+        (CTRL, Key::U, o(ObjCmd::AddUser), tr("Add a new user")),
+        (ca, Key::U, o(ObjCmd::EditUser), tr("Edit a user")),
+        (cs, Key::W, o(ObjCmd::Privileges), tr("Manage privileges")),
+        (cs, Key::D, o(ObjCmd::DataSearch), tr("Data search")),
+        (ca, Key::S, o(ObjCmd::ScheduledBackup), tr("Scheduled backup")),
+        (ca, Key::N, Do::Report, tr("SQL scheduler and reporting")),
+        (cs, Key::Num1, Do::Pane(1), tr("Show or hide the object browser")),
+        (cs, Key::Num2, Do::Pane(2), tr("Show or hide the results")),
+        (cs, Key::Num3, Do::Pane(3), tr("Show or hide the SQL editor")),
+        (CTRL, Key::Plus, Do::Font(1.0), tr("Larger text")),
+        (CTRL, Key::Equals, Do::Font(1.0), tr("Larger text")),
+        (CTRL, Key::Minus, Do::Font(-1.0), tr("Smaller text")),
+        (NONE, Key::F1, Do::Help, tr("Help for this screen")),
+        (SHIFT, Key::F1, Do::Shortcuts, tr("This list")),
     ];
     const NUM: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
     for (i, k) in NUM.into_iter().enumerate() {
-        v.push((CTRL, k, Do::Connection(i + 1), if i == 0 { "Connection 1 to 8, 9 = last" } else { "" }));
-        v.push((ALT, k, t(Cmd::LowerTab(i + 1)), if i == 0 { "Result tab 1 to 8, 9 = last" } else { "" }));
+        v.push((CTRL, k, Do::Connection(i + 1), if i == 0 { tr("Connection 1 to 8, 9 = last") } else { "" }));
+        v.push((ALT, k, t(Cmd::LowerTab(i + 1)), if i == 0 { tr("Result tab 1 to 8, 9 = last") } else { "" }));
     }
     // The preference swaps the execute and refresh keys.
     if execute_f5 {
@@ -420,6 +421,7 @@ impl SqlVantaApp {
         sqlvanta_core::engine::oracle::set_client_dir(&settings.oracle_client_dir);
         crate::widgets::prefs::init(&data_dir);
         theme::install_fonts(&cc.egui_ctx, &settings.fonts);
+        crate::i18n::set(&settings.language);
         theme::customize(&settings);
         theme::apply(&cc.egui_ctx, settings.theme, settings.font_size);
         // Never another folder instead: what cannot be read is left alone.
@@ -442,12 +444,16 @@ impl SqlVantaApp {
         }
         let history = History::load(&data_dir, settings.history_limit).unwrap_or_else(|e| {
             let path = data_dir.join("history.jsonl");
-            unread.push(format!("Cannot read the SQL history in {} ({e}). It is not saved until that is fixed.", path.display()));
+            unread.push(tr!(
+                "Cannot read the SQL history in {path} ({e}). It is not saved until that is fixed.",
+                path = path.display(),
+                e = e
+            ));
             History::in_memory(settings.history_limit)
         });
         unread.iter().for_each(|problem| tracing::error!("{problem}"));
-        let error =
-            (!unread.is_empty()).then(|| ErrorDialog { title: "Some of your data could not be read".into(), error: unread.join("\n\n") });
+        let error = (!unread.is_empty())
+            .then(|| ErrorDialog { title: tr("Some of your data could not be read").into(), error: unread.join("\n\n") });
         crate::conn_ssh::ask_about_host_keys(&cc.egui_ctx);
         Self {
             data_dir,
@@ -502,7 +508,7 @@ impl SqlVantaApp {
         ssh: Option<Zeroizing<String>>,
     ) {
         if self.servers.contains_key(&profile.id) || self.connecting.iter().any(|c| c.0 == profile.name) {
-            self.toasts.info(format!("{} is already connected", profile.name));
+            self.toasts.info(tr!("{name} is already connected", name = profile.name));
             return;
         }
         // Resolve secrets from the vault or environment when not supplied.
@@ -546,7 +552,7 @@ impl SqlVantaApp {
         let keep = !p.ephemeral;
         self.profiles.upsert(p);
         if let Some(Err(e)) = keep.then(|| self.profiles.save()) {
-            self.toasts.error(format!("Cannot save the connection: {e}"));
+            self.toasts.error(tr!("Cannot save the connection: {e}", e = e));
         }
     }
 
@@ -701,7 +707,7 @@ impl SqlVantaApp {
                 Action::RunSql { server, database, statements, success, refresh } => {
                     let Some(s) = self.servers.get(&server) else { continue };
                     if s.session.profile().read_only {
-                        self.toasts.error("This connection is read-only.");
+                        self.toasts.error(tr("This connection is read-only."));
                         continue;
                     }
                     let session = s.session.clone();
@@ -762,7 +768,7 @@ impl SqlVantaApp {
             if let Ok(session) = Arc::try_unwrap(s.session) {
                 runtime::detach(async move { session.disconnect().await });
             }
-            self.toasts.info(format!("Disconnected from {}", s.name));
+            self.toasts.info(tr!("Disconnected from {name}", name = s.name));
         }
     }
 
@@ -858,9 +864,9 @@ impl SqlVantaApp {
                         }
                         self.spaces.push(w);
                         self.cur = self.spaces.len() - 1;
-                        self.toasts.success(format!("Connected to {name} ({info})"));
+                        self.toasts.success(tr!("Connected to {name} ({info})", name = name, info = info));
                     }
-                    Err(error) => self.error = Some(ErrorDialog { title: format!("Cannot connect to {name}"), error }),
+                    Err(error) => self.error = Some(ErrorDialog { title: tr!("Cannot connect to {name}", name = name), error }),
                 }
             } else {
                 i += 1;
@@ -953,7 +959,7 @@ impl SqlVantaApp {
         let file = match SessionFile::load(path) {
             Ok(f) => f,
             Err(e) => {
-                self.toasts.error(format!("Cannot read the session {}: {e}", path.display()));
+                self.toasts.error(tr!("Cannot read the session {path}: {e}", path = path.display(), e = e));
                 return false;
             }
         };
@@ -1068,7 +1074,7 @@ impl SqlVantaApp {
 
     fn open_files(&mut self, paths: Vec<PathBuf>) {
         if self.current_server().is_none() {
-            self.toasts.info("The file opens once you are connected to a server.");
+            self.toasts.info(tr("The file opens once you are connected to a server."));
             self.queued_files.extend(paths);
             return;
         }
@@ -1172,16 +1178,16 @@ impl SqlVantaApp {
             Do::ImportConnections => self.transfer = Transfer::import(&mut self.toasts),
             Do::OpenRecent(p) => self.open_path(p, ctx),
             Do::OpenSession => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Session", &["json"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tr("Session"), &["json"]).pick_file() {
                     self.restore_session(&p, ctx);
                 }
             }
             Do::SaveSession => {
-                let dialog = rfd::FileDialog::new().add_filter("Session", &["json"]).set_file_name("work.sqlvanta-session.json");
+                let dialog = rfd::FileDialog::new().add_filter(tr("Session"), &["json"]).set_file_name("work.sqlvanta-session.json");
                 if let Some(p) = dialog.save_file() {
                     match self.session_file().without_talk().save(&p) {
-                        Ok(()) => self.toasts.success(format!("Session saved to {}", p.display())),
-                        Err(e) => self.toasts.error(format!("Cannot save the session: {e}")),
+                        Ok(()) => self.toasts.success(tr!("Session saved to {path}", path = p.display())),
+                        Err(e) => self.toasts.error(tr!("Cannot save the session: {e}", e = e)),
                     }
                 }
             }
@@ -1284,107 +1290,113 @@ impl SqlVantaApp {
             }
         };
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                add(ui, true, Some(Icon::Plug), "New connection…", Do::Connect);
-                add(ui, on, None, "New connection using current settings", Do::CloneConnection);
+            ui.menu_button(tr("File"), |ui| {
+                add(ui, true, Some(Icon::Plug), tr("New connection…"), Do::Connect);
+                add(ui, on, None, tr("New connection using current settings"), Do::CloneConnection);
                 ui.separator();
-                add(ui, on, Some(Icon::NewQuery), "New query editor", Do::NewQuery);
+                add(ui, on, Some(Icon::NewQuery), tr("New query editor"), Do::NewQuery);
                 obj(ui, ObjCmd::QueryBuilder);
                 obj(ui, ObjCmd::ErDiagram);
                 obj(ui, ObjCmd::DataSearch);
                 ui.separator();
-                add(ui, on, Some(Icon::Folder), "Open in new tab…", Do::OpenFile);
-                add(ui, is_query, None, "Open in current tab…", Do::Tab(Cmd::OpenHere));
-                add(ui, on, Some(Icon::Save), "Save", Do::Tab(Cmd::Save));
-                add(ui, is_query, None, "Save as…", Do::Tab(Cmd::SaveAs));
-                ui.menu_button(crate::icons::indented("Recent SQL files"), |ui| {
+                add(ui, on, Some(Icon::Folder), tr("Open in new tab…"), Do::OpenFile);
+                add(ui, is_query, None, tr("Open in current tab…"), Do::Tab(Cmd::OpenHere));
+                add(ui, on, Some(Icon::Save), tr("Save"), Do::Tab(Cmd::Save));
+                add(ui, is_query, None, tr("Save as…"), Do::Tab(Cmd::SaveAs));
+                ui.menu_button(crate::icons::indented(tr("Recent SQL files")), |ui| {
                     for p in recent_menu(ui, Recent::load(&self.data_dir).sql) {
                         add(ui, true, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
                     }
                 });
-                ui.menu_button(crate::icons::indented("Recent schema design files"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("Recent schema design files")), |ui| {
                     for p in recent_menu(ui, Recent::load(&self.data_dir).designs) {
                         add(ui, on, None, &p.display().to_string(), Do::OpenRecent(p.clone()));
                     }
                 });
-                add(ui, true, None, "Open session…", Do::OpenSession);
-                add(ui, on, None, "Save session as…", Do::SaveSession);
+                add(ui, true, None, tr("Open session…"), Do::OpenSession);
+                add(ui, on, None, tr("Save session as…"), Do::SaveSession);
                 ui.separator();
-                add(ui, is_query, None, "Rename tab…", Do::RenameTab);
-                add(ui, on, None, "Close tab", Do::CloseTab);
-                add(ui, on, None, "Close all tabs", Do::CloseAllTabs);
+                add(ui, is_query, None, tr("Rename tab…"), Do::RenameTab);
+                add(ui, on, None, tr("Close tab"), Do::CloseTab);
+                add(ui, on, None, tr("Close all tabs"), Do::CloseAllTabs);
                 ui.separator();
-                add(ui, on, None, "Disconnect", Do::Disconnect);
-                add(ui, on, None, "Disconnect all", Do::DisconnectAll);
-                add(ui, true, None, "Lock (disconnect and ask for the master password)", Do::Lock);
+                add(ui, on, None, tr("Disconnect"), Do::Disconnect);
+                add(ui, on, None, tr("Disconnect all"), Do::DisconnectAll);
+                add(ui, true, None, tr("Lock (disconnect and ask for the master password)"), Do::Lock);
                 ui.separator();
-                add(ui, true, None, "Exit", Do::Quit);
+                add(ui, true, None, tr("Exit"), Do::Quit);
             });
-            ui.menu_button("Edit", |ui| {
+            ui.menu_button(tr("Edit"), |ui| {
                 let t = Do::Tab;
-                add(ui, is_query, Some(Icon::Run), "Execute query", t(Cmd::RunCurrent));
-                add(ui, is_query, None, "Execute selected query", t(Cmd::RunSelected));
-                add(ui, is_query, Some(Icon::RunAll), "Execute all queries", t(Cmd::RunAll));
-                add(ui, is_query, Some(Icon::RunEdit), "Execute and edit result", t(Cmd::RunEdit));
-                add(ui, is_query, Some(Icon::Stop), "Stop", t(Cmd::Stop));
-                add(ui, is_query, Some(Icon::Chart), "Explain query", t(Cmd::Explain));
+                add(ui, is_query, Some(Icon::Run), tr("Execute query"), t(Cmd::RunCurrent));
+                add(ui, is_query, None, tr("Execute selected query"), t(Cmd::RunSelected));
+                add(ui, is_query, Some(Icon::RunAll), tr("Execute all queries"), t(Cmd::RunAll));
+                add(ui, is_query, Some(Icon::RunEdit), tr("Execute and edit result"), t(Cmd::RunEdit));
+                add(ui, is_query, Some(Icon::Stop), tr("Stop"), t(Cmd::Stop));
+                add(ui, is_query, Some(Icon::Chart), tr("Explain query"), t(Cmd::Explain));
                 ui.separator();
-                for (l, d) in [("Undo", Do::Undo), ("Redo", Do::Redo), ("Cut", Do::Cut), ("Copy", Do::Copy), ("Paste", Do::PasteText)] {
+                for (l, d) in [
+                    (tr("Undo"), Do::Undo),
+                    (tr("Redo"), Do::Redo),
+                    (tr("Cut"), Do::Cut),
+                    (tr("Copy"), Do::Copy),
+                    (tr("Paste"), Do::PasteText),
+                ] {
                     add(ui, is_query, None, l, d);
                 }
-                add(ui, is_query, None, "Select all", Do::SelectAll);
-                add(ui, is_query, None, "Copy as one line", t(Cmd::CopyOneLine));
+                add(ui, is_query, None, tr("Select all"), Do::SelectAll);
+                add(ui, is_query, None, tr("Copy as one line"), t(Cmd::CopyOneLine));
                 ui.separator();
-                add(ui, is_query, Some(Icon::Search), "Find…", t(Cmd::Find));
-                add(ui, is_query, None, "Find next", t(Cmd::FindNext));
-                add(ui, is_query, None, "Find previous", t(Cmd::FindPrevious));
-                add(ui, is_query, None, "Replace…", t(Cmd::Replace));
-                add(ui, is_query, None, "Go to line…", t(Cmd::Goto));
-                ui.menu_button(crate::icons::indented("Bookmarks"), |ui| {
-                    add(ui, is_query, None, "Set or remove bookmark", t(Cmd::ToggleBookmark));
-                    add(ui, is_query, None, "Next bookmark", t(Cmd::NextBookmark));
-                    add(ui, is_query, None, "Previous bookmark", t(Cmd::PreviousBookmark));
-                    add(ui, is_query, None, "Remove all bookmarks", t(Cmd::ClearBookmarks));
+                add(ui, is_query, Some(Icon::Search), tr("Find…"), t(Cmd::Find));
+                add(ui, is_query, None, tr("Find next"), t(Cmd::FindNext));
+                add(ui, is_query, None, tr("Find previous"), t(Cmd::FindPrevious));
+                add(ui, is_query, None, tr("Replace…"), t(Cmd::Replace));
+                add(ui, is_query, None, tr("Go to line…"), t(Cmd::Goto));
+                ui.menu_button(crate::icons::indented(tr("Bookmarks")), |ui| {
+                    add(ui, is_query, None, tr("Set or remove bookmark"), t(Cmd::ToggleBookmark));
+                    add(ui, is_query, None, tr("Next bookmark"), t(Cmd::NextBookmark));
+                    add(ui, is_query, None, tr("Previous bookmark"), t(Cmd::PreviousBookmark));
+                    add(ui, is_query, None, tr("Remove all bookmarks"), t(Cmd::ClearBookmarks));
                 });
                 ui.separator();
-                ui.menu_button(crate::icons::indented("SQL formatter"), |ui| {
-                    add(ui, is_query, Some(Icon::Format), "Format current query", t(Cmd::FormatCurrent));
-                    add(ui, is_query, None, "Format selected query", t(Cmd::FormatSelected));
-                    add(ui, is_query, None, "Format all queries", t(Cmd::FormatAll));
+                ui.menu_button(crate::icons::indented(tr("SQL formatter")), |ui| {
+                    add(ui, is_query, Some(Icon::Format), tr("Format current query"), t(Cmd::FormatCurrent));
+                    add(ui, is_query, None, tr("Format selected query"), t(Cmd::FormatSelected));
+                    add(ui, is_query, None, tr("Format all queries"), t(Cmd::FormatAll));
                 });
-                ui.menu_button(crate::icons::indented("Advanced"), |ui| {
-                    add(ui, is_query, None, "Make selection upper case", t(Cmd::Upper));
-                    add(ui, is_query, None, "Make selection lower case", t(Cmd::Lower));
-                    add(ui, is_query, None, "Comment lines", t(Cmd::Comment));
-                    add(ui, is_query, None, "Remove comment", t(Cmd::Uncomment));
+                ui.menu_button(crate::icons::indented(tr("Advanced")), |ui| {
+                    add(ui, is_query, None, tr("Make selection upper case"), t(Cmd::Upper));
+                    add(ui, is_query, None, tr("Make selection lower case"), t(Cmd::Lower));
+                    add(ui, is_query, None, tr("Comment lines"), t(Cmd::Comment));
+                    add(ui, is_query, None, tr("Remove comment"), t(Cmd::Uncomment));
                     ui.separator();
-                    add(ui, is_query, None, "Insert from file…", t(Cmd::InsertFile));
-                    add(ui, is_query, None, "Insert template…", t(Cmd::Template));
-                    add(ui, is_query, None, "Reload autocomplete names", t(Cmd::ReloadCompletion));
+                    add(ui, is_query, None, tr("Insert from file…"), t(Cmd::InsertFile));
+                    add(ui, is_query, None, tr("Insert template…"), t(Cmd::Template));
+                    add(ui, is_query, None, tr("Reload autocomplete names"), t(Cmd::ReloadCompletion));
                 });
                 ui.separator();
-                add(ui, on, Some(Icon::Export), "Export result / table data…", t(Cmd::ExportResult));
-                add(ui, on, None, "Refresh result / table data", t(Cmd::RefreshData));
-                add(ui, on, None, "Switch grid / form / text / chart view", t(Cmd::NextView));
-                add(ui, on, Some(Icon::Chart), "Chart of the result", t(Cmd::ShowChart));
+                add(ui, on, Some(Icon::Export), tr("Export result / table data…"), t(Cmd::ExportResult));
+                add(ui, on, None, tr("Refresh result / table data"), t(Cmd::RefreshData));
+                add(ui, on, None, tr("Switch grid / form / text / chart view"), t(Cmd::NextView));
+                add(ui, on, Some(Icon::Chart), tr("Chart of the result"), t(Cmd::ShowChart));
                 ui.separator();
-                add(ui, on, None, "Refresh object browser", Do::Obj(ObjCmd::Refresh));
-                add(ui, on, None, "Collapse all in object browser", Do::CollapseAll);
+                add(ui, on, None, tr("Refresh object browser"), Do::Obj(ObjCmd::Refresh));
+                add(ui, on, None, tr("Collapse all in object browser"), Do::CollapseAll);
             });
-            ui.menu_button("Favorites", |ui| {
-                add(ui, is_query, None, "Add to favorites…", Do::Tab(Cmd::AddFavorite));
-                add(ui, true, Some(Icon::Text), "Organize favorites and templates…", Do::Snippets);
+            ui.menu_button(tr("Favorites"), |ui| {
+                add(ui, is_query, None, tr("Add to favorites…"), Do::Tab(Cmd::AddFavorite));
+                add(ui, true, Some(Icon::Text), tr("Organize favorites and templates…"), Do::Snippets);
                 ui.separator();
                 let engine = server.as_ref().map(|s| s.session.kind());
                 if let Some(sql) = crate::tabs::snippets::favorites_menu(ui, &self.data_dir, engine) {
                     favorite = Some(sql);
                 }
             });
-            ui.menu_button("Database", |ui| {
+            ui.menu_button(tr("Database"), |ui| {
                 for c in [ObjCmd::CreateDatabase, ObjCmd::AlterDatabase] {
                     obj(ui, c);
                 }
-                ui.menu_button(crate::icons::indented("Create"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("Create")), |ui| {
                     for k in [
                         ObjectKind::Table,
                         ObjectKind::View,
@@ -1396,7 +1408,7 @@ impl SqlVantaApp {
                         obj(ui, ObjCmd::Create(k));
                     }
                 });
-                ui.menu_button(crate::icons::indented("More database operations"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("More database operations")), |ui| {
                     for c in [ObjCmd::DropDatabase, ObjCmd::TruncateDatabase, ObjCmd::EmptyDatabase, ObjCmd::RenameDatabase] {
                         obj(ui, c);
                     }
@@ -1410,8 +1422,8 @@ impl SqlVantaApp {
                     obj(ui, c);
                 }
             });
-            ui.menu_button("Table", |ui| {
-                ui.menu_button(crate::icons::indented("Paste SQL statement"), |ui| {
+            ui.menu_button(tr("Table"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("Paste SQL statement")), |ui| {
                     for p in [Paste::Insert, Paste::Update, Paste::Delete, Paste::Select] {
                         obj(ui, ObjCmd::Paste(p));
                     }
@@ -1427,7 +1439,7 @@ impl SqlVantaApp {
                 ] {
                     obj(ui, c);
                 }
-                ui.menu_button(crate::icons::indented("More table operations"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("More table operations")), |ui| {
                     for c in [
                         ObjCmd::Rename,
                         ObjCmd::Truncate,
@@ -1442,7 +1454,7 @@ impl SqlVantaApp {
                         obj(ui, c);
                     }
                 });
-                ui.menu_button(crate::icons::indented("Table diagnostics"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("Table diagnostics")), |ui| {
                     for c in crate::maintenance::commands(server.as_ref()) {
                         obj(ui, c);
                     }
@@ -1454,7 +1466,7 @@ impl SqlVantaApp {
                 ui.separator();
                 obj(ui, ObjCmd::Create(ObjectKind::Trigger));
             });
-            ui.menu_button("Others", |ui| {
+            ui.menu_button(tr("Others"), |ui| {
                 // Follows the selection: its own entries, then the rest.
                 let selected = ex.map(|e| e.selected.clone());
                 let kinds = [ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event];
@@ -1462,11 +1474,11 @@ impl SqlVantaApp {
                     let mine = matches!(&selected, Some(explorer::Node::Object(_, o, _) | explorer::Node::Folder(_, o)) if *o == k)
                         || k == ObjectKind::Trigger && matches!(selected, Some(explorer::Node::TableTrigger(..)));
                     let word = match k {
-                        ObjectKind::Procedure => "Stored procedure",
-                        ObjectKind::View => "View",
-                        ObjectKind::Function => "Function",
-                        ObjectKind::Trigger => "Trigger",
-                        _ => "Event",
+                        ObjectKind::Procedure => tr("Stored procedure"),
+                        ObjectKind::View => tr("View"),
+                        ObjectKind::Function => tr("Function"),
+                        ObjectKind::Trigger => tr("Trigger"),
+                        _ => tr("Event"),
                     };
                     ui.menu_button(crate::icons::indented(word), |ui| {
                         obj(ui, ObjCmd::Create(k));
@@ -1478,9 +1490,9 @@ impl SqlVantaApp {
                     });
                 }
                 let part = match selected {
-                    Some(explorer::Node::Column(..)) => Some("Column"),
-                    Some(explorer::Node::Index(..)) => Some("Index"),
-                    Some(explorer::Node::ForeignKey(..)) => Some("Foreign key"),
+                    Some(explorer::Node::Column(..)) => Some(tr("Column")),
+                    Some(explorer::Node::Index(..)) => Some(tr("Index")),
+                    Some(explorer::Node::ForeignKey(..)) => Some(tr("Foreign key")),
                     _ => None,
                 };
                 if let Some(word) = part {
@@ -1491,44 +1503,44 @@ impl SqlVantaApp {
                     });
                 }
             });
-            ui.menu_button("Tools", |ui| {
+            ui.menu_button(tr("Tools"), |ui| {
                 obj(ui, ObjCmd::Users);
                 obj(ui, ObjCmd::Flush);
                 obj(ui, ObjCmd::Diagnostics(Diagnostic::Analyze));
                 obj(ui, ObjCmd::Restore);
-                ui.menu_button(crate::icons::indented("Users"), |ui| {
+                ui.menu_button(crate::icons::indented(tr("Users")), |ui| {
                     for c in [ObjCmd::AddUser, ObjCmd::EditUser, ObjCmd::Privileges] {
                         obj(ui, c);
                     }
                 });
                 obj(ui, ObjCmd::DataSearch);
                 ui.separator();
-                add(ui, on, Some(Icon::Info), "Info", Do::Tab(Cmd::ShowInfo));
-                add(ui, on, Some(Icon::Clock), "History", Do::Tab(Cmd::ShowHistory));
+                add(ui, on, Some(Icon::Info), tr("Info"), Do::Tab(Cmd::ShowInfo));
+                add(ui, on, Some(Icon::Clock), tr("History"), Do::Tab(Cmd::ShowHistory));
                 ui.separator();
                 obj(ui, ObjCmd::Processes);
                 obj(ui, ObjCmd::Dashboard);
                 ui.separator();
-                ui.menu_button(crate::icons::indented("Theme"), |ui| {
-                    for (t, l) in [(Theme::Light, "Light"), (Theme::Dark, "Dark"), (Theme::System, "Same as the system")] {
+                ui.menu_button(crate::icons::indented(tr("Theme")), |ui| {
+                    for (t, l) in [(Theme::Light, tr("Light")), (Theme::Dark, tr("Dark")), (Theme::System, tr("Same as the system"))] {
                         if ui.radio(self.settings.theme == t, l).clicked() {
                             picked_theme(ui, t);
                         }
                     }
                 });
-                add(ui, true, None, "Larger text", Do::Font(1.0));
-                add(ui, true, None, "Smaller text", Do::Font(-1.0));
+                add(ui, true, None, tr("Larger text"), Do::Font(1.0));
+                add(ui, true, None, tr("Smaller text"), Do::Font(-1.0));
                 ui.separator();
-                add(ui, true, None, "Export connection details…", Do::ExportConnections);
-                add(ui, true, None, "Import connection details…", Do::ImportConnections);
-                add(ui, true, None, "Preferences…", Do::Settings);
+                add(ui, true, None, tr("Export connection details…"), Do::ExportConnections);
+                add(ui, true, None, tr("Import connection details…"), Do::ImportConnections);
+                add(ui, true, None, tr("Preferences…"), Do::Settings);
             });
-            ui.menu_button("Powertools", |ui| {
+            ui.menu_button(tr("Powertools"), |ui| {
                 obj(ui, ObjCmd::Compare);
                 obj(ui, ObjCmd::DataSync);
                 obj(ui, ObjCmd::VisualCompare);
-                add(ui, true, Some(Icon::Clock), "Scheduled jobs and backups…", Do::Schedules);
-                add(ui, true, None, "SQL scheduler and reporting…", Do::Report);
+                add(ui, true, Some(Icon::Clock), tr("Scheduled jobs and backups…"), Do::Schedules);
+                add(ui, true, None, tr("SQL scheduler and reporting…"), Do::Report);
                 obj(ui, ObjCmd::Import);
                 obj(ui, ObjCmd::ImportExternal);
                 ui.separator();
@@ -1537,33 +1549,33 @@ impl SqlVantaApp {
                 obj(ui, ObjCmd::DataSearch);
                 obj(ui, ObjCmd::DataGen);
             });
-            ui.menu_button("Transaction", |ui| {
+            ui.menu_button(tr("Transaction"), |ui| {
                 if let Some(c) = transaction_menu(ui, txn.as_ref()) {
                     transaction = Some(c);
                 }
             });
-            ui.menu_button("Window", |ui| {
-                add(ui, true, None, if self.panes.browser { "Hide object browser" } else { "Show object browser" }, Do::Pane(1));
-                add(ui, true, None, if self.panes.results { "Hide results" } else { "Show results" }, Do::Pane(2));
-                add(ui, true, None, if self.panes.editor { "Hide SQL editor" } else { "Show SQL editor" }, Do::Pane(3));
-                add(ui, is_query, Some(Icon::Message), "AI assistant", Do::Tab(Cmd::ToggleAssistant));
+            ui.menu_button(tr("Window"), |ui| {
+                add(ui, true, None, if self.panes.browser { tr("Hide object browser") } else { tr("Show object browser") }, Do::Pane(1));
+                add(ui, true, None, if self.panes.results { tr("Hide results") } else { tr("Show results") }, Do::Pane(2));
+                add(ui, true, None, if self.panes.editor { tr("Hide SQL editor") } else { tr("Show SQL editor") }, Do::Pane(3));
+                add(ui, is_query, Some(Icon::Message), tr("AI assistant"), Do::Tab(Cmd::ToggleAssistant));
                 ui.separator();
-                add(ui, on, None, "Next tab", Do::NextTab(1));
-                add(ui, on, None, "Previous tab", Do::NextTab(-1));
+                add(ui, on, None, tr("Next tab"), Do::NextTab(1));
+                add(ui, on, None, tr("Previous tab"), Do::NextTab(-1));
                 ui.separator();
                 for (i, w) in self.spaces.iter().enumerate() {
-                    let name = w.server.as_ref().map(|s| s.name.as_str()).unwrap_or("Tools");
+                    let name = w.server.as_ref().map(|s| s.name.as_str()).unwrap_or(tr("Tools"));
                     add(ui, true, Some(Icon::Server), name, Do::Connection(i + 1));
                 }
             });
-            ui.menu_button("Help", |ui| {
-                add(ui, true, None, "Help for this screen", Do::Help);
-                add(ui, true, None, "Keyboard shortcuts", Do::Shortcuts);
-                add(ui, true, None, "Documentation", Do::Website("https://sqlvanta.senthilnasa.me"));
+            ui.menu_button(tr("Help"), |ui| {
+                add(ui, true, None, tr("Help for this screen"), Do::Help);
+                add(ui, true, None, tr("Keyboard shortcuts"), Do::Shortcuts);
+                add(ui, true, None, tr("Documentation"), Do::Website("https://sqlvanta.senthilnasa.me"));
                 ui.separator();
-                add(ui, true, None, "Check for updates…", Do::CheckUpdates);
-                add(ui, true, None, "Open log folder", Do::OpenLog);
-                add(ui, true, Some(Icon::Info), "About SQLvanta", Do::About);
+                add(ui, true, None, tr("Check for updates…"), Do::CheckUpdates);
+                add(ui, true, None, tr("Open log folder"), Do::OpenLog);
+                add(ui, true, Some(Icon::Info), tr("About SQLvanta"), Do::About);
             });
         });
         if let Some(c) = picked {
@@ -1585,7 +1597,7 @@ impl SqlVantaApp {
         let w = self.spaces.get(self.cur);
         let query = w.and_then(|w| w.tabs.get(w.active)).filter(|t| t.icon() == Icon::NewQuery);
         let q = query.is_some();
-        let running = query.is_some_and(|t| t.status().message.starts_with("Running"));
+        let running = query.is_some_and(|t| t.running());
         let ok = |c: ObjCmd| match (w, &s) {
             (Some(w), Some(s)) => w.explorer.enabled(c, s),
             _ => false,
@@ -1598,23 +1610,23 @@ impl SqlVantaApp {
         ui.spacing_mut().item_spacing.x = 1.0;
         let (run, refresh) = if self.settings.execute_f5 { ("F5", "F9") } else { ("F9", "F5") };
         let t = Do::Tab;
-        b(ui, Icon::Plug, true, "New connection (Ctrl+M)", Do::Connect);
-        b(ui, Icon::NewQuery, on, "New query editor (Ctrl+T)", Do::NewQuery);
+        b(ui, Icon::Plug, true, tr("New connection (Ctrl+M)"), Do::Connect);
+        b(ui, Icon::NewQuery, on, tr("New query editor (Ctrl+T)"), Do::NewQuery);
         ui.separator();
-        b(ui, Icon::Run, q && !running, &format!("Execute query ({run})"), t(Cmd::RunCurrent));
-        b(ui, Icon::RunAll, q && !running, &format!("Execute all queries (Shift+{run})"), t(Cmd::RunAll));
-        b(ui, Icon::RunEdit, q && !running, "Execute query and edit the result (F8)", t(Cmd::RunEdit));
-        b(ui, Icon::Stop, running, "Stop the running query (Esc)", t(Cmd::Stop));
+        b(ui, Icon::Run, q && !running, &tr!("Execute query ({run})", run = run), t(Cmd::RunCurrent));
+        b(ui, Icon::RunAll, q && !running, &tr!("Execute all queries (Shift+{run})", run = run), t(Cmd::RunAll));
+        b(ui, Icon::RunEdit, q && !running, tr("Execute query and edit the result (F8)"), t(Cmd::RunEdit));
+        b(ui, Icon::Stop, running, tr("Stop the running query (Esc)"), t(Cmd::Stop));
         ui.separator();
         let txn = query.and_then(|t| t.transaction());
         let open = txn.as_ref().is_some_and(|x| x.1.open);
         let pending = open || txn.as_ref().is_some_and(|x| !x.1.autocommit);
         let start = Do::Tab(Cmd::Txn(TxnCommand::Start(StartMode::Plain)));
-        b(ui, Icon::TxnStart, q && !open && !running, "Start transaction", start);
-        b(ui, Icon::Commit, pending && !running, "Commit", Do::Tab(Cmd::Txn(TxnCommand::Commit(End::Plain))));
-        b(ui, Icon::Rollback, pending && !running, "Rollback", Do::Tab(Cmd::Txn(TxnCommand::Rollback(End::Plain))));
+        b(ui, Icon::TxnStart, q && !open && !running, tr("Start transaction"), start);
+        b(ui, Icon::Commit, pending && !running, tr("Commit"), Do::Tab(Cmd::Txn(TxnCommand::Commit(End::Plain))));
+        b(ui, Icon::Rollback, pending && !running, tr("Rollback"), Do::Tab(Cmd::Txn(TxnCommand::Rollback(End::Plain))));
         ui.separator();
-        b(ui, Icon::Refresh, on, &format!("Refresh object browser ({refresh})"), Do::Obj(ObjCmd::Refresh));
+        b(ui, Icon::Refresh, on, &tr!("Refresh object browser ({refresh})", refresh = refresh), Do::Obj(ObjCmd::Refresh));
         let cur = query.and_then(|t| t.database()).or_else(|| w.and_then(|w| w.explorer.selected.database().map(str::to_string)));
         let mut pick = None;
         ui.add_enabled_ui(on, |ui| {
@@ -1645,13 +1657,13 @@ impl SqlVantaApp {
             b(ui, i, ok(c), &tip, Do::Obj(c));
         }
         ui.separator();
-        b(ui, Icon::Format, q, "Format current query (F12)", t(Cmd::FormatCurrent));
-        b(ui, Icon::Message, q, "AI assistant (Ctrl+Shift+A)", t(Cmd::ToggleAssistant));
-        b(ui, Icon::Builder, ok(ObjCmd::QueryBuilder), "Query builder (Ctrl+K)", Do::Obj(ObjCmd::QueryBuilder));
-        b(ui, Icon::Diagram, ok(ObjCmd::ErDiagram), "Schema designer (Ctrl+Alt+D)", Do::Obj(ObjCmd::ErDiagram));
-        b(ui, Icon::DbSync, ok(ObjCmd::Compare), "Schema synchronization (Ctrl+Q)", Do::Obj(ObjCmd::Compare));
-        b(ui, Icon::Clock, true, "Scheduled jobs", Do::Schedules);
-        b(ui, Icon::Chart, ok(ObjCmd::Dashboard), "Server dashboard", Do::Obj(ObjCmd::Dashboard));
+        b(ui, Icon::Format, q, tr("Format current query (F12)"), t(Cmd::FormatCurrent));
+        b(ui, Icon::Message, q, tr("AI assistant (Ctrl+Shift+A)"), t(Cmd::ToggleAssistant));
+        b(ui, Icon::Builder, ok(ObjCmd::QueryBuilder), tr("Query builder (Ctrl+K)"), Do::Obj(ObjCmd::QueryBuilder));
+        b(ui, Icon::Diagram, ok(ObjCmd::ErDiagram), tr("Schema designer (Ctrl+Alt+D)"), Do::Obj(ObjCmd::ErDiagram));
+        b(ui, Icon::DbSync, ok(ObjCmd::Compare), tr("Schema synchronization (Ctrl+Q)"), Do::Obj(ObjCmd::Compare));
+        b(ui, Icon::Clock, true, tr("Scheduled jobs"), Do::Schedules);
+        b(ui, Icon::Chart, ok(ObjCmd::Dashboard), tr("Server dashboard"), Do::Obj(ObjCmd::Dashboard));
         if let Some(d) = pick {
             if let Some(w) = self.spaces.get_mut(self.cur) {
                 w.explorer.select_database(&d);
@@ -1672,17 +1684,17 @@ impl SqlVantaApp {
                     closable: true,
                     color: s.color.map(theme::rgb),
                 },
-                None => StripTab { icon: Some(Icon::Text), label: "Tools".into(), tip: String::new(), closable: true, color: None },
+                None => StripTab { icon: Some(Icon::Text), label: tr("Tools").into(), tip: String::new(), closable: true, color: None },
             })
             .collect();
         let fill = ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(if ui.visuals().dark_mode { 0.6 } else { 0.8 });
         let mut menu = None;
         let ev = strip(ui, egui::Id::unique("conn-strip"), &list, self.cur, true, fill, &mut |ui, i| {
             for (l, d) in [
-                ("Disconnect", Do::Disconnect),
-                ("Disconnect all", Do::DisconnectAll),
-                ("New connection using current settings", Do::CloneConnection),
-                ("Refresh object browser", Do::Obj(ObjCmd::Refresh)),
+                (tr("Disconnect"), Do::Disconnect),
+                (tr("Disconnect all"), Do::DisconnectAll),
+                (tr("New connection using current settings"), Do::CloneConnection),
+                (tr("Refresh object browser"), Do::Obj(ObjCmd::Refresh)),
             ] {
                 if menu_item(ui, true, None, l, "") {
                     menu = Some((i, d));
@@ -1722,9 +1734,9 @@ impl SqlVantaApp {
         let mut rename = None;
         let plus: Vec<(ObjCmd, &str, Icon)> = match &w.server {
             Some(s) if s.session.kind().is_sql() => [
-                (ObjCmd::QueryBuilder, "Query builder", Icon::Builder),
-                (ObjCmd::ErDiagram, "Schema designer", Icon::Diagram),
-                (ObjCmd::DataSearch, "Data search", Icon::Search),
+                (ObjCmd::QueryBuilder, tr("Query builder"), Icon::Builder),
+                (ObjCmd::ErDiagram, tr("Schema designer"), Icon::Diagram),
+                (ObjCmd::DataSearch, tr("Data search"), Icon::Search),
             ]
             .into_iter()
             .filter(|c| w.explorer.enabled(c.0, s))
@@ -1734,7 +1746,7 @@ impl SqlVantaApp {
         };
         let mut add = None;
         let mut plus_menu = |ui: &mut egui::Ui| {
-            if menu_item(ui, true, Some(Icon::NewQuery), "New query editor", "Ctrl+T") {
+            if menu_item(ui, true, Some(Icon::NewQuery), tr("New query editor"), "Ctrl+T") {
                 add = Some(Do::NewQuery);
             }
             for (c, label, icon) in &plus {
@@ -1744,21 +1756,21 @@ impl SqlVantaApp {
             }
         };
         let mut context = |ui: &mut egui::Ui, i: usize| {
-            if menu_item(ui, list[i].icon == Some(Icon::NewQuery), None, "Rename tab…", "Alt+F2") {
+            if menu_item(ui, list[i].icon == Some(Icon::NewQuery), None, tr("Rename tab…"), "Alt+F2") {
                 rename = Some(i);
             }
             ui.separator();
             for (l, k, c) in [
-                ("Close tab", "Alt+L", Closing::Tab(i)),
-                ("Close other tabs", "", Closing::OtherTabs(i)),
-                ("Close all tabs", "", Closing::AllTabs),
+                (tr("Close tab"), "Alt+L", Closing::Tab(i)),
+                (tr("Close other tabs"), "", Closing::OtherTabs(i)),
+                (tr("Close all tabs"), "", Closing::AllTabs),
             ] {
                 if menu_item(ui, true, None, l, k) {
                     close = Some(c);
                 }
             }
             ui.separator();
-            if menu_item(ui, true, Some(Icon::Copy), "Copy name / file path", "") {
+            if menu_item(ui, true, Some(Icon::Copy), tr("Copy name / file path"), "") {
                 ui.ctx().copy_text(list[i].tip.clone());
             }
         };
@@ -1788,52 +1800,58 @@ impl SqlVantaApp {
     fn status_bar(&self, ui: &mut egui::Ui) {
         let w = self.spaces.get(self.cur);
         let st: TabStatus = w.and_then(|w| w.tabs.get(w.active)).map(|t| t.status()).unwrap_or_default();
-        let secs = |d: std::time::Duration| format!("{:.3} sec", d.as_secs_f64());
+        let secs = |d: std::time::Duration| tr!("{as_secs_f64} sec", as_secs_f64 = format!("{:.3}", d.as_secs_f64()));
         egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
                 if !self.connecting.is_empty() {
                     ui.spinner();
-                    ui.label(format!("Connecting to {}…", self.connecting.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", ")));
+                    ui.label(tr!(
+                        "Connecting to {name}…",
+                        name = self.connecting.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", ")
+                    ));
                 } else if let Some(s) = w.and_then(|w| w.server.as_ref()) {
                     let info = s.session.info();
                     if s.session.profile().read_only {
-                        ui.label(RichText::new("READ-ONLY").strong().color(theme::warning()));
+                        ui.label(RichText::new(tr("READ-ONLY")).strong().color(theme::warning()));
                         ui.separator();
                     }
                     if let Some((_, t)) = w.and_then(|w| w.tabs.get(w.active)).and_then(|t| t.transaction()) {
                         let mut state = Vec::new();
                         if t.open {
-                            state.push("TRANSACTION OPEN");
+                            state.push(tr("TRANSACTION OPEN"));
                         }
                         if !t.autocommit {
-                            state.push("AUTOCOMMIT OFF");
+                            state.push(tr("AUTOCOMMIT OFF"));
                         }
                         if !state.is_empty() {
-                            let isolation = t.isolation.map_or("Server default", |i| i.label());
+                            let isolation = t.isolation.map_or(tr("Server default"), |i| i.label());
                             let points = if t.savepoints.is_empty() { "none".to_string() } else { t.savepoints.join(", ") };
-                            ui.label(RichText::new(state.join(" · ")).strong().color(theme::warning()))
-                                .on_hover_text(format!("Isolation level: {isolation}\nSavepoints: {points}"));
+                            ui.label(RichText::new(state.join(" · ")).strong().color(theme::warning())).on_hover_text(tr!(
+                                "Isolation level: {isolation}\nSavepoints: {points}",
+                                isolation = isolation,
+                                points = points
+                            ));
                             ui.separator();
                         }
                     }
                     let text = if st.message.is_empty() { format!("{} — {}", s.name, info.label()) } else { st.message.clone() };
                     let net = s.session.profile().engine.is_networked();
                     let enc = match (net, info.tls, s.session.profile().ssh.enabled) {
-                        (false, ..) => "Local file",
-                        (_, _, true) => "Connected through an SSH tunnel",
-                        (_, true, _) => "Encrypted connection (TLS)",
-                        _ => "The connection is not encrypted",
+                        (false, ..) => tr("Local file"),
+                        (_, _, true) => tr("Connected through an SSH tunnel"),
+                        (_, true, _) => tr("Encrypted connection (TLS)"),
+                        _ => tr("The connection is not encrypted"),
                     };
                     // In words, not by colour alone, and before the name so that
                     // a narrow window does not cut it off.
                     if s.session.profile().exposed(info.tls) {
-                        ui.label(RichText::new("⚠ Not encrypted").strong().color(theme::warning()))
-                            .on_hover_text("Queries and data cross the network unprotected. See Encryption on the SSL page.");
+                        ui.label(RichText::new(tr("⚠ Not encrypted")).strong().color(theme::warning()))
+                            .on_hover_text(tr("Queries and data cross the network unprotected. See Encryption on the SSL page."));
                     }
                     ui.add(egui::Label::new(text).truncate()).on_hover_text(format!("{}\n{enc}", s.session.profile().display_target()));
                 } else {
-                    ui.label(RichText::new("Not connected").color(theme::muted(ui)));
+                    ui.label(RichText::new(tr("Not connected")).color(theme::muted(ui)));
                 }
             },
             |ui| {
@@ -1846,11 +1864,11 @@ impl SqlVantaApp {
                     ui.add_sized([w, 16.0], egui::Label::new(t).truncate());
                     ui.separator();
                 };
-                seg(format!("Connections: {}", self.servers.len()), 105.0);
-                seg(st.line_col.map(|(l, c)| format!("Ln {l}, Col {c}")).unwrap_or_default(), 100.0);
-                seg(st.rows.map(|n| format!("{n} row(s)")).unwrap_or_default(), 90.0);
-                seg(st.total.map(|d| format!("Total: {}", secs(d))).unwrap_or_default(), 120.0);
-                seg(st.exec.map(|d| format!("Exec: {}", secs(d))).unwrap_or_default(), 120.0);
+                seg(tr!("Connections: {count}", count = self.servers.len()), 105.0);
+                seg(st.line_col.map(|(l, c)| tr!("Ln {l}, Col {c}", l = l, c = c)).unwrap_or_default(), 100.0);
+                seg(st.rows.map(|n| trn!("{n} row(s)", "{n} row(s)", n, n = n)).unwrap_or_default(), 90.0);
+                seg(st.total.map(|d| tr!("Total: {secs}", secs = secs(d))).unwrap_or_default(), 120.0);
+                seg(st.exec.map(|d| tr!("Exec: {secs}", secs = secs(d))).unwrap_or_default(), 120.0);
             },
         );
     }
@@ -1863,13 +1881,13 @@ impl SqlVantaApp {
             }
             ui.label(RichText::new("SQLvanta").size(28.0).strong().color(theme::ACCENT));
             ui.add_space(8.0);
-            if ui.add(egui::Button::new("New connection…").min_size(egui::vec2(260.0, 30.0))).clicked() {
+            if ui.add(egui::Button::new(tr("New connection…")).min_size(egui::vec2(260.0, 30.0))).clicked() {
                 out.push(Do::Connect);
             }
             ui.add_space(12.0);
             let profiles = self.profiles.profiles.clone();
             if !profiles.is_empty() {
-                ui.label(RichText::new("Saved connections").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Saved connections")).color(theme::muted(ui)));
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for p in profiles {
@@ -1896,7 +1914,7 @@ impl SqlVantaApp {
         theme::customize(&self.settings);
         self.applied_theme = None;
         if let Err(e) = self.settings.save(&self.data_dir) {
-            self.toasts.error(format!("Cannot save settings: {e}"));
+            self.toasts.error(tr!("Cannot save settings: {e}", e = e));
         }
     }
 
@@ -1918,14 +1936,15 @@ impl SqlVantaApp {
             let what = match c {
                 Closing::Tab(i) => {
                     let t = self.spaces.get(self.cur).and_then(|w| w.tabs.get(i)).map(|t| t.title()).unwrap_or_default();
-                    format!("“{}” has unsaved changes.", t.trim_end_matches(" •"))
+                    tr!("“{trim_end_matches}” has unsaved changes.", trim_end_matches = t.trim_end_matches(" •"))
                 }
-                Closing::Quit | Closing::Lock | Closing::AllConnections => "Some tabs have unsaved changes or queries.".into(),
-                _ => "Some of these tabs have unsaved changes or queries.".into(),
+                Closing::Quit | Closing::Lock | Closing::AllConnections => tr("Some tabs have unsaved changes or queries.").into(),
+                _ => tr("Some of these tabs have unsaved changes or queries.").into(),
             };
-            let what = if self.closing_transaction(c) { format!("{what} A transaction is open and will be rolled back.") } else { what };
-            let discard = RichText::new("Discard and close").color(theme::danger());
-            match ask(ctx, "close", RichText::new("Unsaved changes"), &format!("{what} Close anyway?"), discard) {
+            let what =
+                if self.closing_transaction(c) { tr!("{what} A transaction is open and will be rolled back.", what = what) } else { what };
+            let discard = RichText::new(tr("Discard and close")).color(theme::danger());
+            match ask(ctx, "close", RichText::new(tr("Unsaved changes")), &tr!("{what} Close anyway?", what = what), discard) {
                 Some(true) => {
                     self.closing = None;
                     self.do_close(c, ctx);
@@ -1937,7 +1956,7 @@ impl SqlVantaApp {
         if let Some((i, mut name)) = self.rename.take() {
             let mut done = None;
             egui::Modal::new(egui::Id::unique("rename-tab")).show(ctx, |ui| {
-                ui.heading("Rename tab");
+                ui.heading(tr("Rename tab"));
                 let r = ui.text_edit_singleline(&mut name);
                 if !r.has_focus() && !r.lost_focus() {
                     r.request_focus();
@@ -1946,7 +1965,7 @@ impl SqlVantaApp {
                     if ui.button("OK").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                         done = Some(true);
                     }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                         done = Some(false);
                     }
                 });
@@ -1970,7 +1989,7 @@ impl SqlVantaApp {
         self.transfer.ui(ctx, &mut self.profiles, self.vault.as_mut(), &mut self.toasts);
         if self.update.show(ctx, &mut self.settings, &mut self.toasts) {
             if let Err(e) = self.settings.save(&self.data_dir) {
-                self.toasts.error(format!("Cannot save settings: {e}"));
+                self.toasts.error(tr!("Cannot save settings: {e}", e = e));
             }
         }
         if let Some(e) = self.error.take() {
@@ -1986,7 +2005,8 @@ impl SqlVantaApp {
         }
         if self.show_shortcuts {
             let mut open = true;
-            egui::Window::new("Keyboard shortcuts")
+            egui::Window::new(tr("Keyboard shortcuts"))
+                .id(egui::Id::unique("shortcuts"))
                 .open(&mut open)
                 .collapsible(false)
                 .default_size([520.0, 520.0])
@@ -2009,16 +2029,16 @@ impl SqlVantaApp {
                                 }
                             }
                             for (k, d) in [
-                                ("Ctrl+Space", "Autocomplete"),
-                                ("Esc", "Stop the running query"),
-                                ("F2", "Edit the cell (in a grid), rename (in the browser)"),
-                                ("Del", "Delete rows (in a grid), drop (in the browser)"),
-                                ("Shift+Del", "Empty the table or database (in the browser)"),
-                                ("Shift+-", "Collapse all (in the browser)"),
-                                ("Ctrl+C", "Copy the cell or the selected rows"),
-                                ("Ctrl+A", "Select all rows (in a grid)"),
-                                ("Shift+Up, Shift+Down", "Select several rows (in a grid)"),
-                                ("Ctrl+Home, Ctrl+End", "First or last row (in a grid)"),
+                                ("Ctrl+Space", tr("Autocomplete")),
+                                ("Esc", tr("Stop the running query")),
+                                ("F2", tr("Edit the cell (in a grid), rename (in the browser)")),
+                                ("Del", tr("Delete rows (in a grid), drop (in the browser)")),
+                                ("Shift+Del", tr("Empty the table or database (in the browser)")),
+                                ("Shift+-", tr("Collapse all (in the browser)")),
+                                ("Ctrl+C", tr("Copy the cell or the selected rows")),
+                                ("Ctrl+A", tr("Select all rows (in a grid)")),
+                                ("Shift+Up, Shift+Down", tr("Select several rows (in a grid)")),
+                                ("Ctrl+Home, Ctrl+End", tr("First or last row (in a grid)")),
                             ] {
                                 // The keys of grids and of the SQL object browser.
                                 if self.nosql_kind().is_none() || matches!(k, "Esc" | "Ctrl+C" | "Ctrl+A") {
@@ -2037,11 +2057,11 @@ impl SqlVantaApp {
             self.show_shortcuts = open && !ctx.input(|i| i.key_pressed(Key::Escape));
         }
         if self.show_about {
-            egui::Window::new("About").open(&mut self.show_about).collapsible(false).resizable(false).show(ctx, |ui| {
-                ui.heading("SQLvanta");
-                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis / Valkey, written in Rust.");
-                ui.label("Developed by Senthil Nasa. MIT licensed.");
+            egui::Window::new(tr("About")).id(egui::Id::unique("about")).open(&mut self.show_about).collapsible(false).resizable(false).show(ctx, |ui| {
+                ui.heading(tr("SQLvanta"));
+                ui.label(tr!("Version {env}", env = env!("CARGO_PKG_VERSION")));
+                ui.label(tr("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis / Valkey, written in Rust."));
+                ui.label(tr("Developed by Senthil Nasa. MIT licensed."));
                 ui.hyperlink("https://sqlvanta.senthilnasa.me");
             });
         }
@@ -2090,7 +2110,7 @@ impl SqlVantaApp {
                 self.prefs.tab = tab.parse().unwrap_or(0);
             }
             ("export", _) => self.transfer = Transfer::export(&self.profiles),
-            ("error", text) => self.error = Some(ErrorDialog { title: "Cannot connect".into(), error: text.into() }),
+            ("error", text) => self.error = Some(ErrorDialog { title: tr("Cannot connect").into(), error: text.into() }),
             ("tabs", n) => {
                 for _ in 0..n.parse().unwrap_or(14) {
                     self.perform(Do::NewQuery, ctx, actions);
@@ -2184,7 +2204,7 @@ impl SqlVantaApp {
 /// The files of a "recent" submenu, with a note when there are none.
 fn recent_menu(ui: &mut egui::Ui, files: Vec<PathBuf>) -> Vec<PathBuf> {
     if files.is_empty() {
-        ui.label(RichText::new("No recent files").color(theme::muted(ui)));
+        ui.label(RichText::new(tr("No recent files")).color(theme::muted(ui)));
     }
     files
 }
@@ -2203,20 +2223,20 @@ fn connection_tip(s: &ServerHandle) -> String {
     let mut tip = format!("{}\n{}", p.display_target(), s.session.info().label());
     if p.engine.is_networked() {
         if !p.username.is_empty() {
-            tip.push_str(&format!("\nUser: {}", p.username));
+            tip.push_str(&tr!("\nUser: {username}", username = p.username));
         }
         let via = match (p.ssh.enabled, s.session.info().tls) {
-            (true, _) => "SSH tunnel",
-            (_, true) => "TLS encryption",
-            _ => "Not encrypted",
+            (true, _) => tr("SSH tunnel"),
+            (_, true) => tr("TLS encryption"),
+            _ => tr("Not encrypted"),
         };
         tip.push_str(&format!("\n{via}"));
     }
     if !p.database.is_empty() {
-        tip.push_str(&format!("\nDatabase: {}", p.database));
+        tip.push_str(&tr!("\nDatabase: {database}", database = p.database));
     }
     if p.read_only {
-        tip.push_str("\nRead-only");
+        tip.push_str(tr("\nRead-only"));
     }
     tip
 }
@@ -2254,7 +2274,7 @@ fn ask(ctx: &egui::Context, id: &str, title: RichText, message: &str, ok: RichTe
             if ui.button(ok).clicked() {
                 decision = Some(true);
             }
-            if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+            if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                 decision = Some(false);
             }
         });
@@ -2284,6 +2304,7 @@ impl eframe::App for SqlVantaApp {
         if let Some(size) = self.script.as_mut().and_then(|s| s.font.take()) {
             self.settings.font_size = size;
         }
+        crate::i18n::set(&self.settings.language);
         let key = (self.settings.theme, (self.settings.font_size * 10.0) as u32);
         if self.applied_theme != Some(key) {
             theme::apply(&ctx, self.settings.theme, self.settings.font_size);
@@ -2325,7 +2346,7 @@ impl eframe::App for SqlVantaApp {
             && !self.closing_transaction(Closing::Quit)
         {
             self.lock();
-            self.toasts.info("SQLvanta was locked after inactivity.");
+            self.toasts.info(tr("SQLvanta was locked after inactivity."));
             return;
         }
 
@@ -2358,9 +2379,14 @@ impl eframe::App for SqlVantaApp {
         let title = match self.spaces.get(self.cur).and_then(|w| w.server.as_ref().map(|s| (w, s))) {
             Some((w, s)) => {
                 let db = w.explorer.selected.database().unwrap_or_default();
-                format!("SQLvanta - [{}/{db} - {}]", s.name, s.session.profile().display_target())
+                tr!(
+                    "SQLvanta - [{name}/{db} - {display_target}]",
+                    name = s.name,
+                    db = db,
+                    display_target = s.session.profile().display_target()
+                )
             }
-            None => "SQLvanta".into(),
+            None => tr("SQLvanta").into(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -2450,7 +2476,7 @@ impl eframe::App for SqlVantaApp {
                 None => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.35);
-                        if ui.button(crate::icons::keys("New query editor  (Ctrl+T)")).clicked() {
+                        if ui.button(crate::icons::keys(tr("New query editor  (Ctrl+T)"))).clicked() {
                             todo.push(Do::NewQuery);
                         }
                     });
@@ -2472,7 +2498,7 @@ impl eframe::App for SqlVantaApp {
         }
         self.handle_actions(&ctx, actions);
         if let Some(error) = self.toasts.show(&ctx) {
-            self.error = Some(ErrorDialog { title: "Error".into(), error });
+            self.error = Some(ErrorDialog { title: tr("Error").into(), error });
         }
     }
 

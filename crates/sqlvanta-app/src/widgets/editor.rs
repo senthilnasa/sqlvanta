@@ -1,6 +1,7 @@
 //! SQL code editor: syntax highlighting, line numbers, current-statement
 //! detection and an autocomplete popup.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -58,45 +59,45 @@ impl EditorOptions {
 /// when something changed.
 pub fn editor_settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     let before = s.clone();
-    ui.strong("SQL editor");
-    ui.checkbox(&mut s.word_wrap, "Word wrap");
-    ui.checkbox(&mut s.show_line_numbers, "Line numbers");
-    ui.checkbox(&mut s.auto_indent, "Auto-indent new lines");
-    ui.checkbox(&mut s.autocomplete, "Autocomplete while typing (Ctrl+Space always works)");
+    ui.strong(tr("SQL editor"));
+    ui.checkbox(&mut s.word_wrap, tr("Word wrap"));
+    ui.checkbox(&mut s.show_line_numbers, tr("Line numbers"));
+    ui.checkbox(&mut s.auto_indent, tr("Auto-indent new lines"));
+    ui.checkbox(&mut s.autocomplete, tr("Autocomplete while typing (Ctrl+Space always works)"));
     ui.horizontal(|ui| {
-        ui.label("Tab width");
+        ui.label(tr("Tab width"));
         ui.add(egui::DragValue::new(&mut s.tab_width).range(1..=8));
-        ui.checkbox(&mut s.spaces_for_tabs, "Insert spaces for tabs");
+        ui.checkbox(&mut s.spaces_for_tabs, tr("Insert spaces for tabs"));
     });
     ui.add_space(8.0);
-    ui.strong("Query execution");
-    ui.checkbox(&mut s.keep_editor_focus, "Keep focus on SQL editor after query execution");
-    ui.checkbox(&mut s.stop_on_error, "Halt execution of queries on error");
-    ui.checkbox(&mut s.query_profiler, "Query profiler: profile every single SELECT");
+    ui.strong(tr("Query execution"));
+    ui.checkbox(&mut s.keep_editor_focus, tr("Keep focus on SQL editor after query execution"));
+    ui.checkbox(&mut s.stop_on_error, tr("Halt execution of queries on error"));
+    ui.checkbox(&mut s.query_profiler, tr("Query profiler: profile every single SELECT"));
     ui.add_space(8.0);
-    ui.strong("SQL formatter");
+    ui.strong(tr("SQL formatter"));
     let f = &mut s.format;
     ui.horizontal(|ui| {
-        ui.label("Keywords");
-        for (v, l) in [(KeywordCase::Upper, "UPPER"), (KeywordCase::Lower, "lower"), (KeywordCase::Unchanged, "As typed")] {
+        ui.label(tr("Keywords"));
+        for (v, l) in [(KeywordCase::Upper, "UPPER"), (KeywordCase::Lower, "lower"), (KeywordCase::Unchanged, tr("As typed"))] {
             ui.radio_value(&mut f.keyword_case, v, l);
         }
     });
     ui.horizontal(|ui| {
-        ui.label("Indent");
-        ui.add_enabled(!f.tabs, egui::DragValue::new(&mut f.indent).range(1..=8).suffix(" spaces"));
-        ui.checkbox(&mut f.tabs, "Use tabs");
+        ui.label(tr("Indent"));
+        ui.add_enabled(!f.tabs, egui::DragValue::new(&mut f.indent).range(1..=8).suffix(tr(" spaces")));
+        ui.checkbox(&mut f.tabs, tr("Use tabs"));
     });
     ui.horizontal(|ui| {
-        ui.label("Column and table lists");
-        ui.radio_value(&mut f.stacked, true, "Stacked");
-        ui.radio_value(&mut f.stacked, false, "Not stacked");
+        ui.label(tr("Column and table lists"));
+        ui.radio_value(&mut f.stacked, true, tr("Stacked"));
+        ui.radio_value(&mut f.stacked, false, tr("Not stacked"));
     });
     ui.horizontal(|ui| {
-        ui.label("Line breaks between queries");
+        ui.label(tr("Line breaks between queries"));
         ui.add(egui::DragValue::new(&mut f.lines_between).range(1..=4));
     });
-    ui.label("Preview");
+    ui.label(tr("Preview"));
     let sample = "select id, name, count(*) as total from users u join teams t on t.id = u.team_id where u.active = 1 and t.id > 2 group by id, name order by total desc; select 1;";
     let preview = format_sql_with(sample, f);
     egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(6.0).show(ui, |ui| {
@@ -269,7 +270,7 @@ impl FindBar {
         // `^` and `$` are the ends of a line.
         RegexBuilder::new(&source).case_insensitive(!self.case).multi_line(true).build().map_err(|e| {
             let e = e.to_string();
-            format!("Invalid expression: {}", e.lines().last().unwrap_or_default().trim_start_matches("error: "))
+            tr!("Invalid expression: {tr}", tr = e.lines().last().unwrap_or_default().trim_start_matches(tr("error: ")))
         })
     }
 
@@ -478,7 +479,7 @@ impl EditorState {
                 self.selection = Some(r.clone());
                 self.select(r);
             }
-            Ok(None) => f.message = "Not found".into(),
+            Ok(None) => f.message = tr("Not found").into(),
             Err(e) => f.message = e,
         }
     }
@@ -585,7 +586,7 @@ impl EditorState {
             let (mut close, mut next, mut back, mut one, mut all, mut selected) = (false, false, false, false, false, false);
             let has_selection = self.selection.is_some();
             ui.horizontal_wrapped(|ui| {
-                ui.label("Find");
+                ui.label(tr("Find"));
                 let r = ui.add(TextEdit::singleline(&mut f.needle).desired_width(180.0));
                 if std::mem::take(&mut f.focus) {
                     r.request_focus();
@@ -593,20 +594,20 @@ impl EditorState {
                 next |= r.lost_focus() && enter;
                 close |= r.lost_focus() && esc;
                 if f.replace {
-                    ui.label("Replace with");
+                    ui.label(tr("Replace with"));
                     ui.add(TextEdit::singleline(&mut f.replacement).desired_width(180.0));
                 }
-                ui.checkbox(&mut f.case, "Match case");
-                ui.checkbox(&mut f.word, "Whole word");
-                ui.checkbox(&mut f.regex, "Regular expression").on_hover_text("$1 in the replacement is the first group");
-                next |= ui.button("Find next").on_hover_text("F3").clicked();
-                back = ui.button("Find previous").on_hover_text("Shift+F3").clicked();
+                ui.checkbox(&mut f.case, tr("Match case"));
+                ui.checkbox(&mut f.word, tr("Whole word"));
+                ui.checkbox(&mut f.regex, tr("Regular expression")).on_hover_text(tr("$1 in the replacement is the first group"));
+                next |= ui.button(tr("Find next")).on_hover_text("F3").clicked();
+                back = ui.button(tr("Find previous")).on_hover_text("Shift+F3").clicked();
                 if f.replace {
-                    one = ui.button("Replace").clicked();
-                    all = ui.button("Replace all").clicked();
-                    selected = ui.add_enabled(has_selection, egui::Button::new("Replace in selection")).clicked();
+                    one = ui.button(tr("Replace")).clicked();
+                    all = ui.button(tr("Replace all")).clicked();
+                    selected = ui.add_enabled(has_selection, egui::Button::new(tr("Replace in selection"))).clicked();
                 }
-                close |= ui.button("Close").clicked();
+                close |= ui.button(tr("Close")).clicked();
                 ui.label(RichText::new(&f.message).color(theme::muted(ui)));
             });
             let scope = match (all, selected, one) {
@@ -625,7 +626,7 @@ impl EditorState {
                         self.cursor = range.end;
                         self.selection = (selected && !range.is_empty()).then_some(range);
                         if !one {
-                            f.message = format!("{n} replaced");
+                            f.message = tr!("{n} replaced", n = n);
                         }
                     }
                     Err(e) => f.message = e,
@@ -647,9 +648,9 @@ impl EditorState {
         if let Some(mut g) = self.goto.take() {
             let mut done = esc;
             ui.horizontal(|ui| {
-                ui.label("Go to line");
+                ui.label(tr("Go to line"));
                 let r = ui.add(TextEdit::singleline(&mut g).desired_width(70.0));
-                if (r.lost_focus() && enter) || ui.button("Go").clicked() {
+                if (r.lost_focus() && enter) || ui.button(tr("Go")).clicked() {
                     if let Ok(n) = g.trim().parse::<usize>() {
                         let b: usize = text.split_inclusive('\n').take(n.saturating_sub(1)).map(str::len).sum();
                         self.set_cursor(b);
@@ -658,7 +659,7 @@ impl EditorState {
                 } else if !r.has_focus() && g.is_empty() {
                     r.request_focus();
                 }
-                done |= ui.button("Close").clicked();
+                done |= ui.button(tr("Close")).clicked();
             });
             if !done {
                 self.goto = Some(g);
@@ -826,7 +827,7 @@ pub fn code_editor(
                                 vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
                             };
                             ui.painter().add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
-                            if r.on_hover_text(if folded { "Unfold" } else { "Fold" }).clicked() {
+                            if r.on_hover_text(if folded { tr("Unfold") } else { tr("Fold") }).clicked() {
                                 toggle = Some(line);
                             }
                             if folded {

@@ -1,5 +1,6 @@
 //! The query grid: one column per output field or filter.
 
+use crate::i18n::tr;
 use egui::{RichText, Sense};
 
 use super::sqlgen::{Agg, SelectItem, SortDir};
@@ -49,7 +50,17 @@ impl QueryBuilderTab {
         // One empty criteria row below the last used one, at least two.
         let used = |s: &SelectItem| s.criteria.iter().rposition(|c| !c.trim().is_empty()).map_or(0, |i| i + 1);
         let rows = self.select.iter().map(|s| used(&s.1) + 1).max().unwrap_or(0).max(2);
-        let mut labels = vec!["Column", "Expression", "Alias", "Show", "Aggregate", "Group by", "Sort", "Sort order", "Criteria"];
+        let mut labels = vec![
+            tr("Column"),
+            tr("Expression"),
+            tr("Alias"),
+            tr("Show"),
+            tr("Aggregate"),
+            tr("Group by"),
+            tr("Sort"),
+            tr("Sort order"),
+            tr("Criteria"),
+        ];
         labels.extend(std::iter::repeat_n("Or", rows - 1));
 
         let nodes = &self.nodes;
@@ -72,7 +83,7 @@ impl QueryBuilderTab {
                         // The header: right-click to insert or delete a column.
                         let head = ui
                             .add_sized([WIDTH, h], egui::Button::new(format!("{}", i + 1)).sense(Sense::click()))
-                            .on_hover_text("Right-click to insert or delete a column");
+                            .on_hover_text(tr("Right-click to insert or delete a column"));
                         head.context_menu(|ui| {
                             let mut pick = |ui: &mut egui::Ui, enabled: bool, label: &str, o: Op| {
                                 if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
@@ -80,14 +91,14 @@ impl QueryBuilderTab {
                                     ui.close();
                                 }
                             };
-                            pick(ui, true, "Insert column", Op::Insert(i));
-                            pick(ui, true, "Delete column", Op::Remove(i));
-                            pick(ui, i > 0, "Move left", Op::Swap(i, i.saturating_sub(1)));
-                            pick(ui, i + 1 < n, "Move right", Op::Swap(i, i + 1));
+                            pick(ui, true, tr("Insert column"), Op::Insert(i));
+                            pick(ui, true, tr("Delete column"), Op::Remove(i));
+                            pick(ui, i > 0, tr("Move left"), Op::Swap(i, i.saturating_sub(1)));
+                            pick(ui, i + 1 < n, tr("Move right"), Op::Swap(i, i + 1));
                         });
                         cell(ui, h, |ui| column_combo(ui, i, nodes, node, &mut item.column));
                         cell(ui, h, |ui| {
-                            let edit = egui::TextEdit::singleline(&mut item.expr).hint_text("function or expression");
+                            let edit = egui::TextEdit::singleline(&mut item.expr).hint_text(tr("function or expression"));
                             ui.add(edit.desired_width(WIDTH - 8.0));
                         });
                         cell(ui, h, |ui| ui.add(egui::TextEdit::singleline(&mut item.alias).desired_width(WIDTH - 8.0)));
@@ -119,7 +130,7 @@ impl QueryBuilderTab {
                         for row in 0..rows {
                             let mut text = item.criteria.get(row).cloned().unwrap_or_default();
                             let changed = cell(ui, h, |ui| {
-                                let hint = if row == 0 { "= 5, > 0, LIKE 'a%'" } else { "" };
+                                let hint = if row == 0 { tr("= 5, > 0, LIKE 'a%'") } else { "" };
                                 ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(WIDTH - 8.0)).changed()
                             });
                             if changed {
@@ -133,12 +144,12 @@ impl QueryBuilderTab {
                 ui.vertical(|ui| {
                     ui.add_space(h);
                     if nodes.is_empty() {
-                        ui.label(RichText::new("Add a table first").color(theme::muted(ui)));
-                    } else if ui.button("➕ Add column").clicked() {
+                        ui.label(RichText::new(tr("Add a table first")).color(theme::muted(ui)));
+                    } else if ui.button(tr("➕ Add column")).clicked() {
                         op = Some(Op::Insert(n));
                     }
                     if n == 0 {
-                        ui.label(RichText::new("All columns (*) are returned while the grid is empty.").color(theme::muted(ui)));
+                        ui.label(RichText::new(tr("All columns (*) are returned while the grid is empty.")).color(theme::muted(ui)));
                     }
                 });
             });

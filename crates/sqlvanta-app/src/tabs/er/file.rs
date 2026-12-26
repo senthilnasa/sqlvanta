@@ -36,7 +36,7 @@ pub async fn save(path: PathBuf, mut file: ErFile, servers: HashMap<Uuid, Server
         }
     }
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("Could not save the layout: {e}"))?;
+    std::fs::write(&path, text).map_err(|e| tr!("Could not save the layout: {e}", e = e))?;
     Ok(path)
 }
 
@@ -61,8 +61,8 @@ pub fn comparable(d: &TableDesign) -> TableDesign {
 
 /// Read a layout and compare its tables with the connected servers.
 pub async fn open(path: PathBuf, servers: HashMap<Uuid, ServerHandle>) -> Result<Check, String> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read the layout: {e}"))?;
-    let mut file: ErFile = serde_json::from_str(&text).map_err(|e| format!("Not a diagram file: {e}"))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| tr!("Could not read the layout: {e}", e = e))?;
+    let mut file: ErFile = serde_json::from_str(&text).map_err(|e| tr!("Not a diagram file: {e}", e = e))?;
     // Map saved connection ids to open ones, by id and then by name.
     let remap: HashMap<Uuid, Uuid> = file
         .nodes

@@ -1,6 +1,7 @@
 //! Data search tab: find text in the data of the whole connection, a
 //! database, a table or a column; click a hit to edit its row below.
 
+use crate::i18n::tr;
 use std::sync::{Arc, Mutex};
 
 use egui::{Key, RichText};
@@ -69,10 +70,10 @@ impl Root {
 
     fn label(&self) -> String {
         match (&self.database, &self.table, &self.column) {
-            (Some(d), Some(t), Some(c)) => format!("column {d}.{t}.{c}"),
-            (Some(d), Some(t), None) => format!("table {d}.{t}"),
-            (Some(d), None, _) => format!("database {d}"),
-            _ => "the whole connection".into(),
+            (Some(d), Some(t), Some(c)) => tr!("column {d}.{t}.{c}", d = d, t = t, c = c),
+            (Some(d), Some(t), None) => tr!("table {d}.{t}", d = d, t = t),
+            (Some(d), None, _) => tr!("database {d}", d = d),
+            _ => tr("the whole connection").into(),
         }
     }
 
@@ -218,7 +219,11 @@ async fn search_all(
                     let room = MAX_HITS.saturating_sub(p.hits.len());
                     p.hits.extend(new.drain(..).take(room));
                     if truncated {
-                        p.notes.push(format!("{name}: only the first {PER_TABLE} matching rows are listed"));
+                        p.notes.push(tr!(
+                            "{name}: only the first {PER_TABLE} matching rows are listed",
+                            name = name,
+                            PER_TABLE = PER_TABLE
+                        ));
                     }
                 });
             }
@@ -324,30 +329,30 @@ impl SearchTab {
             }
         }
         let what = match (&self.root.database, &self.root.table) {
-            (None, _) => "Databases",
-            (Some(_), None) => "Tables",
-            _ => "Columns",
+            (None, _) => tr("Databases"),
+            (Some(_), None) => tr("Tables"),
+            _ => tr("Columns"),
         };
         let (mut ok, mut keep) = (false, true);
         egui::Modal::new(egui::Id::unique(self.id).with("filter")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.heading("Search filters");
-            ui.label(RichText::new("Data types").strong());
+            ui.heading(tr("Search filters"));
+            ui.label(RichText::new(tr("Data types")).strong());
             for (on, t) in f.types.iter_mut().zip(TypeGroup::ALL) {
-                ui.checkbox(on, t.label());
+                ui.checkbox(on, crate::i18n::tr_or(t.label()));
             }
             ui.separator();
-            ui.label(RichText::new(format!("{what} in {}", self.root.label())).strong());
+            ui.label(RichText::new(tr!("{what} in {root}", what = what, root = self.root.label())).strong());
             match &f.names {
                 None => {
                     ui.spinner();
                 }
                 Some(names) => {
                     ui.horizontal(|ui| {
-                        if ui.small_button("Select all").clicked() {
+                        if ui.small_button(tr("Select all")).clicked() {
                             f.checked.fill(true);
                         }
-                        if ui.small_button("Select none").clicked() {
+                        if ui.small_button(tr("Select none")).clicked() {
                             f.checked.fill(false);
                         }
                     });
@@ -365,7 +370,7 @@ impl SearchTab {
                     ok = true;
                     keep = false;
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     keep = false;
                 }
             });
@@ -382,7 +387,7 @@ impl SearchTab {
             let prefs = Prefs { skip_types };
             if let Ok(json) = serde_json::to_string(&prefs) {
                 if let Err(e) = std::fs::write(ctx.data_dir.join(FILE), json) {
-                    ctx.toasts.error(format!("Could not save the search filter: {e}"));
+                    ctx.toasts.error(tr!("Could not save the search filter: {e}", e = e));
                 }
             }
             self.prefs = Some(prefs);
@@ -396,37 +401,41 @@ impl SearchTab {
         let running = self.task.is_running();
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("Search for");
+            ui.label(tr("Search for"));
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
-                    .hint_text("snow leopard   \"a phrase\"   a OR b   +exact   -not   NULL   x'4142'")
+                    .hint_text(tr("snow leopard   \"a phrase\"   a OR b   +exact   -not   NULL   x'4142'"))
                     .desired_width((ui.available_width() - 330.0).max(160.0)),
             );
             if std::mem::take(&mut self.focus_box) {
                 r.request_focus();
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.add_enabled(!running, egui::Button::new("Search")).clicked() || enter {
+            if ui.add_enabled(!running, egui::Button::new(tr("Search"))).clicked() || enter {
                 self.search(ui.ctx());
             }
-            if ui.add_enabled(running, egui::Button::new("Stop")).clicked() {
+            if ui.add_enabled(running, egui::Button::new(tr("Stop"))).clicked() {
                 self.stop();
             }
-            ui.checkbox(&mut self.regex, "Regular expression");
+            ui.checkbox(&mut self.regex, tr("Regular expression"));
         });
         ui.horizontal_wrapped(|ui| {
-            let mut text = format!("Searching {}", self.root.label());
+            let mut text = tr!("Searching {root}", root = self.root.label());
             if !self.picked.is_empty() {
-                text.push_str(&format!(" ({} selected)", self.picked.len()));
+                text.push_str(&tr!(" ({count} selected)", count = self.picked.len()));
             }
             let skipped = self.prefs.as_ref().map(|p| p.skip_types.len()).unwrap_or(0);
             if skipped == 0 {
-                text.push_str(", all data types");
+                text.push_str(tr(", all data types"));
             } else {
-                text.push_str(&format!(", {} of {} data types", TypeGroup::ALL.len() - skipped, TypeGroup::ALL.len()));
+                text.push_str(&tr!(
+                    ", {skipped} of {count} data types",
+                    skipped = TypeGroup::ALL.len() - skipped,
+                    count = TypeGroup::ALL.len()
+                ));
             }
             ui.label(text);
-            if ui.add_enabled(!running, egui::Button::new(RichText::new("click to change").underline()).frame(false)).clicked() {
+            if ui.add_enabled(!running, egui::Button::new(RichText::new(tr("click to change")).underline()).frame(false)).clicked() {
                 self.open_filter(ui.ctx());
             }
         });
@@ -443,7 +452,7 @@ impl SearchTab {
         if !self.searched {
             ui.add_space(10.0);
             ui.label(
-                RichText::new("Select the connection, a database, a table or a column in the object browser, then search.")
+                RichText::new(tr("Select the connection, a database, a table or a column in the object browser, then search."))
                     .color(theme::muted(ui)),
             );
             return None;
@@ -451,18 +460,22 @@ impl SearchTab {
         ui.horizontal(|ui| {
             if running {
                 ui.spinner();
-                ui.label(format!("Table {} of {}: {}", p.done + 1, p.total.max(p.done + 1), p.current));
+                ui.label(tr!("Table {done} of {max}: {current}", done = p.done + 1, max = p.total.max(p.done + 1), current = p.current));
             } else {
-                let stopped = if self.cancel.is_cancelled() { " (stopped)" } else { "" };
-                ui.label(format!("Searched {} of {} table(s){stopped}.", p.done, p.total));
+                let stopped = if self.cancel.is_cancelled() { tr(" (stopped)") } else { "" };
+                ui.label(tr!("Searched {done} of {total} table(s){stopped}.", done = p.done, total = p.total, stopped = stopped));
             }
-            let limit = if p.hits.len() >= MAX_HITS { " (the limit; narrow the search)" } else { "" };
-            ui.label(RichText::new(format!("{} match(es){limit}", p.hits.len())).strong());
+            let limit = if p.hits.len() >= MAX_HITS { tr(" (the limit; narrow the search)") } else { "" };
+            ui.label(RichText::new(tr!("{count} match(es){limit}", count = p.hits.len(), limit = limit)).strong());
             if !p.errors.is_empty() {
-                ui.colored_label(theme::danger(), format!("{} table(s) failed", p.errors.len())).on_hover_text(p.errors.join("\n"));
+                ui.colored_label(
+                    theme::danger(),
+                    trn!("{count} table(s) failed", "{count} table(s) failed", p.errors.len(), count = p.errors.len()),
+                )
+                .on_hover_text(p.errors.join("\n"));
             }
             if !p.notes.is_empty() {
-                ui.colored_label(theme::warning(), "Some tables have more matches").on_hover_text(p.notes.join("\n"));
+                ui.colored_label(theme::warning(), tr("Some tables have more matches")).on_hover_text(p.notes.join("\n"));
             }
         });
         if p.hits.is_empty() {
@@ -482,11 +495,11 @@ impl SearchTab {
         let pages = self.order.len().div_ceil(PAGE);
         self.page = self.page.min(pages.saturating_sub(1));
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.page > 0, egui::Button::new("◀ Previous")).clicked() {
+            if ui.add_enabled(self.page > 0, egui::Button::new(tr("◀ Previous"))).clicked() {
                 self.page -= 1;
             }
-            ui.label(format!("Page {} of {pages}", self.page + 1));
-            if ui.add_enabled(self.page + 1 < pages, egui::Button::new("Next ▶")).clicked() {
+            ui.label(tr!("Page {page} of {pages}", page = self.page + 1, pages = pages));
+            if ui.add_enabled(self.page + 1 < pages, egui::Button::new(tr("Next ▶"))).clicked() {
                 self.page += 1;
             }
         });
@@ -502,7 +515,7 @@ impl SearchTab {
             .column(Column::initial(120.0).at_least(60.0).resizable(true).clip(true))
             .column(Column::remainder().clip(true))
             .header(row_h, |mut h| {
-                for (i, name) in ["Database", "Table", "Column", "Value (click to edit the row)"].iter().enumerate() {
+                for (i, name) in [tr("Database"), tr("Table"), tr("Column"), tr("Value (click to edit the row)")].iter().enumerate() {
                     h.col(|ui| {
                         let mark = match self.sort {
                             Some((c, false)) if c == i => " ⏶",
@@ -544,10 +557,10 @@ impl TabView for SearchTab {
         self.task.working()
     }
     fn title(&self) -> String {
-        "Data Search".into()
+        tr("Data Search").into()
     }
     fn tip(&self) -> String {
-        format!("Data search on {}", self.server.name)
+        tr!("Data search on {name}", name = self.server.name)
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Search
@@ -559,7 +572,7 @@ impl TabView for SearchTab {
         self.grid.as_ref().is_some_and(|g| g.dirty())
     }
     fn status(&self) -> TabStatus {
-        let message = if self.task.is_running() { "Running data search…".into() } else { String::new() };
+        let message = if self.task.is_running() { tr("Running data search…").into() } else { String::new() };
         TabStatus { message, ..Default::default() }
     }
     fn command(&mut self, cmd: &Cmd, ctx: &mut AppCtx, egui: &egui::Context) -> bool {
@@ -620,7 +633,7 @@ impl TabView for SearchTab {
         egui::CentralPanel::default().show(ui, |ui| clicked = self.results(ui));
         if let Some(h) = clicked {
             if self.dirty() {
-                ctx.toasts.warn("Save or cancel your changes in the grid first.");
+                ctx.toasts.warn(tr("Save or cancel your changes in the grid first."));
             } else {
                 let grid = TableTab::new(self.server.clone(), h.database, h.table, false, PER_TABLE).embedded();
                 self.grid = Some(grid.searched(h.where_sql, h.row, h.column, PER_TABLE as u64));

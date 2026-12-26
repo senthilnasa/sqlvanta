@@ -1,5 +1,6 @@
 //! Data synchronisation as a wizard: source and target, tables, options, run.
 
+use crate::i18n::{mark, tr};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use crate::tabs::schedules::SchedulesTab;
 use crate::tabs::{Action, AppCtx};
 use crate::theme;
 
-const STEPS: [&str; 4] = ["1. Source and target", "2. Tables", "3. Options", "4. Synchronize"];
+const STEPS: [&str; 4] = [mark("1. Source and target"), mark("2. Tables"), mark("3. Options"), mark("4. Synchronize")];
 
 struct Row {
     spec: TableSpec,
@@ -189,8 +190,11 @@ impl DataPane {
     fn load_job(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx, ends: &mut Ends, job: SyncJob) {
         let find = |end: &JobEnd| ctx.servers.values().find(|s| s.name == end.connection).map(|s| s.id);
         let (Some(s), Some(t)) = (find(&job.source), find(&job.target)) else {
-            self.error =
-                Some(format!("Connect to '{}' and '{}' first, then load the job again.", job.source.connection, job.target.connection));
+            self.error = Some(tr!(
+                "Connect to '{connection}' and '{connection2}' first, then load the job again.",
+                connection = job.source.connection,
+                connection2 = job.target.connection
+            ));
             return;
         };
         ends.source = super::Endpoint { server: s, db: job.source.database.clone() };
@@ -267,7 +271,7 @@ impl DataPane {
         ui.horizontal(|ui| {
             for (i, name) in STEPS.iter().enumerate() {
                 let can = i == 0 || ends.ready();
-                if ui.add_enabled(can, egui::Button::selectable(self.step == i, *name)).clicked() {
+                if ui.add_enabled(can, egui::Button::selectable(self.step == i, tr(name))).clicked() {
                     self.step = i;
                 }
             }
@@ -287,39 +291,41 @@ impl DataPane {
         egui::Panel::bottom(egui::Id::unique("ds_nav")).show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(self.step > 0, egui::Button::new("< Back")).clicked() {
+                if ui.add_enabled(self.step > 0, egui::Button::new(tr("< Back"))).clicked() {
                     self.step -= 1;
                 }
-                if ui.add_enabled(self.step < 3 && ends.ready(), egui::Button::new("Next >")).clicked() {
+                if ui.add_enabled(self.step < 3 && ends.ready(), egui::Button::new(tr("Next >"))).clicked() {
                     self.step += 1;
                 }
                 ui.separator();
                 let ready = ends.ready() && !self.rows.is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Schedule…")).on_hover_text("Run this from a saved job").clicked() {
+                if ui.add_enabled(ready, egui::Button::new(tr("Schedule…"))).on_hover_text(tr("Run this from a saved job")).clicked() {
                     let mut sync = self.job(ctx, ends, true);
                     sync.execute = self.kind != SyncType::Script;
                     sync.log = None; // Jobs keep their own log.
                     let end = |e: &JobEnd| Endpoint::new(e.connection.clone(), e.database.clone());
-                    let name = format!("{} to {}", sync.source.database, sync.target.database);
+                    let name = tr!("{source} to {target}", source = sync.source.database, target = sync.target.database);
                     let task = DataSyncTask { source: end(&sync.source), target: end(&sync.target), sync };
                     let tab = SchedulesTab::editing(Job::new(name, JobTask::DataSync(Box::new(task))));
                     ctx.push(Action::OpenTab(Box::new(tab)));
                 }
-                if ui.button("Load job file…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("Sync job", &["json"]).pick_file() {
+                if ui.button(tr("Load job file…")).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().add_filter(tr("Sync job"), &["json"]).pick_file() {
                         match SyncJob::load(&p) {
                             Ok(j) => self.load_job(&egui_ctx, ctx, ends, j),
                             Err(e) => self.error = Some(e.to_string()),
                         }
                     }
                 }
-                if ui.add_enabled(ends.ready() && !self.rows.is_empty(), egui::Button::new("Save job file…")).clicked() {
-                    if let Some(p) = rfd::FileDialog::new().set_file_name("data_sync.json").add_filter("Sync job", &["json"]).save_file() {
+                if ui.add_enabled(ends.ready() && !self.rows.is_empty(), egui::Button::new(tr("Save job file…"))).clicked() {
+                    if let Some(p) =
+                        rfd::FileDialog::new().set_file_name("data_sync.json").add_filter(tr("Sync job"), &["json"]).save_file()
+                    {
                         let mut job = self.job(ctx, ends, true);
                         job.execute = self.kind != SyncType::Script;
                         match job.save(&p) {
-                            Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
-                            Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+                            Ok(()) => ctx.toasts.success(tr!("Saved {path}", path = p.display())),
+                            Err(e) => ctx.toasts.error(tr!("Cannot save: {e}", e = e)),
                         }
                     }
                 }
@@ -332,10 +338,8 @@ impl DataPane {
                 }
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(
-                        "The source holds the data to copy; the target is made to match it. \
-                         Both must be the same kind of server. Tables are matched by name.",
-                    )
+                    RichText::new(tr("The source holds the data to copy; the target is made to match it. \
+                         Both must be the same kind of server. Tables are matched by name."))
                     .color(theme::muted(ui)),
                 );
             }
@@ -346,16 +350,18 @@ impl DataPane {
         if self.ask {
             let n = self.rows.iter().filter(|r| r.checked || self.all_tables).count();
             let extra = match (self.two_way, self.keep_extra) {
-                (true, _) => format!(" Rows are also copied back to '{}'.", ends.source.db),
-                (false, false) => " Rows that exist only in the target are deleted.".into(),
+                (true, _) => tr!(" Rows are also copied back to '{db}'.", db = ends.source.db),
+                (false, false) => tr(" Rows that exist only in the target are deleted.").into(),
                 (false, true) => String::new(),
             };
-            let text = format!(
-                "Rows in {n} table(s) of database '{}' on {} will be inserted and updated.{extra} This cannot be undone.",
-                ends.target.db,
-                ends.name(ctx, &ends.target)
+            let text = tr!(
+                "Rows in {n} table(s) of database '{db}' on {name} will be inserted and updated.{extra} This cannot be undone.",
+                n = n,
+                db = ends.target.db,
+                name = ends.name(ctx, &ends.target),
+                extra = extra
             );
-            match confirm(&egui_ctx, "ds_confirm", "Synchronize now?", &text, "Synchronize") {
+            match confirm(&egui_ctx, "ds_confirm", tr("Synchronize now?"), &text, tr("Synchronize")) {
                 Some(true) => {
                     self.ask = false;
                     self.start(&egui_ctx, ctx, ends, true);
@@ -372,28 +378,28 @@ impl DataPane {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.all_tables, "Sync all tables in database (also tables added later)");
-            if ui.small_button("Select all").clicked() {
+            ui.checkbox(&mut self.all_tables, tr("Sync all tables in database (also tables added later)"));
+            if ui.small_button(tr("Select all")).clicked() {
                 self.rows.iter_mut().for_each(|r| r.checked = r.in_target);
             }
-            if ui.small_button("Deselect all").clicked() {
+            if ui.small_button(tr("Deselect all")).clicked() {
                 self.rows.iter_mut().for_each(|r| r.checked = false);
             }
             let up = self.cursor.is_some_and(|c| c > 0);
-            if ui.add_enabled(up, egui::Button::new("Move up").small()).clicked() {
+            if ui.add_enabled(up, egui::Button::new(tr("Move up")).small()).clicked() {
                 if let Some(c) = self.cursor {
                     self.rows.swap(c, c - 1);
                     self.cursor = Some(c - 1);
                 }
             }
             let down = self.cursor.is_some_and(|c| c + 1 < self.rows.len());
-            if ui.add_enabled(down, egui::Button::new("Move down").small()).clicked() {
+            if ui.add_enabled(down, egui::Button::new(tr("Move down")).small()).clicked() {
                 if let Some(c) = self.cursor {
                     self.rows.swap(c, c + 1);
                     self.cursor = Some(c + 1);
                 }
             }
-            ui.label(RichText::new("Shift+click selects a range").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Shift+click selects a range")).color(theme::muted(ui)));
         });
         egui::Panel::left(egui::Id::unique("ds_tables")).resizable(true).default_size(280.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -415,7 +421,7 @@ impl DataPane {
                             name = name.color(theme::muted(ui));
                         }
                         let response = ui.selectable_label(self.cursor == Some(i), name);
-                        let response = if r.in_target { response } else { response.on_hover_text("Not in the target") };
+                        let response = if r.in_target { response } else { response.on_hover_text(tr("Not in the target")) };
                         if response.clicked() {
                             if let (true, Some(a)) = (shift, self.anchor) {
                                 range = Some((a, i, true));
@@ -437,7 +443,7 @@ impl DataPane {
     /// Key columns, compare and copy columns and WHERE of the current table.
     fn table_settings(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, ends: &Ends) {
         let Some(row) = self.cursor.and_then(|c| self.rows.get_mut(c)) else {
-            ui.label(RichText::new("Click a table to set its columns and WHERE condition.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Click a table to set its columns and WHERE condition.")).color(theme::muted(ui)));
             return;
         };
         let table = row.spec.table.clone();
@@ -454,7 +460,7 @@ impl DataPane {
         }
         ui.horizontal(|ui| {
             ui.heading(&table);
-            if ui.button("Visual compare").on_hover_text("Compare this table row by row").clicked() {
+            if ui.button(tr("Visual compare")).on_hover_text(tr("Compare this table row by row")).clicked() {
                 self.visual = Some(table.clone());
             }
         });
@@ -462,17 +468,17 @@ impl DataPane {
             ui.spinner();
             return;
         };
-        ui.label("WHERE (rows of the source to copy; with a condition nothing is deleted)");
+        ui.label(tr("WHERE (rows of the source to copy; with a condition nothing is deleted)"));
         ui.add(
             egui::TextEdit::singleline(&mut row.spec.where_clause)
-                .hint_text("for example: updated_at > '2026-01-01'")
+                .hint_text(tr("for example: updated_at > '2026-01-01'"))
                 .font(egui::TextStyle::Monospace)
                 .desired_width(f32::INFINITY),
         );
         let spec = &mut row.spec;
         egui::ScrollArea::vertical().id_salt("ds_cols").auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("ds_cols_grid").striped(true).num_columns(4).spacing([24.0, 4.0]).show(ui, |ui| {
-                for h in ["Column", "Key", "Compare", "Copy"] {
+                for h in [tr("Column"), tr("Key"), tr("Compare"), tr("Copy")] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
@@ -507,23 +513,26 @@ impl DataPane {
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(RichText::new("Synchronization option").strong());
-            ui.radio_value(&mut self.two_way, false, "One-way synchronization (the source is not changed)");
+            ui.label(RichText::new(tr("Synchronization option")).strong());
+            ui.radio_value(&mut self.two_way, false, tr("One-way synchronization (the source is not changed)"));
             ui.indent("ds_one", |ui| {
-                ui.add_enabled(!self.two_way, egui::Checkbox::new(&mut self.keep_extra, "Don't delete extra row(s) in Target database"));
+                ui.add_enabled(
+                    !self.two_way,
+                    egui::Checkbox::new(&mut self.keep_extra, tr("Don't delete extra row(s) in Target database")),
+                );
             });
-            ui.radio_value(&mut self.two_way, true, "Two-way synchronization (the source wins when rows conflict)");
+            ui.radio_value(&mut self.two_way, true, tr("Two-way synchronization (the source wins when rows conflict)"));
             ui.add_space(8.0);
-            ui.label(RichText::new("Synchronization type").strong());
-            ui.radio_value(&mut self.kind, SyncType::Direct, "Direct synchronization");
-            ui.radio_value(&mut self.kind, SyncType::Script, "Generate SQL script for later execution");
-            ui.radio_value(&mut self.kind, SyncType::Both, "Both (synchronize and keep the script)");
+            ui.label(RichText::new(tr("Synchronization type")).strong());
+            ui.radio_value(&mut self.kind, SyncType::Direct, tr("Direct synchronization"));
+            ui.radio_value(&mut self.kind, SyncType::Script, tr("Generate SQL script for later execution"));
+            ui.radio_value(&mut self.kind, SyncType::Both, tr("Both (synchronize and keep the script)"));
             let file = |ui: &mut egui::Ui, label: &str, value: &mut String, name: &str, enabled: bool| {
                 ui.add_enabled_ui(enabled, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(label);
                         ui.add(egui::TextEdit::singleline(value).desired_width(360.0));
-                        if ui.button("Browse…").clicked() {
+                        if ui.button(tr("Browse…")).clicked() {
                             if let Some(p) = rfd::FileDialog::new().set_file_name(name).save_file() {
                                 *value = p.display().to_string();
                             }
@@ -531,22 +540,20 @@ impl DataPane {
                     });
                 });
             };
-            file(ui, "Script file", &mut self.script, "data_sync.sql", self.kind != SyncType::Direct);
-            file(ui, "Log file (optional)", &mut self.log, "data_sync.log", true);
+            file(ui, tr("Script file"), &mut self.script, "data_sync.sql", self.kind != SyncType::Direct);
+            file(ui, tr("Log file (optional)"), &mut self.log, "data_sync.log", true);
             ui.add_space(8.0);
-            ui.label(RichText::new("Advanced").strong());
+            ui.label(RichText::new(tr("Advanced")).strong());
             ui.horizontal(|ui| {
-                ui.label("Rows per checksummed chunk");
+                ui.label(tr("Rows per checksummed chunk"));
                 ui.add(egui::DragValue::new(&mut self.chunk_rows).range(10..=100_000));
             });
-            ui.checkbox(&mut self.transaction, "One transaction per table");
-            ui.checkbox(&mut self.stop_on_error, "Stop on the first error");
-            ui.checkbox(&mut self.disable_fk, "Set FOREIGN_KEY_CHECKS=0 on the server");
+            ui.checkbox(&mut self.transaction, tr("One transaction per table"));
+            ui.checkbox(&mut self.stop_on_error, tr("Stop on the first error"));
+            ui.checkbox(&mut self.disable_fk, tr("Set FOREIGN_KEY_CHECKS=0 on the server"));
             ui.label(
-                RichText::new(
-                    "Between MySQL / MariaDB (or PostgreSQL) servers only the chunks whose checksums differ are read. \
-                     Statements are batched below the server's max_allowed_packet.",
-                )
+                RichText::new(tr("Between MySQL / MariaDB (or PostgreSQL) servers only the chunks whose checksums differ are read. \
+                     Statements are batched below the server's max_allowed_packet."))
                 .color(theme::muted(ui)),
             );
         });
@@ -554,13 +561,14 @@ impl DataPane {
 
     fn run_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, ends: &Ends) {
         let tables = self.rows.iter().filter(|r| r.checked || (self.all_tables && r.in_target)).count();
-        ui.label(format!(
-            "{} {} ({}) to {} ({}), {tables} table(s).",
-            if self.two_way { "Two-way:" } else { "One-way:" },
-            ends.source.db,
-            ends.name(ctx, &ends.source),
-            ends.target.db,
-            ends.name(ctx, &ends.target),
+        ui.label(tr!(
+            "{mode} {source} ({source_server}) to {target} ({target_server}), {tables} table(s).",
+            mode = if self.two_way { tr("Two-way:") } else { tr("One-way:") },
+            source = ends.source.db,
+            source_server = ends.name(ctx, &ends.source),
+            target = ends.target.db,
+            target_server = ends.name(ctx, &ends.target),
+            tables = tables
         ));
         let ro_target = ends.read_only(ctx, &ends.target);
         let ro_source = self.two_way && ends.read_only(ctx, &ends.source);
@@ -569,13 +577,13 @@ impl DataPane {
         let need_script = self.kind != SyncType::Direct && self.script.trim().is_empty();
         ui.horizontal(|ui| {
             if let Some(run) = &self.run {
-                if ui.button("Stop").clicked() {
+                if ui.button(tr("Stop")).clicked() {
                     run.cancel.cancel();
                 }
                 return;
             }
             let ok = tables > 0 && ends.ready() && !blocked && !need_script;
-            let label = if writes { "Synchronize now…" } else { "Generate script" };
+            let label = if writes { tr("Synchronize now…") } else { tr("Generate script") };
             if ui.add_enabled(ok, egui::Button::new(label)).clicked() {
                 if writes {
                     self.ask = true;
@@ -584,21 +592,27 @@ impl DataPane {
                     self.start(&egui_ctx, ctx, ends, true);
                 }
             }
-            if ui.add_enabled(tables > 0 && ends.ready(), egui::Button::new("Compare only")).clicked() {
+            if ui.add_enabled(tables > 0 && ends.ready(), egui::Button::new(tr("Compare only"))).clicked() {
                 let egui_ctx = ui.ctx().clone();
                 self.start(&egui_ctx, ctx, ends, false);
             }
         });
         if blocked {
-            ui.colored_label(theme::warning(), "A connection that would be written is read-only.");
+            ui.colored_label(theme::warning(), tr("A connection that would be written is read-only."));
         }
         if need_script {
-            ui.colored_label(theme::warning(), "Choose the script file in step 3.");
+            ui.colored_label(theme::warning(), tr("Choose the script file in step 3."));
         }
         if let Some(run) = &self.run {
             let p = run.progress.lock().map(|g| g.clone()).unwrap_or_default();
             let frac = p.done as f32 / p.total.max(1) as f32;
-            ui.add(egui::ProgressBar::new(frac).text(format!("{} ({}/{}), {} rows", p.table, p.done + 1, p.total, p.rows)));
+            ui.add(egui::ProgressBar::new(frac).text(tr!(
+                "{table} ({done}/{total}), {rows} rows",
+                table = p.table,
+                done = p.done + 1,
+                total = p.total,
+                rows = p.rows
+            )));
         }
         let Some((report, executed)) = &self.report else { return };
         let report = match report {
@@ -610,25 +624,27 @@ impl DataPane {
         };
         ui.separator();
         ui.label(match (executed, report.cancelled) {
-            (_, true) => "Stopped.",
-            (true, _) => "Synchronized:",
-            (false, _) => "Differences found (nothing was written to a database):",
+            (_, true) => tr("Stopped."),
+            (true, _) => tr("Synchronized:"),
+            (false, _) => tr("Differences found (nothing was written to a database):"),
         });
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("ds_report").striped(true).num_columns(8).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["Table", "Source rows", "Insert", "Update", "Delete", "To source", "Same", "Result"] {
+                for h in
+                    [tr("Table"), tr("Source rows"), tr("Insert"), tr("Update"), tr("Delete"), tr("To source"), tr("Same"), tr("Result")]
+                {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
                 for t in &report.tables {
-                    if ui.link(&t.table).on_hover_text("Open in visual compare").clicked() {
+                    if ui.link(&t.table).on_hover_text(tr("Open in visual compare")).clicked() {
                         self.visual = Some(t.table.clone());
                     }
                     for n in [t.source_rows, t.inserted, t.updated, t.deleted, t.to_source, t.same] {
                         ui.label(n.to_string());
                     }
                     if let Some(e) = t.errors.first() {
-                        let text = if t.rolled_back { format!("rolled back: {e}") } else { e.clone() };
+                        let text = if t.rolled_back { tr!("rolled back: {e}", e = e) } else { e.clone() };
                         ui.colored_label(theme::danger(), text).on_hover_text(t.errors.join("\n"));
                     } else if !t.note.is_empty() {
                         ui.colored_label(theme::warning(), &t.note);

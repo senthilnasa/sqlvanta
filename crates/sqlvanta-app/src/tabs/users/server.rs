@@ -7,6 +7,7 @@ mod dialogs;
 mod oracle;
 mod panes;
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::Hash;
@@ -471,9 +472,9 @@ impl ServerUsers {
                 (Engine::Ms(s), Who::Login(name)) => Edit::Login(Box::new(ms::login(&mut c, s, name).await.map_err(err)?)),
                 (Engine::Ms(s), Who::Principal { db, name }) => {
                     let found = ms::principal(&mut c, s, db, name).await.map_err(err)?;
-                    Edit::Principal(found.ok_or_else(|| format!("{name} no longer exists in {db}"))?)
+                    Edit::Principal(found.ok_or_else(|| tr!("{name} no longer exists in {db}", name = name, db = db))?)
                 }
-                _ => return Err("Not available on this server".into()),
+                _ => return Err(tr("Not available on this server").into()),
             };
             Ok(Held { state, public })
         });
@@ -496,10 +497,10 @@ impl ServerUsers {
 
     fn save_plan(&self) -> Result<Pending, String> {
         let (Some(engine), Some(held), Some(edit)) = (&self.engine, &self.held, &self.edit) else {
-            return Err("Choose what to change first".into());
+            return Err(tr("Choose what to change first").into());
         };
         if *self.pw != *self.pw2 {
-            return Err("The passwords do not match".into());
+            return Err(tr("The passwords do not match").into());
         }
         let err = |e: sqlvanta_core::Error| e.to_string();
         let password = (!self.pw.is_empty()).then(|| self.pw.as_str());
@@ -510,18 +511,18 @@ impl ServerUsers {
                 ms::login_changes(s, old, new, password, self.must_change).map_err(err)?
             }
             (Engine::Ms(s), Edit::Principal(old), Edit::Principal(new)) => ms::principal_changes(s, old, new, password).map_err(err)?,
-            _ => return Err("Not available on this server".into()),
+            _ => return Err(tr("Not available on this server").into()),
         };
         if statements.is_empty() {
-            return Err("Nothing has changed".into());
+            return Err(tr("Nothing has changed").into());
         }
         let drops = statements.iter().any(|s| s.shown.starts_with("DROP USER"));
         Ok(Pending {
-            title: format!("Save changes for {}", held.state.name()),
-            warnings: drops.then(|| "This removes database users.".to_string()).into_iter().collect(),
+            title: tr!("Save changes for {name}", name = held.state.name()),
+            warnings: drops.then(|| tr("This removes database users.").to_string()).into_iter().collect(),
             statements,
-            success: "Changes saved".into(),
-            ok: "Apply",
+            success: tr("Changes saved").into(),
+            ok: tr("Apply"),
             danger: drops,
             then: Some(edit.who()),
             expect: Some(edit.normalized()),
@@ -632,10 +633,8 @@ impl ServerUsers {
         let all: HashSet<&Securable> = wanted.maps().into_iter().chain(got.maps()).flat_map(|m| m.keys()).collect();
         let differ: Vec<String> = all.into_iter().filter(|on| wanted.get(on) != got.get(on)).map(Securable::label).collect();
         if let Some(first) = differ.first() {
-            let more = if differ.len() > 1 { format!(" and {} more", differ.len() - 1) } else { String::new() };
-            ctx.toasts.warn(format!(
-                "The server holds something else on {first}{more}: a privilege granted by another role, or one covered by a wider grant, stays"
-            ));
+            let more = if differ.len() > 1 { tr!(" and {len} more", len = differ.len() - 1) } else { String::new() };
+            ctx.toasts.warn(tr!("The server holds something else on {first}{more}: a privilege granted by another role, or one covered by a wider grant, stays", first = first, more = more));
         }
     }
 
@@ -697,11 +696,11 @@ impl ServerUsers {
         let mut out = Vec::new();
         match &edit {
             Edit::Role(r) => {
-                out.push(line(0, Node::Account, if r.public { "About PUBLIC" } else { "Role and attributes" }, Icon::User));
+                out.push(line(0, Node::Account, if r.public { tr("About PUBLIC") } else { tr("Role and attributes") }, Icon::User));
                 if !r.public {
-                    out.push(line(0, Node::Membership, "Membership", Icon::Folder));
+                    out.push(line(0, Node::Membership, tr("Membership"), Icon::Folder));
                 }
-                let mut head = line(0, Node::Defaults, "Default privileges", Icon::Key);
+                let mut head = line(0, Node::Defaults, tr("Default privileges"), Icon::Key);
                 head.open = Some(self.defaults_open);
                 out.push(head);
                 if self.defaults_open {
@@ -712,8 +711,13 @@ impl ServerUsers {
                     entries.dedup();
                     for on in entries {
                         if let Securable::Default { owner, schema, kind } = on {
-                            let place = if schema.is_empty() { "any schema" } else { schema };
-                            let label = format!("{} by {owner} in {place}", kind.sql().to_ascii_lowercase());
+                            let place = if schema.is_empty() { tr("any schema") } else { schema };
+                            let label = tr!(
+                                "{to_ascii_lowercase} by {owner} in {place}",
+                                to_ascii_lowercase = kind.sql().to_ascii_lowercase(),
+                                owner = owner,
+                                place = place
+                            );
                             out.push(line(1, Node::On(on.clone()), &label, Icon::Key));
                         }
                     }
@@ -721,24 +725,24 @@ impl ServerUsers {
             }
             Edit::Oracle(a) => {
                 let what = match (a.public, a.role) {
-                    (true, _) => "About PUBLIC",
-                    (_, true) => "Role",
-                    _ => "User and quotas",
+                    (true, _) => tr("About PUBLIC"),
+                    (_, true) => tr("Role"),
+                    _ => tr("User and quotas"),
                 };
                 out.push(line(0, Node::Account, what, Icon::User));
                 if !a.public {
-                    out.push(line(0, Node::Membership, "Roles", Icon::Folder));
+                    out.push(line(0, Node::Membership, tr("Roles"), Icon::Folder));
                 }
-                out.push(line(0, Node::On(Securable::Server), "System privileges", Icon::Server));
+                out.push(line(0, Node::On(Securable::Server), tr("System privileges"), Icon::Server));
             }
             Edit::Login(_) => {
-                out.push(line(0, Node::Account, "Login", Icon::User));
-                out.push(line(0, Node::Membership, "Server roles", Icon::Folder));
-                out.push(line(0, Node::On(Securable::Server), "Server permissions", Icon::Server));
+                out.push(line(0, Node::Account, tr("Login"), Icon::User));
+                out.push(line(0, Node::Membership, tr("Server roles"), Icon::Folder));
+                out.push(line(0, Node::On(Securable::Server), tr("Server permissions"), Icon::Server));
             }
             Edit::Principal(p) => {
-                out.push(line(0, Node::Account, if p.role { "Database role" } else { "Database user" }, Icon::User));
-                out.push(line(0, Node::Membership, if p.role { "Members and roles" } else { "Database roles" }, Icon::Folder));
+                out.push(line(0, Node::Account, if p.role { tr("Database role") } else { tr("Database user") }, Icon::User));
+                out.push(line(0, Node::Membership, if p.role { tr("Members and roles") } else { tr("Database roles") }, Icon::Folder));
             }
         }
         match &engine {
@@ -794,8 +798,8 @@ impl ServerUsers {
                     row.open = Some(open);
                     if let Edit::Login(l) = &edit {
                         row.note = match l.databases.get(&db) {
-                            Some(u) if !u.name.is_empty() => format!("user {}", u.name),
-                            _ => "no user".into(),
+                            Some(u) if !u.name.is_empty() => tr!("user {name}", name = u.name),
+                            _ => tr("no user").into(),
                         };
                     }
                     out.push(row);
@@ -813,7 +817,7 @@ impl ServerUsers {
                                 self.schema_rows(egui_ctx, &db, schema, &mut out);
                             }
                         }
-                        None => out.push(line(1, Node::On(Securable::Database(db.clone())), "Loading…", Icon::Refresh)),
+                        None => out.push(line(1, Node::On(Securable::Database(db.clone())), tr("Loading…"), Icon::Refresh)),
                     }
                 }
             }
@@ -852,7 +856,7 @@ impl ServerUsers {
             r.map_err(|e| e.to_string())
         });
         let Some(found) = found else {
-            out.push(row(2, Securable::Schema { db: db.into(), schema: schema.into() }, "Loading…", Icon::Refresh, None));
+            out.push(row(2, Securable::Schema { db: db.into(), schema: schema.into() }, tr("Loading…"), Icon::Refresh, None));
             return;
         };
         for (kind, name) in &found {
@@ -900,8 +904,8 @@ impl ServerUsers {
 
     fn tree(&mut self, ui: &mut egui::Ui) {
         let rows = self.rows(ui.ctx());
-        ui.checkbox(&mut self.only_privileged, "Show only objects with privileges");
-        ui.add(egui::TextEdit::singleline(&mut self.object_filter).hint_text("Filter objects").desired_width(f32::INFINITY));
+        ui.checkbox(&mut self.only_privileged, tr("Show only objects with privileges"));
+        ui.add(egui::TextEdit::singleline(&mut self.object_filter).hint_text(tr("Filter objects")).desired_width(f32::INFINITY));
         ui.separator();
         let h = common::row_height(ui);
         egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, h, rows.len(), |ui, range| {
@@ -950,10 +954,10 @@ impl ServerUsers {
     /// What the chooser calls its entries.
     fn noun(&self) -> &'static str {
         match (&self.engine, &self.scope) {
-            (Some(Engine::Pg(_)), _) => "Role",
-            (Some(Engine::Ora(_)), _) => "User or role",
-            (_, None) => "Login",
-            _ => "User or role",
+            (Some(Engine::Pg(_)), _) => tr("Role"),
+            (Some(Engine::Ora(_)), _) => tr("User or role"),
+            (_, None) => tr("Login"),
+            _ => tr("User or role"),
         }
     }
 
@@ -966,16 +970,16 @@ impl ServerUsers {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if let Engine::Ms(s) = &engine {
-                ui.label("Scope");
-                let shown = self.scope.clone().unwrap_or_else(|| "Server logins".into());
+                ui.label(tr("Scope"));
+                let shown = self.scope.clone().unwrap_or_else(|| tr("Server logins").into());
                 let combo = egui::ComboBox::from_id_salt((self.id, "scope"))
                     .selected_text(shown)
                     .height(360.0)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
                 combo.show_ui(ui, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.scope_filter).hint_text("Filter"));
+                    ui.add(egui::TextEdit::singleline(&mut self.scope_filter).hint_text(tr("Filter")));
                     let f = self.scope_filter.to_lowercase();
-                    if s.logins != Access::Unavailable && ui.selectable_label(self.scope.is_none(), "Server logins").clicked() {
+                    if s.logins != Access::Unavailable && ui.selectable_label(self.scope.is_none(), tr("Server logins")).clicked() {
                         scope = Some(None);
                         ui.close();
                     }
@@ -988,14 +992,14 @@ impl ServerUsers {
                 });
             }
             ui.label(self.noun());
-            let current = self.held.as_ref().map(|h| h.state.name().to_string()).unwrap_or_else(|| "Choose…".into());
+            let current = self.held.as_ref().map(|h| h.state.name().to_string()).unwrap_or_else(|| tr("Choose…").into());
             egui::ComboBox::from_id_salt((self.id, "principal"))
                 .width(220.0)
                 .selected_text(current)
                 .height(360.0)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter"));
+                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Filter")));
                     let f = self.filter.to_lowercase();
                     for e in self.lists.entries.iter().filter(|e| e.who.name().to_lowercase().contains(&f)) {
                         let selected = self.held.as_ref().is_some_and(|h| h.state.who() == e.who);
@@ -1007,27 +1011,27 @@ impl ServerUsers {
                 });
             let have = self.held.is_some();
             let fixed = self.fixed();
-            if ui.add_enabled(can_add, egui::Button::new("Add new…")).on_hover_text(crate::icons::keys("Ctrl+U")).clicked() {
+            if ui.add_enabled(can_add, egui::Button::new(tr("Add new…"))).on_hover_text(crate::icons::keys("Ctrl+U")).clicked() {
                 self.open_add();
             }
-            if ui.add_enabled(can_add && have, egui::Button::new("Edit")).on_hover_text(crate::icons::keys("Ctrl+Alt+U")).clicked() {
+            if ui.add_enabled(can_add && have, egui::Button::new(tr("Edit"))).on_hover_text(crate::icons::keys("Ctrl+Alt+U")).clicked() {
                 self.node = Node::Account;
             }
-            if ui.add_enabled(can_add && have && !fixed, egui::Button::new("Clone…")).clicked() {
+            if ui.add_enabled(can_add && have && !fixed, egui::Button::new(tr("Clone…"))).clicked() {
                 self.open_clone();
             }
-            let delete = egui::Button::new(RichText::new("Delete").color(theme::danger()));
+            let delete = egui::Button::new(RichText::new(tr("Delete")).color(theme::danger()));
             if ui.add_enabled(can_add && have && !fixed, delete).clicked() {
                 self.open_delete(&egui_ctx);
             }
-            if ui.button("Refresh").clicked() {
+            if ui.button(tr("Refresh")).clicked() {
                 self.reload(&egui_ctx);
             }
             if self.start.is_running() || self.load.is_running() || self.run.is_running() || self.preparing.is_running() {
                 ui.spinner();
             }
             if read_only {
-                ui.colored_label(theme::warning(), "Read-only connection");
+                ui.colored_label(theme::warning(), tr("Read-only connection"));
             }
         });
         if let Engine::Ms(s) = &engine {
@@ -1035,14 +1039,14 @@ impl ServerUsers {
                 Access::Unavailable => {
                     ui.colored_label(
                         theme::warning(),
-                        "This server gives no access to server logins (as on Azure SQL Database). \
-                         Database users and roles can be managed; logins are managed in the portal or in master.",
+                        tr("This server gives no access to server logins (as on Azure SQL Database). \
+                         Database users and roles can be managed; logins are managed in the portal or in master."),
                     );
                 }
                 Access::Limited => {
                     ui.colored_label(
                         theme::warning(),
-                        "This account lacks VIEW ANY DEFINITION: some logins are hidden, and orphaned users are not flagged.",
+                        tr("This account lacks VIEW ANY DEFINITION: some logins are hidden, and orphaned users are not flagged."),
                     );
                 }
                 Access::Full => {}
@@ -1097,7 +1101,7 @@ impl ServerUsers {
             match &self.error {
                 Some(e) => {
                     ui.colored_label(theme::danger(), e);
-                    if ui.button("Retry").clicked() {
+                    if ui.button(tr("Retry")).clicked() {
                         self.reload(&egui_ctx);
                     }
                 }
@@ -1129,10 +1133,10 @@ impl ServerUsers {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let changed = self.changed();
-                if ui.add_enabled(changed && !read_only && !self.run.is_running(), egui::Button::new("Save changes")).clicked() {
+                if ui.add_enabled(changed && !read_only && !self.run.is_running(), egui::Button::new(tr("Save changes"))).clicked() {
                     self.save();
                 }
-                if ui.add_enabled(changed, egui::Button::new("Cancel changes")).clicked() {
+                if ui.add_enabled(changed, egui::Button::new(tr("Cancel changes"))).clicked() {
                     self.revert();
                     self.error = None;
                 }
@@ -1149,7 +1153,7 @@ impl ServerUsers {
             } else if self.load.is_running() || self.start.is_running() {
                 ui.spinner();
             } else {
-                ui.label(RichText::new("Choose one above, or add one.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Choose one above, or add one.")).color(theme::muted(ui)));
             }
         });
         self.dialogs(&egui_ctx);

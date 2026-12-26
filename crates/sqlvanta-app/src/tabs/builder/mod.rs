@@ -6,6 +6,7 @@ mod canvas;
 mod columns;
 pub mod sqlgen;
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -328,7 +329,7 @@ impl QueryBuilderTab {
         names.dedup();
         names.retain(|t| !self.nodes.iter().any(|n| n.table == *t));
         if names.is_empty() {
-            self.notice = Some("No further related tables".into());
+            self.notice = Some(tr("No further related tables").into());
         }
         for t in names {
             self.add_table(&t, None);
@@ -431,11 +432,11 @@ impl QueryBuilderTab {
                 let _ = conn.use_database(&db).await;
                 let opts = ExecOptions { row_limit: 5000, stop_on_error: true, read_only: true };
                 let out = conn.execute_script(&sql, &opts, &CancelToken::new(), |_, _| {}).await;
-                let first = out.into_iter().next().ok_or_else(|| "The server returned nothing".to_string())?;
+                let first = out.into_iter().next().ok_or_else(|| tr("The server returned nothing").to_string())?;
                 if let Some(e) = first.error {
                     return Err(e);
                 }
-                first.result_sets.into_iter().next().ok_or_else(|| "The statement returned no result set".to_string())
+                first.result_sets.into_iter().next().ok_or_else(|| tr("The statement returned no result set").to_string())
             }
             .await;
             RunOut { result, elapsed: t0.elapsed() }
@@ -466,7 +467,7 @@ impl QueryBuilderTab {
         let path = match self.file.clone().filter(|_| !choose) {
             Some(p) => p,
             None => {
-                let dialog = rfd::FileDialog::new().add_filter("Query design", &["json"]);
+                let dialog = rfd::FileDialog::new().add_filter(tr("Query design"), &["json"]);
                 let Some(p) = dialog.set_file_name("query.sqlvanta-qb.json").save_file() else { return };
                 p
             }
@@ -474,16 +475,16 @@ impl QueryBuilderTab {
         let text = serde_json::to_string_pretty(&self.design()).unwrap_or_default();
         self.saved = text.clone();
         self.saving = runtime::spawn(egui, async move {
-            std::fs::write(&path, text).map_err(|e| format!("Could not save the query: {e}"))?;
+            std::fs::write(&path, text).map_err(|e| tr!("Could not save the query: {e}", e = e))?;
             Ok(path)
         });
     }
 
     fn open(&mut self, egui: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Query design", &["json"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new().add_filter(tr("Query design"), &["json"]).pick_file() else { return };
         self.opening = runtime::spawn(egui, async move {
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read the file: {e}"))?;
-            let design = serde_json::from_str(&text).map_err(|e| format!("Not a query design: {e}"))?;
+            let text = std::fs::read_to_string(&path).map_err(|e| tr!("Could not read the file: {e}", e = e))?;
+            let design = serde_json::from_str(&text).map_err(|e| tr!("Not a query design: {e}", e = e))?;
             Ok((path, design))
         });
     }
@@ -498,7 +499,7 @@ impl QueryBuilderTab {
             .filter(|n| {
                 let found = cat.cols.contains_key(&n.table);
                 if !found {
-                    gone.push(format!("table {}", n.table));
+                    gone.push(tr!("table {table}", table = n.table));
                 }
                 found
             })
@@ -513,7 +514,7 @@ impl QueryBuilderTab {
         let mut missing = |id: u32, col: &str| match has(id, col) {
             Some(false) => {
                 let table = self.nodes.iter().find(|n| n.id == id).map(|n| n.table.clone()).unwrap_or_default();
-                gone.push(format!("column {table}.{col}"));
+                gone.push(tr!("column {table}.{col}", table = table, col = col));
                 true
             }
             found => found.is_none(),
@@ -549,7 +550,7 @@ impl QueryBuilderTab {
         self.saved = serde_json::to_string_pretty(&self.design()).unwrap_or_default();
         if !gone.is_empty() {
             gone.dedup();
-            self.notice = Some(format!("No longer in the database, left out: {}", gone.join(", ")));
+            self.notice = Some(tr!("No longer in the database, left out: {gone}", gone = gone.join(", ")));
         }
     }
 
@@ -573,7 +574,7 @@ impl QueryBuilderTab {
         if let Some(r) = self.saving.take() {
             match r {
                 Ok(p) => {
-                    ctx.toasts.success(format!("Saved {}", p.display()));
+                    ctx.toasts.success(tr!("Saved {path}", path = p.display()));
                     self.file = Some(p);
                 }
                 Err(e) => {
@@ -588,7 +589,7 @@ impl QueryBuilderTab {
                     self.file = Some(path);
                     self.apply(d);
                 }
-                Ok((_, d)) => self.notice = Some(format!("The query belongs to {}. Open the builder there.", d.database)),
+                Ok((_, d)) => self.notice = Some(tr!("The query belongs to {database}. Open the builder there.", database = d.database)),
                 Err(e) => ctx.toasts.error(e),
             }
         }
@@ -600,30 +601,30 @@ impl QueryBuilderTab {
         ui.horizontal_wrapped(|ui| {
             let running = self.run.is_running();
             let can = !self.nodes.is_empty() && !sql.is_empty();
-            if ui.add_enabled(can && !running, egui::Button::new("▶ Run").fill(theme::ACCENT)).clicked() {
+            if ui.add_enabled(can && !running, egui::Button::new(tr("▶ Run")).fill(theme::ACCENT)).clicked() {
                 self.bottom = Bottom::Results;
                 let egui_ctx = ui.ctx().clone();
                 self.run_sql(&egui_ctx, sql.to_string());
             }
-            if ui.add_enabled(can, egui::Button::new("Copy to query tab")).clicked() {
+            if ui.add_enabled(can, egui::Button::new(tr("Copy to query tab"))).clicked() {
                 ctx.push(Action::OpenQuery { server: self.server.id, database: Some(self.database.clone()), sql: sql.to_string() });
             }
-            if ui.add_enabled(can, egui::Button::new("Copy to clipboard")).clicked() {
+            if ui.add_enabled(can, egui::Button::new(tr("Copy to clipboard"))).clicked() {
                 ui.ctx().copy_text(sql.to_string());
-                ctx.toasts.info("SQL copied to the clipboard");
+                ctx.toasts.info(tr("SQL copied to the clipboard"));
             }
             let writable = !self.server.session.profile().read_only;
-            if ui.add_enabled(can && writable, egui::Button::new("Create view…")).clicked() {
+            if ui.add_enabled(can && writable, egui::Button::new(tr("Create view…"))).clicked() {
                 self.view_name = Some(String::new());
             }
             ui.separator();
-            if ui.button("Open…").clicked() {
+            if ui.button(tr("Open…")).clicked() {
                 self.open(ui.ctx());
             }
-            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("Save")).on_hover_text(crate::icons::keys("Ctrl+S")).clicked() {
+            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new(tr("Save"))).on_hover_text(crate::icons::keys("Ctrl+S")).clicked() {
                 self.save(ui.ctx(), false);
             }
-            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new("Save as…")).clicked() {
+            if ui.add_enabled(!self.nodes.is_empty(), egui::Button::new(tr("Save as…"))).clicked() {
                 self.save(ui.ctx(), true);
             }
             ui.separator();
@@ -632,13 +633,13 @@ impl QueryBuilderTab {
             ui.add(egui::TextEdit::singleline(&mut self.limit).desired_width(60.0));
             ui.label("OFFSET");
             ui.add(egui::TextEdit::singleline(&mut self.offset).desired_width(60.0));
-            ui.checkbox(&mut self.qualify, "Database names").on_hover_text("Write the database before table names");
-            ui.checkbox(&mut self.quote_all, "Quote all names").on_hover_text("Otherwise only names that need it");
+            ui.checkbox(&mut self.qualify, tr("Database names")).on_hover_text(tr("Write the database before table names"));
+            ui.checkbox(&mut self.quote_all, tr("Quote all names")).on_hover_text(tr("Otherwise only names that need it"));
             if running {
                 ui.spinner();
             }
             ui.separator();
-            if ui.button("Clear").clicked() {
+            if ui.button(tr("Clear")).clicked() {
                 self.clear();
             }
         });
@@ -662,20 +663,20 @@ impl QueryBuilderTab {
         let (mut keep, mut create) = (true, false);
         egui::Modal::new(egui::Id::unique(self.id).with("view")).show(egui, |ui| {
             ui.set_width(520.0);
-            ui.heading("Create view from this query");
+            ui.heading(tr("Create view from this query"));
             ui.horizontal(|ui| {
-                ui.label("View name");
+                ui.label(tr("View name"));
                 ui.text_edit_singleline(&mut name);
             });
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(&mut sql.as_str()).code_editor().desired_width(f32::INFINITY));
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Create")).clicked() {
+                if ui.add_enabled(!name.trim().is_empty(), egui::Button::new(tr("Create"))).clicked() {
                     create = true;
                     keep = false;
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     keep = false;
                 }
             });
@@ -685,7 +686,7 @@ impl QueryBuilderTab {
                 server: self.server.id,
                 database: Some(self.database.clone()),
                 statements: vec![sql],
-                success: format!("Created view {}", name.trim()),
+                success: tr!("Created view {name}", name = name.trim()),
                 refresh: true,
             });
         }
@@ -695,9 +696,9 @@ impl QueryBuilderTab {
     }
 
     fn table_list(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Tables");
-        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter").desired_width(f32::INFINITY));
-        ui.weak("Double-click or drag onto the canvas");
+        ui.heading(tr("Tables"));
+        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Filter")).desired_width(f32::INFINITY));
+        ui.weak(tr("Double-click or drag onto the canvas"));
         ui.separator();
         let Some(cat) = &self.catalog else {
             if let Some(e) = &self.load_err {
@@ -742,14 +743,14 @@ impl QueryBuilderTab {
                 let mut open = true;
                 let mut delete = false;
                 let j = &mut self.joins[ji];
-                egui::Window::new(format!("Join {} ➡ {}", alias(aid), alias(bid)))
+                egui::Window::new(tr!("Join {alias} ➡ {alias2}", alias = alias(aid), alias2 = alias(bid)))
                     .id(egui::Id::unique(self.id).with("join_win"))
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
                     .show(egui_ctx, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Type");
+                            ui.label(tr("Type"));
                             egui::ComboBox::from_id_salt("qb_join_kind").selected_text(j.kind.label()).show_ui(ui, |ui| {
                                 for k in JoinKind::ALL {
                                     if k.supported(dialect) {
@@ -758,9 +759,9 @@ impl QueryBuilderTab {
                                 }
                             });
                             if dialect == Dialect::Sqlite {
-                                ui.weak("SQLite: INNER and LEFT only");
+                                ui.weak(tr("SQLite: INNER and LEFT only"));
                             } else if dialect == Dialect::MySql {
-                                ui.weak("MySQL has no FULL JOIN");
+                                ui.weak(tr("MySQL has no FULL JOIN"));
                             }
                         });
                         ui.separator();
@@ -792,11 +793,11 @@ impl QueryBuilderTab {
                         if let Some(p) = remove {
                             j.pairs.remove(p);
                         }
-                        if ui.button("➕ Column pair").clicked() {
+                        if ui.button(tr("➕ Column pair")).clicked() {
                             j.pairs.push((a_cols.first().cloned().unwrap_or_default(), b_cols.first().cloned().unwrap_or_default()));
                         }
                         ui.separator();
-                        if ui.button(RichText::new("Delete join").color(theme::danger())).clicked() {
+                        if ui.button(RichText::new(tr("Delete join")).color(theme::danger())).clicked() {
                             delete = true;
                         }
                     });
@@ -812,7 +813,7 @@ impl QueryBuilderTab {
         if let Some((id, mut text)) = self.edit_alias.take() {
             let mut keep = true;
             let mut apply = false;
-            egui::Window::new("Table alias").id(egui::Id::unique(self.id).with("alias_win")).collapsible(false).resizable(false).show(
+            egui::Window::new(tr("Table alias")).id(egui::Id::unique(self.id).with("alias_win")).collapsible(false).resizable(false).show(
                 egui_ctx,
                 |ui| {
                     let r = ui.text_edit_singleline(&mut text);
@@ -822,7 +823,7 @@ impl QueryBuilderTab {
                             apply = true;
                             keep = false;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr("Cancel")).clicked() {
                             keep = false;
                         }
                     });
@@ -844,7 +845,7 @@ impl QueryBuilderTab {
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, sql: &str, spec: &QuerySpec) {
         ui.horizontal(|ui| {
-            for (b, label) in [(Bottom::Sql, "SQL"), (Bottom::Results, "Results")] {
+            for (b, label) in [(Bottom::Sql, "SQL"), (Bottom::Results, tr("Results"))] {
                 if ui.selectable_label(self.bottom == b, label).clicked() {
                     self.bottom = b;
                 }
@@ -869,25 +870,20 @@ impl QueryBuilderTab {
             let secs = self.started.map(|s| s.elapsed().as_secs_f32()).unwrap_or(0.0);
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(format!("Running… {secs:.1}s"));
+                ui.label(tr!("Running… {secs}s", secs = format!("{:.1}", secs)));
             });
             ui.ctx().request_repaint_after(Duration::from_millis(200));
             return;
         }
         match &self.result {
             None => {
-                ui.weak("Press Run to execute the query.");
+                ui.weak(tr("Press Run to execute the query."));
             }
             Some(Err(e)) => {
                 ui.colored_label(theme::danger(), e);
             }
             Some(Ok(rs)) => {
-                ui.weak(format!(
-                    "{} row(s){} in {:.0} ms",
-                    rs.rows.len(),
-                    if rs.truncated { " (truncated)" } else { "" },
-                    self.elapsed.as_secs_f64() * 1000.0
-                ));
+                ui.weak(tr!("{count} row(s){else} in {as_secs_f64} ms", count = rs.rows.len(), else = if rs.truncated { tr(" (truncated)") } else { "" }, as_secs_f64 = format!("{:.0}", self.elapsed.as_secs_f64() * 1000.0)));
                 grid::simple_grid(ui, egui::Id::unique(self.id).with("qb_grid"), rs, &mut self.grid, ctx.settings.font_size);
             }
         }
@@ -905,7 +901,7 @@ fn divider(ui: &mut egui::Ui, height: &mut f32) {
 
 impl TabView for QueryBuilderTab {
     fn title(&self) -> String {
-        format!("Builder · {}", self.database)
+        tr!("Builder · {database}", database = self.database)
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Builder

@@ -1,5 +1,6 @@
 //! "Insert template" and "Add to favorites".
 
+use crate::i18n::tr;
 use egui::{Key, RichText};
 use sqlvanta_core::snippets::{expand, statement_templates, Snippet, SnippetStore};
 
@@ -32,7 +33,7 @@ impl QueryTab {
     pub(super) fn add_favorite(&mut self, ctx: &mut AppCtx) {
         let sql = self.current_text();
         if sql.is_empty() {
-            ctx.toasts.warn("Write or select the SQL to keep first.");
+            ctx.toasts.warn(tr("Write or select the SQL to keep first."));
             return;
         }
         let name = super::first_line(&sql);
@@ -44,20 +45,20 @@ impl QueryTab {
         let mut done = None;
         egui::Modal::new(egui::Id::unique(self.id).with("favorite")).show(egui, |ui| {
             ui.set_width(380.0);
-            ui.heading("Add to favorites");
-            ui.label("Name");
+            ui.heading(tr("Add to favorites"));
+            ui.label(tr("Name"));
             let r = ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(f32::INFINITY));
             if ui.memory(|m| m.focused()).is_none() {
                 r.request_focus();
             }
-            ui.label("Folder (optional)");
+            ui.label(tr("Folder (optional)"));
             ui.add(egui::TextEdit::singleline(&mut f.folder).desired_width(f32::INFINITY));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Add").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                if ui.button(tr("Add")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     done = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     done = Some(false);
                 }
             });
@@ -70,7 +71,7 @@ impl QueryTab {
                 match SnippetStore::load(ctx.data_dir).and_then(|mut store| store.add(s)) {
                     Ok(_) => {
                         self.snippet_entries = None;
-                        ctx.toasts.success("Added to favorites");
+                        ctx.toasts.success(tr("Added to favorites"));
                     }
                     Err(e) => ctx.toasts.error(e.to_string()),
                 }
@@ -86,7 +87,7 @@ impl QueryTab {
         let own = p.own.get_or_insert_with(|| {
             let store = SnippetStore::load(ctx.data_dir);
             let user = store.map(|s| s.user).unwrap_or_default();
-            user.into_iter().filter(|s| s.applies_to(Some(kind))).map(|s| ("My templates".to_string(), s.name, s.sql)).collect()
+            user.into_iter().filter(|s| s.applies_to(Some(kind))).map(|s| (tr("My templates").to_string(), s.name, s.sql)).collect()
         });
         let needle = p.filter.to_lowercase();
         let all = statement_templates(kind).iter().map(|t| (t.0, t.1, t.2)).chain(own.iter().map(|t| (&*t.0, &*t.1, &*t.2)));
@@ -99,8 +100,8 @@ impl QueryTab {
         let (mut insert, mut close, mut organize) = (false, false, false);
         egui::Modal::new(egui::Id::unique(self.id).with("templates")).show(egui, |ui| {
             ui.set_width(720.0);
-            ui.heading("Insert template");
-            let r = ui.add(egui::TextEdit::singleline(&mut p.filter).hint_text("Search").desired_width(f32::INFINITY));
+            ui.heading(tr("Insert template"));
+            let r = ui.add(egui::TextEdit::singleline(&mut p.filter).hint_text(tr("Search")).desired_width(f32::INFINITY));
             if ui.memory(|m| m.focused()).is_none() {
                 r.request_focus();
             }
@@ -130,9 +131,9 @@ impl QueryTab {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                insert |= ui.button("Insert").clicked() || ui.input(|i| i.key_pressed(Key::Enter));
-                close = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
-                organize = ui.button("Organize favorites and templates…").clicked();
+                insert |= ui.button(tr("Insert")).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
+                close = ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                organize = ui.button(tr("Organize favorites and templates…")).clicked();
             });
         });
         let text = shown.get(p.selected).map(|t| expand(t.2, &Default::default()));

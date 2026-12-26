@@ -1,5 +1,6 @@
 //! What both user manager screens draw the same way.
 
+use crate::i18n::tr;
 use egui::{Key, RichText, Sense};
 
 use crate::icons::{self, Icon};
@@ -76,7 +77,7 @@ pub fn preview_modal(
         for w in warnings {
             ui.colored_label(theme::warning(), w);
         }
-        ui.label("The following SQL will be executed:");
+        ui.label(tr("The following SQL will be executed:"));
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut &*sql).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
         });
@@ -86,7 +87,7 @@ pub fn preview_modal(
             if ui.button(ok).clicked() {
                 answer = Some(true);
             }
-            if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+            if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                 answer = Some(false);
             }
         });

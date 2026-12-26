@@ -3,6 +3,7 @@
 //! selected object. "Save changes" writes only the difference and shows the SQL
 //! first.
 
+use crate::i18n::tr;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use egui::{Key, RichText};
@@ -111,7 +112,7 @@ async fn run_all(conn: &mut Connection, statements: &[Zeroizing<String>]) -> Res
     for (i, s) in statements.iter().enumerate() {
         let out = conn.execute_script(s.as_str(), &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
         if let Some(e) = out.iter().find_map(|o| o.error.clone()) {
-            return Err(format!("Statement {} of {}: {e}", i + 1, statements.len()));
+            return Err(tr!("Statement {i} of {count}: {e}", i = i + 1, count = statements.len(), e = e));
         }
     }
     Ok(())
@@ -157,7 +158,7 @@ impl MySqlUsers {
             let mut c = session.conn().await.map_err(|e| e.to_string())?;
             let server = um::server(&mut c, session.info()).await.map_err(|e| e.to_string())?;
             let accounts = um::list_accounts(&mut c).await.map_err(|e| match e.to_string() {
-                m if m.contains("mysql.user") => "You need the SELECT privilege on mysql.user to manage users".into(),
+                m if m.contains("mysql.user") => tr("You need the SELECT privilege on mysql.user to manage users").into(),
                 m => m,
             })?;
             let databases = c.list_databases().await.map_err(|e| e.to_string())?.into_iter().map(|d| d.name).collect();
@@ -200,10 +201,10 @@ impl MySqlUsers {
 
     /// The statements of "Save changes".
     fn save_plan(&self) -> Result<Pending, String> {
-        let (Some(s), Some(h)) = (&self.server, &self.held) else { return Err("Select a user first".into()) };
+        let (Some(s), Some(h)) = (&self.server, &self.held) else { return Err(tr("Select a user first").into()) };
         let f = &self.form;
         if *f.pw != *f.pw2 {
-            return Err("The passwords do not match".into());
+            return Err(tr("The passwords do not match").into());
         }
         let err = |e: sqlvanta_core::Error| e.to_string();
         let to = Account { user: f.user.trim().to_string(), host: f.host.trim().to_string() };
@@ -226,13 +227,13 @@ impl MySqlUsers {
             run.push(Zeroizing::new(sql));
         }
         if run.is_empty() {
-            return Err("Nothing has changed".into());
+            return Err(tr("Nothing has changed").into());
         }
         Ok(Pending {
-            title: format!("Save changes for {}", s.label(&h.account)),
+            title: tr!("Save changes for {label}", label = s.label(&h.account)),
             preview,
             run,
-            success: "Changes saved".into(),
+            success: tr("Changes saved").into(),
             danger: false,
             then: Some(to),
         })
@@ -240,39 +241,39 @@ impl MySqlUsers {
 
     /// Statements of the Add and Clone dialogs.
     fn new_user_plan(&self, f: &Form, clone: bool) -> Result<Pending, String> {
-        let Some(s) = &self.server else { return Err("Not loaded yet".into()) };
+        let Some(s) = &self.server else { return Err(tr("Not loaded yet").into()) };
         if *f.pw != *f.pw2 {
-            return Err("The passwords do not match".into());
+            return Err(tr("The passwords do not match").into());
         }
         let a = Account { user: f.user.trim().to_string(), host: f.host.trim().to_string() };
         if self.accounts.contains(&a) {
-            return Err(format!("{} exists already", s.label(&a)));
+            return Err(tr!("{label} exists already", label = s.label(&a)));
         }
         let held = match (&self.held, clone) {
             (Some(h), true) => h.grants.clone(),
-            (None, true) => return Err("Select the user to clone first".into()),
+            (None, true) => return Err(tr("Select the user to clone first").into()),
             _ => Grants::new(),
         };
         let build = |pw: &str| um::clone_sql(s, &a, pw, &f.settings, &held).map_err(|e| e.to_string());
         let run = build(&f.pw)?.into_iter().map(Zeroizing::new).collect();
         Ok(Pending {
-            title: format!("{} {}", if clone { "Clone to" } else { "Create user" }, s.label(&a)),
+            title: format!("{} {}", if clone { tr("Clone to") } else { tr("Create user") }, s.label(&a)),
             preview: build("********")?,
             run,
-            success: format!("Created {}", s.label(&a)),
+            success: tr!("Created {label}", label = s.label(&a)),
             danger: false,
             then: Some(a),
         })
     }
 
     fn delete_plan(&self) -> Result<Pending, String> {
-        let (Some(s), Some(h)) = (&self.server, &self.held) else { return Err("Select a user first".into()) };
+        let (Some(s), Some(h)) = (&self.server, &self.held) else { return Err(tr("Select a user first").into()) };
         let preview = vec![um::drop_sql(s, &h.account)];
         Ok(Pending {
-            title: format!("Delete user {}? This cannot be undone.", s.label(&h.account)),
+            title: tr!("Delete user {label}? This cannot be undone.", label = s.label(&h.account)),
             run: preview.iter().cloned().map(Zeroizing::new).collect(),
             preview,
-            success: format!("Deleted {}", s.label(&h.account)),
+            success: tr!("Deleted {label}", label = s.label(&h.account)),
             danger: true,
             then: None,
         })
@@ -432,8 +433,8 @@ impl MySqlUsers {
             return Vec::new();
         }
         let mut out = vec![
-            (0, Node::Account, "Account and limits".to_string(), Icon::User, None),
-            (0, Node::Global, "Global privileges".to_string(), Icon::Server, None),
+            (0, Node::Account, tr("Account and limits").to_string(), Icon::User, None),
+            (0, Node::Global, tr("Global privileges").to_string(), Icon::Server, None),
         ];
         let only = self.only_privileged;
         let mut databases = self.databases.clone();
@@ -459,7 +460,7 @@ impl MySqlUsers {
             }
             self.need_objects(egui_ctx, &db);
             let Some(o) = self.objects.get(&db).cloned() else {
-                out.push((1, Node::Database(db.clone()), "Loading…".into(), Icon::Refresh, None));
+                out.push((1, Node::Database(db.clone()), tr("Loading…").into(), Icon::Refresh, None));
                 continue;
             };
             let tables = o.tables.iter().map(|t| (t, Icon::Table)).chain(o.views.iter().map(|t| (t, Icon::View)));
@@ -493,7 +494,7 @@ impl MySqlUsers {
 
     fn tree(&mut self, ui: &mut egui::Ui) {
         let rows = self.rows(ui.ctx());
-        ui.checkbox(&mut self.only_privileged, "Show only objects with privileges");
+        ui.checkbox(&mut self.only_privileged, tr("Show only objects with privileges"));
         ui.separator();
         let h = common::row_height(ui);
         egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, h, rows.len(), |ui, range| {
@@ -527,10 +528,10 @@ impl MySqlUsers {
         let Some(o) = self.object(&self.node) else { return };
         let what = match &self.node {
             Node::Account => return,
-            Node::Global => "all databases".to_string(),
-            Node::Database(d) => format!("database {d}"),
-            Node::Table(d, t) => format!("table {d}.{t}"),
-            Node::Column(d, t, c) => format!("column {d}.{t}.{c}"),
+            Node::Global => tr("all databases").to_string(),
+            Node::Database(d) => tr!("database {d}", d = d),
+            Node::Table(d, t) => tr!("table {d}.{t}", d = d, t = t),
+            Node::Column(d, t, c) => tr!("column {d}.{t}.{c}", d = d, t = t, c = c),
             Node::Routine(d, n, p) => format!("{} {d}.{n}", if *p { "procedure" } else { "function" }),
         };
         let mut list = um::privileges(&s, &o);
@@ -542,14 +543,14 @@ impl MySqlUsers {
                 }
             }
         }
-        ui.label(RichText::new(format!("Privileges on {what}")).strong());
+        ui.label(RichText::new(tr!("Privileges on {what}", what = what)).strong());
         let mut set: BTreeSet<String> = self.edit.get(&o).cloned().unwrap_or_default();
         let before = set.clone();
         ui.horizontal(|ui| {
-            if ui.button("Check all").clicked() {
+            if ui.button(tr("Check all")).clicked() {
                 set.extend(list.iter().filter(|p| *p != um::GRANT_OPTION).cloned());
             }
-            if ui.button("Uncheck all").clicked() {
+            if ui.button(tr("Uncheck all")).clicked() {
                 set.clear();
             }
         });
@@ -574,7 +575,8 @@ impl MySqlUsers {
             if o != Object::Global {
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Privileges also given on a higher level stay in effect when unchecked here.").color(theme::muted(ui)),
+                    RichText::new(tr("Privileges also given on a higher level stay in effect when unchecked here."))
+                        .color(theme::muted(ui)),
                 );
             }
         });
@@ -596,15 +598,15 @@ impl MySqlUsers {
         let mut pick = None;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label("User");
-            let current = self.held.as_ref().map(|h| s.label(&h.account)).unwrap_or_else(|| "Choose…".into());
+            ui.label(tr("User"));
+            let current = self.held.as_ref().map(|h| s.label(&h.account)).unwrap_or_else(|| tr("Choose…").into());
             egui::ComboBox::from_id_salt((self.id, "account"))
                 .width(240.0)
                 .selected_text(current)
                 .height(360.0)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter"));
+                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Filter")));
                     let f = self.filter.to_lowercase();
                     for a in self.accounts.iter().filter(|a| s.label(a).to_lowercase().contains(&f)) {
                         if ui.selectable_label(self.held.as_ref().is_some_and(|h| h.account == *a), s.label(a)).clicked() {
@@ -614,33 +616,36 @@ impl MySqlUsers {
                     }
                 });
             let have = self.held.is_some();
-            if ui.add_enabled(!read_only, egui::Button::new("Add new user…")).on_hover_text(crate::icons::keys("Ctrl+U")).clicked() {
+            if ui.add_enabled(!read_only, egui::Button::new(tr("Add new user…"))).on_hover_text(crate::icons::keys("Ctrl+U")).clicked() {
                 self.open_add();
             }
-            if ui.add_enabled(!read_only && have, egui::Button::new("Edit user")).on_hover_text(crate::icons::keys("Ctrl+Alt+U")).clicked()
+            if ui
+                .add_enabled(!read_only && have, egui::Button::new(tr("Edit user")))
+                .on_hover_text(crate::icons::keys("Ctrl+Alt+U"))
+                .clicked()
             {
                 self.node = Node::Account;
             }
-            if ui.add_enabled(!read_only && have, egui::Button::new("Clone user…")).clicked() {
+            if ui.add_enabled(!read_only && have, egui::Button::new(tr("Clone user…"))).clicked() {
                 let settings = self.held.as_ref().map(|h| h.settings.clone()).unwrap_or_default();
                 let host = self.held.as_ref().map(|h| h.account.host.clone()).unwrap_or_default();
                 self.dialog = Some(Dialog::Clone(Form { settings, host, ..Default::default() }));
                 self.dialog_error = None;
             }
-            if ui.add_enabled(!read_only && have, egui::Button::new(RichText::new("Delete user").color(theme::danger()))).clicked() {
+            if ui.add_enabled(!read_only && have, egui::Button::new(RichText::new(tr("Delete user")).color(theme::danger()))).clicked() {
                 match self.delete_plan() {
                     Ok(p) => self.pending = Some(p),
                     Err(e) => self.error = Some(e),
                 }
             }
-            if ui.button("Refresh").clicked() {
+            if ui.button(tr("Refresh")).clicked() {
                 self.reload(&egui_ctx);
             }
             if self.start.is_running() || self.load.is_running() || self.run.is_running() {
                 ui.spinner();
             }
             if read_only {
-                ui.colored_label(theme::warning(), "Read-only connection");
+                ui.colored_label(theme::warning(), tr("Read-only connection"));
             }
         });
         if let Some(a) = pick {
@@ -676,21 +681,21 @@ impl MySqlUsers {
                 ui.set_width(420.0);
                 match &mut d {
                     Dialog::Add(f) => {
-                        ui.heading("Add new user");
+                        ui.heading(tr("Add new user"));
                         egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 180.0).show(ui, |ui| {
                             account_fields(ui, &s, f, self.id, true);
                         });
                     }
                     Dialog::Clone(f) => {
-                        ui.heading("Clone user");
-                        ui.label("The new user gets the same privileges. Give it its own password.");
+                        ui.heading(tr("Clone user"));
+                        ui.label(tr("The new user gets the same privileges. Give it its own password."));
                         egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 180.0).show(ui, |ui| {
                             account_fields(ui, &s, f, self.id, true);
                         });
                     }
                     Dialog::Discard(a) => {
-                        ui.heading("Unsaved changes");
-                        ui.label(format!("Discard the changes and open {}?", s.label(a)));
+                        ui.heading(tr("Unsaved changes"));
+                        ui.label(tr!("Discard the changes and open {label}?", label = s.label(a)));
                     }
                 }
                 if let Some(e) = &error {
@@ -699,14 +704,14 @@ impl MySqlUsers {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let ok = match &d {
-                        Dialog::Add(_) => "Create…",
-                        Dialog::Clone(_) => "Clone…",
-                        Dialog::Discard(_) => "Discard",
+                        Dialog::Add(_) => tr("Create…"),
+                        Dialog::Clone(_) => tr("Clone…"),
+                        Dialog::Discard(_) => tr("Discard"),
                     };
                     if ui.button(ok).clicked() {
                         submit = true;
                     }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                         keep = false;
                     }
                 });
@@ -737,7 +742,7 @@ impl MySqlUsers {
 
         if let Some(p) = self.pending.take() {
             let text = p.preview.iter().map(|s| format!("{s};")).collect::<Vec<_>>().join("\n");
-            let ok = if p.danger { "Delete user" } else { "Apply" };
+            let ok = if p.danger { tr("Delete user") } else { tr("Apply") };
             let id = egui::Id::unique(self.id).with("pending");
             match common::preview_modal(egui_ctx, id, &p.title, &[], &text, ok, p.danger) {
                 Some(true) => self.execute(egui_ctx, p),
@@ -751,25 +756,25 @@ impl MySqlUsers {
 /// Name, host, password, plugin, limits and lock fields of an account.
 fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bool) {
     egui::Grid::new((id, "account", new)).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-        ui.label("User name");
+        ui.label(tr("User name"));
         ui.text_edit_singleline(&mut f.user);
         ui.end_row();
-        ui.label("Host").on_hover_text("% means any host");
+        ui.label(tr("Host")).on_hover_text(tr("% means any host"));
         ui.text_edit_singleline(&mut f.host);
         ui.end_row();
-        ui.label(if new { "Password" } else { "New password" });
-        let hint = if new { "" } else { "leave empty to keep it" };
+        ui.label(if new { tr("Password") } else { tr("New password") });
+        let hint = if new { "" } else { tr("leave empty to keep it") };
         ui.add(egui::TextEdit::singleline(&mut *f.pw).password(true).hint_text(hint));
         ui.end_row();
-        ui.label("Retype password");
+        ui.label(tr("Retype password"));
         ui.add(egui::TextEdit::singleline(&mut *f.pw2).password(true));
         ui.end_row();
         if s.has_plugins() {
-            ui.label("Authentication plugin");
-            let shown = if f.settings.plugin.is_empty() { "(server default)" } else { &f.settings.plugin };
+            ui.label(tr("Authentication plugin"));
+            let shown = if f.settings.plugin.is_empty() { tr("(server default)") } else { &f.settings.plugin };
             egui::ComboBox::from_id_salt((id, "plugin", new)).selected_text(shown).width(220.0).show_ui(ui, |ui| {
                 if new {
-                    ui.selectable_value(&mut f.settings.plugin, String::new(), "(server default)");
+                    ui.selectable_value(&mut f.settings.plugin, String::new(), tr("(server default)"));
                 }
                 for p in &s.plugins {
                     ui.selectable_value(&mut f.settings.plugin, p.clone(), p);
@@ -782,22 +787,22 @@ fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bo
             ui.add(egui::DragValue::new(v).range(0..=4_000_000_000u64));
             ui.end_row();
         };
-        limit(ui, "Max queries per hour", &mut f.settings.queries_per_hour);
-        limit(ui, "Max updates per hour", &mut f.settings.updates_per_hour);
-        limit(ui, "Max connections per hour", &mut f.settings.connections_per_hour);
-        limit(ui, "Max user connections", &mut f.settings.user_connections);
+        limit(ui, tr("Max queries per hour"), &mut f.settings.queries_per_hour);
+        limit(ui, tr("Max updates per hour"), &mut f.settings.updates_per_hour);
+        limit(ui, tr("Max connections per hour"), &mut f.settings.connections_per_hour);
+        limit(ui, tr("Max user connections"), &mut f.settings.user_connections);
         if s.has_lock() {
-            ui.label("Account locked");
+            ui.label(tr("Account locked"));
             ui.checkbox(&mut f.settings.locked, "");
             ui.end_row();
         }
         if s.has_expire() {
-            ui.label("Expire password");
-            ui.checkbox(&mut f.settings.expired, "change at next login");
+            ui.label(tr("Expire password"));
+            ui.checkbox(&mut f.settings.expired, tr("change at next login"));
             ui.end_row();
         }
     });
-    ui.label(RichText::new("0 means no limit.").color(theme::muted(ui)));
+    ui.label(RichText::new(tr("0 means no limit.")).color(theme::muted(ui)));
 }
 
 impl MySqlUsers {
@@ -815,7 +820,7 @@ impl MySqlUsers {
             match &self.error {
                 Some(e) => {
                     ui.colored_label(theme::danger(), e);
-                    if ui.button("Retry").clicked() {
+                    if ui.button(tr("Retry")).clicked() {
                         self.reload(&egui_ctx);
                     }
                 }
@@ -838,10 +843,10 @@ impl MySqlUsers {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let changed = self.changed();
-                if ui.add_enabled(changed && !read_only && !self.run.is_running(), egui::Button::new("Save changes")).clicked() {
+                if ui.add_enabled(changed && !read_only && !self.run.is_running(), egui::Button::new(tr("Save changes"))).clicked() {
                     self.save();
                 }
-                if ui.add_enabled(changed, egui::Button::new("Cancel changes")).clicked() {
+                if ui.add_enabled(changed, egui::Button::new(tr("Cancel changes"))).clicked() {
                     self.revert();
                     self.error = None;
                 }
@@ -857,7 +862,7 @@ impl MySqlUsers {
                 if self.load.is_running() {
                     ui.spinner();
                 } else {
-                    ui.label(RichText::new("Choose a user above, or add one.").color(theme::muted(ui)));
+                    ui.label(RichText::new(tr("Choose a user above, or add one.")).color(theme::muted(ui)));
                 }
             } else if self.node == Node::Account {
                 ui.add_enabled_ui(!read_only, |ui| self.account_ui(ui));

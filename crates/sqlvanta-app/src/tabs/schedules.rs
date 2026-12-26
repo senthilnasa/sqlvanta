@@ -1,6 +1,7 @@
 //! Scheduled jobs: the list, the editor for every job type and the background
 //! [`Scheduler`] that runs due jobs while the application is open.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -69,9 +70,9 @@ impl Scheduler {
     pub fn tick(&mut self, ctx: &egui::Context, servers: &HashMap<uuid::Uuid, ServerHandle>, data_dir: &Path, toasts: &mut Toasts) {
         for (name, ok, summary) in self.running.take().unwrap_or_default() {
             if ok {
-                toasts.success(format!("Scheduled job '{name}' finished: {summary}"));
+                toasts.success(tr!("Scheduled job '{name}' finished: {summary}", name = name, summary = summary));
             } else {
-                toasts.error(format!("Scheduled job '{name}': {summary}"));
+                toasts.error(tr!("Scheduled job '{name}': {summary}", name = name, summary = summary));
             }
         }
         if self.running.is_running() {
@@ -96,7 +97,7 @@ impl Scheduler {
                 self.warned.remove(&s.path);
                 due.push(s.path);
             } else if self.warned.insert(s.path) {
-                toasts.warn(format!("Connect to the server of '{}' to run the scheduled job", s.job.name));
+                toasts.warn(tr!("Connect to the server of '{name}' to run the scheduled job", name = s.job.name));
             }
         }
         if due.is_empty() {
@@ -157,11 +158,11 @@ fn comma_list(text: &str) -> Vec<String> {
 
 fn schedule_ui(ui: &mut egui::Ui, schedule: &mut Option<Schedule>) {
     let label = |s: &Option<Schedule>| match s {
-        None => "Only when I run it",
-        Some(Schedule::Hourly { .. }) => "Hourly",
-        Some(Schedule::Daily { .. }) => "Daily",
-        Some(Schedule::Weekly { .. }) => "Weekly",
-        Some(Schedule::EveryMinutes(_)) => "Every N minutes",
+        None => tr("Only when I run it"),
+        Some(Schedule::Hourly { .. }) => tr("Hourly"),
+        Some(Schedule::Daily { .. }) => tr("Daily"),
+        Some(Schedule::Weekly { .. }) => tr("Weekly"),
+        Some(Schedule::EveryMinutes(_)) => tr("Every N minutes"),
     };
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("job_schedule").width(150.0).selected_text(label(schedule)).show_ui(ui, |ui| {
@@ -178,7 +179,7 @@ fn schedule_ui(ui: &mut egui::Ui, schedule: &mut Option<Schedule>) {
             }
         });
         let time = |ui: &mut egui::Ui, hour: &mut u32, minute: &mut u32| {
-            ui.label("at");
+            ui.label(tr("at"));
             ui.add(egui::DragValue::new(hour).range(0..=23));
             ui.label(":");
             ui.add(egui::DragValue::new(minute).range(0..=59));
@@ -186,7 +187,7 @@ fn schedule_ui(ui: &mut egui::Ui, schedule: &mut Option<Schedule>) {
         match schedule {
             None => {}
             Some(Schedule::Hourly { minute }) => {
-                ui.label("at minute");
+                ui.label(tr("at minute"));
                 ui.add(egui::DragValue::new(minute).range(0..=59));
             }
             Some(Schedule::Daily { hour, minute }) => time(ui, hour, minute),
@@ -199,7 +200,7 @@ fn schedule_ui(ui: &mut egui::Ui, schedule: &mut Option<Schedule>) {
                 time(ui, hour, minute);
             }
             Some(Schedule::EveryMinutes(n)) => {
-                ui.add(egui::DragValue::new(n).range(1..=525_600).suffix(" min"));
+                ui.add(egui::DragValue::new(n).range(1..=525_600).suffix(tr(" min")));
             }
         }
     });
@@ -208,7 +209,7 @@ fn schedule_ui(ui: &mut egui::Ui, schedule: &mut Option<Schedule>) {
 fn file_row(ui: &mut egui::Ui, value: &mut String, save: bool, filter: (&str, &[&str])) {
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(value).desired_width(420.0));
-        if ui.button("Browse…").clicked() {
+        if ui.button(tr("Browse…")).clicked() {
             let dlg = rfd::FileDialog::new().add_filter(filter.0, filter.1);
             if let Some(p) = if save { dlg.save_file() } else { dlg.pick_file() } {
                 *value = p.display().to_string();
@@ -259,9 +260,9 @@ impl Editor {
 
     /// Connection (and database) rows of the form grid.
     fn endpoint(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, what: &str, e: &mut Endpoint, database: bool, connections: &[String]) {
-        ui.label(format!("{what} connection"));
+        ui.label(tr!("{what} connection", what = what));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut e.connection).desired_width(232.0).hint_text("saved connection or URL"));
+            ui.add(egui::TextEdit::singleline(&mut e.connection).desired_width(232.0).hint_text(tr("saved connection or URL")));
             egui::ComboBox::from_id_salt((what, "conn")).width(20.0).selected_text("").show_ui(ui, |ui| {
                 for c in connections {
                     ui.selectable_value(&mut e.connection, c.clone(), c);
@@ -271,7 +272,7 @@ impl Editor {
         ui.end_row();
         if database {
             let list = self.databases_of(ui.ctx(), ctx, &e.connection);
-            ui.label(format!("{what} database"));
+            ui.label(tr!("{what} database", what = what));
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut e.database).desired_width(232.0));
                 egui::ComboBox::from_id_salt((what, "db")).width(20.0).selected_text("").show_ui(ui, |ui| {
@@ -286,9 +287,9 @@ impl Editor {
 
     fn backup_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut BackupTask, connections: &[String]) {
         egui::Grid::new("job_backup").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            self.endpoint(ui, ctx, "Source", &mut t.source, false, connections);
+            self.endpoint(ui, ctx, tr("Source"), &mut t.source, false, connections);
             let engine = ctx.servers.values().find(|s| s.name.eq_ignore_ascii_case(&t.source.connection)).map(|s| s.session.kind());
-            ui.label(if engine == Some(EngineKind::Postgres) { "Schemas" } else { "Databases" });
+            ui.label(if engine == Some(EngineKind::Postgres) { tr("Schemas") } else { tr("Databases") });
             ui.vertical(|ui| {
                 match engine {
                     // Only MySQL tells user data and the `mysql` database apart.
@@ -297,26 +298,28 @@ impl Editor {
                         if t.databases == DbSelect::All {
                             t.databases = DbSelect::AllUser;
                         }
-                        ui.radio_value(&mut t.databases, DbSelect::AllUser, format!("All {all}, including new ones"));
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, tr!("All {all}, including new ones", all = all));
                     }
                     _ => {
-                        ui.radio_value(&mut t.databases, DbSelect::AllUser, "All user data (without mysql), including new databases");
-                        ui.radio_value(&mut t.databases, DbSelect::All, "All databases, including new ones");
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, tr("All user data (without mysql), including new databases"));
+                        ui.radio_value(&mut t.databases, DbSelect::All, tr("All databases, including new ones"));
                     }
                 }
                 let named = matches!(t.databases, DbSelect::Named(_));
                 let what = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
-                if ui.radio(named, format!("Selected {what}")).clicked() && !named {
+                if ui.radio(named, tr!("Selected {what}", what = what)).clicked() && !named {
                     t.databases = DbSelect::Named(comma_list(&self.databases_text));
                 }
                 if let DbSelect::Named(list) = &mut t.databases {
                     let known = self.databases_of(ui.ctx(), ctx, &t.source.connection);
                     ui.horizontal(|ui| {
-                        if ui.add(egui::TextEdit::singleline(&mut self.databases_text).desired_width(320.0).hint_text("db1, db2")).changed()
+                        if ui
+                            .add(egui::TextEdit::singleline(&mut self.databases_text).desired_width(320.0).hint_text(tr("db1, db2")))
+                            .changed()
                         {
                             *list = comma_list(&self.databases_text);
                         }
-                        ui.menu_button("Pick…", |ui| {
+                        ui.menu_button(tr("Pick…"), |ui| {
                             let own = |d: &&String| match engine {
                                 None | Some(EngineKind::MySql) => !is_system_schema(d) || *d == "mysql",
                                 Some(kind) => !is_system_database_for(kind, d),
@@ -337,24 +340,24 @@ impl Editor {
                 }
             });
             ui.end_row();
-            ui.label("Output folder");
+            ui.label(tr("Output folder"));
             ui.horizontal(|ui| {
                 let mut dir = t.output_dir.display().to_string();
                 if ui.add(egui::TextEdit::singleline(&mut dir).desired_width(420.0)).changed() {
                     t.output_dir = dir.into();
                 }
-                if ui.button("Browse…").clicked() {
+                if ui.button(tr("Browse…")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         t.output_dir = p;
                     }
                 }
             });
             ui.end_row();
-            ui.label("Keep last");
+            ui.label(tr("Keep last"));
             ui.add_enabled_ui(t.options.timestamp, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(&mut t.keep_last).range(0..=10_000));
-                    ui.label(RichText::new("timestamped backups (0 = keep all)").color(theme::muted(ui)));
+                    ui.label(RichText::new(tr("timestamped backups (0 = keep all)")).color(theme::muted(ui)));
                 });
             });
             ui.end_row();
@@ -369,7 +372,7 @@ impl Editor {
         match (&single, server) {
             (Some(db), Some(server)) => {
                 let mut choose = t.options.objects.is_some() || self.tree_set;
-                if ui.checkbox(&mut choose, "Export selected objects only").changed() {
+                if ui.checkbox(&mut choose, tr("Export selected objects only")).changed() {
                     self.tree_set = choose;
                     if !choose {
                         t.options.objects = None;
@@ -388,28 +391,28 @@ impl Editor {
             }
             _ => match &t.options.objects {
                 Some(o) => {
-                    ui.label(format!("{} selected objects. Connect and pick one database to change them.", o.len()));
-                    if single.is_none() && ui.button("Export all objects instead").clicked() {
+                    ui.label(tr!("{count} selected objects. Connect and pick one database to change them.", count = o.len()));
+                    if single.is_none() && ui.button(tr("Export all objects instead")).clicked() {
                         t.options.objects = None;
                     }
                 }
                 None => {
                     let one = if server.is_some_and(|s| s.session.kind() == EngineKind::Postgres) { "schema" } else { "database" };
-                    let text = format!("All objects. To choose some, pick one {one} of a connected server.");
+                    let text = tr!("All objects. To choose some, pick one {one} of a connected server.", one = one);
                     ui.label(RichText::new(text).color(theme::muted(ui)));
                 }
             },
         }
         let engine = server.map(|s| s.session.kind());
-        egui::CollapsingHeader::new("Export options").id_salt("job_dump_options").show(ui, |ui| options_ui(ui, &mut t.options, engine));
+        egui::CollapsingHeader::new(tr("Export options")).id_salt("job_dump_options").show(ui, |ui| options_ui(ui, &mut t.options, engine));
     }
 
     fn data_sync_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut DataSyncTask, connections: &[String]) {
         egui::Grid::new("job_sync").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            self.endpoint(ui, ctx, "Source", &mut t.source, true, connections);
-            self.endpoint(ui, ctx, "Target", &mut t.target, true, connections);
-            ui.label("Tables");
-            let hint = "empty = every table, including new ones";
+            self.endpoint(ui, ctx, tr("Source"), &mut t.source, true, connections);
+            self.endpoint(ui, ctx, tr("Target"), &mut t.target, true, connections);
+            ui.label(tr("Tables"));
+            let hint = tr("empty = every table, including new ones");
             if ui.add(egui::TextEdit::singleline(&mut self.tables_text).desired_width(420.0).hint_text(hint)).changed() {
                 // Conditions and columns of tables that stay are kept.
                 let old = std::mem::take(&mut t.sync.tables);
@@ -422,67 +425,80 @@ impl Editor {
             let filtered = t.sync.tables.iter().filter(|s| !s.where_clause.trim().is_empty()).count();
             if filtered > 0 {
                 ui.label("");
-                ui.label(RichText::new(format!("{filtered} table(s) have a WHERE condition")).color(theme::muted(ui)));
+                ui.label(
+                    RichText::new(trn!(
+                        "{filtered} table(s) have a WHERE condition",
+                        "{filtered} table(s) have a WHERE condition",
+                        filtered,
+                        filtered = filtered
+                    ))
+                    .color(theme::muted(ui)),
+                );
                 ui.end_row();
             }
-            ui.label("Rows per comparison step");
+            ui.label(tr("Rows per comparison step"));
             ui.add(egui::DragValue::new(&mut t.sync.chunk_rows).range(10..=100_000));
             ui.end_row();
-            ui.label("Script file");
+            ui.label(tr("Script file"));
             let mut script = t.sync.script.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
             file_row(ui, &mut script, true, ("SQL", &["sql"]));
             t.sync.script = (!script.trim().is_empty()).then(|| PathBuf::from(script.trim()));
             ui.end_row();
         });
         let o = &mut t.sync;
-        ui.checkbox(&mut o.execute, "Synchronize the target (otherwise only compare and write the script)");
-        ui.checkbox(&mut o.two_way, "Two-way: also copy rows that exist only in the target to the source");
-        ui.add_enabled(!o.two_way, egui::Checkbox::new(&mut o.delete_extra, "Delete rows that exist only in the target"));
-        ui.checkbox(&mut o.transaction, "One transaction per table");
-        ui.checkbox(&mut o.disable_fk_checks, "Disable foreign key checks");
+        ui.checkbox(&mut o.execute, tr("Synchronize the target (otherwise only compare and write the script)"));
+        ui.checkbox(&mut o.two_way, tr("Two-way: also copy rows that exist only in the target to the source"));
+        ui.add_enabled(!o.two_way, egui::Checkbox::new(&mut o.delete_extra, tr("Delete rows that exist only in the target")));
+        ui.checkbox(&mut o.transaction, tr("One transaction per table"));
+        ui.checkbox(&mut o.disable_fk_checks, tr("Disable foreign key checks"));
     }
 
     fn schema_sync_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut SchemaSyncTask, connections: &[String]) {
         egui::Grid::new("job_schema").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            self.endpoint(ui, ctx, "Source", &mut t.source, true, connections);
-            self.endpoint(ui, ctx, "Target", &mut t.target, true, connections);
-            ui.label("Compare");
+            self.endpoint(ui, ctx, tr("Source"), &mut t.source, true, connections);
+            self.endpoint(ui, ctx, tr("Target"), &mut t.target, true, connections);
+            ui.label(tr("Compare"));
             ui.horizontal(|ui| {
                 let o = &mut t.options;
-                ui.checkbox(&mut o.tables, "Tables");
-                ui.checkbox(&mut o.views, "Views");
-                ui.checkbox(&mut o.routines, "Routines");
-                ui.checkbox(&mut o.triggers, "Triggers");
-                ui.checkbox(&mut o.events, "Events");
+                ui.checkbox(&mut o.tables, tr("Tables"));
+                ui.checkbox(&mut o.views, tr("Views"));
+                ui.checkbox(&mut o.routines, tr("Routines"));
+                ui.checkbox(&mut o.triggers, tr("Triggers"));
+                ui.checkbox(&mut o.events, tr("Events"));
             });
             ui.end_row();
-            ui.label("Script file");
+            ui.label(tr("Script file"));
             file_row(ui, &mut t.script_file, true, ("SQL", &["sql"]));
             ui.end_row();
         });
-        ui.checkbox(&mut t.apply, "Synchronize the target (otherwise only compare and write the script)");
-        ui.checkbox(&mut t.include_drops, "Drop objects that exist only in the target");
+        ui.checkbox(&mut t.apply, tr("Synchronize the target (otherwise only compare and write the script)"));
+        ui.checkbox(&mut t.include_drops, tr("Drop objects that exist only in the target"));
     }
 
     fn import_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, t: &mut ImportTask, connections: &[String]) {
         egui::Grid::new("job_import").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            self.endpoint(ui, ctx, "Target", &mut t.target, true, connections);
-            ui.label("Table");
+            self.endpoint(ui, ctx, tr("Target"), &mut t.target, true, connections);
+            ui.label(tr("Table"));
             ui.add(egui::TextEdit::singleline(&mut t.table).desired_width(232.0));
             ui.end_row();
-            ui.label("File");
+            ui.label(tr("File"));
             let before = t.file.clone();
-            file_row(ui, &mut t.file, false, ("Data files", &["csv", "tsv", "txt", "json", "xml", "xlsx", "xlsm", "xlsb", "xls", "ods"]));
+            file_row(
+                ui,
+                &mut t.file,
+                false,
+                (tr("Data files"), &["csv", "tsv", "txt", "json", "xml", "xlsx", "xlsm", "xlsb", "xls", "ods"]),
+            );
             if t.file != before {
                 if let Some(f) = ImportFormat::from_path(&t.file) {
                     t.source.format = f;
                 }
             }
             ui.end_row();
-            ui.label("Existing rows");
-            egui::ComboBox::from_id_salt("job_import_mode").selected_text(t.options.mode.label()).show_ui(ui, |ui| {
+            ui.label(tr("Existing rows"));
+            egui::ComboBox::from_id_salt("job_import_mode").selected_text(crate::i18n::tr_or(t.options.mode.label())).show_ui(ui, |ui| {
                 for m in ImportMode::ALL {
-                    ui.selectable_value(&mut t.options.mode, m, m.label());
+                    ui.selectable_value(&mut t.options.mode, m, crate::i18n::tr_or(m.label()));
                 }
             });
             ui.end_row();
@@ -493,35 +509,35 @@ impl Editor {
             }
             match t.source.format {
                 ImportFormat::Csv => {
-                    ui.label("Fields separated by");
+                    ui.label(tr("Fields separated by"));
                     ui.horizontal(|ui| {
                         let mut d = t.source.delimiter.replace('\t', "\\t");
                         if ui.add(egui::TextEdit::singleline(&mut d).desired_width(40.0)).changed() && !d.is_empty() {
                             t.source.delimiter = d.replace("\\t", "\t");
                         }
-                        ui.checkbox(&mut t.source.has_header, "First row holds the column names");
+                        ui.checkbox(&mut t.source.has_header, tr("First row holds the column names"));
                     });
                     ui.end_row();
                 }
                 ImportFormat::Xml => {
-                    ui.label("Tag of a row");
+                    ui.label(tr("Tag of a row"));
                     ui.add(egui::TextEdit::singleline(&mut t.source.row_tag).desired_width(120.0));
                     ui.end_row();
                 }
                 _ => {}
             }
         });
-        ui.checkbox(&mut t.truncate, "Empty the table first");
-        ui.checkbox(&mut t.options.disable_fk_checks, "Disable foreign key checks");
+        ui.checkbox(&mut t.truncate, tr("Empty the table first"));
+        ui.checkbox(&mut t.options.disable_fk_checks, tr("Disable foreign key checks"));
     }
 
     fn mail_ui(&mut self, ui: &mut egui::Ui, m: &mut MailSettings, query: bool, toasts: &mut Toasts) {
         ui.horizontal(|ui| {
-            ui.label("Send mail");
-            egui::ComboBox::from_id_salt("job_mail_when").selected_text(m.when.label()).show_ui(ui, |ui| {
+            ui.label(tr("Send mail"));
+            egui::ComboBox::from_id_salt("job_mail_when").selected_text(crate::i18n::tr_or(m.when.label())).show_ui(ui, |ui| {
                 // Only a query job has rows to go by.
                 for w in NotifyWhen::ALL.into_iter().filter(|w| query || *w != NotifyWhen::OnRows) {
-                    ui.selectable_value(&mut m.when, w, w.label());
+                    ui.selectable_value(&mut m.when, w, crate::i18n::tr_or(w.label()));
                 }
             });
         });
@@ -534,13 +550,13 @@ impl Editor {
             ui.end_row();
         };
         egui::Grid::new("job_mail").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            text(ui, "SMTP server", &mut m.host, "smtp.example.com");
-            ui.label("Port and security");
+            text(ui, tr("SMTP server"), &mut m.host, "smtp.example.com");
+            ui.label(tr("Port and security"));
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(&mut m.port).range(1..=65535));
-                egui::ComboBox::from_id_salt("job_mail_security").selected_text(m.security.label()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("job_mail_security").selected_text(crate::i18n::tr_or(m.security.label())).show_ui(ui, |ui| {
                     for s in Security::ALL {
-                        if ui.selectable_value(&mut m.security, s, s.label()).clicked() {
+                        if ui.selectable_value(&mut m.security, s, crate::i18n::tr_or(s.label())).clicked() {
                             m.port = match s {
                                 Security::Tls => 465,
                                 Security::StartTls => 587,
@@ -551,47 +567,47 @@ impl Editor {
                 });
             });
             ui.end_row();
-            text(ui, "SMTP user", &mut m.user, "empty = no login");
+            text(ui, tr("SMTP user"), &mut m.user, tr("empty = no login"));
             if !m.user.is_empty() {
-                ui.label("SMTP password");
+                ui.label(tr("SMTP password"));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.smtp_password).password(true).desired_width(200.0));
-                    if ui.add_enabled(!self.smtp_password.is_empty(), egui::Button::new("Save in credential store")).clicked() {
+                    if ui.add_enabled(!self.smtp_password.is_empty(), egui::Button::new(tr("Save in credential store"))).clicked() {
                         match jobs::secret::set(&m.secret_key(), &self.smtp_password) {
                             Ok(()) => {
                                 self.smtp_password.clear();
-                                toasts.success("SMTP password stored");
+                                toasts.success(tr("SMTP password stored"));
                             }
                             Err(e) => toasts.error(e.to_string()),
                         }
                     }
                 });
                 ui.end_row();
-                text(ui, "…or environment variable", &mut m.password_env, "name of a variable holding the password");
+                text(ui, tr("…or environment variable"), &mut m.password_env, tr("name of a variable holding the password"));
             }
-            text(ui, "From name", &mut m.from_name, "");
-            text(ui, "From e-mail", &mut m.from_email, "");
-            text(ui, "Reply-To", &mut m.reply_to, "");
-            text(ui, "To", &mut m.to, "several: separate with , or ;");
-            text(ui, "Cc", &mut m.cc, "");
-            text(ui, "Bcc", &mut m.bcc, "");
-            text(ui, "Subject", &mut m.subject, "empty = job name and result");
-            ui.label("Date in subject");
-            egui::ComboBox::from_id_salt("job_mail_date").selected_text(m.subject_date.label()).show_ui(ui, |ui| {
+            text(ui, tr("From name"), &mut m.from_name, "");
+            text(ui, tr("From e-mail"), &mut m.from_email, "");
+            text(ui, tr("Reply-To"), &mut m.reply_to, "");
+            text(ui, tr("To"), &mut m.to, tr("several: separate with , or ;"));
+            text(ui, tr("Cc"), &mut m.cc, "");
+            text(ui, tr("Bcc"), &mut m.bcc, "");
+            text(ui, tr("Subject"), &mut m.subject, tr("empty = job name and result"));
+            ui.label(tr("Date in subject"));
+            egui::ComboBox::from_id_salt("job_mail_date").selected_text(crate::i18n::tr_or(m.subject_date.label())).show_ui(ui, |ui| {
                 for d in SubjectDate::ALL {
-                    ui.selectable_value(&mut m.subject_date, d, d.label());
+                    ui.selectable_value(&mut m.subject_date, d, crate::i18n::tr_or(d.label()));
                 }
             });
             ui.end_row();
         });
         if let Some(r) = self.mail_test.take() {
             match r {
-                Ok(()) => toasts.success("Test mail sent"),
+                Ok(()) => toasts.success(tr("Test mail sent")),
                 Err(e) => toasts.error(e),
             }
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.mail_test.is_running(), egui::Button::new("Send test mail")).clicked() {
+            if ui.add_enabled(!self.mail_test.is_running(), egui::Button::new(tr("Send test mail"))).clicked() {
                 let settings = m.clone();
                 let typed = (!self.smtp_password.is_empty()).then(|| zeroize::Zeroizing::new(self.smtp_password.clone()));
                 self.mail_test = runtime::spawn(ui.ctx(), async move {
@@ -600,8 +616,8 @@ impl Editor {
                         None => run::mail_password(&settings).map_err(|e| e.to_string())?,
                     };
                     let mail = Mail {
-                        subject: settings.full_subject("SQLvanta test mail"),
-                        text: "The mail settings of the job work.".into(),
+                        subject: settings.full_subject(tr("SQLvanta test mail")),
+                        text: tr("The mail settings of the job work.").into(),
                         ..Default::default()
                     };
                     sqlvanta_core::mail::send(&settings, password.as_deref().map(String::as_str), &mail).await.map_err(|e| e.to_string())
@@ -623,10 +639,8 @@ impl Editor {
             JobTask::Query(t) => vec![&mut t.source],
         };
         ui.label(
-            RichText::new(
-                "A job that runs without you takes each password from the operating system's credential store or from an \
-                 environment variable. It is never written to the job file.",
-            )
+            RichText::new(tr("A job that runs without you takes each password from the operating system's credential store or from an \
+                 environment variable. It is never written to the job file."))
             .color(theme::muted(ui)),
         );
         egui::Grid::new("job_secrets").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
@@ -634,20 +648,20 @@ impl Editor {
                 if e.connection.is_empty() {
                     continue;
                 }
-                ui.label(format!("Password of {}", e.connection));
+                ui.label(tr!("Password of {connection}", connection = e.connection));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.passwords[i]).password(true).desired_width(160.0));
                     let profile = jobs::profile(ctx.data_dir, &e.connection);
-                    if ui.add_enabled(!self.passwords[i].is_empty(), egui::Button::new("Save in credential store")).clicked() {
+                    if ui.add_enabled(!self.passwords[i].is_empty(), egui::Button::new(tr("Save in credential store"))).clicked() {
                         match profile.and_then(|(p, _)| jobs::secret::set(&jobs::secret_key(&p), &self.passwords[i])) {
                             Ok(()) => {
                                 self.passwords[i].clear();
-                                ctx.toasts.success("Password stored");
+                                ctx.toasts.success(tr("Password stored"));
                             }
                             Err(e) => ctx.toasts.error(e.to_string()),
                         }
                     }
-                    ui.label("or variable");
+                    ui.label(tr("or variable"));
                     ui.add(egui::TextEdit::singleline(&mut e.password_env).desired_width(140.0));
                 });
                 ui.end_row();
@@ -674,35 +688,35 @@ impl Editor {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, connections: &[String]) -> bool {
         let Some(mut job) = self.job.take() else { return true };
         let system = job.run_by == RunBy::System;
-        let scheduler = if cfg!(windows) { "Windows Task Scheduler" } else { "cron" };
-        ui.label(RichText::new(format!("{} job", job.task.label())).strong());
+        let scheduler = if cfg!(windows) { tr("Windows Task Scheduler") } else { "cron" };
+        ui.label(RichText::new(tr!("{task} job", task = crate::i18n::tr_or(job.task.label()))).strong());
         egui::Grid::new("job_common").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            ui.label("Name");
+            ui.label(tr("Name"));
             ui.add_enabled(!system, egui::TextEdit::singleline(&mut job.name).desired_width(280.0))
-                .on_disabled_hover_text(format!("Remove the job from {scheduler} to rename it"));
+                .on_disabled_hover_text(tr!("Remove the job from {scheduler} to rename it", scheduler = scheduler));
             ui.end_row();
-            ui.label("Schedule");
+            ui.label(tr("Schedule"));
             schedule_ui(ui, &mut job.schedule);
             ui.end_row();
-            ui.label("On error");
+            ui.label(tr("On error"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut job.abort_on_error, true, "Abort");
-                ui.radio_value(&mut job.abort_on_error, false, "Continue with the next item");
+                ui.radio_value(&mut job.abort_on_error, true, tr("Abort"));
+                ui.radio_value(&mut job.abort_on_error, false, tr("Continue with the next item"));
             });
             ui.end_row();
-            ui.label("Log file");
+            ui.label(tr("Log file"));
             ui.horizontal(|ui| {
                 let hint = job.log_path(ctx.data_dir).display().to_string();
                 ui.add(egui::TextEdit::singleline(&mut job.log_file).desired_width(420.0).hint_text(hint));
-                if ui.button("Browse…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("Log", &["log", "txt"]).save_file() {
+                if ui.button(tr("Browse…")).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().add_filter(tr("Log"), &["log", "txt"]).save_file() {
                         job.log_file = p.display().to_string();
                     }
                 }
             });
             ui.end_row();
-            ui.label("Enabled");
-            ui.checkbox(&mut job.enabled, "Run on schedule");
+            ui.label(tr("Enabled"));
+            ui.checkbox(&mut job.enabled, tr("Run on schedule"));
             ui.end_row();
         });
         ui.separator();
@@ -714,43 +728,47 @@ impl Editor {
             JobTask::Import(t) => self.import_ui(ui, ctx, t, connections),
             JobTask::Query(t) => {
                 egui::Grid::new("job_query").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    self.endpoint(ui, ctx, "Query", &mut t.source, true, connections);
+                    self.endpoint(ui, ctx, tr("Query"), &mut t.source, true, connections);
                 });
                 query_ui(ui, t, &mut self.test, abort, ctx);
             }
         }
         ui.separator();
         let query = matches!(job.task, JobTask::Query(_));
-        egui::CollapsingHeader::new("E-mail notification")
+        egui::CollapsingHeader::new(tr("E-mail notification"))
+            .id_salt("job-mail")
             .default_open(job.mail.when != NotifyWhen::Never || query)
             .show(ui, |ui| self.mail_ui(ui, &mut job.mail, query, ctx.toasts));
-        egui::CollapsingHeader::new("Unattended passwords").default_open(system).show(ui, |ui| self.secrets_ui(ui, ctx, &mut job.task));
+        egui::CollapsingHeader::new(tr("Unattended passwords"))
+            .id_salt("job-secrets")
+            .default_open(system)
+            .show(ui, |ui| self.secrets_ui(ui, ctx, &mut job.task));
 
         ui.add_space(8.0);
         let problem = job.validate().err().map(|e| e.to_string());
         self.job = Some(job);
         let mut close = false;
         ui.horizontal(|ui| {
-            if ui.add_enabled(problem.is_none(), egui::Button::new("Save")).clicked() && self.save(ctx.data_dir, ctx.toasts).is_some() {
-                ctx.toasts.success("Job saved");
+            if ui.add_enabled(problem.is_none(), egui::Button::new(tr("Save"))).clicked() && self.save(ctx.data_dir, ctx.toasts).is_some() {
+                ctx.toasts.success(tr("Job saved"));
                 close = true;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 close = true;
             }
             let scheduled = self.job.as_ref().is_some_and(|j| j.schedule.is_some());
-            let button = egui::Button::new(format!("Save and schedule with {scheduler}…"));
+            let button = egui::Button::new(tr!("Save and schedule with {scheduler}…", scheduler = scheduler));
             if ui.add_enabled(problem.is_none() && scheduled, button).clicked() {
                 if let Some(path) = self.save(ctx.data_dir, ctx.toasts) {
                     self.prepare_registration(ctx, &path, false);
                 }
             }
-            if system && ui.button(format!("Remove from {scheduler}…")).clicked() {
+            if system && ui.button(tr!("Remove from {scheduler}…", scheduler = scheduler)).clicked() {
                 if let Some(path) = self.path.clone() {
                     self.prepare_registration(ctx, &path, true);
                 }
             }
-            if cfg!(windows) && system && ui.button("Open Task Scheduler").clicked() {
+            if cfg!(windows) && system && ui.button(tr("Open Task Scheduler")).clicked() {
                 if let Err(e) = std::process::Command::new("cmd").args(["/C", "start", "", "taskschd.msc"]).spawn() {
                     ctx.toasts.error(e.to_string());
                 }
@@ -760,7 +778,7 @@ impl Editor {
             ui.label(RichText::new(p).color(theme::warning()));
         }
         if system {
-            let note = format!("{scheduler} runs this job. After changing its schedule or log file, schedule it again.");
+            let note = tr!("{scheduler} runs this job. After changing its schedule or log file, schedule it again.", scheduler = scheduler);
             ui.label(RichText::new(note).color(theme::muted(ui)));
         }
         self.registration_dialog(ui.ctx(), ctx);
@@ -771,7 +789,7 @@ impl Editor {
         let Some(job) = &self.job else { return };
         let cli = cli_path();
         if !remove && cli.symlink_metadata().is_err() {
-            ctx.toasts.error(format!("{} is missing: it runs scheduled jobs", cli.display()));
+            ctx.toasts.error(tr!("{path} is missing: it runs scheduled jobs", path = cli.display()));
             return;
         }
         // Task Scheduler needs a schedule even to describe a removal.
@@ -791,17 +809,17 @@ impl Editor {
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("job_register")).show(egui, |ui| {
             ui.set_max_width(620.0);
-            ui.heading(if self.remove_registration { "Remove the scheduled task?" } else { "Schedule the job?" });
-            ui.label("This changes the scheduled tasks of your user account. The command is:");
+            ui.heading(if self.remove_registration { tr("Remove the scheduled task?") } else { tr("Schedule the job?") });
+            ui.label(tr("This changes the scheduled tasks of your user account. The command is:"));
             ui.add(egui::Label::new(RichText::new(&registration.shown).monospace()).wrap());
             ui.horizontal(|ui| {
-                if ui.button("Run this command").clicked() {
+                if ui.button(tr("Run this command")).clicked() {
                     decision = Some(true);
                 }
-                if ui.button("Copy").clicked() {
+                if ui.button(tr("Copy")).clicked() {
                     ui.ctx().copy_text(registration.shown.clone());
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     decision = Some(false);
                 }
             });
@@ -813,7 +831,7 @@ impl Editor {
                         job.run_by = if self.remove_registration { RunBy::App } else { RunBy::System };
                     }
                     self.save(ctx.data_dir, ctx.toasts);
-                    ctx.toasts.success("Done");
+                    ctx.toasts.success(tr("Done"));
                 }
                 Err(e) => ctx.toasts.error(e.to_string()),
             }
@@ -873,13 +891,13 @@ impl SchedulesTab {
     pub fn backup(connection: String, database: String) -> Self {
         let databases = if database.is_empty() { DbSelect::default() } else { DbSelect::Named(vec![database]) };
         let task = BackupTask { source: Endpoint::new(connection, ""), databases, ..Default::default() };
-        Self::editing(Job::new("Backup", JobTask::Backup(Box::new(task))))
+        Self::editing(Job::new(tr("Backup"), JobTask::Backup(Box::new(task))))
     }
 
     /// "SQL scheduler and reporting": a new query job.
     pub fn report(connection: String, database: String) -> Self {
         let task = QueryTask { source: Endpoint::new(connection, database), ..Default::default() };
-        Self { report: true, ..Self::editing(Job::new("Report", JobTask::Query(Box::new(task)))) }
+        Self { report: true, ..Self::editing(Job::new(tr("Report"), JobTask::Query(Box::new(task)))) }
     }
 
     fn reload(&mut self, ctx: &AppCtx) {
@@ -904,8 +922,8 @@ impl SchedulesTab {
             if let Some(result) = r.task.take() {
                 done = true;
                 match result {
-                    Ok((true, s)) => ctx.toasts.success(format!("Job finished: {s}")),
-                    Ok((false, s)) => ctx.toasts.error(format!("Job: {s}")),
+                    Ok((true, s)) => ctx.toasts.success(tr!("Job finished: {s}", s = s)),
+                    Ok((false, s)) => ctx.toasts.error(tr!("Job: {s}", s = s)),
                     Err(e) => ctx.toasts.error(e),
                 }
             }
@@ -917,7 +935,7 @@ impl SchedulesTab {
     }
 
     fn new_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("➕ New job", |ui| {
+        ui.menu_button(tr("➕ New job"), |ui| {
             let first = self.connections.first().cloned().unwrap_or_default();
             let at = || Endpoint::new(first.clone(), "");
             let tasks = [
@@ -928,7 +946,7 @@ impl SchedulesTab {
                 JobTask::Query(Box::new(QueryTask { source: at(), ..Default::default() })),
             ];
             for task in tasks {
-                if ui.button(task.label()).clicked() {
+                if ui.button(crate::i18n::tr_or(task.label())).clicked() {
                     self.editor = Some(Editor::open(Job::new(task.label(), task), None));
                     ui.close();
                 }
@@ -939,26 +957,26 @@ impl SchedulesTab {
     fn list_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.horizontal(|ui| {
             self.new_menu(ui);
-            if ui.button("Open job file…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("SQLvanta job", &[jobs::EXTENSION]).pick_file() {
+            if ui.button(tr("Open job file…")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tr("SQLvanta job"), &[jobs::EXTENSION]).pick_file() {
                     match jobs::load(&p) {
                         Ok(job) => self.editor = Some(Editor::open(job, Some(p))),
                         Err(e) => ctx.toasts.error(e.to_string()),
                     }
                 }
             }
-            if ui.button("⟳ Reload").clicked() {
+            if ui.button(tr("⟳ Reload")).clicked() {
                 self.reload(ctx);
             }
         });
-        let note = "Jobs run here while SQLvanta is open, or with the application closed once scheduled with the operating system.";
+        let note = tr("Jobs run here while SQLvanta is open, or with the application closed once scheduled with the operating system.");
         ui.label(RichText::new(note).small().color(theme::muted(ui)));
         for p in &self.problems {
             ui.colored_label(theme::danger(), p);
         }
         ui.separator();
         if self.jobs.is_empty() {
-            ui.label(RichText::new("No saved jobs yet.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("No saved jobs yet.")).color(theme::muted(ui)));
             return;
         }
 
@@ -968,7 +986,7 @@ impl SchedulesTab {
         let mut toggle = None;
         egui::ScrollArea::both().id_salt("job_list").auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("job_grid").striped(true).num_columns(8).spacing([14.0, 6.0]).show(ui, |ui| {
-                for h in ["On", "Name", "Type", "Schedule", "Run by", "Next", "", "Last run"] {
+                for h in [tr("On"), tr("Name"), tr("Type"), tr("Schedule"), tr("Run by"), tr("Next"), "", tr("Last run")] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
@@ -979,35 +997,35 @@ impl SchedulesTab {
                         toggle = Some((s.path.clone(), on));
                     }
                     ui.label(&j.name).on_hover_text(s.path.display().to_string());
-                    ui.label(j.task.label());
-                    ui.label(j.schedule.map(|s| s.describe()).unwrap_or_else(|| "Manual".into()));
+                    ui.label(crate::i18n::tr_or(j.task.label()));
+                    ui.label(j.schedule.map(|s| s.describe()).unwrap_or_else(|| tr("Manual").into()));
                     ui.label(match j.run_by {
-                        RunBy::App => "SQLvanta",
-                        RunBy::System => "System",
+                        RunBy::App => tr("SQLvanta"),
+                        RunBy::System => tr("System"),
                     });
                     let next = j.next_due(&s.state).filter(|_| j.enabled && j.run_by == RunBy::App);
                     ui.label(next.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|| "—".into()));
                     ui.horizontal(|ui| {
                         match self.running.iter().find(|r| r.path == s.path) {
                             Some(r) => {
-                                if ui.button("Stop").clicked() {
+                                if ui.button(tr("Stop")).clicked() {
                                     r.cancel.cancel();
                                 }
                                 ui.spinner();
                             }
                             None => {
-                                if ui.button("▶ Run now").clicked() {
+                                if ui.button(tr("▶ Run now")).clicked() {
                                     run_now = Some(s.path.clone());
                                 }
                             }
                         }
-                        if ui.button("Edit").clicked() {
+                        if ui.button(tr("Edit")).clicked() {
                             edit = Some((j.clone(), s.path.clone()));
                         }
-                        if ui.button("Log").clicked() {
+                        if ui.button(tr("Log")).clicked() {
                             log = Some((j.name.clone(), j.log_path(ctx.data_dir)));
                         }
-                        if ui.button("Delete").clicked() {
+                        if ui.button(tr("Delete")).clicked() {
                             self.delete = Some(s.path.clone());
                         }
                     });
@@ -1018,7 +1036,7 @@ impl SchedulesTab {
                             ui.label(RichText::new(text).color(colour));
                         }
                         None => {
-                            ui.label(RichText::new("never").color(theme::muted(ui)));
+                            ui.label(RichText::new(tr("never")).color(theme::muted(ui)));
                         }
                     }
                     ui.end_row();
@@ -1038,7 +1056,7 @@ impl SchedulesTab {
             self.editor = Some(Editor::open(job, Some(path)));
         }
         if let Some((name, path)) = log {
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| format!("No log yet at {}", path.display()));
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| tr!("No log yet at {path}", path = path.display()));
             let lines: Vec<&str> = text.lines().collect();
             self.log = Some((name, lines[lines.len().saturating_sub(500)..].join("\n")));
         }
@@ -1059,13 +1077,13 @@ impl SchedulesTab {
             let mut close = false;
             egui::Modal::new(egui::Id::unique("job_log")).show(egui, |ui| {
                 ui.set_width(720.0);
-                ui.heading(format!("Log of {name}"));
+                ui.heading(tr!("Log of {name}", name = name));
                 egui::ScrollArea::both().max_height(420.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(text).monospace()).extend());
                 });
                 ui.horizontal(|ui| {
-                    close = ui.button("Close").clicked();
-                    if ui.button("Copy").clicked() {
+                    close = ui.button(tr("Close")).clicked();
+                    if ui.button(tr("Copy")).clicked() {
                         ui.ctx().copy_text(text.clone());
                     }
                 });
@@ -1087,24 +1105,24 @@ impl SchedulesTab {
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("job_delete")).show(egui, |ui| {
             ui.set_max_width(560.0);
-            ui.heading("Delete job?");
-            ui.label(format!("The job '{}' and its file will be removed. Backups and logs are kept.", s.job.name));
+            ui.heading(tr("Delete job?"));
+            ui.label(tr!("The job '{name}' and its file will be removed. Backups and logs are kept.", name = s.job.name));
             if let Some(Ok(r)) = &task {
-                ui.label("Its scheduled task is removed too:");
+                ui.label(tr("Its scheduled task is removed too:"));
                 ui.label(RichText::new(&r.shown).monospace());
             }
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Delete").color(theme::danger())).clicked() {
+                if ui.button(RichText::new(tr("Delete")).color(theme::danger())).clicked() {
                     decision = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     decision = Some(false);
                 }
             });
         });
         if decision == Some(true) {
             if let Some(Err(e)) = task.map(|r| r.and_then(|r| r.apply())) {
-                ctx.toasts.error(format!("The scheduled task was not removed: {e}"));
+                ctx.toasts.error(tr!("The scheduled task was not removed: {e}", e = e));
             }
             if let Err(e) = jobs::delete(&path) {
                 ctx.toasts.error(e.to_string());
@@ -1123,9 +1141,9 @@ impl TabView for SchedulesTab {
     }
     fn title(&self) -> String {
         if self.report {
-            "SQL scheduler and reporting".into()
+            tr("SQL scheduler and reporting").into()
         } else {
-            "Scheduled jobs".into()
+            tr("Scheduled jobs").into()
         }
     }
     fn icon(&self) -> crate::icons::Icon {
@@ -1148,7 +1166,7 @@ impl TabView for SchedulesTab {
         if !self.running.is_empty() {
             egui_ctx.request_repaint_after(Duration::from_millis(500));
         }
-        ui.heading(if self.report { "SQL scheduler and reporting" } else { "Scheduled jobs" });
+        ui.heading(if self.report { tr("SQL scheduler and reporting") } else { tr("Scheduled jobs") });
         if let Some(mut editor) = self.editor.take() {
             let close = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| editor.ui(ui, ctx, &self.connections)).inner;
             if close {
