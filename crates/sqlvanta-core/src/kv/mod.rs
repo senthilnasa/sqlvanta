@@ -24,6 +24,9 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 /// An open Redis session.
 pub struct RedisSession {
     pub profile: ConnectionProfile,
+    /// Where to connect: the local end of a tunnel if there is one, while
+    /// `profile` names the server itself.
+    route: ConnectionProfile,
     pub info: ServerInfo,
     /// The server is one node of a cluster: only its own keys are shown.
     pub cluster: bool,
@@ -143,7 +146,7 @@ impl RedisSession {
         let (info, cluster) = hello(&mut conn, &profile).await?;
         tracing::info!("connected to {} ({} {})", profile.display_target(), info.flavor.name(), info.version);
         let conns = Mutex::new(HashMap::from([(db, conn)]));
-        Ok(Self { profile, info, cluster, password, conns })
+        Ok(Self { route: profile.clone(), profile, info, cluster, password, conns })
     }
 
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
@@ -168,18 +171,18 @@ impl RedisSession {
         if let Some(c) = conns.get(&db) {
             return Ok(c.clone());
         }
-        let c = open(&self.profile, &self.password, db).await?;
+        let c = open(&self.route, &self.password, db).await?;
         conns.insert(db, c.clone());
         Ok(c)
     }
 
     /// A connection of its own, for the console.
     pub async fn dedicated(&self, db: u32) -> Result<MultiplexedConnection> {
-        open(&self.profile, &self.password, db).await
+        open(&self.route, &self.password, db).await
     }
 
     pub(crate) fn subscriber(&self) -> Result<Client> {
-        client(&self.profile, &self.password, 0)
+        client(&self.route, &self.password, 0)
     }
 
     /// Forget a broken connection, so that the next call opens a new one.
