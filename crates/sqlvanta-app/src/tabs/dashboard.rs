@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
-use sqlvanta_core::dashboard::{names, Metric, Sampler, Snapshot, Unit};
+use sqlvanta_core::dashboard::{names, Metric, Sampler, Snapshot, Unit, NOTE};
 use sqlvanta_core::profile::EngineKind;
 use sqlvanta_core::Error;
 use uuid::Uuid;
@@ -17,10 +17,11 @@ const HISTORY_POINTS: usize = 150;
 const INTERVALS: [u32; 4] = [1, 2, 5, 10];
 
 /// Tiles in display order; metrics not listed here are appended.
-const TILE_ORDER: [&str; 13] = [
+const TILE_ORDER: [&str; 14] = [
     names::CONNECTIONS,
     names::RUNNING_THREADS,
     names::QUERIES_PER_SEC,
+    names::TRANSACTIONS_PER_SEC,
     names::UPTIME,
     names::BUFFER_HIT_RATIO,
     names::SLOW_QUERIES,
@@ -34,17 +35,28 @@ const TILE_ORDER: [&str; 13] = [
 ];
 
 /// Charts in display order (only those with data are drawn).
-const CHARTS: [&str; 12] = [
+const CHARTS: [&str; 23] = [
     names::QUERIES_PER_SEC,
+    names::TRANSACTIONS_PER_SEC,
     names::CONNECTIONS,
     names::RUNNING_THREADS,
     names::BYTES_IN_PER_SEC,
     names::BYTES_OUT_PER_SEC,
+    names::PACKETS_IN_PER_SEC,
+    names::PACKETS_OUT_PER_SEC,
+    names::ROWS_RETURNED_PER_SEC,
+    names::ROWS_FETCHED_PER_SEC,
+    names::DISK_READ_PER_SEC,
+    names::CACHE_READ_PER_SEC,
     names::BUFFER_HIT_RATIO,
     names::SELECTS_PER_SEC,
     names::INSERTS_PER_SEC,
     names::UPDATES_PER_SEC,
     names::DELETES_PER_SEC,
+    names::ROWS_INSERTED_PER_SEC,
+    names::ROWS_UPDATED_PER_SEC,
+    names::ROWS_DELETED_PER_SEC,
+    names::TEMP_WRITTEN_PER_SEC,
     names::COMMITS_PER_SEC,
     names::SLOW_QUERIES_PER_MIN,
 ];
@@ -201,6 +213,9 @@ impl DashboardTab {
             ui.add_space(12.0);
             ui.label(RichText::new("Waiting for the first sample…").color(theme::muted(ui)));
             return;
+        }
+        if let Some((_, note)) = self.raw.iter().find(|(k, _)| k == NOTE) {
+            ui.label(RichText::new(note).color(theme::warning()));
         }
         // Measure before drawing: anything that overflows widens the Ui.
         let full_width = ui.available_width();
@@ -407,10 +422,12 @@ fn fmt_axis(v: f64, unit: Unit) -> String {
 
 fn series_color(name: &str) -> Color32 {
     match name {
-        names::QUERIES_PER_SEC | names::SELECTS_PER_SEC => theme::ACCENT,
-        names::BYTES_IN_PER_SEC | names::INSERTS_PER_SEC | names::COMMITS_PER_SEC => theme::success(),
-        names::BYTES_OUT_PER_SEC | names::UPDATES_PER_SEC | names::CONNECTIONS => theme::warning(),
-        names::DELETES_PER_SEC | names::SLOW_QUERIES_PER_MIN => theme::danger(),
+        names::QUERIES_PER_SEC | names::SELECTS_PER_SEC | names::TRANSACTIONS_PER_SEC | names::ROWS_RETURNED_PER_SEC => theme::ACCENT,
+        names::BYTES_IN_PER_SEC | names::PACKETS_IN_PER_SEC | names::INSERTS_PER_SEC | names::ROWS_INSERTED_PER_SEC => theme::success(),
+        names::COMMITS_PER_SEC | names::DISK_READ_PER_SEC => theme::success(),
+        names::BYTES_OUT_PER_SEC | names::PACKETS_OUT_PER_SEC | names::UPDATES_PER_SEC | names::ROWS_UPDATED_PER_SEC => theme::warning(),
+        names::CONNECTIONS | names::TEMP_WRITTEN_PER_SEC => theme::warning(),
+        names::DELETES_PER_SEC | names::ROWS_DELETED_PER_SEC | names::SLOW_QUERIES_PER_MIN => theme::danger(),
         _ => Color32::from_rgb(0x8b, 0x5c, 0xf6),
     }
 }
@@ -439,13 +456,16 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
     }
 
     let (lo, hi) = axis_range(values, unit);
-    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(52.0, 26.0), rect.max - egui::vec2(8.0, 8.0));
+    let small = egui::FontId::proportional(10.0);
+    // As wide as the longer axis label needs.
+    let labels = [hi, lo].map(|v| painter.layout_no_wrap(fmt_axis(v, unit), small.clone(), muted).size().x);
+    let left = (labels[0].max(labels[1]) + 16.0).max(52.0);
+    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(left, 26.0), rect.max - egui::vec2(8.0, 8.0));
     let grid = ui.visuals().widgets.noninteractive.bg_stroke;
     for t in [0.0f32, 0.5, 1.0] {
         let y = plot.bottom() - plot.height() * t;
         painter.hline(plot.x_range(), y, egui::Stroke::new(0.5, grid.color));
     }
-    let small = egui::FontId::proportional(10.0);
     painter.text(egui::pos2(plot.left() - 4.0, plot.top()), egui::Align2::RIGHT_CENTER, fmt_axis(hi, unit), small.clone(), muted);
     painter.text(egui::pos2(plot.left() - 4.0, plot.bottom()), egui::Align2::RIGHT_CENTER, fmt_axis(lo, unit), small, muted);
 
