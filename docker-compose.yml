@@ -36,7 +36,7 @@ services:
     environment:
       MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?set MARIADB_ROOT_PASSWORD in .env}
       MARIADB_DATABASE: ${SAMPLE_DATABASE:-sqlvanta_demo}
-    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--event-scheduler=ON"]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--event-scheduler=ON", "--plugin-load-add=auth_ed25519"]
     ports: ["127.0.0.1:${MARIADB_PORT:-3317}:3306"]
     volumes:
       - mariadb-data:/var/lib/mysql

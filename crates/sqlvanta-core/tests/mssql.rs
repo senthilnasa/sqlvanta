@@ -5,6 +5,7 @@
 use std::panic::AssertUnwindSafe;
 
 use futures_util::FutureExt;
+use sqlvanta_core::dashboard::{names, Sampler, Snapshot, NOTE};
 use sqlvanta_core::db::data::{BrowseRequest, Filter, FilterOp, RowChange};
 use sqlvanta_core::db::meta::ObjectKind;
 use sqlvanta_core::db::{CancelToken, Cell, ExecOptions, Flavor};
@@ -481,4 +482,63 @@ async fn sql_server_query_results_know_their_columns() {
     if let Err(e) = result {
         std::panic::resume_unwind(e);
     }
+}
+
+/// The dashboard's packet figures follow real traffic, and a login without
+/// VIEW SERVER STATE still gets them.
+#[tokio::test]
+async fn sql_server_dashboard_packets_and_permissions() {
+    let Some((profile, password)) = target() else {
+        eprintln!("SQLVANTA_TEST_MSSQL_URL not set: skipping");
+        return;
+    };
+    let session = Session::connect(profile.clone(), password.as_deref()).await.expect("connect");
+    let mut c = session.dedicated(0).await.expect("connection");
+
+    let mut sampler = Sampler::new(4);
+    let first = Snapshot::now(&c.status().await.unwrap());
+    sampler.feed(first.clone());
+    // 8 MB back to the client: about 2,000 packets of 4 KB.
+    run(&mut c, "SELECT REPLICATE(CAST('x' AS VARCHAR(MAX)), 8000000)").await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let now = Snapshot::now(&c.status().await.unwrap());
+    let secs = now.elapsed_since(&first);
+    let metrics = sampler.feed(now).to_vec();
+    for m in &metrics {
+        println!("{}: {}", m.name, m.display());
+    }
+    let get = |name: &str| metrics.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("{name}: {metrics:?}")).value;
+    assert!(get(names::PACKETS_OUT_PER_SEC) * secs >= 240.0);
+    assert!(get(names::PACKETS_IN_PER_SEC) > 0.0);
+    assert!(get(names::CONNECTIONS) >= 1.0);
+    assert!(get(names::TRANSACTIONS_PER_SEC) >= 0.0);
+    get(names::BUFFER_HIT_RATIO);
+    get(names::QUERIES_PER_SEC);
+
+    let login = format!("sqlvanta_dash_{}", std::process::id());
+    let secret = format!("Aa1!{}", uuid::Uuid::new_v4().simple());
+    run(&mut c, &format!("CREATE LOGIN [{login}] WITH PASSWORD = '{secret}'")).await;
+    let result = AssertUnwindSafe(async {
+        let mut low = profile.clone();
+        low.username = login.clone();
+        let low = Session::connect(low, Some(&secret)).await.expect("connect");
+        let status = low.dedicated(0).await.expect("connection").status().await.expect("status without VIEW SERVER STATE");
+        low.disconnect().await;
+        status
+    })
+    .catch_unwind()
+    .await;
+    // The login's session takes a moment to go.
+    for _ in 0..20 {
+        let out = c.execute_script(&format!("DROP LOGIN [{login}]"), &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+        if out.iter().all(|o| o.ok()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let status = result.unwrap_or_else(|p| std::panic::resume_unwind(p));
+    let has = |name: &str| status.iter().any(|(k, _)| k == name);
+    assert!(has("Packets_received") && has("Packets_sent") && has(NOTE), "{status:?}");
+    assert!(!has("Uptime") && !has("Connections") && !has("User Connections"), "{status:?}");
+    session.disconnect().await;
 }

@@ -1722,13 +1722,28 @@ impl MsConn {
     }
 
     /// A few server counters for dashboards, as `(name, value)`.
+    /// Figures for the dashboard. The packet totals need no permission; the
+    /// rest needs VIEW SERVER STATE and is left out, with a note, without it.
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
+        // TDS packets read from and written to the network by the whole
+        // server since it started. They are `int` there and can wrap. A server
+        // that refuses the query (they are not listed for Azure SQL Database)
+        // still shows the rest.
+        let rows = match self.fetch("SELECT CAST(@@PACK_RECEIVED AS BIGINT), CAST(@@PACK_SENT AS BIGINT)", &[]).await {
+            Err(Error::Server { .. }) => Vec::new(),
+            other => other?,
+        };
+        if let Some(r) = rows.first() {
+            out.push(("Packets_received".to_string(), s(r, 0)));
+            out.push(("Packets_sent".to_string(), s(r, 1)));
+        }
+        let mut denied = false;
         let rows = self
-            .fetch(
+            .state_rows(
                 "SELECT CAST(DATEDIFF(SECOND, sqlserver_start_time, SYSDATETIME()) AS BIGINT), cpu_count, \
                  CAST(physical_memory_kb / 1024 AS BIGINT) FROM sys.dm_os_sys_info",
-                &[],
+                &mut denied,
             )
             .await?;
         if let Some(r) = rows.first() {
@@ -1736,12 +1751,13 @@ impl MsConn {
             out.push(("Cpu_count".to_string(), s(r, 1)));
             out.push(("Physical_memory_mb".to_string(), s(r, 2)));
         }
+        // Without the permission the session views only show the caller.
         let rows = self
-            .fetch(
+            .state_rows(
                 "SELECT (SELECT COUNT(*) FROM sys.dm_exec_connections), \
                  (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1), \
                  (SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id > 50)",
-                &[],
+                &mut denied,
             )
             .await?;
         if let Some(r) = rows.first() {
@@ -1750,19 +1766,35 @@ impl MsConn {
             out.push(("Running_requests".to_string(), s(r, 2)));
         }
         let rows = self
-            .fetch(
+            .state_rows(
                 "SELECT RTRIM(counter_name), MAX(cntr_value) FROM sys.dm_os_performance_counters \
                  WHERE counter_name IN (N'User Connections', N'Batch Requests/sec', N'Transactions/sec', \
-                 N'Page life expectancy', N'Buffer cache hit ratio', N'Total Server Memory (KB)', \
-                 N'Target Server Memory (KB)', N'SQL Compilations/sec', N'Lock Waits/sec', N'Processes blocked') \
+                 N'Page life expectancy', N'Buffer cache hit ratio', N'Buffer cache hit ratio base', \
+                 N'Total Server Memory (KB)', N'Target Server Memory (KB)', N'SQL Compilations/sec', \
+                 N'Lock Waits/sec', N'Processes blocked') \
                  GROUP BY RTRIM(counter_name) ORDER BY RTRIM(counter_name)",
-                &[],
+                &mut denied,
             )
             .await?;
         for r in &rows {
-            out.push((s(r, 0).replace(' ', "_"), s(r, 1)));
+            out.push((s(r, 0), s(r, 1)));
+        }
+        if denied {
+            out.push((crate::dashboard::NOTE.to_string(), "Some figures need the VIEW SERVER STATE permission.".to_string()));
         }
         Ok(out)
+    }
+
+    /// Rows of a server state view, or none (noted in `denied`) when the login
+    /// may not read it.
+    async fn state_rows(&mut self, sql: &str, denied: &mut bool) -> Result<Vec<Vec<Cell>>> {
+        match self.fetch(sql, &[]).await {
+            Err(Error::Server { code: 229 | 297 | 300, .. }) => {
+                *denied = true;
+                Ok(Vec::new())
+            }
+            other => other,
+        }
     }
 
     /// The design of an existing table for the designer.

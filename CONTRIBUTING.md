@@ -37,5 +37,7 @@ listed under [Contributing](README.md#contributing) in the README.
 - Talk about large changes in an issue first.
 - Keep a pull request to one subject, and add a test for a fixed bug.
 - Never build SQL from unquoted input, and keep passwords out of logs and error messages.
+- CI runs `cargo audit`; an advisory is accepted only with its reason written beside it in `.github/workflows/build.yml`.
+  `vendor/` holds the few library patches, each with a `PATCHED.md`.
 
 Contributions are published under the [MIT license](LICENSE).
