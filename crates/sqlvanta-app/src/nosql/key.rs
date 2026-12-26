@@ -51,7 +51,7 @@ impl Input {
     fn ui(&mut self, ui: &mut egui::Ui, label: &str, lines: usize) {
         ui.horizontal(|ui| {
             ui.label(label);
-            if ui.checkbox(&mut self.escaped, "escaped").on_hover_text(tr("Write bytes as \"a\\x00\\n\"")).changed() {
+            if ui.checkbox(&mut self.escaped, tr("escaped")).on_hover_text(tr("Write bytes as \"a\\x00\\n\"")).changed() {
                 let now = if self.escaped {
                     quoted(self.text.as_bytes())
                 } else {
@@ -589,7 +589,7 @@ impl KeyTab {
             }
             let writable = self.writable() && info.is_some();
             ui.add_enabled_ui(writable, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.ttl).hint_text(tr("seconds")).desired_width(70.0));
+                ui.add(egui::TextEdit::singleline(&mut self.ttl).hint_text(tr("seconds")).desired_width(90.0));
                 let seconds = self.ttl.trim().parse::<u64>().ok().filter(|n| *n > 0);
                 let persist = self.ttl.trim().is_empty();
                 let label = if persist { tr("Remove expiry") } else { tr("Set expiry") };

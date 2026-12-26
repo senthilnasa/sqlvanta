@@ -358,8 +358,11 @@ fn tile(ui: &mut egui::Ui, m: &Metric, width: f32) {
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(inner);
-            ui.label(RichText::new(crate::i18n::tr_or(&m.name)).small().color(theme::muted(ui)));
-            ui.label(RichText::new(m.display()).size(20.0).strong());
+            // The value goes below a name that leaves it no room.
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(crate::i18n::tr_or(&m.name)).small().color(theme::muted(ui)));
+                ui.label(RichText::new(m.display()).size(20.0).strong());
+            });
         });
 }
 
