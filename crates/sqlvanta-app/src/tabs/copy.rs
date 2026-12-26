@@ -12,8 +12,9 @@ use sqlvanta_core::db::CancelToken;
 use sqlvanta_core::profile::EngineKind;
 use uuid::Uuid;
 
-use super::backup::{human_bytes, ObjectTree};
+use super::backup::{human_bytes, phase_name, ObjectTree};
 use super::{Action, AppCtx, ServerHandle, TabView};
+use crate::i18n::{mark, tr, tr_or};
 use crate::runtime::{self, Task};
 use crate::theme;
 
@@ -130,15 +131,15 @@ impl CopyTab {
     /// Why the copy cannot start, if so.
     fn problem(&self, servers: &HashMap<Uuid, ServerHandle>) -> Option<String> {
         let Some(target) = self.target.and_then(|t| servers.get(&t)) else {
-            return Some("Choose a connected target".into());
+            return Some(tr("Choose a connected target").into());
         };
         if target.session.profile().read_only {
-            return Some(format!("{} is a read-only connection", target.name));
+            return Some(tr!("{name} is a read-only connection", name = target.name));
         }
         let db = self.target_db.trim();
         let oracle = self.source.session.kind() == EngineKind::Oracle;
         if db.is_empty() {
-            return Some(format!("Type or pick the target {}", if oracle { "schema" } else { "database" }));
+            return Some(tr(if oracle { mark("Type or pick the target schema") } else { mark("Type or pick the target database") }).into());
         }
         let same_name = match self.source.session.kind() {
             EngineKind::Postgres => db == self.database,
@@ -147,40 +148,47 @@ impl CopyTab {
             _ => db.eq_ignore_ascii_case(&self.database),
         };
         if target.id == self.source.id && same_name {
-            return Some(format!("Source and target are the same {}", if oracle { "schema" } else { "database" }));
+            return Some(
+                tr(if oracle { mark("Source and target are the same schema") } else { mark("Source and target are the same database") })
+                    .into(),
+            );
         }
         if self.tree.selection().is_some_and(|s| s.is_empty()) {
-            return Some("Select at least one object".into());
+            return Some(tr("Select at least one object").into());
         }
         None
     }
 
     fn target_ui(&mut self, ui: &mut egui::Ui, servers: &HashMap<Uuid, ServerHandle>) {
         let kind = self.source.session.kind();
-        let heading = if kind == EngineKind::Oracle { "Copy to host / schema" } else { "Copy to host / database" };
+        let heading = if kind == EngineKind::Oracle { tr("Copy to host / schema") } else { tr("Copy to host / database") };
         ui.label(RichText::new(heading).strong());
         let mut names: Vec<&ServerHandle> = servers.values().filter(|s| s.session.kind() == kind).collect();
         names.sort_by_key(|s| s.name.to_lowercase());
-        let current = self.target.and_then(|t| servers.get(&t)).map(|s| s.name.clone()).unwrap_or_else(|| "Choose…".into());
+        let current = self.target.and_then(|t| servers.get(&t)).map(|s| s.name.clone()).unwrap_or_else(|| tr("Choose…").into());
         let oracle = kind == EngineKind::Oracle;
+        let labels = [tr("Connection"), tr("Schema"), tr("Database")].into_iter().map(|t| {
+            egui::WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x
+        });
+        let field = (ui.available_width() - labels.fold(0.0, f32::max) - 14.0).clamp(120.0, 240.0);
         egui::Grid::new("copy_target").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            ui.label("Connection");
-            egui::ComboBox::from_id_salt("copy_conn").width(240.0).selected_text(current).show_ui(ui, |ui| {
+            ui.label(tr("Connection"));
+            egui::ComboBox::from_id_salt("copy_conn").width(field).selected_text(current).show_ui(ui, |ui| {
                 for s in &names {
                     ui.selectable_value(&mut self.target, Some(s.id), &s.name);
                 }
             });
             ui.end_row();
-            ui.label(if oracle { "Schema" } else { "Database" });
+            ui.label(if oracle { tr("Schema") } else { tr("Database") });
             ui.horizontal(|ui| {
                 if kind == EngineKind::Sqlite {
-                    ui.label("main (the database file of the connection)");
+                    ui.label(tr("main (the database file of the connection)"));
                     return;
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.target_db).desired_width(212.0).hint_text(if oracle {
-                    "existing schema"
+                ui.add(egui::TextEdit::singleline(&mut self.target_db).desired_width(field - 28.0).hint_text(if oracle {
+                    tr("existing schema")
                 } else {
-                    "new or existing"
+                    tr("new or existing")
                 }));
                 egui::ComboBox::from_id_salt("copy_db").width(20.0).selected_text("").show_ui(ui, |ui| {
                     for d in &self.target_dbs {
@@ -190,37 +198,39 @@ impl CopyTab {
             });
             ui.end_row();
         });
-        ui.label(RichText::new("To copy to another server, connect to it first.").small().color(theme::muted(ui)));
-        let other = "Only connections of the same engine are listed. For another engine use \"Import from another connection\".";
+        // Longer languages need the lines broken in a narrow window.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        ui.label(RichText::new(tr("To copy to another server, connect to it first.")).small().color(theme::muted(ui)));
+        let other = tr("Only connections of the same engine are listed. For another engine use \"Import from another connection\".");
         ui.label(RichText::new(other).small().color(theme::muted(ui)));
 
         ui.add_space(8.0);
         let o = &mut self.opts;
-        ui.radio_value(&mut o.data, false, "Structure only");
-        ui.radio_value(&mut o.data, true, "Structure and data");
+        ui.radio_value(&mut o.data, false, tr("Structure only"));
+        ui.radio_value(&mut o.data, true, tr("Structure and data"));
         ui.add_space(4.0);
-        ui.checkbox(&mut o.drop_if_exists, "Drop if exists in target");
-        ui.checkbox(&mut o.triggers, "Copy associated triggers");
+        ui.checkbox(&mut o.drop_if_exists, tr("Drop if exists in target"));
+        ui.checkbox(&mut o.triggers, tr("Copy associated triggers"));
         match kind {
             EngineKind::MySql => {
-                ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
-                ui.checkbox(&mut o.abort_on_error, "Abort on error");
+                ui.checkbox(&mut o.strip_definer, tr("Ignore DEFINER"));
+                ui.checkbox(&mut o.abort_on_error, tr("Abort on error"));
             }
             EngineKind::Oracle => {
-                ui.checkbox(&mut o.abort_on_error, "Abort on error");
-                let note = "Oracle commits each definition: a run that stops leaves what it has created. Grants are not copied.";
+                ui.checkbox(&mut o.abort_on_error, tr("Abort on error"));
+                let note = tr("Oracle commits each definition: a run that stops leaves what it has created. Grants are not copied.");
                 ui.label(RichText::new(note).small().color(theme::muted(ui)));
                 return;
             }
             _ => {
-                ui.checkbox(&mut o.abort_on_error, "Abort on error and change nothing");
+                ui.checkbox(&mut o.abort_on_error, tr("Abort on error and change nothing"));
             }
         }
         ui.horizontal(|ui| {
-            ui.label("Bulk insert size");
+            ui.label(tr("Bulk insert size"));
             ui.add(egui::DragValue::new(&mut o.bulk_kb).range(0..=16384).suffix(" KB"));
-            ui.label(RichText::new("0 = one row per INSERT").small().color(theme::muted(ui)));
         });
+        ui.label(RichText::new(tr("0 = one row per INSERT")).small().color(theme::muted(ui)));
     }
 
     fn outcome_ui(&self, ui: &mut egui::Ui) {
@@ -229,12 +239,17 @@ impl CopyTab {
                 Some(CopyProgress::Reading(p)) => {
                     let frac = if p.objects_total > 0 { p.objects_done as f32 / p.objects_total as f32 } else { 0.0 };
                     ui.add(egui::ProgressBar::new(frac).show_percentage());
-                    ui.label(format!("Reading {:?} {} · {} rows", p.phase, p.object, p.rows));
+                    let phase = phase_name(p.phase);
+                    ui.label(tr!("Reading {phase} {object} · {rows} rows", phase = phase, object = p.object, rows = p.rows));
                 }
                 Some(CopyProgress::Writing(p)) => {
                     let frac = p.total_bytes.filter(|t| *t > 0).map(|t| (p.bytes_read as f32 / t as f32).min(1.0)).unwrap_or(0.0);
                     ui.add(egui::ProgressBar::new(frac).show_percentage());
-                    ui.label(format!("Writing to the target · {} statements · {}", p.statements, human_bytes(p.bytes_read)));
+                    ui.label(tr!(
+                        "Writing to the target · {count} statements · {size}",
+                        count = p.statements,
+                        size = human_bytes(p.bytes_read)
+                    ));
                 }
                 None => {
                     ui.add(egui::ProgressBar::new(0.0).animate(true));
@@ -244,28 +259,32 @@ impl CopyTab {
         match &self.result {
             Some(Ok(s)) => {
                 let (colour, state) = if s.rolled_back {
-                    let what = if s.cancelled { "Stopped" } else { "The copy failed" };
-                    (theme::warning(), format!("{what}. Nothing was copied: the objects in the target are as they were."))
+                    let what = if s.cancelled {
+                        tr("Stopped. Nothing was copied: the objects in the target are as they were.")
+                    } else {
+                        tr("The copy failed. Nothing was copied: the objects in the target are as they were.")
+                    };
+                    (theme::warning(), what)
                 } else if s.cancelled {
-                    (theme::warning(), "Stopped. What was copied stays in the target.".to_string())
+                    (theme::warning(), tr("Stopped. What was copied stays in the target."))
                 } else if s.aborted {
-                    (theme::danger(), "Aborted at the first error. What was copied stays in the target.".to_string())
+                    (theme::danger(), tr("Aborted at the first error. What was copied stays in the target."))
                 } else if s.failed.is_empty() {
-                    (theme::success(), "Copy finished".to_string())
+                    (theme::success(), tr("Copy finished"))
                 } else {
-                    (theme::warning(), "Copy finished with errors".to_string())
+                    (theme::warning(), tr("Copy finished with errors"))
                 };
                 ui.colored_label(colour, state);
                 if !s.cancelled && !s.rolled_back {
-                    ui.label(format!(
-                        "{} tables, {} rows, {} views, {} routines, {} triggers, {} events in {:.1}s",
-                        s.tables,
-                        s.rows,
-                        s.views,
-                        s.routines,
-                        s.triggers,
-                        s.events,
-                        s.duration.as_secs_f32()
+                    ui.label(tr!(
+                        "Tables: {tables}, rows: {rows}, views: {views}, routines: {routines}, triggers: {triggers}, events: {events}, in {secs} s",
+                        tables = s.tables,
+                        rows = s.rows,
+                        views = s.views,
+                        routines = s.routines,
+                        triggers = s.triggers,
+                        events = s.events,
+                        secs = format!("{:.1}", s.duration.as_secs_f32())
                     ));
                 }
                 for w in &s.warnings {
@@ -288,7 +307,7 @@ impl TabView for CopyTab {
         self.run.as_mut().is_some_and(|r| r.task.working())
     }
     fn title(&self) -> String {
-        format!("Copy · {}", self.database)
+        tr!("Copy · {database}", database = self.database)
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Copy
@@ -302,23 +321,29 @@ impl TabView for CopyTab {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         if let Some(why) = copy::unavailable(self.source.session.kind()) {
-            ui.label(RichText::new(why).color(theme::muted(ui)));
+            ui.label(RichText::new(tr_or(why)).color(theme::muted(ui)));
             return;
         }
         let egui_ctx = ui.ctx().clone();
         self.poll(ctx, &egui_ctx);
         let busy = self.run.is_some();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let what = if self.source.session.kind() == EngineKind::Oracle { "schema" } else { "database" };
-            ui.heading(format!("Copy {what} to different host / {what}"));
-            ui.label(format!("Source: {} · {what} {}", self.source.name, self.database));
+            let oracle = self.source.session.kind() == EngineKind::Oracle;
+            let (name, db) = (&self.source.name, &self.database);
+            if oracle {
+                ui.heading(tr("Copy schema to different host / schema"));
+                ui.label(tr!("Source: {name} · schema {db}", name = name, db = db));
+            } else {
+                ui.heading(tr("Copy database to different host / database"));
+                ui.label(tr!("Source: {name} · database {db}", name = name, db = db));
+            }
             ui.separator();
             ui.add_enabled_ui(!busy, |ui| {
                 let size = egui::vec2(ui.available_width(), 390.0);
                 ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
                     ui.vertical(|ui| {
-                        ui.set_width(300.0);
-                        ui.label(RichText::new("Objects to copy").strong());
+                        ui.set_width((size.x * 0.4).clamp(200.0, 300.0));
+                        ui.label(RichText::new(tr("Objects to copy")).strong());
                         self.tree.ui(ui, "copy_objects", 300.0);
                     });
                     ui.separator();
@@ -329,10 +354,10 @@ impl TabView for CopyTab {
             let problem = self.problem(ctx.servers);
             ui.horizontal(|ui| {
                 if let Some(run) = &self.run {
-                    if ui.button("Stop").clicked() {
+                    if ui.button(tr("Stop")).clicked() {
                         run.cancel.cancel();
                     }
-                } else if ui.add_enabled(problem.is_none(), egui::Button::new("Copy")).clicked() {
+                } else if ui.add_enabled(problem.is_none(), egui::Button::new(tr("Copy"))).clicked() {
                     self.confirm = true;
                 }
                 if let Some(p) = problem.as_ref().filter(|_| !busy) {
@@ -356,22 +381,22 @@ impl TabView for CopyTab {
             let mut decision = None;
             egui::Modal::new(egui::Id::unique("copy_confirm")).show(&egui_ctx, |ui| {
                 ui.set_max_width(480.0);
-                ui.heading("Drop and replace in the target?");
+                ui.heading(tr("Drop and replace in the target?"));
                 let oracle = self.source.session.kind() == EngineKind::Oracle;
-                ui.label(format!(
-                    "Objects of {} '{}' on {} that have the same name as a copied object are dropped first, with their data. This cannot be undone.",
-                    if oracle { "schema" } else { "database" },
-                    self.target_db.trim(),
-                    target.name
-                ));
+                let db = self.target_db.trim();
+                ui.label(if oracle {
+                    tr!("Objects of schema '{db}' on {name} that have the same name as a copied object are dropped first, with their data. This cannot be undone.", db = db, name = target.name)
+                } else {
+                    tr!("Objects of database '{db}' on {name} that have the same name as a copied object are dropped first, with their data. This cannot be undone.", db = db, name = target.name)
+                });
                 if oracle {
-                    ui.label("Foreign keys of other tables that point to a dropped table are removed with it.");
+                    ui.label(tr("Foreign keys of other tables that point to a dropped table are removed with it."));
                 }
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Drop and copy").color(theme::danger())).clicked() {
+                    if ui.button(RichText::new(tr("Drop and copy")).color(theme::danger())).clicked() {
                         decision = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         decision = Some(false);
                     }
                 });

@@ -430,7 +430,7 @@ Features an engine doesn't support are hidden or show a short note, rather than 
 - Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.
 - HTTP proxies for database connections and SSH agent forwarding are not supported.
 - The HTTP tunnel is slower to set up than a direct connection and depends on the web server's limits on PHP processes and request time.
-- Translations: the Copy database / table window is still in English; error messages from SQLvanta's core and from servers are shown in English, text already on screen when the
+- Translations: error messages from SQLvanta's core and from servers are shown in English, text already on screen when the
   language changes (notices, tab names) keeps the old language, and some counted texts have no separate singular form.
 - There is no web or mobile version (the old Flutter client had experimental ones).
 

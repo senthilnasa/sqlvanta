@@ -2,13 +2,15 @@
 //! file copies. The object tree and the dump options are also used by the copy
 //! dialog and the job editor.
 
-use crate::i18n::tr;
+use crate::i18n::{mark, tr};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use egui::RichText;
-use sqlvanta_core::backup::{self, DumpObject, DumpOptions, DumpProgress, DumpStats, RestoreOptions, RestoreProgress, RestoreStats};
+use sqlvanta_core::backup::{
+    self, DumpObject, DumpOptions, DumpPhase, DumpProgress, DumpStats, RestoreOptions, RestoreProgress, RestoreStats,
+};
 use sqlvanta_core::db::meta::{DbObjects, ObjectKind};
 use sqlvanta_core::db::CancelToken;
 use sqlvanta_core::jobs::{BackupTask, DbSelect, Endpoint, Job, Task as JobTask};
@@ -32,6 +34,18 @@ const KINDS: [ObjectKind; 10] = [
     ObjectKind::Synonym,
     ObjectKind::Event,
 ];
+
+/// What a dump is busy with, as shown.
+pub fn phase_name(phase: DumpPhase) -> &'static str {
+    crate::i18n::tr_or(match phase {
+        DumpPhase::Tables => mark("Tables"),
+        DumpPhase::Routines => mark("Routines"),
+        DumpPhase::Views => mark("Views"),
+        DumpPhase::Triggers => mark("Triggers"),
+        DumpPhase::Events => mark("Events"),
+        DumpPhase::Done => mark("Done"),
+    })
+}
 
 // ---------------------------------------------------------------------------
 // Object tree
@@ -130,14 +144,15 @@ impl ObjectTree {
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Filter objects")).desired_width(f32::INFINITY));
         let needle = self.filter.to_lowercase();
         let shown = |n: &str| needle.is_empty() || n.to_lowercase().contains(&needle);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.small_button(tr("Select all")).clicked() {
                 self.items.iter_mut().filter(|i| shown(&i.1)).for_each(|i| i.2 = true);
             }
             if ui.small_button(tr("Deselect all")).clicked() {
                 self.items.iter_mut().filter(|i| shown(&i.1)).for_each(|i| i.2 = false);
             }
-            ui.label(RichText::new(tr!("{ticked} of {count}", ticked = self.ticked(), count = self.items.len())).color(theme::muted(ui)));
+            let count = tr!("{ticked} of {count}", ticked = self.ticked(), count = self.items.len());
+            ui.add(egui::Label::new(RichText::new(count).color(theme::muted(ui))).extend());
         });
         egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
             for kind in KINDS {
@@ -664,7 +679,7 @@ impl BackupTab {
                 Some(p) => {
                     let frac = if p.objects_total > 0 { p.objects_done as f32 / p.objects_total as f32 } else { 0.0 };
                     ui.add(egui::ProgressBar::new(frac).show_percentage());
-                    ui.label(format!("{}: {:?} {}", p.database, p.phase, p.object));
+                    ui.label(format!("{}: {} {}", p.database, phase_name(p.phase), p.object));
                     ui.label(
                         RichText::new(tr!("{rows} rows · {human_bytes}", rows = p.rows, size = human_bytes(p.bytes)))
                             .color(theme::muted(ui)),

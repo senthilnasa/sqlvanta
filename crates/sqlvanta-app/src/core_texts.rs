@@ -118,4 +118,5 @@ pub const CORE_TEXTS: &[&str] = &[
     mark("There is no execution plan for this statement."),
     mark("This is too long for the model's context window. Send less, or choose a model with a longer context."),
     mark("No model is set. Choose one in Preferences, Assistant."),
+    mark("Copying is available for SQL databases only"),
 ];
