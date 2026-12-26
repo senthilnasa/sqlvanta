@@ -1,6 +1,7 @@
 //! Live server dashboard: KPI tiles, time-series charts and the raw status /
 //! variable listings.
 
+use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
@@ -78,7 +79,9 @@ enum PollError {
 
 fn poll_error(e: Error) -> PollError {
     match e {
-        Error::Unsupported { server, what } => PollError::Unsupported(format!("{what} is not supported on {server}")),
+        Error::Unsupported { server, what } => {
+            PollError::Unsupported(tr!("{what} is not supported on {server}", what = what, server = server))
+        }
         other => PollError::Failed(other.to_string()),
     }
 }
@@ -170,19 +173,19 @@ impl DashboardTab {
             ui.label(if info.tls {
                 RichText::new("🔒 TLS").color(theme::success())
             } else {
-                RichText::new("no TLS").color(theme::muted(ui))
+                RichText::new(tr("no TLS")).color(theme::muted(ui))
             });
-            ui.label(RichText::new(format!("user {}", info.current_user)).color(theme::muted(ui)));
+            ui.label(RichText::new(tr!("user {current_user}", current_user = info.current_user)).color(theme::muted(ui)));
         });
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, egui_ctx: &egui::Context) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.view, View::Overview, "Overview");
-            ui.selectable_value(&mut self.view, View::Status, format!("Status ({})", self.raw.len()));
-            ui.selectable_value(&mut self.view, View::Variables, "Server variables");
+            ui.selectable_value(&mut self.view, View::Overview, tr("Overview"));
+            ui.selectable_value(&mut self.view, View::Status, tr!("Status ({count})", count = self.raw.len()));
+            ui.selectable_value(&mut self.view, View::Variables, tr("Server variables"));
             ui.separator();
-            ui.label("Refresh every");
+            ui.label(tr("Refresh every"));
             egui::ComboBox::from_id_salt(("dash-interval", self.id)).selected_text(format!("{} s", self.interval)).width(60.0).show_ui(
                 ui,
                 |ui| {
@@ -191,14 +194,14 @@ impl DashboardTab {
                     }
                 },
             );
-            let label = if self.paused { "▶ Resume" } else { "⏸ Pause" };
+            let label = if self.paused { tr("▶ Resume") } else { tr("⏸ Pause") };
             if ui.add_enabled(self.unsupported.is_none(), egui::Button::new(label)).clicked() {
                 self.paused = !self.paused;
             }
-            if ui.add_enabled(!self.poll.is_running() && self.unsupported.is_none(), egui::Button::new("↻ Now")).clicked() {
+            if ui.add_enabled(!self.poll.is_running() && self.unsupported.is_none(), egui::Button::new(tr("↻ Now"))).clicked() {
                 self.start_poll(egui_ctx);
             }
-            if ui.button("Clear history").clicked() {
+            if ui.button(tr("Clear history")).clicked() {
                 self.sampler.reset();
             }
             if self.poll.is_running() {
@@ -211,11 +214,11 @@ impl DashboardTab {
         let latest = &self.sampler.latest;
         if latest.is_empty() {
             ui.add_space(12.0);
-            ui.label(RichText::new("Waiting for the first sample…").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Waiting for the first sample…")).color(theme::muted(ui)));
             return;
         }
         if let Some((_, note)) = self.raw.iter().find(|(k, _)| k == NOTE) {
-            ui.label(RichText::new(note).color(theme::warning()));
+            ui.label(RichText::new(crate::i18n::tr_or(note)).color(theme::warning()));
         }
         // Measure before drawing: anything that overflows widens the Ui.
         let full_width = ui.available_width();
@@ -287,12 +290,12 @@ impl DashboardTab {
         ui.horizontal(|ui| {
             // Only MySQL and MariaDB keep the two apart.
             if self.server.session.kind() == EngineKind::MySql {
-                ui.selectable_value(&mut self.var_global, true, "Global");
-                ui.selectable_value(&mut self.var_global, false, "Session");
+                ui.selectable_value(&mut self.var_global, true, tr("Global"));
+                ui.selectable_value(&mut self.var_global, false, tr("Session"));
             } else {
-                ui.label(RichText::new("Read only").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Read only")).color(theme::muted(ui)));
             }
-            if ui.button("↻ Reload").clicked() || self.var_global != self.vars_for_global {
+            if ui.button(tr("↻ Reload")).clicked() || self.var_global != self.vars_for_global {
                 self.start_vars(egui_ctx);
             }
             if self.vars_task.is_running() {
@@ -315,17 +318,17 @@ impl DashboardTab {
 fn pairs_grid(ui: &mut egui::Ui, salt: &str, pairs: &[(String, String)], filter: &mut String) {
     ui.horizontal(|ui| {
         ui.label("🔍");
-        ui.add(egui::TextEdit::singleline(filter).hint_text("Filter by name or value").desired_width(260.0));
+        ui.add(egui::TextEdit::singleline(filter).hint_text(tr("Filter by name or value")).desired_width(260.0));
         if ui.button("✖").clicked() {
             filter.clear();
         }
     });
     let shown = filter_pairs(pairs, filter);
-    ui.label(RichText::new(format!("{} of {}", shown.len(), pairs.len())).small().color(theme::muted(ui)));
+    ui.label(RichText::new(tr!("{count} of {count2}", count = shown.len(), count2 = pairs.len())).small().color(theme::muted(ui)));
     egui::ScrollArea::both().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new(("pairs", salt)).striped(true).num_columns(2).min_col_width(240.0).show(ui, |ui| {
-            ui.strong("Name");
-            ui.strong("Value");
+            ui.strong(tr("Name"));
+            ui.strong(tr("Value"));
             ui.end_row();
             for (k, v) in shown {
                 ui.label(RichText::new(k).monospace());
@@ -355,8 +358,11 @@ fn tile(ui: &mut egui::Ui, m: &Metric, width: f32) {
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(inner);
-            ui.label(RichText::new(&m.name).small().color(theme::muted(ui)));
-            ui.label(RichText::new(m.display()).size(20.0).strong());
+            // The value goes below a name that leaves it no room.
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(crate::i18n::tr_or(&m.name)).small().color(theme::muted(ui)));
+                ui.add(egui::Label::new(RichText::new(m.display()).size(20.0).strong()).extend());
+            });
         });
 }
 
@@ -441,7 +447,7 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
     painter.text(
         rect.left_top() + egui::vec2(8.0, 6.0),
         egui::Align2::LEFT_TOP,
-        name,
+        crate::i18n::tr_or(name),
         egui::FontId::proportional(12.0),
         ui.visuals().text_color(),
     );
@@ -494,7 +500,7 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
 
 impl TabView for DashboardTab {
     fn title(&self) -> String {
-        "Dashboard".into()
+        tr("Dashboard").into()
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Chart
@@ -522,12 +528,12 @@ impl TabView for DashboardTab {
         ui.separator();
         if let Some(m) = &self.unsupported {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("The dashboard is not available: {m}.")).color(theme::warning()));
+            ui.label(RichText::new(tr!("The dashboard is not available: {m}.", m = m)).color(theme::warning()));
             return;
         }
         self.controls(ui, &egui_ctx);
         if let Some(e) = &self.error {
-            ui.colored_label(theme::danger(), format!("Last poll failed: {e}"));
+            ui.colored_label(theme::danger(), tr!("Last poll failed: {e}", e = e));
         }
         ui.separator();
         match self.view {

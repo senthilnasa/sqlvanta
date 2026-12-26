@@ -1,5 +1,6 @@
 //! Where imported rows come from, and reading them in the background.
 
+use crate::i18n::tr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -63,7 +64,7 @@ fn odbc_sql(from: &OdbcRef, where_clause: &str, query: &str) -> Result<String, S
     if !query.trim().is_empty() {
         return Ok(query.trim().to_string());
     }
-    let (source, table) = from.table.as_ref().ok_or("No table chosen")?;
+    let (source, table) = from.table.as_ref().ok_or(tr("No table chosen"))?;
     let mut sql = format!("SELECT * FROM {}", source.table_sql(table));
     if !where_clause.trim().is_empty() {
         sql.push_str(&format!(" WHERE {}", where_clause.trim()));
@@ -92,7 +93,7 @@ pub async fn open(spec: &SourceSpec) -> Result<(Vec<String>, RowSource), String>
             sqlvanta_core::io::odbc::stream(from.connection.clone(), sql).await.map_err(e)
         }
         #[cfg(not(windows))]
-        SourceSpec::Odbc { .. } => Err("ODBC sources are available on Windows".into()),
+        SourceSpec::Odbc { .. } => Err(tr("ODBC sources are available on Windows").into()),
     }
 }
 

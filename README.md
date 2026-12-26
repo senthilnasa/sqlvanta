@@ -119,6 +119,9 @@ starts in well under a second.
 **Interface**
 - The classic three-pane layout of SQLyog: menus, toolbar, object browser on the left, editor above the results, with the same function keys.
 - Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).
+- Interface in English, Spanish, French, German, Portuguese (Brazil), Hindi or Tamil: it follows the system language, or
+  choose one under Preferences → Fonts & colours → Language. It changes at once. The translations have not been reviewed by
+  native speakers yet; [corrections are welcome](CONTRIBUTING.md#translating).
 - Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, tunnel and read-only state.
 - A popup when a newer version is out, with the right download for your system. It asks GitHub for the latest release at start and once a day, and sends nothing about you; turn it off in the popup or in Tools > Preferences > Others.
 
@@ -421,6 +424,8 @@ Features an engine doesn't support are hidden or show a short note, rather than 
 - Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.
 - HTTP proxies for database connections and SSH agent forwarding are not supported.
 - The HTTP tunnel is slower to set up than a direct connection and depends on the web server's limits on PHP processes and request time.
+- Translations: the Copy database / table window is still in English; error messages from SQLvanta's core and from servers are shown in English, text already on screen when the
+  language changes (notices, tab names) keeps the old language, and some counted texts have no separate singular form.
 - There is no web or mobile version (the old Flutter client had experimental ones).
 
 ## Contributing

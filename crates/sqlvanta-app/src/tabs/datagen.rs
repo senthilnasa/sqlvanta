@@ -1,6 +1,7 @@
 //! Test-data generator: choose a generator per column, preview rows and
 //! insert them in batches (or export them as an SQL script).
 
+use crate::i18n::{mark, tr};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -187,44 +188,44 @@ enum Kind {
 }
 
 const KINDS: [(Kind, &str); 38] = [
-    (Kind::Skip, "Skip (not inserted)"),
+    (Kind::Skip, mark("Skip (not inserted)")),
     (Kind::Null, "NULL"),
-    (Kind::Constant, "Constant"),
-    (Kind::Sequence, "Sequence"),
-    (Kind::RandomInt, "Random integer"),
-    (Kind::Decimal, "Decimal"),
-    (Kind::Float, "Float"),
-    (Kind::Boolean, "Boolean"),
-    (Kind::FromList, "Pick from list"),
-    (Kind::Pattern, "Pattern"),
-    (Kind::ForeignKey, "Foreign key value"),
-    (Kind::Email, "Email"),
-    (Kind::Username, "Username"),
-    (Kind::FirstName, "First name"),
-    (Kind::LastName, "Last name"),
-    (Kind::FullName, "Full name"),
-    (Kind::Phone, "Phone"),
-    (Kind::City, "City"),
-    (Kind::Country, "Country"),
-    (Kind::State, "State"),
-    (Kind::Zip, "ZIP code"),
-    (Kind::Address, "Address"),
-    (Kind::Company, "Company"),
+    (Kind::Constant, mark("Constant")),
+    (Kind::Sequence, mark("Sequence")),
+    (Kind::RandomInt, mark("Random integer")),
+    (Kind::Decimal, mark("Decimal")),
+    (Kind::Float, mark("Float")),
+    (Kind::Boolean, mark("Boolean")),
+    (Kind::FromList, mark("Pick from list")),
+    (Kind::Pattern, mark("Pattern")),
+    (Kind::ForeignKey, mark("Foreign key value")),
+    (Kind::Email, mark("Email")),
+    (Kind::Username, mark("Username")),
+    (Kind::FirstName, mark("First name")),
+    (Kind::LastName, mark("Last name")),
+    (Kind::FullName, mark("Full name")),
+    (Kind::Phone, mark("Phone")),
+    (Kind::City, mark("City")),
+    (Kind::Country, mark("Country")),
+    (Kind::State, mark("State")),
+    (Kind::Zip, mark("ZIP code")),
+    (Kind::Address, mark("Address")),
+    (Kind::Company, mark("Company")),
     (Kind::Url, "URL"),
     (Kind::Uuid, "UUID"),
-    (Kind::Ip, "IP address"),
-    (Kind::Words, "Words"),
-    (Kind::Text, "Text"),
-    (Kind::RandomString, "Random string"),
-    (Kind::HexString, "Hex string"),
-    (Kind::Date, "Date"),
-    (Kind::DateTime, "Date and time"),
-    (Kind::Time, "Time"),
-    (Kind::Year, "Year"),
+    (Kind::Ip, mark("IP address")),
+    (Kind::Words, mark("Words")),
+    (Kind::Text, mark("Text")),
+    (Kind::RandomString, mark("Random string")),
+    (Kind::HexString, mark("Hex string")),
+    (Kind::Date, mark("Date")),
+    (Kind::DateTime, mark("Date and time")),
+    (Kind::Time, mark("Time")),
+    (Kind::Year, mark("Year")),
     (Kind::Json, "JSON"),
-    (Kind::EnumMember, "Enum member"),
-    (Kind::SetMembers, "Set members"),
-    (Kind::Bytes, "Random bytes"),
+    (Kind::EnumMember, mark("Enum member")),
+    (Kind::SetMembers, mark("Set members")),
+    (Kind::Bytes, mark("Random bytes")),
 ];
 
 fn kind_of(g: &Generator) -> Kind {
@@ -472,7 +473,7 @@ impl DataGenTab {
             let mut start = 0usize;
             while start < total {
                 if stop.load(Ordering::SeqCst) {
-                    return Err((done, "Cancelled".to_string()));
+                    return Err((done, tr("Cancelled").to_string()));
                 }
                 let n = batch.min(total - start);
                 let rows = generate_rows_from(&plan, start, n);
@@ -565,29 +566,29 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
     match g {
         Generator::Constant(s) => ch |= ui.add(egui::TextEdit::singleline(s).desired_width(160.0)).changed(),
         Generator::Sequence { start, step } => {
-            ui.label("start");
+            ui.label(tr("start"));
             ch |= drag_i64(ui, start);
-            ui.label("step");
+            ui.label(tr("step"));
             ch |= drag_i64(ui, step);
         }
         Generator::RandomInt { min, max } => {
-            ui.label("min");
+            ui.label(tr("min"));
             ch |= drag_i64(ui, min);
-            ui.label("max");
+            ui.label(tr("max"));
             ch |= drag_i64(ui, max);
         }
         Generator::Decimal { min, max, scale } => {
-            ui.label("min");
+            ui.label(tr("min"));
             ch |= drag_f64(ui, min);
-            ui.label("max");
+            ui.label(tr("max"));
             ch |= drag_f64(ui, max);
-            ui.label("scale");
+            ui.label(tr("scale"));
             ch |= ui.add(egui::DragValue::new(scale).range(0..=12)).changed();
         }
         Generator::Float { min, max } => {
-            ui.label("min");
+            ui.label(tr("min"));
             ch |= drag_f64(ui, min);
-            ui.label("max");
+            ui.label(tr("max"));
             ch |= drag_f64(ui, max);
         }
         Generator::FromList(v) | Generator::EnumMember(v) | Generator::SetMembers(v) => {
@@ -599,30 +600,30 @@ fn params_ui(ui: &mut egui::Ui, bufs: &mut HashMap<(String, &'static str), Strin
         Generator::Pattern(p) => {
             ch |= ui
                 .add(egui::TextEdit::singleline(p).desired_width(160.0))
-                .on_hover_text("# digit, A upper, a lower, * letter/digit, \\x literal")
+                .on_hover_text(tr("# digit, A upper, a lower, * letter/digit, \\x literal"))
                 .changed();
         }
         Generator::ForeignKey(v) => {
-            ui.label(RichText::new(format!("{} parent values", v.len())).color(if v.is_empty() {
+            ui.label(RichText::new(tr!("{count} parent values", count = v.len())).color(if v.is_empty() {
                 theme::warning()
             } else {
                 theme::muted(ui)
             }));
         }
         Generator::Text { min_words, max_words } => {
-            ui.label("words");
+            ui.label(tr("words"));
             ch |= drag_u32(ui, min_words);
             ui.label("–");
             ch |= drag_u32(ui, max_words);
         }
         Generator::RandomString { min, max } => {
-            ui.label("length");
+            ui.label(tr("length"));
             ch |= drag_u32(ui, min);
             ui.label("–");
             ch |= drag_u32(ui, max);
         }
         Generator::HexString { len } | Generator::Bytes { len } => {
-            ui.label("length");
+            ui.label(tr("length"));
             ch |= drag_u32(ui, len);
         }
         Generator::Date { from, to } => {
@@ -671,7 +672,7 @@ fn plan_table(
     let mut changed = false;
     egui::ScrollArea::both().id_salt(("dg-plan", id)).max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new(("dg-grid", id)).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
-            for h in ["Column", "Type", "Generator", "Parameters", "NULL %"] {
+            for h in [tr("Column"), tr("Type"), tr("Generator"), tr("Parameters"), tr("NULL %")] {
                 ui.strong(h);
             }
             ui.end_row();
@@ -686,11 +687,11 @@ fn plan_table(
                 let mut kind = kind_of(&inner);
                 let mut col_changed = false;
                 egui::ComboBox::from_id_salt(("dg-kind", id, &c.name))
-                    .selected_text(KINDS.iter().find(|(k, _)| *k == kind).map(|(_, l)| *l).unwrap_or("?"))
+                    .selected_text(KINDS.iter().find(|(k, _)| *k == kind).map(|(_, l)| tr(l)).unwrap_or("?"))
                     .width(170.0)
                     .show_ui(ui, |ui| {
                         for (k, label) in KINDS.iter() {
-                            if ui.selectable_value(&mut kind, *k, *label).clicked() {
+                            if ui.selectable_value(&mut kind, *k, tr(label)).clicked() {
                                 col_changed = true;
                             }
                         }
@@ -723,7 +724,7 @@ fn plan_table(
 
 impl TabView for DataGenTab {
     fn title(&self) -> String {
-        format!("Test data: {}", self.table)
+        tr!("Test data: {table}", table = self.table)
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::RowCopy
@@ -756,14 +757,14 @@ impl TabView for DataGenTab {
             let progress = self.progress.load(Ordering::SeqCst);
             ctx.push(Action::Refresh { server: self.server.id, database: Some(self.database.clone()) });
             match r {
-                Ok(n) => ctx.toasts.success(format!("Inserted {n} rows into {}", self.table)),
-                Err((n, e)) => ctx.toasts.error(format!("Stopped after {} rows: {e}", n.max(progress))),
+                Ok(n) => ctx.toasts.success(tr!("Inserted {n} rows into {table}", n = n, table = self.table)),
+                Err((n, e)) => ctx.toasts.error(tr!("Stopped after {max} rows: {e}", max = n.max(progress), e = e)),
             }
         }
         if let Some(r) = self.save_task.take() {
             match r {
-                Ok(p) => ctx.toasts.success(format!("Saved {p}")),
-                Err(e) => ctx.toasts.error(format!("Cannot save script: {e}")),
+                Ok(p) => ctx.toasts.success(tr!("Saved {p}", p = p)),
+                Err(e) => ctx.toasts.error(tr!("Cannot save script: {e}", e = e)),
             }
         }
 
@@ -778,43 +779,43 @@ impl TabView for DataGenTab {
         });
         if let Some(e) = &self.error {
             ui.colored_label(theme::danger(), e);
-            if ui.button("Retry").clicked() {
+            if ui.button(tr("Retry")).clicked() {
                 self.error = None;
             }
             return;
         }
         if self.plan.is_none() {
-            ui.label("Loading columns…");
+            ui.label(tr("Loading columns…"));
             return;
         }
 
         // Settings.
         let mut regenerate = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label("Rows");
+            ui.label(tr("Rows"));
             ui.add_enabled(!inserting, egui::DragValue::new(&mut self.rows).range(1..=10_000_000).speed(10.0));
-            ui.label("Seed");
+            ui.label(tr("Seed"));
             if ui.add_enabled(!inserting, egui::DragValue::new(&mut self.seed)).changed() {
                 if let Some(p) = self.plan.as_mut() {
                     p.seed = self.seed;
                 }
                 self.preview_dirty = true;
             }
-            if ui.add_enabled(!inserting, egui::Button::new("🎲")).on_hover_text("New random seed").clicked() {
+            if ui.add_enabled(!inserting, egui::Button::new("🎲")).on_hover_text(tr("New random seed")).clicked() {
                 self.seed = (chrono::Utc::now().timestamp_millis() as u64) % 1_000_000;
                 if let Some(p) = self.plan.as_mut() {
                     p.seed = self.seed;
                 }
                 self.preview_dirty = true;
             }
-            ui.label("Batch");
+            ui.label(tr("Batch"));
             ui.add_enabled(!inserting, egui::DragValue::new(&mut self.batch).range(1..=5000));
             ui.separator();
-            ui.label("NULL share");
+            ui.label(tr("NULL share"));
             ui.add_enabled(!inserting, egui::DragValue::new(&mut self.null_ratio).range(0.0..=0.9).speed(0.01));
             regenerate = ui
-                .add_enabled(!inserting, egui::Button::new("↺ Re-infer generators"))
-                .on_hover_text("Discard changes and choose generators from column names and types")
+                .add_enabled(!inserting, egui::Button::new(tr("↺ Re-infer generators")))
+                .on_hover_text(tr("Discard changes and choose generators from column names and types"))
                 .clicked();
         });
         if regenerate {
@@ -836,12 +837,12 @@ impl TabView for DataGenTab {
         }
         if self.loaded.as_ref().map(|l| l.fks.iter().any(|f| f.columns.len() > 1)).unwrap_or(false) {
             ui.label(
-                RichText::new("⚠ Composite foreign keys are filled per column; combinations may not exist in the parent table.")
+                RichText::new(tr("⚠ Composite foreign keys are filled per column; combinations may not exist in the parent table."))
                     .color(theme::warning()),
             );
         }
         if plan.active().next().is_none() {
-            ui.label(RichText::new("Every column is skipped; nothing would be inserted.").color(theme::warning()));
+            ui.label(RichText::new(tr("Every column is skipped; nothing would be inserted.")).color(theme::warning()));
         }
 
         // Actions.
@@ -851,26 +852,28 @@ impl TabView for DataGenTab {
         let mut save = false;
         ui.horizontal(|ui| {
             let can_insert = !read_only && !inserting && has_active;
-            let btn = ui
-                .add_enabled(can_insert, egui::Button::new(RichText::new(format!("▶ Insert {} rows", self.rows)).color(theme::success())));
+            let btn = ui.add_enabled(
+                can_insert,
+                egui::Button::new(RichText::new(tr!("▶ Insert {rows} rows", rows = self.rows)).color(theme::success())),
+            );
             if read_only {
-                btn.on_disabled_hover_text("This connection is read-only");
-                ui.label(RichText::new("READ-ONLY connection: inserting is disabled").color(theme::warning()));
+                btn.on_disabled_hover_text(tr("This connection is read-only"));
+                ui.label(RichText::new(tr("READ-ONLY connection: inserting is disabled")).color(theme::warning()));
             } else if btn.clicked() {
                 self.confirm = true;
             }
             if ui
-                .add_enabled(has_active, egui::Button::new("📋 Copy as SQL"))
-                .on_hover_text(format!("Literal INSERT statements (up to {COPY_LIMIT} rows)"))
+                .add_enabled(has_active, egui::Button::new(tr("📋 Copy as SQL")))
+                .on_hover_text(tr!("Literal INSERT statements (up to {COPY_LIMIT} rows)", COPY_LIMIT = COPY_LIMIT))
                 .clicked()
             {
                 if self.rows > COPY_LIMIT {
-                    ctx.toasts.warn(format!("Too many rows to copy ({}); use Save SQL", self.rows));
+                    ctx.toasts.warn(tr!("Too many rows to copy ({rows}); use Save SQL", rows = self.rows));
                 } else {
                     copy = true;
                 }
             }
-            if ui.add_enabled(!self.save_task.is_running() && has_active, egui::Button::new("💾 Save SQL…")).clicked() {
+            if ui.add_enabled(!self.save_task.is_running() && has_active, egui::Button::new(tr("💾 Save SQL…"))).clicked() {
                 save = true;
             }
             if self.save_task.is_running() {
@@ -881,7 +884,7 @@ impl TabView for DataGenTab {
         if copy {
             let text = self.script_for(self.rows);
             egui_ctx.copy_text(text);
-            ctx.toasts.success("SQL copied to the clipboard");
+            ctx.toasts.success(tr("SQL copied to the clipboard"));
         }
 
         if inserting {
@@ -889,7 +892,7 @@ impl TabView for DataGenTab {
             let frac = if self.total == 0 { 0.0 } else { done as f32 / self.total as f32 };
             ui.horizontal(|ui| {
                 ui.add(egui::ProgressBar::new(frac).text(format!("{done} / {}", self.total)).desired_width(320.0));
-                if ui.button("⏹ Cancel").clicked() {
+                if ui.button(tr("⏹ Cancel")).clicked() {
                     self.stop.store(true, Ordering::SeqCst);
                 }
             });
@@ -898,7 +901,7 @@ impl TabView for DataGenTab {
 
         // Preview.
         ui.separator();
-        ui.label(RichText::new(format!("Preview (first {PREVIEW_ROWS} rows)")).strong());
+        ui.label(RichText::new(tr!("Preview (first {PREVIEW_ROWS} rows)", PREVIEW_ROWS = PREVIEW_ROWS)).strong());
         if self.preview_dirty || self.preview.is_none() {
             self.preview = Some(preview_set(plan, PREVIEW_ROWS));
             self.grid = GridState::default();
@@ -912,16 +915,22 @@ impl TabView for DataGenTab {
             let mut go = false;
             let mut cancel = false;
             egui::Modal::new(egui::Id::unique(self.id).with("dg-confirm")).show(&egui_ctx, |ui| {
-                ui.heading("Insert test data");
-                ui.label(format!("Insert {} generated rows into {}.{} on {}?", self.rows, self.database, self.table, self.server.name));
+                ui.heading(tr("Insert test data"));
+                ui.label(tr!(
+                    "Insert {rows} generated rows into {database}.{table} on {name}?",
+                    rows = self.rows,
+                    database = self.database,
+                    table = self.table,
+                    name = self.server.name
+                ));
                 ui.label(
-                    RichText::new("Rows are inserted in batches; batches already committed are not rolled back on cancel or error.")
+                    RichText::new(tr("Rows are inserted in batches; batches already committed are not rolled back on cancel or error."))
                         .small()
                         .color(theme::muted(ui)),
                 );
                 ui.horizontal(|ui| {
-                    go = ui.button(RichText::new("Insert").color(theme::success())).clicked();
-                    cancel = ui.button("Cancel").clicked();
+                    go = ui.button(RichText::new(tr("Insert")).color(theme::success())).clicked();
+                    cancel = ui.button(tr("Cancel")).clicked();
                 });
             });
             if go {

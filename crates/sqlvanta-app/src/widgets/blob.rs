@@ -2,6 +2,7 @@
 //! with find, word wrap, load from file and save to file. OK writes the value
 //! back into the pending edits.
 
+use crate::i18n::tr;
 use std::path::PathBuf;
 
 use egui::text::{CCursor, CCursorRange, LayoutJob};
@@ -89,7 +90,7 @@ pub fn hex_dump(b: &[u8], offset: usize) -> String {
 
 /// `(valid, message)` for the JSON button.
 fn check_json(s: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_str(s).map_err(|e| format!("Not valid JSON: {e}"))
+    serde_json::from_str(s).map_err(|e| tr!("Not valid JSON: {e}", e = e))
 }
 
 /// Character range of the next case-insensitive match after `from`, wrapping.
@@ -204,7 +205,7 @@ impl Viewer {
                 self.focus_text = true;
                 self.status.clear();
             }
-            None => self.status = "Not found".into(),
+            None => self.status = tr("Not found").into(),
         }
     }
 
@@ -215,7 +216,7 @@ impl Viewer {
         } else if self.binary {
             Ok(Cell::Bytes(self.bytes.clone()))
         } else {
-            String::from_utf8(self.bytes.clone()).map(Cell::Text).map_err(|_| "This is not text, so a text column cannot store it.")
+            String::from_utf8(self.bytes.clone()).map(Cell::Text).map_err(|_| tr("This is not text, so a text column cannot store it."))
         }
     }
 
@@ -223,7 +224,7 @@ impl Viewer {
         if let Some(r) = self.load.take() {
             match r {
                 Ok(b) => {
-                    self.status = format!("Loaded {} bytes", b.len());
+                    self.status = tr!("Loaded {count} bytes", count = b.len());
                     self.set_bytes(b);
                     self.null = false;
                     self.dirty = true;
@@ -233,7 +234,7 @@ impl Viewer {
         }
         if let Some(r) = self.save.take() {
             self.status = match r {
-                Ok(p) => format!("Saved to {}", p.display()),
+                Ok(p) => tr!("Saved to {path}", path = p.display()),
                 Err(e) => e,
             };
         }
@@ -261,12 +262,12 @@ impl Viewer {
         }
         if self.confirm_close {
             egui::Modal::new(egui::Id::unique("viewer-discard")).show(ctx, |ui| {
-                ui.label("The value was changed. Close without keeping the changes?");
+                ui.label(tr("The value was changed. Close without keeping the changes?"));
                 ui.horizontal(|ui| {
-                    if ui.button("Discard changes").clicked() {
+                    if ui.button(tr("Discard changes")).clicked() {
                         out = ViewerResult::Close;
                     }
-                    if ui.button("Keep editing").clicked() {
+                    if ui.button(tr("Keep editing")).clicked() {
                         self.confirm_close = false;
                     }
                 });
@@ -279,25 +280,25 @@ impl Viewer {
         let kind = image_kind(&self.bytes);
         ui.horizontal(|ui| {
             for (tab, label, on) in
-                [(Tab::Text, "Text", self.text.is_some()), (Tab::Image, "Image", kind.is_some()), (Tab::Hex, "Hex", true)]
+                [(Tab::Text, tr("Text"), self.text.is_some()), (Tab::Image, tr("Image"), kind.is_some()), (Tab::Hex, tr("Hex"), true)]
             {
                 if ui.add_enabled(on, egui::Button::selectable(self.tab == tab, label)).clicked() {
                     self.tab = tab;
                 }
             }
             ui.separator();
-            if ui.add_enabled(self.editable, egui::Button::new("Load from file…")).clicked() {
+            if ui.add_enabled(self.editable, egui::Button::new(tr("Load from file…"))).clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_file() {
                     self.load = runtime::spawn(ui.ctx(), async move {
                         let size = tokio::fs::metadata(&p).await.map_err(|e| e.to_string())?.len();
                         if size > MAX_FILE {
-                            return Err("The file is larger than 64 MB.".to_string());
+                            return Err(tr("The file is larger than 64 MB.").to_string());
                         }
                         tokio::fs::read(&p).await.map_err(|e| e.to_string())
                     });
                 }
             }
-            if ui.add_enabled(!self.null, egui::Button::new("Save to file…")).clicked() {
+            if ui.add_enabled(!self.null, egui::Button::new(tr("Save to file…"))).clicked() {
                 let ext = match kind {
                     Some("PNG") => "png",
                     Some("JPEG") => "jpg",
@@ -311,7 +312,7 @@ impl Viewer {
                         runtime::spawn(ui.ctx(), async move { tokio::fs::write(&p, bytes).await.map(|_| p).map_err(|e| e.to_string()) });
                 }
             }
-            if ui.button("Copy").clicked() {
+            if ui.button(tr("Copy")).clicked() {
                 let text = self.text.clone().unwrap_or_else(|| super::cells::hex_literal(&self.bytes));
                 ui.ctx().copy_text(text);
             }
@@ -332,7 +333,7 @@ impl Viewer {
         ui.separator();
         ui.horizontal(|ui| {
             if self.editable {
-                if ui.add_enabled(self.dirty, egui::Button::new("OK")).on_hover_text("Keep the value; Save writes it").clicked() {
+                if ui.add_enabled(self.dirty, egui::Button::new("OK")).on_hover_text(tr("Keep the value; Save writes it")).clicked() {
                     match self.value() {
                         Ok(v) => *out = ViewerResult::Write(v),
                         Err(e) => self.status = e.into(),
@@ -342,14 +343,14 @@ impl Viewer {
                     self.dirty = true;
                 }
             }
-            if ui.button(if self.editable { "Cancel" } else { "Close" }).clicked() {
+            if ui.button(if self.editable { tr("Cancel") } else { tr("Close") }).clicked() {
                 if self.dirty {
                     self.confirm_close = true;
                 } else {
                     *out = ViewerResult::Close;
                 }
             }
-            let size = if self.null { "NULL".to_string() } else { format!("{} bytes", self.bytes.len()) };
+            let size = if self.null { "NULL".to_string() } else { tr!("{count} bytes", count = self.bytes.len()) };
             ui.label(RichText::new(format!("{size}  {}", self.status)).color(theme::muted(ui)));
         });
     }
@@ -357,10 +358,10 @@ impl Viewer {
     fn text_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let mut wrap = prefs::get(|p| p.wrap);
-            if ui.checkbox(&mut wrap, "Word wrap").changed() {
+            if ui.checkbox(&mut wrap, tr("Word wrap")).changed() {
                 prefs::update(|p| p.wrap = wrap);
             }
-            if ui.button("Format JSON").clicked() {
+            if ui.button(tr("Format JSON")).clicked() {
                 let before = self.bytes.clone();
                 match self.text.as_deref().map(check_json) {
                     Some(Ok(_)) => self.format_json(),
@@ -369,32 +370,32 @@ impl Viewer {
                 }
                 self.dirty |= self.editable && before != self.bytes;
             }
-            if ui.button("Validate JSON").clicked() {
+            if ui.button(tr("Validate JSON")).clicked() {
                 self.status = match self.text.as_deref().map(check_json) {
-                    Some(Ok(_)) => "Valid JSON".into(),
+                    Some(Ok(_)) => tr("Valid JSON").into(),
                     Some(Err(e)) => e,
                     None => String::new(),
                 };
             }
             let mut auto = prefs::get(|p| p.format_json);
-            if ui.checkbox(&mut auto, "Format JSON on open").changed() {
+            if ui.checkbox(&mut auto, tr("Format JSON on open")).changed() {
                 prefs::update(|p| p.format_json = auto);
             }
-            if ui.button("Find").on_hover_text(crate::icons::keys("Ctrl+F, then Enter or F3")).clicked() {
+            if ui.button(tr("Find")).on_hover_text(crate::icons::keys("Ctrl+F, then Enter or F3")).clicked() {
                 self.find(false);
             }
         });
         if let Some(mut needle) = self.find.take() {
             let (mut next, mut close) = (false, false);
             ui.horizontal(|ui| {
-                ui.label("Find");
+                ui.label(tr("Find"));
                 let r = ui.add(egui::TextEdit::singleline(&mut needle).desired_width(200.0));
                 if std::mem::take(&mut self.focus_find) {
                     r.request_focus();
                 }
                 next |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                next |= ui.button("Find next").clicked();
-                close = ui.button("Close").clicked();
+                next |= ui.button(tr("Find next")).clicked();
+                close = ui.button(tr("Close")).clicked();
             });
             self.find = (!close).then_some(needle);
             if next {
@@ -405,7 +406,7 @@ impl Viewer {
 
     fn text_tab(&mut self, ui: &mut egui::Ui, height: f32) {
         let Some(text) = &mut self.text else {
-            ui.label("Not text. See the Hex tab.");
+            ui.label(tr("Not text. See the Hex tab."));
             return;
         };
         let wrap = prefs::get(|p| p.wrap);
@@ -463,12 +464,12 @@ impl Viewer {
             Ok(t) => {
                 egui::ScrollArea::both().id_salt("value-image").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                     let [w, h] = t.resolution();
-                    ui.label(format!("{} {w} x {h}", image_kind(bytes).unwrap_or("Image")));
+                    ui.label(format!("{} {w} x {h}", image_kind(bytes).unwrap_or(tr("Image"))));
                     ui.add(egui::Image::new(&*t).max_size(egui::vec2(ui.available_width(), height - 24.0)));
                 });
             }
             Err(e) => {
-                ui.colored_label(theme::danger(), format!("The image cannot be read: {e}"));
+                ui.colored_label(theme::danger(), tr!("The image cannot be read: {e}", e = e));
             }
         }
     }
@@ -481,7 +482,7 @@ impl Viewer {
                 if ui.add_enabled(self.hex_page > 0, egui::Button::new("◀")).clicked() {
                     self.hex_page -= 1;
                 }
-                ui.label(format!("Page {} of {pages}", self.hex_page + 1));
+                ui.label(tr!("Page {hex_page} of {pages}", hex_page = self.hex_page + 1, pages = pages));
                 if ui.add_enabled(self.hex_page + 1 < pages, egui::Button::new("▶")).clicked() {
                     self.hex_page += 1;
                 }

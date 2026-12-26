@@ -9,6 +9,7 @@ mod print;
 mod relate;
 pub mod svg;
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -125,7 +126,7 @@ impl ErNode {
     }
     fn title(&self) -> String {
         if self.is_view {
-            format!("{} (view)", self.key.table)
+            tr!("{table} (view)", table = self.key.table)
         } else {
             self.key.table.clone()
         }
@@ -307,11 +308,11 @@ const ICONS_W: f32 = 70.0;
 /// Icons on a table's header, right to left: what they are, their tooltip and
 /// the designer page they open (`None` shows or hides the column types).
 fn header_icons(view: bool) -> Vec<(Icon, &'static str, Option<DesignerPage>)> {
-    let mut v = vec![(Icon::Text, "Names only, or names and types", None)];
+    let mut v = vec![(Icon::Text, tr("Names only, or names and types"), None)];
     if !view {
-        v.push((Icon::TableKey, "Foreign keys", Some(DesignerPage::ForeignKeys)));
-        v.push((Icon::Index, "Indexes", Some(DesignerPage::Indexes)));
-        v.push((Icon::TableEdit, "Alter table", Some(DesignerPage::Columns)));
+        v.push((Icon::TableKey, tr("Foreign keys"), Some(DesignerPage::ForeignKeys)));
+        v.push((Icon::Index, tr("Indexes"), Some(DesignerPage::Indexes)));
+        v.push((Icon::TableEdit, tr("Alter table"), Some(DesignerPage::Columns)));
     }
     v
 }
@@ -574,7 +575,7 @@ impl ErTab {
         let mut placed_any = false;
         for p in pend {
             let Some(h) = self.handle(ctx, p.server) else {
-                ctx.toasts.warn("A server of the diagram is not connected");
+                ctx.toasts.warn(tr("A server of the diagram is not connected"));
                 continue;
             };
             let Some(data) = self.store.get(&(p.server, p.db.clone())) else {
@@ -583,7 +584,7 @@ impl ErTab {
                 continue;
             };
             if let Some(e) = &data.error {
-                ctx.toasts.error(format!("Could not load {}: {e}", p.db));
+                ctx.toasts.error(tr!("Could not load {db}: {e}", db = p.db, e = e));
                 continue;
             }
             let tables: Vec<String> = match &p.tables {
@@ -781,8 +782,8 @@ impl ErTab {
         let doc = svg::render(&self.scene(ctx.dark));
         if let Some(p) = crate::devshot::save_dialog(rfd::FileDialog::new().add_filter("SVG", &["svg"]), "diagram.svg") {
             match std::fs::write(&p, doc) {
-                Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
-                Err(e) => ctx.toasts.error(format!("Could not save SVG: {e}")),
+                Ok(()) => ctx.toasts.success(tr!("Saved {path}", path = p.display())),
+                Err(e) => ctx.toasts.error(tr!("Could not save SVG: {e}", e = e)),
             }
         }
     }
@@ -822,7 +823,7 @@ impl ErTab {
         let path = match self.file_path.clone().filter(|_| !choose) {
             Some(p) => p,
             None => {
-                let dialog = rfd::FileDialog::new().add_filter("Schema design", &["json"]);
+                let dialog = rfd::FileDialog::new().add_filter(tr("Schema design"), &["json"]);
                 let Some(p) = crate::devshot::save_dialog(dialog, "diagram.sqlvanta-er.json") else { return };
                 p
             }
@@ -832,7 +833,7 @@ impl ErTab {
     }
 
     fn open_layout(&mut self, ctx: &mut AppCtx, egui: &egui::Context, path: Option<PathBuf>) {
-        let pick = || crate::devshot::open_dialog(rfd::FileDialog::new().add_filter("Schema design", &["json"]));
+        let pick = || crate::devshot::open_dialog(rfd::FileDialog::new().add_filter(tr("Schema design"), &["json"]));
         if let Some(p) = path.or_else(pick) {
             self.opening = runtime::spawn(egui, file::open(p, self.servers(ctx)));
         }
@@ -868,7 +869,12 @@ impl ErTab {
         self.pending = batches.into_values().collect();
         self.modified = false;
         if skipped > 0 {
-            ctx.toasts.warn(format!("{skipped} table(s) skipped: their connection is not open"));
+            ctx.toasts.warn(trn!(
+                "{skipped} table(s) skipped: their connection is not open",
+                "{skipped} table(s) skipped: their connection is not open",
+                skipped,
+                skipped = skipped
+            ));
         }
     }
 
@@ -955,7 +961,7 @@ impl ErTab {
             n.cols.iter().position(|c| c.pk).or_else(|| n.cols.iter().position(|c| data.unique(&n.key.table, &c.name)))
         });
         let Some(bc) = bc else {
-            ctx.toasts.warn("The table has no primary key: drop the line on a column");
+            ctx.toasts.warn(tr("The table has no primary key: drop the line on a column"));
             return;
         };
         if (a, ac) == (b, bc) {
@@ -970,7 +976,7 @@ impl ErTab {
             && (from.database == to.database || matches!(dialect, Dialect::MySql | Dialect::Postgres | Dialect::Oracle));
         if !real {
             if !virt {
-                ctx.toasts.info("A foreign key cannot reach there; added as a virtual relation");
+                ctx.toasts.info(tr("A foreign key cannot reach there; added as a virtual relation"));
             }
             let rel = VirtualRel { from: ColRef { key: from, column: fc }, to: ColRef { key: to, column: tc } };
             if !self.virtuals.contains(&rel) {
@@ -990,7 +996,7 @@ impl ErTab {
         let (fk_col, pk_col) = (&from.cols[e.ac].name, &to.cols[e.bc].name);
         ui.label(egui::RichText::new(format!("{}.{fk_col} ➡ {}.{pk_col}", from.key.table, to.key.table)).strong());
         if e.virt {
-            if ui.button("Remove virtual relation").clicked() {
+            if ui.button(tr("Remove virtual relation")).clicked() {
                 let rel = VirtualRel {
                     from: ColRef { key: from.key.clone(), column: fk_col.clone() },
                     to: ColRef { key: to.key.clone(), column: pk_col.clone() },
@@ -1005,8 +1011,8 @@ impl ErTab {
         let Some(h) = self.handle(ctx, key.server) else { return };
         let rw = !h.session.profile().read_only;
         let (edit, drop) = (
-            ui.add_enabled(rw, egui::Button::new("Edit relationship…")).clicked(),
-            ui.add_enabled(rw, egui::Button::new("Drop relationship…")).clicked(),
+            ui.add_enabled(rw, egui::Button::new(tr("Edit relationship…"))).clicked(),
+            ui.add_enabled(rw, egui::Button::new(tr("Drop relationship…"))).clicked(),
         );
         if edit || drop {
             if let Some(fk) = self.foreign_key(&e) {
@@ -1033,7 +1039,7 @@ impl ErTab {
 
     fn print_to_html(&mut self, ctx: &mut AppCtx, egui: &egui::Context, setup: print::PageSetup) {
         let scene = self.scene(false);
-        let html = print::html(&scene, setup, &format!("Schema of {}", self.database));
+        let html = print::html(&scene, setup, &tr!("Schema of {database}", database = self.database));
         let dir = ctx.data_dir.join("print");
         let path = dir.join("schema.html");
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, html)) {
@@ -1042,9 +1048,9 @@ impl ErTab {
                 let path = StorePackage::current().map_or(path.clone(), |p| p.outside(&path));
                 let url = path.display().to_string().replace('\\', "/").replace(' ', "%20").replace('#', "%23");
                 egui.open_url(egui::OpenUrl::new_tab(format!("file:///{}", url.trim_start_matches('/'))));
-                ctx.toasts.info(format!("Opened {} to print from the browser", path.display()));
+                ctx.toasts.info(tr!("Opened {path} to print from the browser", path = path.display()));
             }
-            Err(e) => ctx.toasts.error(format!("Could not write the page: {e}")),
+            Err(e) => ctx.toasts.error(tr!("Could not write the page: {e}", e = e)),
         }
     }
 
@@ -1056,7 +1062,7 @@ impl ErTab {
                 Ok(p) => {
                     let list = self.recent.get_or_insert_with(|| file::recent(ctx.data_dir));
                     file::remember(ctx.data_dir, list, &p);
-                    ctx.toasts.success(format!("Saved {}", p.display()));
+                    ctx.toasts.success(tr!("Saved {path}", path = p.display()));
                     self.file_path = Some(p);
                 }
                 Err(e) => {
@@ -1093,7 +1099,7 @@ impl ErTab {
         let Some(mut sync) = self.sync.take() else { return };
         if let Some(r) = sync.plan.take() {
             match r {
-                Ok(v) if v.is_empty() => sync.error = Some("The file holds no definitions for these tables".into()),
+                Ok(v) if v.is_empty() => sync.error = Some(tr("The file holds no definitions for these tables").into()),
                 Ok(v) => sync.sql = sync.sql.take().map(|(_, create)| (v, create)),
                 Err(e) => {
                     sync.sql = None;
@@ -1114,7 +1120,7 @@ impl ErTab {
                         }
                         ctx.push(Action::Refresh { server: self.server.id, database: Some(sync.database.clone()) });
                     }
-                    ctx.toasts.success("Database changed");
+                    ctx.toasts.success(tr("Database changed"));
                     update = true;
                 }
                 Err(e) => sync.error = Some(e),
@@ -1127,8 +1133,8 @@ impl ErTab {
         let mut start: Option<bool> = None;
         egui::Modal::new(egui::Id::unique(self.id).with("sync")).show(egui, |ui| {
             ui.set_width(560.0);
-            ui.heading("Layout is out of sync");
-            ui.label("The tables in the database differ from the ones in this file.");
+            ui.heading(tr("Layout is out of sync"));
+            ui.label(tr("The tables in the database differ from the ones in this file."));
             let list = |ui: &mut egui::Ui, title: &str, v: &[NodeKey]| {
                 if !v.is_empty() {
                     ui.label(egui::RichText::new(title).strong());
@@ -1136,8 +1142,8 @@ impl ErTab {
                     egui::ScrollArea::vertical().id_salt(title).max_height(90.0).show(ui, |ui| ui.label(names.join(", ")));
                 }
             };
-            list(ui, "Not in the database", &sync.check.missing);
-            list(ui, "Changed since the file was saved", &sync.check.differing);
+            list(ui, tr("Not in the database"), &sync.check.missing);
+            list(ui, tr("Changed since the file was saved"), &sync.check.differing);
             ui.add_space(6.0);
             if let Some((sql, _)) = &sync.sql {
                 if sql.is_empty() {
@@ -1151,19 +1157,19 @@ impl ErTab {
             } else {
                 if !sync.check.missing.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.label("Create missing tables in");
+                        ui.label(tr("Create missing tables in"));
                         egui::ComboBox::from_id_salt("sync-db").selected_text(sync.database.clone()).show_ui(ui, |ui| {
                             for n in &names {
                                 ui.selectable_value(&mut sync.database, n.clone(), n);
                             }
                         });
-                        if ui.add_enabled(!read_only, egui::Button::new("Create…")).clicked() {
+                        if ui.add_enabled(!read_only, egui::Button::new(tr("Create…"))).clicked() {
                             start = Some(true);
                         }
                     });
                 }
                 if !sync.check.differing.is_empty()
-                    && ui.add_enabled(!read_only, egui::Button::new("Change tables to match the layout…")).clicked()
+                    && ui.add_enabled(!read_only, egui::Button::new(tr("Change tables to match the layout…"))).clicked()
                 {
                     start = Some(false);
                 }
@@ -1176,7 +1182,7 @@ impl ErTab {
                 if sync.run.is_running() {
                     ui.spinner();
                 } else if let Some((sql, _)) = sync.sql.clone().filter(|s| !s.0.is_empty()) {
-                    if ui.button("Run").clicked() {
+                    if ui.button(tr("Run")).clicked() {
                         let session = self.server.session.clone();
                         sync.error = None;
                         sync.run = runtime::spawn(ui.ctx(), async move {
@@ -1185,10 +1191,10 @@ impl ErTab {
                         });
                     }
                 }
-                if ui.button("Update layout to match the database").clicked() {
+                if ui.button(tr("Update layout to match the database")).clicked() {
                     update = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     keep = false;
                 }
             });
@@ -1244,19 +1250,19 @@ impl ErTab {
         let (mut keep, mut go) = (true, false);
         egui::Modal::new(egui::Id::unique(self.id).with("print")).show(egui, |ui| {
             ui.set_width(520.0);
-            ui.heading("Print schema");
+            ui.heading(tr("Print schema"));
             ui.horizontal(|ui| {
                 ui.radio_value(&mut setup.letter, false, "A4");
-                ui.radio_value(&mut setup.letter, true, "Letter");
+                ui.radio_value(&mut setup.letter, true, tr("Letter"));
                 ui.separator();
-                ui.checkbox(&mut setup.landscape, "Landscape");
+                ui.checkbox(&mut setup.landscape, tr("Landscape"));
                 ui.separator();
-                ui.checkbox(&mut setup.one_page, "Fit on one page");
+                ui.checkbox(&mut setup.one_page, tr("Fit on one page"));
                 ui.add_enabled(!setup.one_page, egui::DragValue::new(&mut setup.scale).range(10..=400).suffix(" %"));
             });
             // Preview: the pages with the table boxes on them.
             let (s, nx, ny) = setup.layout(size);
-            ui.label(if nx * ny == 1 { "1 page".to_string() } else { format!("{} pages", nx * ny) });
+            ui.label(trn!("1 page", "{n} pages", nx * ny, n = nx * ny));
             let page = setup.page();
             let (rect, _) = ui.allocate_exact_size(Vec2::new(500.0, 280.0), Sense::hover());
             let k = (rect.width() / (page[0] * nx as f32)).min(rect.height() / (page[1] * ny as f32));
@@ -1277,11 +1283,11 @@ impl ErTab {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Print…").on_hover_text("Opens a page in the browser, which prints it or saves a PDF").clicked() {
+                if ui.button(tr("Print…")).on_hover_text(tr("Opens a page in the browser, which prints it or saves a PDF")).clicked() {
                     go = true;
                     keep = false;
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     keep = false;
                 }
             });
@@ -1296,7 +1302,7 @@ impl ErTab {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(self.add_open, "➕ Add tables…").clicked() {
+            if ui.selectable_label(self.add_open, tr("➕ Add tables…")).clicked() {
                 self.add_open = !self.add_open;
             }
             ui.separator();
@@ -1306,24 +1312,25 @@ impl ErTab {
                     ui.selectable_value(&mut self.algo, a, a.label());
                 }
             });
-            if ui.button("Auto layout").clicked() {
+            if ui.button(tr("Auto layout")).clicked() {
                 self.auto_layout();
             }
-            ui.checkbox(&mut self.clusters, "Clusters").on_hover_text("Group tables by connection and database");
+            ui.checkbox(&mut self.clusters, tr("Clusters")).on_hover_text(tr("Group tables by connection and database"));
             // A choice shows at once, without pressing Auto layout.
             if before != (self.algo, self.clusters) {
                 self.auto_layout();
                 self.modified = true;
             }
             ui.separator();
-            let mut resized = ui.checkbox(&mut self.show_types, "Types").changed();
+            let mut resized = ui.checkbox(&mut self.show_types, tr("Types")).changed();
             if resized {
                 for n in &mut self.nodes {
                     n.types = self.show_types;
                     n.user_size = None;
                 }
             }
-            resized |= ui.checkbox(&mut self.keys_only, "Keys only").on_hover_text("Show only key columns and related columns").changed();
+            resized |=
+                ui.checkbox(&mut self.keys_only, tr("Keys only")).on_hover_text(tr("Show only key columns and related columns")).changed();
             if resized {
                 // Tables that grew must not cover their neighbours.
                 self.refresh();
@@ -1334,66 +1341,66 @@ impl ErTab {
                 }
             }
             let mut line = (self.edge_style, self.end_style);
-            ui.menu_button("Lines ⏷", |ui| {
-                ui.radio_value(&mut line.0, EdgeStyle::Orthogonal, "Right angles");
-                ui.radio_value(&mut line.0, EdgeStyle::Bezier, "Curved");
+            ui.menu_button(tr("Lines ⏷"), |ui| {
+                ui.radio_value(&mut line.0, EdgeStyle::Orthogonal, tr("Right angles"));
+                ui.radio_value(&mut line.0, EdgeStyle::Bezier, tr("Curved"));
                 ui.separator();
-                ui.label("Ends");
+                ui.label(tr("Ends"));
                 ui.radio_value(&mut line.1, EndStyle::Numbers, "1 / ∞");
-                ui.radio_value(&mut line.1, EndStyle::CrowsFoot, "Crow's foot");
-                ui.radio_value(&mut line.1, EndStyle::Arrow, "Arrows");
+                ui.radio_value(&mut line.1, EndStyle::CrowsFoot, tr("Crow's foot"));
+                ui.radio_value(&mut line.1, EndStyle::Arrow, tr("Arrows"));
             });
             (self.edge_style, self.end_style) = line;
             ui.separator();
             if ui
-                .selectable_label(self.link_mode, "↪ Virtual relation")
-                .on_hover_text("Click a source column, then a target column")
+                .selectable_label(self.link_mode, tr("↪ Virtual relation"))
+                .on_hover_text(tr("Click a source column, then a target column"))
                 .clicked()
             {
                 self.link_mode = !self.link_mode;
                 self.link_src = None;
             }
             ui.separator();
-            ui.menu_button("Export ⏷", |ui| {
-                if ui.button("SVG file…").clicked() {
+            ui.menu_button(tr("Export ⏷"), |ui| {
+                if ui.button(tr("SVG file…")).clicked() {
                     ui.close();
                     self.export_svg(ctx);
                 }
-                if ui.button("PNG image…").clicked() {
+                if ui.button(tr("PNG image…")).clicked() {
                     ui.close();
                     self.save_png(ctx.dark, ui.ctx());
                 }
-                if ui.button("Copy as SVG").clicked() {
+                if ui.button(tr("Copy as SVG")).clicked() {
                     ui.close();
                     let doc = svg::render(&self.scene(ctx.dark));
                     ui.ctx().copy_text(doc);
-                    ctx.toasts.info("SVG copied to the clipboard");
+                    ctx.toasts.info(tr("SVG copied to the clipboard"));
                 }
                 ui.separator();
-                if ui.button("Print…").clicked() {
+                if ui.button(tr("Print…")).clicked() {
                     ui.close();
                     self.print = Some(print::PageSetup::default());
                 }
             });
             if self.exporting.is_running() {
-                ui.spinner().on_hover_text("Saving the picture…");
+                ui.spinner().on_hover_text(tr("Saving the picture…"));
             }
-            if ui.button("💾 Save").on_hover_text(crate::icons::keys("Save the layout file (Ctrl+S)")).clicked() {
+            if ui.button(tr("💾 Save")).on_hover_text(crate::icons::keys(tr("Save the layout file (Ctrl+S)"))).clicked() {
                 self.save_layout(ctx, ui.ctx(), false);
             }
-            ui.menu_button("📂 Layout file ⏷", |ui| {
-                if ui.button("Save as…").clicked() {
+            ui.menu_button(tr("📂 Layout file ⏷"), |ui| {
+                if ui.button(tr("Save as…")).clicked() {
                     ui.close();
                     self.save_layout(ctx, ui.ctx(), true);
                 }
-                if ui.button("Open…").clicked() {
+                if ui.button(tr("Open…")).clicked() {
                     ui.close();
                     self.open_layout(ctx, ui.ctx(), None);
                 }
                 let recent = self.recent.get_or_insert_with(|| file::recent(ctx.data_dir)).clone();
                 if !recent.is_empty() {
                     ui.separator();
-                    ui.label("Recent");
+                    ui.label(tr("Recent"));
                     for p in recent {
                         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         if ui.button(name).on_hover_text(p.display().to_string()).clicked() {
@@ -1427,17 +1434,17 @@ impl ErTab {
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
         egui::Frame::new().fill(ui.visuals().panel_fill).corner_radius(3.0).inner_margin(2.0).show(&mut ui, |ui| {
-            if ui.button("Fit").on_hover_text("Show the whole diagram").clicked() {
+            if ui.button(tr("Fit")).on_hover_text(tr("Show the whole diagram")).clicked() {
                 self.want_fit = true;
             }
-            if ui.button("100%").on_hover_text("Original size").clicked() {
+            if ui.button("100%").on_hover_text(tr("Original size")).clicked() {
                 self.zoom_about_center(1.0 / self.zoom);
             }
-            if ui.button("+").on_hover_text(crate::icons::keys("Zoom in (Ctrl+mouse wheel)")).clicked() {
+            if ui.button("+").on_hover_text(crate::icons::keys(tr("Zoom in (Ctrl+mouse wheel)"))).clicked() {
                 self.zoom_about_center(1.2);
             }
             ui.add_sized([38.0, 18.0], egui::Label::new(format!("{:.0}%", self.zoom * 100.0)));
-            if ui.button("−").on_hover_text(crate::icons::keys("Zoom out (Ctrl+mouse wheel)")).clicked() {
+            if ui.button("−").on_hover_text(crate::icons::keys(tr("Zoom out (Ctrl+mouse wheel)"))).clicked() {
                 self.zoom_about_center(1.0 / 1.2);
             }
         });
@@ -1451,7 +1458,7 @@ impl ErTab {
     }
 
     fn add_panel(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        ui.heading("Add tables");
+        ui.heading(tr("Add tables"));
         let mut servers: Vec<(Uuid, String)> =
             ctx.servers.values().filter(|s| s.session.kind().is_sql()).map(|s| (s.id, s.name.clone())).collect();
         if !servers.iter().any(|(id, _)| *id == self.server.id) {
@@ -1462,7 +1469,7 @@ impl ErTab {
             .add_server
             .and_then(|id| servers.iter().find(|s| s.0 == id))
             .map(|s| s.1.clone())
-            .unwrap_or_else(|| "Choose a connection".into());
+            .unwrap_or_else(|| tr("Choose a connection").into());
         let egui_ctx = ui.ctx().clone();
         egui::ComboBox::from_id_salt("er_add_server").selected_text(sel_name).width(240.0).show_ui(ui, |ui| {
             for (id, name) in &servers {
@@ -1486,10 +1493,10 @@ impl ErTab {
                 ui.spinner();
             }
             (Some(names), None) => {
-                let label = if h.session.capabilities().multiple_databases { "Database" } else { "Schema" };
+                let label = if h.session.capabilities().multiple_databases { tr("Database") } else { tr("Schema") };
                 ui.label(label);
                 egui::ComboBox::from_id_salt("er_add_db")
-                    .selected_text(self.add_db.clone().unwrap_or_else(|| "Choose…".into()))
+                    .selected_text(self.add_db.clone().unwrap_or_else(|| tr("Choose…").into()))
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for n in names {
@@ -1506,7 +1513,7 @@ impl ErTab {
         let Some(data) = self.store.get(&(sid, db.clone())) else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Loading tables…");
+                ui.label(tr("Loading tables…"));
             });
             return;
         };
@@ -1517,17 +1524,17 @@ impl ErTab {
         let present: HashSet<&str> =
             self.nodes.iter().filter(|n| n.key.server == sid && n.key.database == db).map(|n| n.key.table.as_str()).collect();
         let all: Vec<String> = data.cols.keys().filter(|t| !present.contains(t.as_str())).cloned().collect();
-        ui.add(egui::TextEdit::singleline(&mut self.add_filter).hint_text("Filter tables").desired_width(240.0));
+        ui.add(egui::TextEdit::singleline(&mut self.add_filter).hint_text(tr("Filter tables")).desired_width(240.0));
         let f = self.add_filter.to_lowercase();
         let shown: Vec<&String> = all.iter().filter(|t| f.is_empty() || t.to_lowercase().contains(&f)).collect();
         ui.horizontal(|ui| {
-            if ui.small_button("Select all").clicked() {
+            if ui.small_button(tr("Select all")).clicked() {
                 self.add_checked.extend(shown.iter().map(|s| (*s).clone()));
             }
-            if ui.small_button("None").clicked() {
+            if ui.small_button(tr("None")).clicked() {
                 self.add_checked.clear();
             }
-            ui.weak(format!("{} not in diagram", all.len()));
+            ui.weak(tr!("{count} not in diagram", count = all.len()));
         });
         egui::ScrollArea::vertical().max_height((ui.available_height() - 90.0).max(80.0)).show(ui, |ui| {
             for t in &shown {
@@ -1545,10 +1552,10 @@ impl ErTab {
         let checked: Vec<String> = all.iter().filter(|t| self.add_checked.contains(*t)).cloned().collect();
         let mut add: Option<Vec<String>> = None;
         ui.horizontal(|ui| {
-            if ui.add_enabled(!checked.is_empty(), egui::Button::new(format!("Add selected ({})", checked.len()))).clicked() {
+            if ui.add_enabled(!checked.is_empty(), egui::Button::new(tr!("Add selected ({count})", count = checked.len()))).clicked() {
                 add = Some(checked.clone());
             }
-            if ui.add_enabled(!all.is_empty(), egui::Button::new("Add all")).clicked() {
+            if ui.add_enabled(!all.is_empty(), egui::Button::new(tr("Add all"))).clicked() {
                 add = Some(all.clone());
             }
         });
@@ -1560,7 +1567,7 @@ impl ErTab {
 
         if !self.virtuals.is_empty() {
             ui.separator();
-            ui.strong("Virtual relations");
+            ui.strong(tr("Virtual relations"));
             let mut remove = None;
             for (i, v) in self.virtuals.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -1723,11 +1730,11 @@ impl ErTab {
                     }
                 }
                 ui.separator();
-                if ui.button("Select related").clicked() {
+                if ui.button(tr("Select related")).clicked() {
                     deferred = Some(Deferred::SelectRelated(i));
                     ui.close();
                 }
-                if ui.button("Remove from diagram").clicked() {
+                if ui.button(tr("Remove from diagram")).clicked() {
                     deferred = Some(Deferred::Remove(i));
                     ui.close();
                 }
@@ -1889,31 +1896,31 @@ impl ErTab {
                 self.edge_menu(ui, ctx, e);
                 return;
             }
-            if ui.button("Add tables…").clicked() {
+            if ui.button(tr("Add tables…")).clicked() {
                 self.add_open = true;
                 ui.close();
             }
             let caps = self.server.session.capabilities();
             let rw = !self.server.session.profile().read_only;
-            if ui.add_enabled(caps.table_designer && rw, egui::Button::new("Create table…")).clicked() {
+            if ui.add_enabled(caps.table_designer && rw, egui::Button::new(tr("Create table…"))).clicked() {
                 self.open_designer(ctx, self.server.id, self.database.clone(), None, DesignerPage::Columns);
                 ui.close();
             }
-            if ui.button("Refresh").clicked() {
+            if ui.button(tr("Refresh")).clicked() {
                 self.reload();
                 ui.close();
             }
             ui.separator();
-            if ui.button("Auto layout").clicked() {
+            if ui.button(tr("Auto layout")).clicked() {
                 self.auto_layout();
                 self.modified = true;
                 ui.close();
             }
-            if ui.button("Save picture…").clicked() {
+            if ui.button(tr("Save picture…")).clicked() {
                 ui.close();
                 self.save_png(ctx.dark, ui.ctx());
             }
-            if ui.button("Print…").clicked() {
+            if ui.button(tr("Print…")).clicked() {
                 self.print = Some(print::PageSetup::default());
                 ui.close();
             }
@@ -2117,28 +2124,29 @@ impl ErTab {
 
         if self.link_mode {
             let msg = if zoom < 0.4 {
-                "Click a table to zoom in on its columns (Esc cancels)"
+                tr("Click a table to zoom in on its columns (Esc cancels)")
             } else if self.link_src.is_some() {
-                "Now click the target column (Esc cancels)"
+                tr("Now click the target column (Esc cancels)")
             } else {
-                "Click the source (foreign key) column (Esc cancels)"
+                tr("Click the source (foreign key) column (Esc cancels)")
             };
             painter.text(rect.min + Vec2::new(12.0, 14.0), Align2::LEFT_CENTER, msg, FontId::proportional(13.0), theme::ACCENT);
         }
         self.zoom_controls(ui, rect);
         if self.nodes.is_empty() {
             let msg = if self.loads.is_empty() && self.pending.is_empty() {
-                "Drag tables here from the object browser, or use “Add tables…”"
+                tr("Drag tables here from the object browser, or use “Add tables…”")
             } else {
-                "Loading…"
+                tr("Loading…")
             };
             painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), muted_col);
         }
-        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-        let mut status = format!("{} · {}", count(self.nodes.len(), "table"), count(edges.len(), "relation"));
+        let (tables, relations) = (self.nodes.len(), edges.len());
+        let tables = trn!("{n} table", "{n} tables", tables, n = tables);
+        let mut status = format!("{tables} · {}", trn!("{n} relation", "{n} relations", relations, n = relations));
         let virt = edges.iter().filter(|e| e.virt).count();
         if virt > 0 {
-            status.push_str(&format!(" ({virt} virtual)"));
+            status.push_str(&tr!(" ({virt} virtual)", virt = virt));
         }
         // On a plate of its own: tables can lie under it.
         let galley = painter.layout_no_wrap(status, FontId::proportional(11.0), muted_col);
@@ -2150,7 +2158,7 @@ impl ErTab {
 
 impl TabView for ErTab {
     fn title(&self) -> String {
-        format!("ER · {}", self.database)
+        tr!("ER · {database}", database = self.database)
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Diagram
@@ -2198,7 +2206,7 @@ impl TabView for ErTab {
                 relate::Outcome::Open => self.rel = Some(d),
                 relate::Outcome::Closed => {}
                 relate::Outcome::Changed => {
-                    ctx.toasts.success("Relationship saved");
+                    ctx.toasts.success(tr("Relationship saved"));
                     self.reload();
                 }
             }
@@ -2207,8 +2215,8 @@ impl TabView for ErTab {
         self.print_dialog(ctx, &egui_ctx);
 
         match self.exporting.take() {
-            Some(Ok(p)) => ctx.toasts.success(format!("Saved {}", p.display())),
-            Some(Err(e)) => ctx.toasts.error(format!("Could not save the picture: {e}")),
+            Some(Ok(p)) => ctx.toasts.success(tr!("Saved {path}", path = p.display())),
+            Some(Err(e)) => ctx.toasts.error(tr!("Could not save the picture: {e}", e = e)),
             None => {}
         }
     }

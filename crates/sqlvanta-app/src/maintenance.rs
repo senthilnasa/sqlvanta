@@ -1,6 +1,7 @@
 //! "Table diagnostics" on PostgreSQL, SQL Server, SQLite and Oracle. (MySQL
 //! and MariaDB use [`objects::DiagnosticsDialog`].)
 
+use crate::i18n::tr;
 use egui::RichText;
 use sqlvanta_core::db::maintenance::{self, Maintenance, Report};
 use sqlvanta_core::db::ops::Diagnostic;
@@ -104,10 +105,10 @@ impl Dialog for MaintenanceDialog {
                 Err(e) => self.error = Some(e),
             }
         }
-        objects::modal(ctx, "diagnostics", "Table diagnostics", 760.0, |ui| {
+        objects::modal(ctx, "diagnostics", tr("Table diagnostics"), 760.0, |ui| {
             let before = self.database.clone();
             ui.horizontal(|ui| {
-                ui.label("Database");
+                ui.label(tr("Database"));
                 egui::ComboBox::from_id_salt("maint-db").width(240.0).selected_text(&self.database).show_ui(ui, |ui| {
                     for d in &self.databases {
                         ui.selectable_value(&mut self.database, d.clone(), d);
@@ -123,9 +124,9 @@ impl Dialog for MaintenanceDialog {
                 checklist(&mut cols[0], "maint-tables", &mut self.tables, 200.0);
                 let ui = &mut cols[1];
                 for &op in Maintenance::for_dialect(self.server.session.dialect()) {
-                    let radio = egui::RadioButton::new(self.op == Some(op), op.label());
+                    let radio = egui::RadioButton::new(self.op == Some(op), crate::i18n::tr_or(op.label()));
                     let r = ui.add_enabled(allowed(op, &self.server), radio);
-                    if r.on_disabled_hover_text("Not available on a read-only connection").clicked() {
+                    if r.on_disabled_hover_text(tr("Not available on a read-only connection")).clicked() {
                         self.op = Some(op);
                         self.reports.clear();
                     }
@@ -133,7 +134,7 @@ impl Dialog for MaintenanceDialog {
             });
             if let Some(op) = self.op {
                 if !op.per_table() {
-                    ui.label("Works on the whole database, whichever tables are ticked.");
+                    ui.label(tr("Works on the whole database, whichever tables are ticked."));
                 }
                 if let Some(warning) = op.warning() {
                     ui.label(RichText::new(warning).color(theme::muted(ui)));
@@ -146,8 +147,8 @@ impl Dialog for MaintenanceDialog {
                 ui.separator();
                 egui::ScrollArea::both().id_salt("maint-reports").max_height(200.0).show(ui, |ui| {
                     egui::Grid::new("maint-grid").striped(true).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                        ui.strong("Table");
-                        ui.strong("Result");
+                        ui.strong(tr("Table"));
+                        ui.strong(tr("Result"));
                         ui.end_row();
                         for r in &self.reports {
                             ui.label(&r.table);
@@ -166,7 +167,7 @@ impl Dialog for MaintenanceDialog {
             ui.horizontal(|ui| {
                 let picked = self.tables.iter().any(|t| t.1);
                 let ready = self.op.filter(|o| (picked || !o.per_table()) && !self.database.is_empty() && !self.run.is_running());
-                if ui.add_enabled(ready.is_some(), egui::Button::new("Go")).clicked() {
+                if ui.add_enabled(ready.is_some(), egui::Button::new(tr("Go"))).clicked() {
                     if let Some(op) = ready {
                         self.start(ui.ctx(), op);
                     }
@@ -174,7 +175,7 @@ impl Dialog for MaintenanceDialog {
                 if self.run.is_running() {
                     ui.spinner();
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(tr("Close")).clicked() {
                     keep = false;
                 }
             });

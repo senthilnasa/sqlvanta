@@ -1,5 +1,6 @@
 //! Documents as a table, a tree and JSON.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 
 use egui::RichText;
@@ -28,10 +29,10 @@ impl Mode {
 
     fn label(self) -> &'static str {
         match self {
-            Mode::Table => "Table",
-            Mode::Tree => "Tree",
+            Mode::Table => tr("Table"),
+            Mode::Tree => tr("Tree"),
             Mode::Json => "JSON",
-            Mode::Chart => "Chart",
+            Mode::Chart => tr("Chart"),
         }
     }
 }
@@ -91,7 +92,8 @@ impl DocsView {
 
     /// Save the documents to a JSON, JSON Lines or CSV file.
     pub fn export(&mut self, ctx: &mut AppCtx, name: &str) {
-        let dialog = rfd::FileDialog::new().add_filter("JSON", &["json"]).add_filter("JSON Lines", &["jsonl"]).add_filter("CSV", &["csv"]);
+        let dialog =
+            rfd::FileDialog::new().add_filter("JSON", &["json"]).add_filter(tr("JSON Lines"), &["jsonl"]).add_filter("CSV", &["csv"]);
         let Some(path) = crate::devshot::save_dialog(dialog, &format!("{name}.json")) else { return };
         let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let out = match extension.as_str() {
@@ -107,14 +109,14 @@ impl DocsView {
             }
         };
         match out.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-            Ok(()) => ctx.toasts.success(format!("Exported {} documents to {}", self.documents.len(), path.display())),
-            Err(e) => ctx.toasts.error(format!("Cannot export: {e}")),
+            Ok(()) => ctx.toasts.success(tr!("Exported {count} documents to {path}", count = self.documents.len(), path = path.display())),
+            Err(e) => ctx.toasts.error(tr!("Cannot export: {e}", e = e)),
         }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, id: egui::Id, ctx: &mut AppCtx) -> Option<DocAction> {
         if self.documents.is_empty() {
-            ui.label(RichText::new("No documents.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("No documents.")).color(theme::muted(ui)));
             return None;
         }
         let font = ctx.settings.font_size;
@@ -192,18 +194,20 @@ impl DocsView {
                 }
                 r.header_response.context_menu(|ui| {
                     self.picked = Some(i);
-                    if ui.button("Edit document…").clicked() {
+                    if ui.button(tr("Edit document…")).clicked() {
                         action = Some(DocAction::Edit(i));
                         ui.close();
                     }
-                    if ui.button("Copy as JSON").clicked() {
+                    if ui.button(tr("Copy as JSON")).clicked() {
                         ui.ctx().copy_text(json::pretty_document(d));
                         ui.close();
                     }
                 });
             }
             if documents.len() > TREE_LIMIT {
-                ui.label(RichText::new(format!("Only the first {TREE_LIMIT} documents are in the tree.")).color(theme::muted(ui)));
+                ui.label(
+                    RichText::new(tr!("Only the first {limit} documents are in the tree.", limit = TREE_LIMIT)).color(theme::muted(ui)),
+                );
             }
         });
         action
@@ -258,7 +262,7 @@ fn node(ui: &mut egui::Ui, id: egui::Id, name: &str, value: &Bson) {
                 let shown: String = shown_value(other).chars().take(400).collect();
                 let r = ui.add(egui::Label::new(RichText::new(shown).monospace()).sense(egui::Sense::click()));
                 r.on_hover_text(data::type_name(other)).context_menu(|ui| {
-                    if ui.button("Copy value").clicked() {
+                    if ui.button(tr("Copy value")).clicked() {
                         ui.ctx().copy_text(text.clone());
                         ui.close();
                     }

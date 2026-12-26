@@ -1,6 +1,7 @@
 //! Data view shared by query results and table data: toolbar, grid / form /
 //! text modes, filters, find, copying, paging and pending edits.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 
 use egui::containers::menu::{MenuButton, MenuConfig};
@@ -290,10 +291,14 @@ impl DataView {
         let mut notes = Vec::new();
         let loaded = rs.rows.len() as u64;
         if o.total.is_some_and(|t| t > loaded) {
-            notes.push(format!("Charts the {loaded} rows of this page, not all {} of the table.", o.total.unwrap_or(0)));
+            notes.push(tr!(
+                "Charts the {loaded} rows of this page, not all {total} of the table.",
+                loaded = loaded,
+                total = o.total.unwrap_or(0)
+            ));
         }
         if self.dirty() {
-            notes.push("Unsaved changes are not in the chart.".into());
+            notes.push(tr("Unsaved changes are not in the chart.").into());
         }
         let grid = &mut self.grid;
         let edits = GridEdits::default();
@@ -378,10 +383,10 @@ impl DataView {
     fn sql_window(&mut self, ui: &egui::Ui, id: egui::Id) {
         let Some(sql) = self.sql.clone() else { return };
         let mut open = true;
-        egui::Window::new("SQL of the filter").id(id.with("filter-sql")).open(&mut open).default_size([520.0, 180.0]).show(
+        egui::Window::new(tr("SQL of the filter")).id(id.with("filter-sql")).open(&mut open).default_size([520.0, 180.0]).show(
             ui.ctx(),
             |ui| {
-                if ui.button("Copy").clicked() {
+                if ui.button(tr("Copy")).clicked() {
                     ui.ctx().copy_text(sql.clone());
                 }
                 egui::ScrollArea::both().show(ui, |ui| {
@@ -398,7 +403,7 @@ impl DataView {
         let Some(mut bar) = self.find.take() else { return };
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.label("Find in grid");
+            ui.label(tr("Find in grid"));
             let r = ui.add(egui::TextEdit::singleline(&mut bar.needle).desired_width(220.0));
             if std::mem::take(&mut bar.focus) {
                 r.request_focus();
@@ -407,10 +412,10 @@ impl DataView {
             if enter {
                 r.request_focus();
             }
-            bar.search |= enter || ui.button("Find next").on_hover_text("F3").clicked();
-            close = ui.button("Close").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)));
+            bar.search |= enter || ui.button(tr("Find next")).on_hover_text("F3").clicked();
+            close = ui.button(tr("Close")).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)));
             if bar.missed {
-                ui.colored_label(theme::warning(), "Not found");
+                ui.colored_label(theme::warning(), tr("Not found"));
             }
         });
         if std::mem::take(&mut bar.search) {
@@ -428,16 +433,19 @@ impl DataView {
         let mut done = None;
         egui::Modal::new(id.with("copy-dialog")).show(ui.ctx(), |ui| {
             ui.set_width(420.0);
-            ui.heading(if selected { "Copy selected row(s)" } else { "Copy all rows" });
+            ui.heading(if selected { tr("Copy selected row(s)") } else { tr("Copy all rows") });
             ui.add_space(6.0);
             crate::export::delimited_ui(ui, &mut opts);
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("{} row(s) to the clipboard", rows.len())).color(theme::muted(ui)));
+            ui.label(
+                RichText::new(trn!("{count} row(s) to the clipboard", "{count} row(s) to the clipboard", rows.len(), count = rows.len()))
+                    .color(theme::muted(ui)),
+            );
             ui.horizontal(|ui| {
-                if ui.add_enabled(!rows.is_empty(), egui::Button::new("Copy")).clicked() {
+                if ui.add_enabled(!rows.is_empty(), egui::Button::new(tr("Copy"))).clicked() {
                     done = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     done = Some(false);
                 }
             });
@@ -480,14 +488,14 @@ impl DataView {
         let has_row = self.grid.selected.is_some() || !self.grid.checked.is_empty();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if icons::button(ui, Icon::Export, 16.0, true, false, "Export all rows as… (Ctrl+Shift+E)").clicked() {
+            if icons::button(ui, Icon::Export, 16.0, true, false, tr("Export all rows as… (Ctrl+Shift+E)")).clicked() {
                 acts.push(DataAct::ExportAll);
             }
-            ui.menu_button("Copy ⏷", |ui| copy_menu(ui, &self.grid));
+            ui.menu_button(tr("Copy ⏷"), |ui| copy_menu(ui, &self.grid));
             if !o.sources.is_empty() && self.mode != ViewMode::Chart {
-                let label = o.source.and_then(|i| o.sources.get(i)).map(String::as_str).unwrap_or("(Read only)");
+                let label = o.source.and_then(|i| o.sources.get(i)).map(String::as_str).unwrap_or(tr("(Read only)"));
                 let list = egui::ComboBox::from_id_salt(o.id.with("source")).selected_text(label).width(150.0).show_ui(ui, |ui| {
-                    if ui.selectable_label(o.source.is_none(), "(Read only)").clicked() {
+                    if ui.selectable_label(o.source.is_none(), tr("(Read only)")).clicked() {
                         acts.push(DataAct::PickSource(None));
                     }
                     for (i, s) in o.sources.iter().enumerate() {
@@ -500,39 +508,39 @@ impl DataView {
                     list.response.on_hover_text(why);
                 }
             } else if let Some(why) = o.locked.filter(|_| self.mode != ViewMode::Chart) {
-                ui.add_enabled(false, egui::Button::new("(Read only)")).on_disabled_hover_text(why);
+                ui.add_enabled(false, egui::Button::new(tr("(Read only)"))).on_disabled_hover_text(why);
             }
             // Row editing belongs to the views that show rows.
             if self.mode != ViewMode::Chart {
                 ui.separator();
-                if icons::button(ui, Icon::RowAdd, 16.0, editable, false, "Insert a new row").clicked() {
+                if icons::button(ui, Icon::RowAdd, 16.0, editable, false, tr("Insert a new row")).clicked() {
                     grid::add_row(rs, &mut self.grid, &mut self.edits);
                 }
-                if icons::button(ui, Icon::RowCopy, 16.0, editable && has_row, false, "Duplicate the current row").clicked() {
+                if icons::button(ui, Icon::RowCopy, 16.0, editable && has_row, false, tr("Duplicate the current row")).clicked() {
                     if let Some((r, _)) = self.grid.selected {
                         grid::duplicate_row(rs, &mut self.grid, &mut self.edits, opts, r);
                     }
                 }
-                if icons::button(ui, Icon::Save, 16.0, dirty && !o.busy, false, "Save changes in one transaction (Ctrl+S)").clicked() {
+                if icons::button(ui, Icon::Save, 16.0, dirty && !o.busy, false, tr("Save changes in one transaction (Ctrl+S)")).clicked() {
                     acts.push(DataAct::Save);
                 }
-                if icons::button(ui, Icon::Trash, 16.0, editable && has_row, false, "Delete the selected rows (Del)").clicked() {
+                if icons::button(ui, Icon::Trash, 16.0, editable && has_row, false, tr("Delete the selected rows (Del)")).clicked() {
                     let r = self.grid.selected.map(|s| s.0).unwrap_or(usize::MAX);
                     grid::delete_rows(rs, &mut self.grid, &mut self.edits, r);
                 }
-                if icons::button(ui, Icon::Undo, 16.0, dirty, false, "Cancel all changes").clicked() {
+                if icons::button(ui, Icon::Undo, 16.0, dirty, false, tr("Cancel all changes")).clicked() {
                     self.edits.clear();
                 }
-                if dirty && ui.small_button("SQL").on_hover_text("Show the statements that Save will run").clicked() {
+                if dirty && ui.small_button("SQL").on_hover_text(tr("Show the statements that Save will run")).clicked() {
                     acts.push(DataAct::PreviewSql);
                 }
             }
             ui.separator();
             for (m, i, t) in [
-                (ViewMode::Grid, Icon::Grid, "Grid view (Ctrl+L)"),
-                (ViewMode::Form, Icon::Form, "Form view (Ctrl+L)"),
-                (ViewMode::Text, Icon::Text, "Text view (Ctrl+L)"),
-                (ViewMode::Chart, Icon::Chart, "Chart view (Ctrl+Shift+G)"),
+                (ViewMode::Grid, Icon::Grid, tr("Grid view (Ctrl+L)")),
+                (ViewMode::Form, Icon::Form, tr("Form view (Ctrl+L)")),
+                (ViewMode::Text, Icon::Text, tr("Text view (Ctrl+L)")),
+                (ViewMode::Chart, Icon::Chart, tr("Chart view (Ctrl+Shift+G)")),
             ] {
                 if icons::button(ui, i, 16.0, true, self.mode == m, t).clicked() {
                     self.mode = m;
@@ -540,7 +548,16 @@ impl DataView {
                 }
             }
             if dirty {
-                ui.label(RichText::new(format!("{} unsaved change(s)", self.edits.count())).small().color(theme::warning()));
+                ui.label(
+                    RichText::new(trn!(
+                        "{edits} unsaved change(s)",
+                        "{edits} unsaved change(s)",
+                        self.edits.count(),
+                        edits = self.edits.count()
+                    ))
+                    .small()
+                    .color(theme::warning()),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(p) = o.paging {
@@ -550,7 +567,7 @@ impl DataView {
                         self.paging(ui, p, o, shown, acts);
                     } else {
                         let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-                        MenuButton::new("Rows ⏷").config(stay).ui(ui, |ui| {
+                        MenuButton::new(tr("Rows ⏷")).config(stay).ui(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.paging(ui, p, o, shown, acts))
                             });
@@ -558,20 +575,21 @@ impl DataView {
                     }
                 }
                 if o.busy {
-                    if self.stoppable && ui.small_button("Stop").on_hover_text("Stop loading").clicked() {
+                    if self.stoppable && ui.small_button(tr("Stop")).on_hover_text(tr("Stop loading")).clicked() {
                         acts.push(DataAct::Stop);
                     }
                     ui.spinner();
                 }
-                if icons::button(ui, Icon::Refresh, 16.0, !o.busy, false, "Refresh (Alt+F5)").clicked() {
+                if icons::button(ui, Icon::Refresh, 16.0, !o.busy, false, tr("Refresh (Alt+F5)")).clicked() {
                     acts.push(DataAct::Refresh);
                 }
                 let filters = self.filters(o);
                 let tip = if filters.is_empty() {
-                    "Filter…".to_string()
+                    tr("Filter…").to_string()
                 } else {
-                    let f: Vec<String> = filters.iter().map(|f| format!("{} {} {}", f.column, f.op.label(), f.value)).collect();
-                    format!("Filter: {}\nClick to change, right-click to reset", f.join(" and "))
+                    let f: Vec<String> =
+                        filters.iter().map(|f| format!("{} {} {}", f.column, crate::i18n::tr_or(f.op.label()), f.value)).collect();
+                    tr!("Filter: {tr}\nClick to change, right-click to reset", tr = f.join(tr(" and ")))
                 };
                 let b = icons::button(ui, Icon::Filter, 16.0, true, !filters.is_empty(), &tip);
                 if b.clicked() {
@@ -604,21 +622,21 @@ impl DataView {
             if done(&r) && d.rows != p.rows {
                 go = Some(d);
             }
-            ui.label("# of rows");
+            ui.label(tr("# of rows"));
             let more = o.total.map(|t| p.first + p.rows < t).unwrap_or(shown >= p.rows);
-            if ui.add_enabled(more, egui::Button::new("▶").small()).on_hover_text("Next rows").clicked() {
+            if ui.add_enabled(more, egui::Button::new("▶").small()).on_hover_text(tr("Next rows")).clicked() {
                 go = Some(Paging { first: p.first + p.rows, ..p });
             }
             let r = ui.add(egui::DragValue::new(&mut d.first).range(0..=u64::MAX));
             if done(&r) && d.first != p.first {
                 go = Some(d);
             }
-            if ui.add_enabled(p.first > 0, egui::Button::new("◀").small()).on_hover_text("Previous rows").clicked() {
+            if ui.add_enabled(p.first > 0, egui::Button::new("◀").small()).on_hover_text(tr("Previous rows")).clicked() {
                 go = Some(Paging { first: p.first.saturating_sub(p.rows), ..p });
             }
-            ui.label("First row");
+            ui.label(tr("First row"));
         });
-        if ui.add_enabled(on, egui::Checkbox::new(&mut d.limit, "Limit rows")).on_disabled_hover_text(off).changed() {
+        if ui.add_enabled(on, egui::Checkbox::new(&mut d.limit, tr("Limit rows"))).on_disabled_hover_text(off).changed() {
             go = Some(Paging { first: 0, ..d });
         }
         self.paging_draft = Some((p, d));
@@ -632,10 +650,10 @@ impl DataView {
         list.resize_with(5.max(list.len()), Filter::default);
         let mut result = None;
         egui::Modal::new(o.id.with("custom-filter")).show(ui.ctx(), |ui| {
-            ui.heading("Custom filter");
+            ui.heading(tr("Custom filter"));
             ui.add_space(6.0);
             egui::Grid::new("cf").num_columns(3).spacing([8.0, 6.0]).show(ui, |ui| {
-                for h in ["Field name", "Condition", "Value"] {
+                for h in [tr("Field name"), tr("Condition"), tr("Value")] {
                     ui.label(h);
                 }
                 ui.end_row();
@@ -646,11 +664,14 @@ impl DataView {
                             ui.selectable_value(&mut f.column, c.name.clone(), &c.name);
                         }
                     });
-                    egui::ComboBox::from_id_salt(("cf-o", i)).selected_text(f.op.label()).width(100.0).show_ui(ui, |ui| {
-                        for op in FilterOp::ALL {
-                            ui.selectable_value(&mut f.op, op, op.label());
-                        }
-                    });
+                    egui::ComboBox::from_id_salt(("cf-o", i)).selected_text(crate::i18n::tr_or(f.op.label())).width(100.0).show_ui(
+                        ui,
+                        |ui| {
+                            for op in FilterOp::ALL {
+                                ui.selectable_value(&mut f.op, op, crate::i18n::tr_or(op.label()));
+                            }
+                        },
+                    );
                     ui.add_enabled_ui(f.op.needs_value(), |ui| {
                         ui.add_sized([190.0, ui.spacing().interact_size.y], egui::TextEdit::singleline(&mut f.value));
                     });
@@ -658,11 +679,11 @@ impl DataView {
                 }
             });
             ui.add_space(8.0);
-            ui.checkbox(&mut show_sql, "Show the SQL of the filter");
+            ui.checkbox(&mut show_sql, tr("Show the SQL of the filter"));
             if show_sql {
                 let sql = self.filter_sql(o, &list);
                 ui.add(egui::Label::new(RichText::new(&sql).monospace()).wrap().selectable(true));
-                if ui.small_button("Copy SQL").clicked() {
+                if ui.small_button(tr("Copy SQL")).clicked() {
                     ui.ctx().copy_text(sql);
                 }
             }
@@ -671,7 +692,7 @@ impl DataView {
                 if ui.button("OK").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     result = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     result = Some(false);
                 }
             });
@@ -691,8 +712,8 @@ impl DataView {
         let rows = Rows::new(rs, &self.grid, &self.edits);
         let shown: Vec<usize> = (0..rs.columns.len()).filter(|c| !self.grid.hidden.contains(c)).collect();
         if rows.total == 0 || shown.is_empty() {
-            ui.label(RichText::new("No rows.").color(theme::muted(ui)));
-            if opts.editable_any() && ui.button("Insert new row").clicked() {
+            ui.label(RichText::new(tr("No rows.")).color(theme::muted(ui)));
+            if opts.editable_any() && ui.button(tr("Insert new row")).clicked() {
                 grid::add_row(rs, &mut self.grid, &mut self.edits);
             }
             return;
@@ -738,7 +759,7 @@ impl DataView {
         let height = ui.available_height() - 28.0;
         egui::ScrollArea::vertical().id_salt(id.with("form")).auto_shrink([false, false]).max_height(height).show(ui, |ui| {
             if deleted {
-                ui.colored_label(theme::danger(), "This row will be deleted when you save.");
+                ui.colored_label(theme::danger(), tr("This row will be deleted when you save."));
             }
             egui::Grid::new(id.with("form-grid")).num_columns(3).striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
                 for &c in &shown {
@@ -766,16 +787,16 @@ impl DataView {
         });
         ui.horizontal(|ui| {
             for (label, target, on, tip) in [
-                ("⏮", 0, vis > 0, "First record (Ctrl+Home)"),
-                ("◀", vis.saturating_sub(1), vis > 0, "Previous record (PageUp)"),
-                ("▶", vis + 1, vis + 1 < rows.total, "Next record (PageDown)"),
-                ("⏭", rows.total - 1, vis + 1 < rows.total, "Last record (Ctrl+End)"),
+                ("⏮", 0, vis > 0, tr("First record (Ctrl+Home)")),
+                ("◀", vis.saturating_sub(1), vis > 0, tr("Previous record (PageUp)")),
+                ("▶", vis + 1, vis + 1 < rows.total, tr("Next record (PageDown)")),
+                ("⏭", rows.total - 1, vis + 1 < rows.total, tr("Last record (Ctrl+End)")),
             ] {
                 if ui.add_enabled(on, egui::Button::new(label)).on_hover_text(crate::icons::keys(tip)).clicked() {
                     to = Some(target);
                 }
             }
-            ui.label(format!("Record {} of {}", vis + 1, rows.total));
+            ui.label(tr!("Record {vis} of {total}", vis = vis + 1, total = rows.total));
         });
         if let Some(t) = to.filter(|t| *t != vis) {
             let r = rows.at(&self.grid, t);
@@ -852,7 +873,7 @@ impl DataView {
             _ if kind.is_long() || matches!(&value, Some(Cell::Bytes(b)) if b.len() > 64) => {
                 let preview: String = shown.chars().take(80).collect();
                 ui.label(RichText::new(preview).monospace());
-                if ui.button(if ed { "Edit value…" } else { "View value…" }).clicked() {
+                if ui.button(if ed { tr("Edit value…") } else { tr("View value…") }).clicked() {
                     *local = Some(((r, c), Local::View));
                 }
             }
@@ -894,14 +915,14 @@ impl DataView {
                     *local = l.map(|l| ((r, c), l)).or(local.take());
                 });
                 if matches!(kind, EditKind::Date | EditKind::DateTime)
-                    && ui.add_enabled(ed, egui::Button::new("⏷")).on_hover_text("Calendar").clicked()
+                    && ui.add_enabled(ed, egui::Button::new("⏷")).on_hover_text(tr("Calendar")).clicked()
                 {
                     self.grid.popup = Some(Popup::calendar((r, c), resp.rect, nullable, &kind, value.as_ref()));
                 }
             }
         }
         if opts.foreign_key(c).is_some()
-            && ui.add_enabled(ed, egui::Button::new("…")).on_hover_text(crate::icons::keys("Foreign key lookup (Ctrl+Space)")).clicked()
+            && ui.add_enabled(ed, egui::Button::new("…")).on_hover_text(crate::icons::keys(tr("Foreign key lookup (Ctrl+Space)"))).clicked()
         {
             *local = Some(((r, c), Local::Lookup));
         }

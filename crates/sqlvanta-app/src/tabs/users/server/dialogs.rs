@@ -1,5 +1,6 @@
 //! Add, clone and delete, and the SQL preview before anything runs.
 
+use crate::i18n::tr;
 use egui::{Key, RichText};
 use sqlvanta_core::users::mssql::{self as ms, Access, DbState, LoginKind, LoginState, UserKind};
 use sqlvanta_core::users::postgres::{self as pg, Dependencies, Owned, RoleState};
@@ -61,11 +62,11 @@ pub enum Dialog {
 
 pub fn remap_pending(user: &DbState, login: &str, statements: Vec<Stmt>) -> Pending {
     Pending {
-        title: format!("Map user {} to login {login}", user.name),
+        title: tr!("Map user {name} to login {login}", name = user.name, login = login),
         warnings: Vec::new(),
         statements,
-        success: format!("{} now belongs to {login}", user.name),
-        ok: "Apply",
+        success: tr!("{name} now belongs to {login}", name = user.name, login = login),
+        ok: tr("Apply"),
         danger: false,
         then: Some(Who::Principal { db: user.db.clone(), name: user.name.clone() }),
         expect: None,
@@ -73,7 +74,7 @@ pub fn remap_pending(user: &DbState, login: &str, statements: Vec<Stmt>) -> Pend
 }
 
 pub(super) fn delete_pending(title: String, warnings: Vec<String>, statements: Vec<Stmt>, ok: &'static str, name: &str) -> Pending {
-    Pending { title, warnings, statements, success: format!("Deleted {name}"), ok, danger: true, then: None, expect: None }
+    Pending { title, warnings, statements, success: tr!("Deleted {name}", name = name), ok, danger: true, then: None, expect: None }
 }
 
 impl ServerUsers {
@@ -138,14 +139,18 @@ impl ServerUsers {
             (Edit::Principal(p), _) => {
                 let mut warnings = Vec::new();
                 if !p.owned_schemas.is_empty() || !p.owned_roles.is_empty() || !p.owned_objects.is_empty() {
-                    warnings.push("What it owns is handed to dbo first.".to_string());
+                    warnings.push(tr("What it owns is handed to dbo first.").to_string());
                 }
-                let kind = if p.role { "role" } else { "user" };
+                let title = if p.role {
+                    tr!("Delete role {name} in {db}? This cannot be undone.", name = p.name, db = p.db)
+                } else {
+                    tr!("Delete user {name} in {db}? This cannot be undone.", name = p.name, db = p.db)
+                };
                 self.pending = Some(delete_pending(
-                    format!("Delete {kind} {} in {}? This cannot be undone.", p.name, p.db),
+                    title,
                     warnings,
                     ms::drop_principal(p),
-                    if p.role { "Delete role" } else { "Delete user" },
+                    if p.role { tr("Delete role") } else { tr("Delete user") },
                     &p.name,
                 ));
             }
@@ -155,17 +160,17 @@ impl ServerUsers {
 
     /// Statements of the Add and Clone dialogs.
     fn create_plan(&self, f: &NewForm, clone: bool) -> Result<Pending, String> {
-        let Some(engine) = &self.engine else { return Err("Not loaded yet".into()) };
+        let Some(engine) = &self.engine else { return Err(tr("Not loaded yet").into()) };
         if *f.pw != *f.pw2 {
-            return Err("The passwords do not match".into());
+            return Err(tr("The passwords do not match").into());
         }
         let name = f.name.trim().to_string();
         if self.lists.entries.iter().any(|e| e.who.name() == name) {
-            return Err(format!("{name} exists already"));
+            return Err(tr!("{name} exists already", name = name));
         }
         let held = match (&self.held, clone) {
             (Some(h), true) => Some(&h.state),
-            (None, true) => return Err("Select what to clone first".into()),
+            (None, true) => return Err(tr("Select what to clone first").into()),
             _ => None,
         };
         let err = |e: sqlvanta_core::Error| e.to_string();
@@ -219,11 +224,11 @@ impl ServerUsers {
             }
         };
         Ok(Pending {
-            title: format!("{} {name}", if clone { "Clone to" } else { "Create" }),
+            title: format!("{} {name}", if clone { tr("Clone to") } else { tr("Create") }),
             warnings: Vec::new(),
             statements,
-            success: format!("Created {name}"),
-            ok: "Apply",
+            success: tr!("Created {name}", name = name),
+            ok: tr("Apply"),
             danger: false,
             then: Some(then),
             expect: None,
@@ -238,22 +243,22 @@ impl ServerUsers {
         let schemas = database_scope.as_ref().map(|db| self.schemas_of(ui.ctx(), db)).unwrap_or_default();
         egui::Grid::new((id, "new")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
             let password = |ui: &mut egui::Ui, f: &mut NewForm| {
-                password_row(ui, "Password", &mut f.pw, "");
-                password_row(ui, "Retype password", &mut f.pw2, "");
+                password_row(ui, tr("Password"), &mut f.pw, "");
+                password_row(ui, tr("Retype password"), &mut f.pw2, "");
             };
             match &engine {
                 Engine::Pg(_) => {
-                    ui.label("Role name");
+                    ui.label(tr("Role name"));
                     ui.text_edit_singleline(&mut f.name);
                     ui.end_row();
-                    check_row(ui, "Login", &mut f.can_login, "may connect");
+                    check_row(ui, tr("Login"), &mut f.can_login, tr("may connect"));
                     password(ui, f);
                 }
                 Engine::Ora(s) => self.oracle_fields(ui, s, f, clone),
                 Engine::Ms(s) if database_scope.is_none() => {
                     if !clone {
-                        ui.label("Authentication");
-                        let label = |k| if k == LoginKind::Windows { "Windows" } else { "SQL Server authentication" };
+                        ui.label(tr("Authentication"));
+                        let label = |k| if k == LoginKind::Windows { "Windows" } else { tr("SQL Server authentication") };
                         egui::ComboBox::from_id_salt((id, "auth")).selected_text(label(f.login_kind)).width(220.0).show_ui(ui, |ui| {
                             for k in [LoginKind::Sql, LoginKind::Windows] {
                                 ui.selectable_value(&mut f.login_kind, k, label(k));
@@ -261,23 +266,23 @@ impl ServerUsers {
                         });
                         ui.end_row();
                     }
-                    ui.label("Login name").on_hover_text("Windows logins are written DOMAIN\\name");
+                    ui.label(tr("Login name")).on_hover_text(tr("Windows logins are written DOMAIN\\name"));
                     ui.text_edit_singleline(&mut f.name);
                     ui.end_row();
                     if f.login_kind == LoginKind::Sql {
                         password(ui, f);
                     }
                     if !clone {
-                        ui.label("Default database");
+                        ui.label(tr("Default database"));
                         let names: Vec<String> = s.databases.iter().map(|d| d.name.clone()).collect();
                         combo(ui, (id, "new-db"), &mut f.default_database, &names, "");
                         ui.end_row();
                         if f.login_kind == LoginKind::Sql {
-                            check_row(ui, "Password policy", &mut f.check_policy, "enforce");
-                            ui.label("Password expiration");
+                            check_row(ui, tr("Password policy"), &mut f.check_policy, "enforce");
+                            ui.label(tr("Password expiration"));
                             ui.add_enabled(f.check_policy, egui::Checkbox::new(&mut f.check_expiration, "enforce"));
                             ui.end_row();
-                            ui.label("Change at next login");
+                            ui.label(tr("Change at next login"));
                             ui.add_enabled(f.check_expiration && f.check_policy, egui::Checkbox::new(&mut f.must_change, ""));
                             ui.end_row();
                         }
@@ -285,14 +290,14 @@ impl ServerUsers {
                 }
                 Engine::Ms(s) => {
                     if !clone {
-                        ui.label("Create a");
+                        ui.label(tr("Create a"));
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut f.role, false, "User");
-                            ui.radio_value(&mut f.role, true, "Role");
+                            ui.radio_value(&mut f.role, false, tr("User"));
+                            ui.radio_value(&mut f.role, true, tr("Role"));
                         });
                         ui.end_row();
                     }
-                    ui.label("Name");
+                    ui.label(tr("Name"));
                     ui.text_edit_singleline(&mut f.name);
                     ui.end_row();
                     if f.role {
@@ -301,14 +306,14 @@ impl ServerUsers {
                     let contained = s.databases.iter().any(|d| Some(&d.name) == database_scope.as_ref() && d.contained);
                     let mut kinds = Vec::new();
                     if s.logins != Access::Unavailable {
-                        kinds.push((UserKind::Login, "For a login"));
+                        kinds.push((UserKind::Login, tr("For a login")));
                     }
                     if contained {
-                        kinds.push((UserKind::Contained, "With its own password"));
+                        kinds.push((UserKind::Contained, tr("With its own password")));
                     }
-                    kinds.push((UserKind::WithoutLogin, "Without a login"));
+                    kinds.push((UserKind::WithoutLogin, tr("Without a login")));
                     if s.azure {
-                        kinds.push((UserKind::External, "Microsoft Entra ID"));
+                        kinds.push((UserKind::External, tr("Microsoft Entra ID")));
                     }
                     if f.user_kind == UserKind::Windows {
                         f.user_kind = UserKind::Login;
@@ -316,7 +321,7 @@ impl ServerUsers {
                     if !kinds.iter().any(|k| k.0 == f.user_kind) {
                         f.user_kind = kinds[0].0;
                     }
-                    ui.label("Type");
+                    ui.label(tr("Type"));
                     let shown = kinds.iter().find(|k| k.0 == f.user_kind).map_or("", |k| k.1);
                     egui::ComboBox::from_id_salt((id, "user-kind")).selected_text(shown).width(220.0).show_ui(ui, |ui| {
                         for (k, label) in kinds {
@@ -326,23 +331,23 @@ impl ServerUsers {
                     ui.end_row();
                     match f.user_kind {
                         UserKind::Login => {
-                            ui.label("Login");
+                            ui.label(tr("Login"));
                             combo(ui, (id, "for-login"), &mut f.login, &logins, "");
                             ui.end_row();
                         }
                         UserKind::Contained => password(ui, f),
                         _ => {}
                     }
-                    ui.label("Default schema");
+                    ui.label(tr("Default schema"));
                     combo(ui, (id, "new-schema"), &mut f.default_schema, &schemas, "(dbo)");
                     ui.end_row();
                 }
             }
         });
         if clone {
-            note(ui, "The copy gets the same roles and privileges. Give it its own password.");
+            note(ui, tr("The copy gets the same roles and privileges. Give it its own password."));
             if matches!(engine, Engine::Pg(_)) {
-                note(ui, "Privileges in other databases are not copied.");
+                note(ui, tr("Privileges in other databases are not copied."));
             }
         }
     }
@@ -351,48 +356,55 @@ impl ServerUsers {
         if let Some(mut d) = self.dialog.take() {
             let (mut keep, mut submit) = (true, false);
             let error = self.dialog_error.clone();
-            let noun = self.noun().to_lowercase();
+            let noun = crate::i18n::lower(self.noun());
             egui::Modal::new(egui::Id::unique(self.id).with("dialog")).show(egui_ctx, |ui| {
                 ui.set_width(460.0);
                 let max = ui.ctx().content_rect().height() - 190.0;
                 match &mut d {
                     Dialog::New(f) => {
-                        ui.heading(format!("Add new {noun}"));
+                        ui.heading(tr!("Add new {noun}", noun = noun));
                         egui::ScrollArea::vertical().max_height(max).show(ui, |ui| self.form_fields(ui, f, false));
                     }
                     Dialog::Clone(f) => {
-                        ui.heading(format!("Clone {noun}"));
+                        ui.heading(tr!("Clone {noun}", noun = noun));
                         egui::ScrollArea::vertical().max_height(max).show(ui, |ui| self.form_fields(ui, f, true));
                     }
                     Dialog::DropRole { name, deps, reassign, to } => {
-                        ui.heading(format!("Delete role {name}"));
+                        ui.heading(tr!("Delete role {name}", name = name));
                         egui::ScrollArea::vertical().max_height(max).show(ui, |ui| self.owned_choice(ui, name, deps, reassign, to));
                     }
                     Dialog::DropLogin { state, owned, users } => {
-                        ui.heading(format!("Delete login {}", state.name));
+                        ui.heading(tr!("Delete login {name}", name = state.name));
                         let mapped: Vec<&str> =
                             state.databases.values().filter(|u| !u.name.is_empty() && !u.fixed).map(|u| u.db.as_str()).collect();
                         if mapped.is_empty() {
-                            ui.label("It has no database users.");
+                            ui.label(tr("It has no database users."));
                         } else {
-                            ui.checkbox(users, format!("Also delete its users in: {}", mapped.join(", ")));
-                            note(ui, "Kept users are left orphaned. Schemas and roles they own go to dbo.");
+                            ui.checkbox(users, tr!("Also delete its users in: {mapped}", mapped = mapped.join(", ")));
+                            note(ui, tr("Kept users are left orphaned. Schemas and roles they own go to dbo."));
                         }
                         if !owned.is_empty() {
-                            ui.colored_label(theme::warning(), format!("It owns databases, which sa takes over: {}", owned.join(", ")));
+                            ui.colored_label(
+                                theme::warning(),
+                                tr!("It owns databases, which sa takes over: {owned}", owned = owned.join(", ")),
+                            );
                         }
                     }
                     Dialog::DropOracle { state, owned, cascade } => {
-                        ui.heading(format!("Delete {} {}", if state.role { "role" } else { "user" }, state.name));
+                        ui.heading(if state.role {
+                            tr!("Delete role {name}", name = state.name)
+                        } else {
+                            tr!("Delete user {name}", name = state.name)
+                        });
                         egui::ScrollArea::vertical().max_height(max).show(ui, |ui| Self::oracle_delete_body(ui, state, owned, cascade));
                     }
                     Dialog::Discard(who) => {
-                        ui.heading("Unsaved changes");
-                        ui.label(format!("Discard the changes and open {}?", who.name()));
+                        ui.heading(tr("Unsaved changes"));
+                        ui.label(tr!("Discard the changes and open {name}?", name = who.name()));
                     }
                     Dialog::DiscardScope(_) => {
-                        ui.heading("Unsaved changes");
-                        ui.label("Discard the changes?");
+                        ui.heading(tr("Unsaved changes"));
+                        ui.label(tr("Discard the changes?"));
                     }
                 }
                 if let Some(e) = &error {
@@ -401,15 +413,15 @@ impl ServerUsers {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let ok = match &d {
-                        Dialog::New(_) => "Create…",
-                        Dialog::Clone(_) => "Clone…",
-                        Dialog::DropRole { .. } | Dialog::DropLogin { .. } | Dialog::DropOracle { .. } => "Continue…",
-                        Dialog::Discard(_) | Dialog::DiscardScope(_) => "Discard",
+                        Dialog::New(_) => tr("Create…"),
+                        Dialog::Clone(_) => tr("Clone…"),
+                        Dialog::DropRole { .. } | Dialog::DropLogin { .. } | Dialog::DropOracle { .. } => tr("Continue…"),
+                        Dialog::Discard(_) | Dialog::DiscardScope(_) => tr("Discard"),
                     };
                     if ui.button(ok).clicked() {
                         submit = true;
                     }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                         keep = false;
                     }
                 });
@@ -452,18 +464,18 @@ impl ServerUsers {
                 let owned = if *reassign { Owned::Reassign(to.clone()) } else { Owned::Drop };
                 let statements = pg::drop_role(server, name, deps, &owned).map_err(|e| e.to_string())?;
                 let warnings = match (&owned, deps.owns_anything()) {
-                    (Owned::Drop, true) => vec![format!("Every object {name} owns is deleted with its data.")],
+                    (Owned::Drop, true) => vec![tr!("Every object {name} owns is deleted with its data.", name = name)],
                     _ => Vec::new(),
                 };
-                let title = format!("Delete role {name}? This cannot be undone.");
-                Some(delete_pending(title, warnings, statements, "Delete role", name))
+                let title = tr!("Delete role {name}? This cannot be undone.", name = name);
+                Some(delete_pending(title, warnings, statements, tr("Delete role"), name))
             }
             Dialog::DropOracle { state, owned, cascade } => Some(self.oracle_delete_plan(state, owned, *cascade)?),
             Dialog::DropLogin { state, owned, users } => Some(delete_pending(
-                format!("Delete login {}? This cannot be undone.", state.name),
+                tr!("Delete login {name}? This cannot be undone.", name = state.name),
                 Vec::new(),
                 ms::drop_login(state, owned, *users),
-                "Delete login",
+                tr("Delete login"),
                 &state.name,
             )),
             Dialog::Discard(who) => {
@@ -480,31 +492,40 @@ impl ServerUsers {
     /// What becomes of the objects a role owns.
     fn owned_choice(&self, ui: &mut egui::Ui, name: &str, deps: &Dependencies, reassign: &mut bool, to: &mut String) {
         if !deps.owns_anything() {
-            ui.label("It owns no objects. Privileges naming it are revoked first.");
+            ui.label(tr("It owns no objects. Privileges naming it are revoked first."));
             return;
         }
-        ui.colored_label(theme::warning(), format!("{name} owns objects, so it cannot just be dropped."));
+        ui.colored_label(theme::warning(), tr!("{name} owns objects, so it cannot just be dropped.", name = name));
         for db in &deps.owned_databases {
-            ui.label(format!("• the database {db}"));
+            ui.label(tr!("• the database {db}", db = db));
         }
         for d in deps.databases.iter().filter(|d| d.owned > 0) {
-            ui.label(RichText::new(format!("{} object(s) in {}", d.owned, d.database)).strong());
+            ui.label(
+                RichText::new(trn!(
+                    "{owned} object(s) in {database}",
+                    "{owned} object(s) in {database}",
+                    d.owned,
+                    owned = d.owned,
+                    database = d.database
+                ))
+                .strong(),
+            );
             for o in d.objects.iter().take(12) {
                 ui.label(format!("• {o}"));
             }
             if d.objects.len() > 12 {
-                note(ui, &format!("… and {} more", d.objects.len() - 12));
+                note(ui, &tr!("… and {len} more", len = d.objects.len() - 12));
             }
         }
         ui.add_space(6.0);
-        ui.radio_value(reassign, true, "Give them to another role (REASSIGN OWNED)");
+        ui.radio_value(reassign, true, tr("Give them to another role (REASSIGN OWNED)"));
         if *reassign {
             let roles: Vec<String> = self.lists.roles.iter().filter(|r| !r.builtin && r.name != name).map(|r| r.name.clone()).collect();
             ui.indent("reassign-to", |ui| combo(ui, (self.id, "reassign"), to, &roles, ""));
         }
-        ui.radio_value(reassign, false, RichText::new("Delete them and their data (DROP OWNED)").color(theme::danger()));
+        ui.radio_value(reassign, false, RichText::new(tr("Delete them and their data (DROP OWNED)")).color(theme::danger()));
         if !*reassign && !deps.owned_databases.is_empty() {
-            note(ui, "Databases are not deleted: you become their owner.");
+            note(ui, tr("Databases are not deleted: you become their owner."));
         }
     }
 }

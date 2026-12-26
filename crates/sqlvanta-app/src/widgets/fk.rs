@@ -1,6 +1,7 @@
 //! Foreign key lookup: pick the parent row of a foreign key cell. What is in
 //! the cell is searched exactly first, then anywhere in the shown columns.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 
 use egui::{Key, RichText, Sense};
@@ -147,7 +148,7 @@ impl Lookup {
             self.selected = 0;
         }
         let (mut open, mut out) = (true, LookupResult::Open);
-        let title = format!("Foreign key lookup: {}.{}", self.fk.ref_schema, self.fk.ref_table);
+        let title = tr!("Foreign key lookup: {ref_schema}.{ref_table}", ref_schema = self.fk.ref_schema, ref_table = self.fk.ref_table);
         egui::Window::new(title)
             .id(egui::Id::unique("fk-lookup"))
             .default_width(620.0)
@@ -181,18 +182,18 @@ impl Lookup {
         let key = self.memory_key();
         let mut hidden = prefs::get(|p| p.lookup_hidden.get(&key).cloned().unwrap_or_default());
         ui.horizontal(|ui| {
-            ui.label("Search");
+            ui.label(tr("Search"));
             let r = ui.add(egui::TextEdit::singleline(&mut self.search).desired_width(240.0));
             if std::mem::take(&mut self.focus) {
                 r.request_focus();
             }
-            if ui.button("Find").clicked() || (enter && self.search != self.searched) {
+            if ui.button(tr("Find")).clicked() || (enter && self.search != self.searched) {
                 self.offset = 0;
                 reload = true;
                 self.focus = true;
             }
             if let Some(Ok(f)) = &self.result {
-                ui.menu_button("Columns ⏷", |ui| {
+                ui.menu_button(tr("Columns ⏷"), |ui| {
                     for c in &f.page.result.columns {
                         let mut on = !hidden.contains(&c.name);
                         if ui.checkbox(&mut on, &c.name).changed() {
@@ -286,25 +287,29 @@ impl Lookup {
                 Some(Ok(f)) => (f.page.total, f.exact, f.page.result.rows.len() as u64),
                 _ => (0, false, 0),
             };
-            if ui.add_enabled(self.offset > 0, egui::Button::new("◀")).on_hover_text("Previous rows").clicked() {
+            if ui.add_enabled(self.offset > 0, egui::Button::new("◀")).on_hover_text(tr("Previous rows")).clicked() {
                 self.offset = self.offset.saturating_sub(PAGE);
                 reload = true;
             }
-            if ui.add_enabled(self.offset + shown < total, egui::Button::new("▶")).on_hover_text("Next rows").clicked() {
+            if ui.add_enabled(self.offset + shown < total, egui::Button::new("▶")).on_hover_text(tr("Next rows")).clicked() {
                 self.offset += PAGE;
                 reload = true;
             }
             let what = if exact {
-                "exact match"
+                tr("exact match")
             } else if self.searched.trim().is_empty() {
-                "all rows"
+                tr("all rows")
             } else {
-                "rows containing the text"
+                tr("rows containing the text")
             };
-            let range = if shown == 0 { "No rows".to_string() } else { format!("{}-{} of {total}", self.offset + 1, self.offset + shown) };
+            let range = if shown == 0 {
+                tr("No rows").to_string()
+            } else {
+                tr!("{offset}-{shown} of {total}", offset = self.offset + 1, shown = self.offset + shown, total = total)
+            };
             ui.label(RichText::new(format!("{range}, {what}")).color(theme::muted(ui)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     *out = LookupResult::Cancel;
                 }
                 if ui.add_enabled(n > 0, egui::Button::new("OK")).clicked() {

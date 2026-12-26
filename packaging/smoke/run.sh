@@ -13,6 +13,8 @@ export SQLVANTA_DATA_DIR="$out/data"
 "$bin/sqlvanta-cli" query "$url" -e "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"
 "$bin/sqlvanta-cli" query "$url" -e "INSERT INTO people (name) VALUES ('Ada'), ('Grace'), ('Linus')"
 cp "$here/desktop.txt" "$out/desktop.txt"
+# The script clicks English labels, whatever the language of the computer.
+echo 'language = "en"' > "$out/data/settings.toml"
 export SQLVANTA_DEV_UNLOCK="smoke-$RANDOM-$RANDOM-$RANDOM" SQLVANTA_CONNECTIONS="People=$url" SQLVANTA_DEV_CONNECT=1 SQLVANTA_DEV_SCRIPT="$out/desktop.txt"
 "$bin/sqlvanta" &
 app=$!

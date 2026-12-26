@@ -1,6 +1,7 @@
 //! Team connections in the desktop app: the attached shared files, kept up to
 //! date in the background, and the window that manages them.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -274,7 +275,7 @@ impl TeamHub {
     pub fn file_secrets(&self, r: TeamRef) -> Result<Secrets, String> {
         let Some(e) = self.entry(r).filter(|e| !e.secrets.is_empty()) else { return Ok(Secrets::new()) };
         let key = self.state.get(&r.attachment).and_then(|s| s.key.as_ref());
-        let key = key.ok_or("Open the team passphrase (Team…) first")?;
+        let key = key.ok_or(tr("Open the team passphrase (Team…) first"))?;
         shared::open_secrets(key, e).map_err(|e| e.to_string())
     }
 
@@ -304,17 +305,17 @@ impl TeamHub {
         secrets: Secrets,
         share_login: bool,
     ) -> Result<(), String> {
-        let a = self.attachment(r.attachment).ok_or("The team file is no longer attached")?;
+        let a = self.attachment(r.attachment).ok_or(tr("The team file is no longer attached"))?;
         if !a.editable {
-            return Err("This team file is attached read-only".into());
+            return Err(tr("This team file is attached read-only").into());
         }
         let path = a.path.clone();
-        let entry = self.entry(r).ok_or("The connection is no longer in the team file")?;
+        let entry = self.entry(r).ok_or(tr("The connection is no longer in the team file"))?;
         let connection = shared::publication(draft, entry, share_login);
         let key = if share_login {
             let (has, open) = self.lock_state(r.attachment);
             if !has || !open {
-                return Err("Open the team passphrase (Team…) before sharing a password".into());
+                return Err(tr("Open the team passphrase (Team…) before sharing a password").into());
             }
             self.state.get(&r.attachment).and_then(|s| s.key.clone())
         } else {
@@ -363,23 +364,23 @@ impl TeamHub {
                             self.state.entry(what.attachment).or_default().file = Some(f);
                         }
                     }
-                    toasts.success("Saved to the team file");
+                    toasts.success(tr("Saved to the team file"));
                     return Some(Event::Saved(rev));
                 }
                 Ok(Saved::Conflict(_)) => return Some(Event::Conflict),
-                Err(e) => toasts.error(format!("Cannot save to the team file: {e}")),
+                Err(e) => toasts.error(tr!("Cannot save to the team file: {e}", e = e)),
             },
             Done::Deleted { name, result } => match result {
                 Ok(Saved::Done(_)) => {
-                    toasts.success(format!("Deleted “{name}” from the team file"));
+                    toasts.success(tr!("Deleted “{name}” from the team file", name = name));
                     return Some(Event::Deleted);
                 }
                 Ok(Saved::Conflict(_)) => return Some(Event::Conflict),
-                Err(e) => toasts.error(format!("Cannot delete from the team file: {e}")),
+                Err(e) => toasts.error(tr!("Cannot delete from the team file: {e}", e = e)),
             },
             Done::Attached { attachment, result } => match result {
                 Ok(()) => {
-                    toasts.success(format!("Attached “{}”", attachment.name));
+                    toasts.success(tr!("Attached “{name}”", name = attachment.name));
                     self.list.files.push(attachment);
                     self.save_list();
                     (self.form.name, self.form.path, self.form.error) = (String::new(), String::new(), None);
@@ -387,16 +388,16 @@ impl TeamHub {
                 Err(e) => self.form.error = Some(e),
             },
             Done::Added { name, result } => match result {
-                Ok(Saved::Done(_)) => toasts.success(format!("Added “{name}” to the team file")),
-                Ok(Saved::Conflict(_)) => toasts.error(format!("“{name}” is already in the team file")),
-                Err(e) => toasts.error(format!("Cannot add “{name}”: {e}")),
+                Ok(Saved::Done(_)) => toasts.success(tr!("Added “{name}” to the team file", name = name)),
+                Ok(Saved::Conflict(_)) => toasts.error(tr!("“{name}” is already in the team file", name = name)),
+                Err(e) => toasts.error(tr!("Cannot add “{name}”: {e}", name = name, e = e)),
             },
             Done::Unlocked { attachment, result, remember } => match result {
                 Ok(key) => {
                     let name = self.attachment(attachment).map(Attachment::passphrase_key);
                     if let (Some(phrase), Some(v), Some(name)) = (remember, vault, name) {
                         if let Err(e) = v.set(&name, &phrase) {
-                            toasts.error(format!("Cannot remember the passphrase: {e}"));
+                            toasts.error(tr!("Cannot remember the passphrase: {e}", e = e));
                         }
                     }
                     self.state.entry(attachment).or_default().key = Some(key);
@@ -411,11 +412,11 @@ impl TeamHub {
     fn attach(&mut self, ctx: &egui::Context, create: bool) {
         let path = PathBuf::from(self.form.path.trim());
         if path.as_os_str().is_empty() || !path.is_absolute() {
-            self.form.error = Some("Give the full path of the file".into());
+            self.form.error = Some(tr("Give the full path of the file").into());
             return;
         }
         if self.list.files.iter().any(|a| a.path == path) {
-            self.form.error = Some("This file is already attached".into());
+            self.form.error = Some(tr("This file is already attached").into());
             return;
         }
         let name = match self.form.name.trim() {
@@ -464,7 +465,7 @@ impl TeamHub {
         let share_login = self.form.share_login;
         let key = self.state.get(&attachment).and_then(|s| s.key.clone()).filter(|_| share_login && self.unlocked(attachment));
         if share_login && key.is_none() {
-            self.form.error = Some("Set or open the team passphrase first".into());
+            self.form.error = Some(tr("Set or open the team passphrase first").into());
             return;
         }
         let connection = shared::strip(profile, share_login);
@@ -497,7 +498,7 @@ impl TeamHub {
         }
         let mut open = true;
         let screen = ctx.content_rect();
-        egui::Window::new("Team connections")
+        egui::Window::new(tr("Team connections"))
             .id(egui::Id::unique("team"))
             .open(&mut open)
             .collapsible(false)
@@ -506,34 +507,34 @@ impl TeamHub {
             .fixed_pos(screen.center() - egui::vec2(270.0, 230.0))
             .show(ctx, |ui| {
                 ui.set_width(520.0);
-                let note = "Connections in a file your team can reach (a network drive, OneDrive, a Git folder). \
-                            User names, passwords and key files stay your own unless you share them.";
+                let note = tr("Connections in a file your team can reach (a network drive, OneDrive, a Git folder). \
+                            User names, passwords and key files stay your own unless you share them.");
                 ui.label(RichText::new(note).small().color(theme::muted(ui)));
                 egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| self.files_ui(ui, vault, selected.as_ref()));
                 ui.separator();
-                ui.label(RichText::new("Attach a file").strong());
+                ui.label(RichText::new(tr("Attach a file")).strong());
                 egui::Grid::new("attach").num_columns(2).show(ui, |ui| {
-                    ui.label("Name");
-                    ui.add(egui::TextEdit::singleline(&mut self.form.name).hint_text("e.g. Operations").desired_width(300.0));
+                    ui.label(tr("Name"));
+                    ui.add(egui::TextEdit::singleline(&mut self.form.name).hint_text(tr("e.g. Operations")).desired_width(300.0));
                     ui.end_row();
-                    ui.label("File");
+                    ui.label(tr("File"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.form.path).hint_text("full path").desired_width(300.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.form.path).hint_text(tr("full path")).desired_width(300.0));
                         if ui.button("…").clicked() {
-                            if let Some(p) = rfd::FileDialog::new().add_filter("Shared connections", &["json"]).pick_file() {
+                            if let Some(p) = rfd::FileDialog::new().add_filter(tr("Shared connections"), &["json"]).pick_file() {
                                 self.form.path = p.display().to_string();
                             }
                         }
                     });
                     ui.end_row();
                 });
-                ui.checkbox(&mut self.form.editable, "I change connections in this file (otherwise read-only)");
+                ui.checkbox(&mut self.form.editable, tr("I change connections in this file (otherwise read-only)"));
                 ui.horizontal(|ui| {
                     let free = !self.job.is_running();
-                    if ui.add_enabled(free, egui::Button::new("Attach")).clicked() {
+                    if ui.add_enabled(free, egui::Button::new(tr("Attach"))).clicked() {
                         self.attach(ui.ctx(), false);
                     }
-                    if ui.add_enabled(free, egui::Button::new("Create new file")).clicked() {
+                    if ui.add_enabled(free, egui::Button::new(tr("Create new file"))).clicked() {
                         self.attach(ui.ctx(), true);
                     }
                     if self.job.is_running() {
@@ -549,7 +550,7 @@ impl TeamHub {
 
     fn files_ui(&mut self, ui: &mut egui::Ui, mut vault: Option<&mut Vault>, selected: Option<&(&ConnectionProfile, Secrets)>) {
         if self.list.files.is_empty() {
-            ui.label("No team file is attached yet.");
+            ui.label(tr("No team file is attached yet."));
         }
         let files: Vec<(Uuid, String, PathBuf, bool)> =
             self.list.files.iter().map(|a| (a.id, a.name.clone(), a.path.clone(), a.editable)).collect();
@@ -560,7 +561,7 @@ impl TeamHub {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("👥 {name}")).strong());
                     if let Some(n) = count {
-                        ui.label(RichText::new(format!("{n} connection(s)")).color(theme::muted(ui)));
+                        ui.label(RichText::new(trn!("{n} connection(s)", "{n} connection(s)", n, n = n)).color(theme::muted(ui)));
                     }
                 });
                 ui.label(RichText::new(display(&path)).small().color(theme::muted(ui)));
@@ -568,7 +569,7 @@ impl TeamHub {
                     ui.colored_label(theme::danger(), e.to_string());
                 }
                 let mut on = editable;
-                if ui.checkbox(&mut on, "Edit from this computer").changed() {
+                if ui.checkbox(&mut on, tr("Edit from this computer")).changed() {
                     if let Some(a) = self.list.files.iter_mut().find(|a| a.id == id) {
                         a.editable = on;
                     }
@@ -577,25 +578,25 @@ impl TeamHub {
                 self.passphrase_ui(ui, id, editable);
                 ui.horizontal(|ui| {
                     if self.form.confirm_detach == Some(id) {
-                        ui.label("Detach? Your saved passwords for it are removed; the file stays.");
-                        if ui.button(RichText::new("Detach").color(theme::danger())).clicked() {
+                        ui.label(tr("Detach? Your saved passwords for it are removed; the file stays."));
+                        if ui.button(RichText::new(tr("Detach")).color(theme::danger())).clicked() {
                             self.detach(id, vault.as_deref_mut());
                             self.form.confirm_detach = None;
                         }
-                        if ui.button("Keep").clicked() {
+                        if ui.button(tr("Keep")).clicked() {
                             self.form.confirm_detach = None;
                         }
                         return;
                     }
-                    if ui.button("Detach…").clicked() {
+                    if ui.button(tr("Detach…")).clicked() {
                         self.form.confirm_detach = Some(id);
                     }
                     if let (true, Some((p, secrets))) = (editable, selected) {
                         let free = !self.job.is_running() && count.is_some();
-                        if ui.add_enabled(free, egui::Button::new(format!("Add “{}”", p.name))).clicked() {
+                        if ui.add_enabled(free, egui::Button::new(tr!("Add “{name}”", name = p.name))).clicked() {
                             self.add(ui.ctx(), id, p, secrets.clone());
                         }
-                        ui.checkbox(&mut self.form.share_login, "with user name and password");
+                        ui.checkbox(&mut self.form.share_login, tr("with user name and password"));
                     }
                 });
             });
@@ -605,7 +606,7 @@ impl TeamHub {
     fn passphrase_ui(&mut self, ui: &mut egui::Ui, id: Uuid, editable: bool) {
         let (has, open) = self.lock_state(id);
         if open {
-            ui.colored_label(theme::success(), "Shared passwords are open");
+            ui.colored_label(theme::success(), tr("Shared passwords are open"));
             return;
         }
         if !has && !editable {
@@ -613,16 +614,16 @@ impl TeamHub {
         }
         let mut go = None;
         ui.horizontal(|ui| {
-            ui.label(if has { "Team passphrase" } else { "New team passphrase" });
+            ui.label(if has { tr("Team passphrase") } else { tr("New team passphrase") });
             let phrase = self.form.passphrase.entry(id).or_default();
             ui.add(egui::TextEdit::singleline(&mut **phrase).password(true).desired_width(160.0)).on_hover_text(if has {
-                "Opens the shared passwords"
+                tr("Opens the shared passwords")
             } else {
-                "12 characters or more; only needed to share passwords"
+                tr("12 characters or more; only needed to share passwords")
             });
-            ui.checkbox(&mut self.form.remember, "Remember");
+            ui.checkbox(&mut self.form.remember, tr("Remember"));
             let ready = !phrase.is_empty() && !self.job.is_running();
-            if ui.add_enabled(ready, egui::Button::new(if has { "Open" } else { "Set" })).clicked() {
+            if ui.add_enabled(ready, egui::Button::new(if has { tr("Open") } else { tr("Set") })).clicked() {
                 go = Some(phrase.clone());
             }
         });
@@ -649,40 +650,40 @@ pub fn login_changes(entry: &Entry, draft: &ConnectionProfile, share_login: bool
     let (old, new) = (&entry.connection, shared::publication(draft, entry, share_login));
     let hop = |id: &str| {
         let at = new.ssh.jumps.iter().position(|j| j.id.to_string() == id);
-        at.map_or_else(|| "a removed jump host".to_string(), |i| format!("jump host {}", i + 1))
+        at.map_or_else(|| tr("a removed jump host").to_string(), |i| tr!("jump host {i}", i = i + 1))
     };
     let what = |suffix: &str| match suffix {
-        "" => "the database password".to_string(),
-        ":ssh" => "the SSH password or key passphrase".to_string(),
-        other => format!("the password of {}", hop(other.trim_start_matches(":ssh:"))),
+        "" => tr("the database password").to_string(),
+        ":ssh" => tr("the SSH password or key passphrase").to_string(),
+        other => tr!("the password of {trim_start_matches}", trim_start_matches = hop(other.trim_start_matches(":ssh:"))),
     };
     let mut out = Vec::new();
     let mut name = |label: String, was: &str, now: &str| match (was, now) {
         _ if was == now => {}
-        ("", _) => out.push(format!("Adds {label} “{now}”")),
-        (_, "") => out.push(format!("Removes {label} “{was}”")),
-        _ => out.push(format!("Replaces {label} “{was}” with “{now}”")),
+        ("", _) => out.push(tr!("Adds {label} “{now}”", label = label, now = now)),
+        (_, "") => out.push(tr!("Removes {label} “{was}”", label = label, was = was)),
+        _ => out.push(tr!("Replaces {label} “{was}” with “{now}”", label = label, was = was, now = now)),
     };
-    name("the user name".into(), &old.username, &new.username);
-    name("the SSH user name".into(), &old.ssh.username, &new.ssh.username);
+    name(tr("the user name").into(), &old.username, &new.username);
+    name(tr("the SSH user name").into(), &old.ssh.username, &new.ssh.username);
     for j in &new.ssh.jumps {
         let was = old.ssh.jumps.iter().find(|o| o.id == j.id).map_or("", |o| o.username.as_str());
-        name(format!("the user name of {}", hop(&j.id.to_string())), was, &j.username);
+        name(tr!("the user name of {host}", host = hop(&j.id.to_string())), was, &j.username);
     }
     if !share_login {
         if shares_login(entry) {
-            out.push("Removes the shared passwords".into());
+            out.push(tr("Removes the shared passwords").into());
         }
         return out;
     }
     for (suffix, s) in secrets {
         match shared.get(suffix) {
             Some(old) if old == s => {}
-            Some(_) => out.push(format!("Replaces {} with yours", what(suffix))),
-            None => out.push(format!("Shares {}", what(suffix))),
+            Some(_) => out.push(tr!("Replaces {what} with yours", what = what(suffix))),
+            None => out.push(tr!("Shares {what}", what = what(suffix))),
         }
     }
-    out.extend(shared.keys().filter(|k| !secrets.contains_key(*k)).map(|k| format!("Removes {}", what(k))));
+    out.extend(shared.keys().filter(|k| !secrets.contains_key(*k)).map(|k| tr!("Removes {what}", what = what(k))));
     out
 }
 

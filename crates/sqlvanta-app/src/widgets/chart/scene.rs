@@ -1,6 +1,7 @@
 //! Lays a prepared chart out as shapes. The screen and the SVG export draw the
 //! same list, so they cannot differ.
 
+use crate::i18n::tr;
 use std::collections::BTreeSet;
 
 use egui::{pos2, vec2, Color32, Pos2, Rect, Vec2};
@@ -836,9 +837,13 @@ impl Builder<'_> {
             }
         }
         if drawn * 10 < total * 9 {
-            let how = if scatter { "overlapping ones once" } else { "peaks kept" };
-            let t =
-                format!("{} of {} points drawn ({how}); zoom for all", scale::grouped(drawn as f64, 0), scale::grouped(total as f64, 0));
+            let how = if scatter { tr("overlapping ones once") } else { tr("peaks kept") };
+            let t = tr!(
+                "{drawn} of {total} points drawn ({how}); zoom for all",
+                drawn = scale::grouped(drawn as f64, 0),
+                total = scale::grouped(total as f64, 0),
+                how = how
+            );
             let t = self.fit(&t, SMALL, plot.width() - 8.0);
             self.s.front.push(text(pos2(plot.right() - 4.0, plot.top() + 2.0), (1.0, 0.0), t, SMALL, st.muted));
         }
@@ -862,7 +867,7 @@ impl Builder<'_> {
         let outer = (area.height() / 2.0 - 16.0).min(area.width() / 2.0 - 100.0).max(20.0);
         let inner = if self.i.spec.kind == ChartKind::Donut { outer * 0.58 } else { 0.0 };
         if total <= 0.0 {
-            self.s.front.push(text(center, (0.5, 0.5), "Every slice is hidden", LABEL, st.muted));
+            self.s.front.push(text(center, (0.5, 0.5), tr("Every slice is hidden"), LABEL, st.muted));
             return;
         }
         let tau = std::f64::consts::TAU;
@@ -967,7 +972,7 @@ impl Builder<'_> {
                 area: Some(tile),
                 wedge: None,
                 title: m.label.clone(),
-                name: format!("{} value(s)", scale::grouped(m.rows as f64, 0)),
+                name: trn!("{grouped} value(s)", "{grouped} value(s)", m.rows, grouped = scale::grouped(m.rows as f64, 0)),
                 value: shown,
                 color: st.series(0),
             });

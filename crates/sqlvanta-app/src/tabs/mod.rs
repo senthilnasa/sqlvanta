@@ -263,6 +263,11 @@ impl AppCtx<'_> {
 
 pub trait TabView {
     fn title(&self) -> String;
+
+    /// Whether a statement is running, so that it can be stopped.
+    fn running(&self) -> bool {
+        self.status().message.starts_with("Running")
+    }
     fn icon(&self) -> Icon {
         Icon::Text
     }

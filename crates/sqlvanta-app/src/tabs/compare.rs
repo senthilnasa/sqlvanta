@@ -4,6 +4,7 @@ mod data;
 mod schema;
 mod visual;
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -27,9 +28,9 @@ pub enum Mode {
 impl Mode {
     fn title(self) -> &'static str {
         match self {
-            Mode::Schema => "Schema Sync",
-            Mode::Data => "Data Sync",
-            Mode::Visual => "Visual Data Compare",
+            Mode::Schema => tr("Schema Sync"),
+            Mode::Data => tr("Data Sync"),
+            Mode::Visual => tr("Visual Data Compare"),
         }
     }
 }
@@ -116,7 +117,7 @@ impl Ends {
             ui.label(RichText::new(label).strong());
             let current = list.iter().find(|s| s.id == ep.server);
             swatch(ui, current.and_then(|s| s.color));
-            let name = current.map_or("(choose connection)", |s| s.name.as_str());
+            let name = current.map_or(tr("(choose connection)"), |s| s.name.as_str());
             egui::ComboBox::from_id_salt((salt, "srv")).selected_text(name).width(150.0).show_ui(ui, |ui| {
                 for s in list {
                     ui.horizontal(|ui| {
@@ -128,7 +129,7 @@ impl Ends {
                     });
                 }
             });
-            let text = if ep.db.is_empty() { "Choose database…" } else { ep.db.as_str() };
+            let text = if ep.db.is_empty() { tr("Choose database…") } else { ep.db.as_str() };
             egui::ComboBox::from_id_salt((salt, "db")).selected_text(text).width(160.0).show_ui(ui, |ui| {
                 for d in dbs.get(&ep.server).map(Vec::as_slice).unwrap_or(&[]) {
                     ui.selectable_value(&mut ep.db, d.clone(), d);
@@ -138,11 +139,11 @@ impl Ends {
         let kind = ctx.server(self.source.server).map(|s| s.session.dialect());
         let targets: Vec<&ServerHandle> = servers.iter().copied().filter(|s| Some(s.session.dialect()) == kind).collect();
         ui.horizontal_wrapped(|ui| {
-            pick(ui, "cmp_src", "Source", &mut self.source, &servers);
-            if ui.button("⬌ Swap").on_hover_text("Swap source and target").clicked() {
+            pick(ui, "cmp_src", tr("Source"), &mut self.source, &servers);
+            if ui.button(tr("⬌ Swap")).on_hover_text(tr("Swap source and target")).clicked() {
                 std::mem::swap(&mut self.source, &mut self.target);
             }
-            pick(ui, "cmp_dst", "Target", &mut self.target, &targets);
+            pick(ui, "cmp_dst", tr("Target"), &mut self.target, &targets);
         });
         if let Some(e) = &self.error {
             ui.colored_label(theme::danger(), e);
@@ -180,7 +181,7 @@ fn confirm(egui_ctx: &egui::Context, id: &str, title: &str, text: &str, action: 
             if ui.button(RichText::new(action).color(theme::danger())).clicked() {
                 decision = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 decision = Some(false);
             }
         });
@@ -195,8 +196,8 @@ fn confirm(egui_ctx: &egui::Context, id: &str, title: &str, text: &str, action: 
 fn save_text(ctx: &mut AppCtx, name: &str, text: &str) {
     if let Some(p) = rfd::FileDialog::new().set_file_name(name).add_filter("SQL", &["sql"]).save_file() {
         match std::fs::write(&p, text) {
-            Ok(()) => ctx.toasts.success(format!("Saved {}", p.display())),
-            Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+            Ok(()) => ctx.toasts.success(tr!("Saved {path}", path = p.display())),
+            Err(e) => ctx.toasts.error(tr!("Cannot save: {e}", e = e)),
         }
     }
 }

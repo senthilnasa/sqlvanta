@@ -1,6 +1,7 @@
 //! Context help, explanations of server errors, the log folder and the check
 //! for a newer release.
 
+use crate::i18n::{mark, tr};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -36,45 +37,45 @@ pub fn explain(error: &str) -> Option<&'static str> {
     let e = error.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| e.contains(n));
     Some(if has(&["access denied for user", "password authentication failed", "login failed for user", "(1045)", "error 1045"]) {
-        "The server refused the sign-in. Check the user name and password, and that this account may connect from your computer."
+        mark("The server refused the sign-in. Check the user name and password, and that this account may connect from your computer.")
     } else if has(&["is not allowed to connect", "1130", "no pg_hba.conf entry"]) {
-        "The server does not accept this account from your computer's address. An administrator has to grant it for your host."
+        mark("The server does not accept this account from your computer's address. An administrator has to grant it for your host.")
     } else if has(&["the database file does not exist"]) {
-        "The folder of the SQLite file does not exist. Check the path of the file."
+        mark("The folder of the SQLite file does not exist. Check the path of the file.")
     } else if has(&["unknown database", "1049"]) || (has(&["database"]) && has(&["does not exist"])) {
-        "The database named does not exist. Check the Database field of the connection, or leave it empty."
+        mark("The database named does not exist. Check the Database field of the connection, or leave it empty.")
     } else if has(&["command denied", "1142", "1044", "permission denied", "access denied"]) {
-        "Your account lacks the privilege for this. Ask an administrator to grant it."
+        mark("Your account lacks the privilege for this. Ask an administrator to grant it.")
     } else if has(&["host key for"]) {
-        "The SSH server shows another key than before. Only continue if you know why it changed."
+        mark("The SSH server shows another key than before. Only continue if you know why it changed.")
     } else if has(&["ssh server", "private key"]) {
-        "The SSH tunnel could not be opened. Check the SSH host, port, user name and key or password."
+        mark("The SSH tunnel could not be opened. Check the SSH host, port, user name and key or password.")
     } else if has(&["certificate", "tls", "ssl"]) {
-        "The encrypted connection could not be set up. Check the SSL tab: the CA file, the host name and the client certificate."
+        mark("The encrypted connection could not be set up. Check the SSL tab: the CA file, the host name and the client certificate.")
     } else if has(&["refused", "timed out", "timeout", "unreachable", "no such host", "failed to lookup", "os error 11001", "2003"]) {
-        "No server answered. Check that it is running, that host and port are right, and that no firewall blocks them."
+        mark("No server answered. Check that it is running, that host and port are right, and that no firewall blocks them.")
     } else if has(&["connection was lost", "gone away", "2006", "2013", "broken pipe", "reset by peer"]) {
-        "The connection was cut, often by an idle timeout or a restart of the server. Run the statement again to reconnect."
+        mark("The connection was cut, often by an idle timeout or a restart of the server. Run the statement again to reconnect.")
     } else if has(&["too many connections", "1040"]) {
-        "The server has no free connection. Close unused connections or raise max_connections."
+        mark("The server has no free connection. Close unused connections or raise max_connections.")
     } else if has(&["syntax", "1064"]) {
-        "The server could not read the statement. Look just before the place the message quotes."
+        mark("The server could not read the statement. Look just before the place the message quotes.")
     } else if has(&["duplicate entry", "duplicate key", "1062", "unique constraint"]) {
-        "A row with the same value of a primary or unique key exists already."
+        mark("A row with the same value of a primary or unique key exists already.")
     } else if has(&["foreign key constraint", "1451", "1452"]) {
-        "A foreign key forbids this: the referenced row is missing, or other rows still point to this one."
+        mark("A foreign key forbids this: the referenced row is missing, or other rows still point to this one.")
     } else if has(&["doesn't exist", "1146", "no such table", "invalid object name"]) {
-        "The table or view does not exist. Check the spelling and which database is selected."
+        mark("The table or view does not exist. Check the spelling and which database is selected.")
     } else if has(&["unknown column", "1054", "no such column", "invalid column name"]) {
-        "The column does not exist in the tables of the statement."
+        mark("The column does not exist in the tables of the statement.")
     } else if has(&["lock wait timeout", "1205"]) {
-        "Another transaction holds the rows. Finish or stop it, then try again."
+        mark("Another transaction holds the rows. Finish or stop it, then try again.")
     } else if has(&["deadlock", "1213"]) {
-        "Two transactions blocked each other and the server cancelled this one. Run it again."
+        mark("Two transactions blocked each other and the server cancelled this one. Run it again.")
     } else if has(&["read-only", "read only", "1290", "1792"]) {
-        "The server or this connection is read-only."
+        mark("The server or this connection is read-only.")
     } else if has(&["data too long", "1406", "out of range", "1264", "incorrect", "1366"]) {
-        "A value does not fit its column's type or length."
+        mark("A value does not fit its column's type or length.")
     } else {
         return None;
     })
@@ -90,7 +91,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         "xdg-open"
     };
     let dir = &StorePackage::current().map_or_else(|| dir.to_path_buf(), |p| p.outside(dir));
-    std::process::Command::new(program).arg(dir).spawn().map(drop).map_err(|e| format!("Cannot open {}: {e}", dir.display()))
+    std::process::Command::new(program).arg(dir).spawn().map(drop).map_err(|e| tr!("Cannot open {path}: {e}", path = dir.display(), e = e))
 }
 
 /// The error dialog: what happened, what it usually means, where the log is.
@@ -107,7 +108,7 @@ impl ErrorDialog {
             ui.set_max_width(520.0);
             ui.heading(RichText::new(&self.title).color(theme::danger()));
             ui.add_space(4.0);
-            if let Some(why) = explain(&self.error) {
+            if let Some(why) = explain(&self.error).map(tr) {
                 ui.label(why);
                 ui.add_space(6.0);
             }
@@ -116,13 +117,13 @@ impl ErrorDialog {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Copy").clicked() {
+                if ui.button(tr("Copy")).clicked() {
                     ui.ctx().copy_text(self.error.clone());
                 }
-                if ui.button("Open log folder").on_hover_text(data_dir.join("sqlvanta.log").display().to_string()).clicked() {
+                if ui.button(tr("Open log folder")).on_hover_text(data_dir.join("sqlvanta.log").display().to_string()).clicked() {
                     *open_log = true;
                 }
-                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr("Close")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     open = false;
                 }
             });
@@ -197,15 +198,16 @@ impl UpdateCheck {
                     self.found = Some(r);
                 }
             }
-            Some(Ok(None)) if self.manual => toasts.info(format!("SQLvanta {} is up to date.", version())),
-            Some(Err(e)) if self.manual => toasts.warn(format!("Could not check for updates: {e}")),
+            Some(Ok(None)) if self.manual => toasts.info(tr!("SQLvanta {version} is up to date.", version = version())),
+            Some(Err(e)) if self.manual => toasts.warn(tr!("Could not check for updates: {e}", e = e)),
             Some(Err(e)) => tracing::info!("update check failed: {e}"),
             _ => {}
         }
         let Some(r) = &self.found else { return false };
         let package = Package::current();
         let (mut open, mut close, mut changed) = (true, false, false);
-        egui::Window::new("Update available")
+        egui::Window::new(tr("Update available"))
+            .id(egui::Id::unique("update"))
             .open(&mut open)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -213,27 +215,28 @@ impl UpdateCheck {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_width(400.0);
-                ui.label(RichText::new(format!("SQLvanta {} is available", r.version)).size(17.0).strong());
-                ui.label(format!("You have version {}.", version()));
+                ui.label(RichText::new(tr!("SQLvanta {version} is available", version = r.version)).size(17.0).strong());
+                ui.label(tr!("You have version {version}.", version = version()));
                 ui.add_space(6.0);
                 ui.label(package.steps());
-                ui.label("Your connections and settings are kept.");
-                ui.hyperlink_to("What's new in this version", &r.url);
+                ui.label(tr("Your connections and settings are kept."));
+                ui.hyperlink_to(tr("What's new in this version"), &r.url);
                 ui.add_space(8.0);
-                changed |= ui.checkbox(&mut settings.check_updates, "Tell me when a newer version is available").changed();
+                changed |= ui.checkbox(&mut settings.check_updates, tr("Tell me when a newer version is available")).changed();
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let download = r.download(package);
-                    let label = if download.is_some() { "Download update" } else { "Open release page" };
+                    let label = if download.is_some() { tr("Download update") } else { tr("Open release page") };
                     let button = egui::Button::new(RichText::new(label).color(egui::Color32::WHITE)).fill(theme::ACCENT);
-                    if ui.add(button).on_hover_text("Opens in your browser").clicked() {
+                    if ui.add(button).on_hover_text(tr("Opens in your browser")).clicked() {
                         ctx.open_url(egui::OpenUrl::new_tab(download.unwrap_or(&r.url)));
                         close = true;
                     }
-                    if ui.button("Later").clicked() {
+                    if ui.button(tr("Later")).clicked() {
                         close = true;
                     }
-                    if ui.button("Skip this version").on_hover_text("Do not show this again until a newer version is out").clicked() {
+                    if ui.button(tr("Skip this version")).on_hover_text(tr("Do not show this again until a newer version is out")).clicked()
+                    {
                         settings.skipped_version = r.version.clone();
                         changed = true;
                         close = true;

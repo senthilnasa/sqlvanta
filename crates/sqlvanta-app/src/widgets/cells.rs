@@ -1,6 +1,7 @@
 //! How cell values are shown and typed, and the small pop-ups that edit them:
 //! the ENUM / SET list and the calendar.
 
+use crate::i18n::tr;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -37,7 +38,7 @@ pub fn label(value: &Cell, kind: &EditKind) -> String {
     match (value, kind) {
         (Cell::Bytes(b), EditKind::Bit(w)) => bit_literal(b, *w),
         (Cell::Bytes(b), _) if b.len() <= 32 => hex_literal(b),
-        (Cell::Bytes(b), _) => format!("(binary, {} bytes)", b.len()),
+        (Cell::Bytes(b), _) => tr!("(binary, {count} bytes)", count = b.len()),
         (Cell::Text(s), EditKind::Bit(_)) => format!("b'{s}'"),
         (v, _) => one_line(&v.display()),
     }
@@ -194,7 +195,7 @@ fn choice_ui(
     }
     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
         for (i, v) in values.iter().enumerate() {
-            let shown = if v.is_empty() { "(empty)" } else { v };
+            let shown = if v.is_empty() { tr("(empty)") } else { v };
             let r = if multi {
                 let mut on = picked.contains(&i);
                 let text = if i == *cursor { RichText::new(shown).strong() } else { RichText::new(shown) };
@@ -225,7 +226,7 @@ fn choice_ui(
                 let joined: Vec<&str> = picked.iter().map(|&i| values[i].as_str()).collect();
                 out = PopupResult::Set(Cell::Text(joined.join(",")));
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 out = PopupResult::Cancel;
             }
         });
@@ -273,13 +274,13 @@ impl Calendar {
         }
         ui.set_width(230.0);
         ui.horizontal(|ui| {
-            for (label, months, tip) in [("⏮", -12, "Previous year"), ("◀", -1, "Previous month")] {
+            for (label, months, tip) in [("⏮", -12, tr("Previous year")), ("◀", -1, tr("Previous month"))] {
                 if ui.small_button(label).on_hover_text(tip).clicked() {
                     self.step(months);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (label, months, tip) in [("⏭", 12, "Next year"), ("▶", 1, "Next month")] {
+                for (label, months, tip) in [("⏭", 12, tr("Next year")), ("▶", 1, tr("Next month"))] {
                     if ui.small_button(label).on_hover_text(tip).clicked() {
                         self.step(months);
                     }
@@ -288,7 +289,7 @@ impl Calendar {
             });
         });
         egui::Grid::new("cal").spacing([2.0, 2.0]).min_col_width(30.0).show(ui, |ui| {
-            for d in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+            for d in [tr("Mo"), tr("Tu"), tr("We"), tr("Th"), "Fr", tr("Sa"), tr("Su")] {
                 ui.label(RichText::new(d).small().color(theme::muted(ui)));
             }
             ui.end_row();
@@ -311,7 +312,7 @@ impl Calendar {
         });
         if self.has_time {
             ui.horizontal(|ui| {
-                ui.label("Time");
+                ui.label(tr("Time"));
                 ui.add(egui::DragValue::new(&mut self.time.0).range(0..=23));
                 ui.label(":");
                 ui.add(egui::DragValue::new(&mut self.time.1).range(0..=59));
@@ -320,9 +321,9 @@ impl Calendar {
             });
         }
         ui.label(RichText::new(self.value()).monospace());
-        let what = if self.has_time { "Current date/time" } else { "Current date" };
+        let what = if self.has_time { tr("Current date/time") } else { tr("Current date") };
         ui.horizontal(|ui| {
-            if ui.button(what).on_hover_text("As the server has it").clicked() {
+            if ui.button(what).on_hover_text(tr("As the server has it")).clicked() {
                 match session {
                     Some(s) => {
                         let s = s.clone();
@@ -352,7 +353,7 @@ impl Calendar {
             if nullable && ui.button("NULL").clicked() {
                 out = PopupResult::Set(Cell::Null);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 out = PopupResult::Cancel;
             }
         });

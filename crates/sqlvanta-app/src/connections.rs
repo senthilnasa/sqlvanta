@@ -1,5 +1,6 @@
 //! Connection manager dialog: saved profiles, editing, testing.
 
+use crate::i18n::{mark, tr, tr_or};
 use egui::RichText;
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::jobs::secret;
@@ -246,7 +247,7 @@ impl ConnectionManager {
     /// to the team file.
     fn save_own(&mut self, r: TeamRef, vault: Option<&mut Vault>, connecting: bool) -> Result<(), String> {
         if !self.team.accepted(r) {
-            return Err("Review and accept the team connection first".into());
+            return Err(tr("Review and accept the team connection first").into());
         }
         self.team.save_personal(r, &self.draft);
         self.save_secrets(vault, connecting)
@@ -276,7 +277,7 @@ impl ConnectionManager {
         }
         if self.team.differs(r, &self.draft, self.share_login) {
             if self.team.busy() {
-                return Err("The team file is still being written".into());
+                return Err(tr("The team file is still being written").into());
             }
             self.team.publish(ctx, r, &self.draft, self.secrets(), self.share_login)?;
         }
@@ -308,7 +309,8 @@ impl ConnectionManager {
             self.confirm_share = false;
             return;
         };
-        let file = format!("Save to the team file “{}” ({})? Everyone who opens it is affected:", a.name, a.path.display());
+        let file =
+            tr!("Save to the team file “{name}” ({path})? Everyone who opens it is affected:", name = a.name, path = a.path.display());
         ui.label(RichText::new(file).color(theme::warning()));
         egui::ScrollArea::vertical().id_salt("share-changes").max_height(70.0).show(ui, |ui| {
             for line in &changes {
@@ -317,13 +319,13 @@ impl ConnectionManager {
         });
         let mut result = None;
         ui.horizontal(|ui| {
-            if ui.button("Share and save").clicked() {
+            if ui.button(tr("Share and save")).clicked() {
                 result = Some(self.team.publish(ui.ctx(), r, &self.draft, self.secrets(), self.share_login));
             }
-            if ui.button("Save, keep the shared login").clicked() {
+            if ui.button(tr("Save, keep the shared login")).clicked() {
                 result = Some(self.publish_without_login(ui.ctx(), r));
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 self.confirm_share = false;
             }
         });
@@ -375,7 +377,7 @@ impl ConnectionManager {
         let mut open = self.open;
         let mut cancel = false;
         let screen = ctx.content_rect();
-        let mut window = egui::Window::new("Connect to a server");
+        let mut window = egui::Window::new(tr("Connect to a server"));
         let size = egui::vec2(700.0f32.min(screen.width() - 40.0), 550.0f32.min(screen.height() - 60.0));
         if self.center_pending && screen.width() > 300.0 {
             window = window.current_pos(screen.center() - size / 2.0);
@@ -412,17 +414,17 @@ impl ConnectionManager {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let big = egui::vec2(130.0, 24.0);
                 let ready = !self.blocked();
-                if ui.add_enabled(ready && !self.test.is_running(), egui::Button::new("Test connection").min_size(big)).clicked() {
+                if ui.add_enabled(ready && !self.test.is_running(), egui::Button::new(tr("Test connection")).min_size(big)).clicked() {
                     self.start_test(ctx);
                 }
                 if self.test.is_running() {
                     ui.spinner();
                 }
-                if ui.add(egui::Button::new("Cancel").min_size(big)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.add(egui::Button::new(tr("Cancel")).min_size(big)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 let connect =
-                    ui.add_enabled(ready, egui::Button::new("Connect").min_size(big).stroke(egui::Stroke::new(1.5, theme::ACCENT)));
+                    ui.add_enabled(ready, egui::Button::new(tr("Connect")).min_size(big).stroke(egui::Stroke::new(1.5, theme::ACCENT)));
                 if connect.clicked() || (enter && ready && !self.team.window) {
                     match self.save(ctx, store, vault.as_deref_mut(), true) {
                         Ok(()) => action = Some(self.connect_action()),
@@ -463,13 +465,13 @@ impl ConnectionManager {
         let ssh = (!secret.is_empty()).then(|| secret.to_string());
         self.test = runtime::spawn(ctx, async move {
             let r = Session::test_with_ssh(&p, pw.as_deref(), ssh.as_deref()).await.map_err(|e| e.to_string())?;
-            Ok(format!(
-                "Connected to {} as {} — {:.0} ms connect, {:.1} ms ping{}",
-                r.info.label(),
-                r.info.current_user,
-                r.connect_time.as_secs_f64() * 1000.0,
-                r.ping_time.as_secs_f64() * 1000.0,
-                if r.info.tls { ", TLS" } else { "" }
+            Ok(tr!(
+                "Connected to {server} as {user} — {connect} ms connect, {ping} ms ping{tls}",
+                server = r.info.label(),
+                user = r.info.current_user,
+                connect = format!("{:.0}", r.connect_time.as_secs_f64() * 1000.0),
+                ping = format!("{:.1}", r.ping_time.as_secs_f64() * 1000.0),
+                tls = if r.info.tls { ", TLS" } else { "" }
             ))
         });
     }
@@ -501,44 +503,44 @@ impl ConnectionManager {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             let mut b = |on: bool, t: &str| ui.add_enabled(on, egui::Button::new(t).min_size(egui::vec2(80.0, 22.0))).clicked();
-            if b(true, "New…") {
+            if b(true, tr("New…")) {
                 self.new_profile();
                 self.naming = true;
             }
-            if b(saved, "Clone…") {
+            if b(saved, tr("Clone…")) {
                 self.draft.id = Uuid::new_v4();
                 self.draft.ephemeral = false;
-                self.draft.name = format!("{} (copy)", self.draft.name);
+                self.draft.name = tr!("{name} (copy)", name = self.draft.name);
                 self.selected = None;
                 self.team_ref = None;
                 self.naming = true;
             }
-            if b(true, "Save") {
+            if b(true, tr("Save")) {
                 match self.save(&ctx, store, vault.as_deref_mut(), false) {
                     // A write to a team file reports for itself when it is done,
                     // and one that waits for an answer is not saved yet.
                     Ok(()) if self.team_ref.is_some() && (self.team.busy() || self.confirm_share) => {}
-                    Ok(()) => toasts.success(format!("Saved “{}”", self.draft.name)),
+                    Ok(()) => toasts.success(tr!("Saved “{name}”", name = self.draft.name)),
                     Err(e) => self.error = Some(e),
                 }
             }
-            if b(saved && !locked, "Rename…") {
+            if b(saved && !locked, tr("Rename…")) {
                 self.naming = true;
             }
-            if b(saved && !locked, "Delete") {
+            if b(saved && !locked, tr("Delete")) {
                 self.confirm_delete = true;
             }
-            if b(true, "Team…") {
+            if b(true, tr("Team…")) {
                 self.team.window = true;
             }
         });
         if self.confirm_delete {
             ui.horizontal(|ui| {
                 ui.label(match self.team_ref {
-                    Some(_) => format!("Delete “{}” from the team file, for everyone?", self.draft.name),
-                    None => format!("Delete “{}” and its saved password?", self.draft.name),
+                    Some(_) => tr!("Delete “{name}” from the team file, for everyone?", name = self.draft.name),
+                    None => tr!("Delete “{name}” and its saved password?", name = self.draft.name),
                 });
-                if ui.button(RichText::new("Delete").color(theme::danger())).clicked() {
+                if ui.button(RichText::new(tr("Delete")).color(theme::danger())).clicked() {
                     if let Some(r) = self.team_ref {
                         self.team.delete(ui.ctx(), r, &self.draft.name);
                     } else if let Some(id) = self.selected {
@@ -557,7 +559,7 @@ impl ConnectionManager {
                     }
                     self.confirm_delete = false;
                 }
-                if ui.button("Keep").clicked() {
+                if ui.button(tr("Keep")).clicked() {
                     self.confirm_delete = false;
                 }
             });
@@ -570,7 +572,7 @@ impl ConnectionManager {
         let mut pick_team = None;
         ui.horizontal(|ui| {
             if self.naming || self.selected.is_none() {
-                ui.label("Connection name");
+                ui.label(tr("Connection name"));
                 let r = ui.add(egui::TextEdit::singleline(&mut self.draft.name).desired_width(220.0));
                 if std::mem::take(&mut self.naming) && !r.has_focus() {
                     r.request_focus();
@@ -581,12 +583,12 @@ impl ConnectionManager {
                 }
                 self.naming = self.naming_open && self.selected.is_some();
             } else {
-                ui.label("Saved connections");
+                ui.label(tr("Saved connections"));
             }
             swatch(ui, self.selected.and(self.draft.color));
             let shown = match self.selected {
                 Some(_) => self.draft.name.clone(),
-                None => format!("{} saved", store.profiles.len()),
+                None => tr!("{count} saved", count = store.profiles.len()),
             };
             egui::ComboBox::from_id_salt("saved")
                 .selected_text(shown)
@@ -594,7 +596,7 @@ impl ConnectionManager {
                 .height(360.0)
                 .show_ui(ui, |ui| {
                     if store.profiles.len() > 8 {
-                        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search"));
+                        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(tr("Search")));
                     }
                     let q = self.search.to_lowercase();
                     let mut groups: std::collections::BTreeMap<&str, Vec<&ConnectionProfile>> = Default::default();
@@ -617,8 +619,8 @@ impl ConnectionManager {
                     }
                     for a in &self.team.list.files {
                         ui.separator();
-                        let mode = if a.editable { "" } else { " (read-only)" };
-                        ui.label(RichText::new(format!("👥 Team: {}{mode}", a.name)).strong().color(theme::ACCENT));
+                        let mode = if a.editable { "" } else { tr(" (read-only)") };
+                        ui.label(RichText::new(tr!("👥 Team: {name}{mode}", name = a.name, mode = mode)).strong().color(theme::ACCENT));
                         if let Some(e) = self.team.error_of(a.id) {
                             ui.colored_label(theme::danger(), e);
                         }
@@ -636,7 +638,7 @@ impl ConnectionManager {
                         }
                     }
                     if store.profiles.is_empty() && self.team.list.files.is_empty() {
-                        ui.label(RichText::new("No saved connections yet.").color(theme::muted(ui)));
+                        ui.label(RichText::new(tr("No saved connections yet.")).color(theme::muted(ui)));
                     }
                 });
         });
@@ -687,7 +689,7 @@ impl ConnectionManager {
                 Some((_, p)) if !edited => {
                     self.select_team(fresh, &p, vault.as_deref());
                     self.saved = Some(self.draft.clone());
-                    toasts.info(format!("“{}” was changed by someone else and has been reloaded", p.name));
+                    toasts.info(tr!("“{name}” was changed by someone else and has been reloaded", name = p.name));
                 }
                 _ => self.conflict = true,
             }
@@ -704,7 +706,7 @@ impl ConnectionManager {
         let entry = self.team.entry(r).cloned();
         if !self.team.accepted(r) {
             let review = a_review(&self.team, r);
-            ui.colored_label(theme::warning(), format!("From the team file “{name}”: new or changed. Check before accepting."));
+            ui.colored_label(theme::warning(), tr!("From the team file “{name}”: new or changed. Check before accepting.", name = name));
             egui::ScrollArea::vertical().id_salt("team-review").max_height(150.0).show(ui, |ui| review_ui(ui, &review));
             // Accepting a new destination is what lets saved passwords go there.
             let own = |key: String| vault.is_some_and(|v| v.get(&key).ok().flatten().is_some());
@@ -712,10 +714,10 @@ impl ConnectionManager {
             let saved = self.draft.secret_suffixes().iter().any(|s| own(format!("{id}{s}"))) || own(format!("{id}:http"));
             let resend = review.new_destination && saved;
             if resend {
-                let note = "The server or SSH host is new: accepting sends your saved passwords there when you connect.";
+                let note = tr("The server or SSH host is new: accepting sends your saved passwords there when you connect.");
                 ui.colored_label(theme::danger(), note);
             }
-            let label = if resend { "Accept and use my saved passwords" } else { "Accept these settings" };
+            let label = if resend { tr("Accept and use my saved passwords") } else { tr("Accept these settings") };
             if ui.button(label).clicked() {
                 self.team.accept(r);
                 if let Some(p) = self.saved.clone() {
@@ -723,11 +725,11 @@ impl ConnectionManager {
                 }
             }
         } else if self.conflict {
-            ui.colored_label(theme::warning(), "Someone else changed this connection in the team file.");
+            ui.colored_label(theme::warning(), tr("Someone else changed this connection in the team file."));
             let (mut theirs, mut mine) = (false, false);
             ui.horizontal(|ui| {
-                theirs = ui.button("Load theirs").clicked();
-                mine = entry.is_some() && editable && ui.button("Overwrite with mine").clicked();
+                theirs = ui.button(tr("Load theirs")).clicked();
+                mine = entry.is_some() && editable && ui.button(tr("Overwrite with mine")).clicked();
             });
             let found =
                 self.team.attachment(r.attachment).and_then(|a| self.team.connections(a).into_iter().find(|c| c.0.shared == r.shared));
@@ -752,11 +754,11 @@ impl ConnectionManager {
             }
         } else {
             ui.horizontal(|ui| {
-                let mode = if editable { "Save changes it for everyone." } else { "Read-only: user name and passwords are yours." };
-                ui.label(RichText::new(format!("👥 Team “{name}”. {mode}")).color(theme::ACCENT));
+                let mode = if editable { tr("Save changes it for everyone.") } else { tr("Read-only: user name and passwords are yours.") };
+                ui.label(RichText::new(tr!("👥 Team “{name}”. {mode}", name = name, mode = mode)).color(theme::ACCENT));
                 if editable {
-                    ui.checkbox(&mut self.share_login, "Share login")
-                        .on_hover_text("Put the user names and, encrypted with the team passphrase, the passwords in the file");
+                    ui.checkbox(&mut self.share_login, tr("Share login"))
+                        .on_hover_text(tr("Put the user names and, encrypted with the team passphrase, the passwords in the file"));
                 }
             });
         }
@@ -766,10 +768,13 @@ impl ConnectionManager {
     fn tabs(&mut self, ui: &mut egui::Ui, height: f32) {
         use crate::widgets::strip::{strip, StripEvent, StripTab};
         let net = self.draft.engine.is_networked();
-        let names: Vec<&str> = if net { vec!["Server", "SSH", "HTTP", "SSL", "Advanced"] } else { vec!["Server", "Advanced"] };
+        let names: Vec<&str> =
+            if net { vec![mark("Server"), "SSH", "HTTP", "SSL", mark("Advanced")] } else { vec![mark("Server"), mark("Advanced")] };
         self.tab = self.tab.min(names.len() - 1);
-        let list: Vec<StripTab> =
-            names.iter().map(|n| StripTab { icon: None, label: n.to_string(), tip: String::new(), closable: false, color: None }).collect();
+        let list: Vec<StripTab> = names
+            .iter()
+            .map(|n| StripTab { icon: None, label: crate::i18n::tr_or(n).to_string(), tip: String::new(), closable: false, color: None })
+            .collect();
         let fill = ui.visuals().widgets.noninteractive.bg_fill;
         if let Some(StripEvent::Select(i)) = strip(ui, egui::Id::unique("conn-tabs"), &list, self.tab, false, fill, &mut |_, _| {}) {
             self.tab = i;
@@ -797,7 +802,7 @@ impl ConnectionManager {
     fn server_tab(&mut self, ui: &mut egui::Ui, locked: bool) {
         let d = &mut self.draft;
         egui::Grid::new("conn_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
-            ui.label("Database type");
+            ui.label(tr("Database type"));
             let before = d.engine;
             ui.add_enabled_ui(!locked, |ui| {
                 egui::ComboBox::from_id_salt("engine").selected_text(d.engine.label()).width(220.0).show_ui(ui, |ui| {
@@ -827,16 +832,16 @@ impl ConnectionManager {
             }
             ui.end_row();
             if d.engine == EngineKind::Sqlite {
-                ui.label("Database file");
+                ui.label(tr("Database file"));
                 file_row(ui, &mut d.host, "", &["db", "sqlite", "sqlite3"]);
                 ui.end_row();
                 return;
             }
-            ui.label("Host address");
+            ui.label(tr("Host address"));
             let hint = match d.engine {
-                EngineKind::MongoDb => "name, address or a mongodb:// or mongodb+srv:// connection string",
-                EngineKind::Redis => "name, address or a redis:// or rediss:// URL",
-                _ => "name, address or a mysql:// style URL",
+                EngineKind::MongoDb => tr("name, address or a mongodb:// or mongodb+srv:// connection string"),
+                EngineKind::Redis => tr("name, address or a redis:// or rediss:// URL"),
+                _ => tr("name, address or a mysql:// style URL"),
             };
             let r = ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.host).hint_text(hint));
             if r.lost_focus() && d.host.contains("://") {
@@ -851,23 +856,23 @@ impl ConnectionManager {
             ui.end_row();
             conn_auth::method_row(ui, d, locked);
             if d.auth_kind().needs_username() {
-                ui.label("Username");
+                ui.label(tr("Username"));
                 ui.text_edit_singleline(&mut d.username);
                 ui.end_row();
             }
             // MongoDB shows it before a user name is typed.
             let mongo_password = d.engine == EngineKind::MongoDb && d.mongo.mechanism != MongoMechanism::X509;
             if d.needs_password() || mongo_password {
-                ui.label("Password");
+                ui.label(tr("Password"));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut *self.password).password(true).desired_width(180.0));
-                    ui.checkbox(&mut d.save_password, "Save password").on_hover_text("Stored encrypted in the vault");
+                    ui.checkbox(&mut d.save_password, tr("Save password")).on_hover_text(tr("Stored encrypted in the vault"));
                 });
                 ui.end_row();
             }
             conn_auth::option_rows(ui, d, locked);
             let has_port = d.has_port();
-            ui.label("Port");
+            ui.label(tr("Port"));
             ui.add_enabled(!locked && has_port, egui::DragValue::new(&mut d.port).range(1..=65535));
             ui.end_row();
             if !d.engine.is_sql() {
@@ -877,34 +882,34 @@ impl ConnectionManager {
             let several = matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer);
             let label = match d.engine {
                 EngineKind::Oracle if d.oracle_sid => "SID",
-                EngineKind::Oracle => "Service name",
-                _ if several => "Database(s)",
-                _ => "Database",
+                EngineKind::Oracle => tr("Service name"),
+                _ if several => tr("Database(s)"),
+                _ => tr("Database"),
             };
             ui.label(label);
             let hint = match d.engine {
                 EngineKind::Postgres => "postgres",
-                EngineKind::Oracle if d.oracle_sid => "e.g. ORCL",
-                EngineKind::Oracle => "e.g. FREEPDB1",
+                EngineKind::Oracle if d.oracle_sid => tr("e.g. ORCL"),
+                EngineKind::Oracle => tr("e.g. FREEPDB1"),
                 _ => "",
             };
             ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
             ui.end_row();
             if d.engine == EngineKind::Oracle {
                 ui.label("");
-                ui.add_enabled(!locked, egui::Checkbox::new(&mut d.oracle_sid, "Connect by SID instead of service name"));
+                ui.add_enabled(!locked, egui::Checkbox::new(&mut d.oracle_sid, tr("Connect by SID instead of service name")));
                 ui.end_row();
             }
         });
         if d.engine == EngineKind::Oracle {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Needs Oracle Instant Client on this computer (folder: Preferences > Others).");
-                ui.hyperlink_to("Download", sqlvanta_core::engine::oracle::DOWNLOAD_PAGE);
+                ui.label(tr("Needs Oracle Instant Client on this computer (folder: Preferences > Others)."));
+                ui.hyperlink_to(tr("Download"), sqlvanta_core::engine::oracle::DOWNLOAD_PAGE);
             });
-            ui.label("Write the user as \"sys as sysdba\" to sign in with SYSDBA.");
+            ui.label(tr("Write the user as \"sys as sysdba\" to sign in with SYSDBA."));
         }
         if matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer) {
-            ui.label("(Use ';' to separate multiple databases. Leave blank to display all)");
+            ui.label(tr("(Use ';' to separate multiple databases. Leave blank to display all)"));
         }
         conn_auth::footer(ui, d, &mut self.device);
         ui.add_space(6.0);
@@ -913,10 +918,10 @@ impl ConnectionManager {
         }
         ui.horizontal(|ui| {
             if d.engine == EngineKind::MySql {
-                ui.checkbox(&mut d.compress, "Use compressed protocol");
+                ui.checkbox(&mut d.compress, tr("Use compressed protocol"));
                 ui.add_space(12.0);
             }
-            ui.checkbox(&mut d.read_only, "Read-only connection").on_hover_text("Block statements that change data or structure");
+            ui.checkbox(&mut d.read_only, tr("Read-only connection")).on_hover_text(tr("Block statements that change data or structure"));
         });
         if !d.engine.is_networked() || !d.engine.is_sql() {
             return;
@@ -926,14 +931,14 @@ impl ConnectionManager {
             if d.engine == EngineKind::MySql {
                 ui.group(|ui| {
                     ui.vertical(|ui| {
-                        ui.label("Session idle timeout");
+                        ui.label(tr("Session idle timeout"));
                         ui.horizontal(|ui| {
                             let mut default = d.idle_timeout_secs == 0;
-                            if ui.radio(default, "Default").clicked() {
+                            if ui.radio(default, tr("Default")).clicked() {
                                 default = true;
                                 d.idle_timeout_secs = 0;
                             }
-                            if ui.radio(!default, "").on_hover_text("Set wait_timeout for this connection").clicked() && default {
+                            if ui.radio(!default, "").on_hover_text(tr("Set wait_timeout for this connection")).clicked() && default {
                                 d.idle_timeout_secs = 28_800;
                             }
                             // A copy: the range would otherwise turn "default" (0) into 1.
@@ -942,18 +947,18 @@ impl ConnectionManager {
                             if ui.add_enabled(d.idle_timeout_secs > 0, field).changed() {
                                 d.idle_timeout_secs = secs;
                             }
-                            ui.label("(seconds)");
+                            ui.label(tr("(seconds)"));
                         });
                     });
                 });
             }
             ui.group(|ui| {
                 ui.vertical(|ui| {
-                    ui.label("Keep-alive interval");
+                    ui.label(tr("Keep-alive interval"));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut d.keepalive_secs).range(0..=86_400))
-                            .on_hover_text("Ping idle query tabs this often. 0 = never.");
-                        ui.label("(seconds)");
+                            .on_hover_text(tr("Ping idle query tabs this often. 0 = never."));
+                        ui.label(tr("(seconds)"));
                     });
                 });
             });
@@ -967,53 +972,53 @@ impl ConnectionManager {
         let modes: &[SslMode] =
             if d.engine.is_sql() { &SslMode::ALL } else { &[SslMode::Disabled, SslMode::Preferred, SslMode::VerifyIdentity] };
         egui::Grid::new("ssl_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
-            ui.label("Encryption");
+            ui.label(tr("Encryption"));
             ui.add_enabled_ui(!locked, |ui| {
                 let oracle = d.engine == EngineKind::Oracle;
                 let shown = if oracle && d.ssl_mode == SslMode::Preferred { SslMode::Disabled } else { d.ssl_mode };
                 let engine = d.engine;
-                egui::ComboBox::from_id_salt("ssl").selected_text(shown.label_for(engine)).width(260.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("ssl").selected_text(tr_or(shown.label_for(engine))).width(260.0).show_ui(ui, |ui| {
                     // Oracle encrypts only with a checked certificate.
                     let unchecked = [SslMode::Preferred, SslMode::Required];
                     for m in modes.iter().copied().filter(|m| !oracle || !unchecked.contains(m)) {
-                        ui.selectable_value(&mut d.ssl_mode, m, m.label_for(engine));
+                        ui.selectable_value(&mut d.ssl_mode, m, tr_or(m.label_for(engine)));
                     }
                 });
             });
             ui.end_row();
             if matches!(d.ssl_mode, SslMode::VerifyCa | SslMode::VerifyIdentity) {
                 if d.engine == EngineKind::Oracle {
-                    ui.label("Wallet folder");
-                    ui.add(egui::TextEdit::singleline(&mut d.ssl_ca_path).hint_text("holds cwallet.sso (empty = client default)"));
+                    ui.label(tr("Wallet folder"));
+                    ui.add(egui::TextEdit::singleline(&mut d.ssl_ca_path).hint_text(tr("holds cwallet.sso (empty = client default)")));
                 } else {
-                    ui.label("CA certificate");
-                    file_row(ui, &mut d.ssl_ca_path, "PEM file (empty = system roots)", &[]);
+                    ui.label(tr("CA certificate"));
+                    file_row(ui, &mut d.ssl_ca_path, tr("PEM file (empty = system roots)"), &[]);
                 }
                 ui.end_row();
             }
             if client_cert && d.ssl_mode != SslMode::Disabled {
-                ui.label("Client certificate");
-                file_row(ui, &mut d.ssl_cert_path, "PEM file, only for mutual TLS", &[]);
+                ui.label(tr("Client certificate"));
+                file_row(ui, &mut d.ssl_cert_path, tr("PEM file, only for mutual TLS"), &[]);
                 ui.end_row();
-                ui.label("Client key");
-                let hint = if d.engine == EngineKind::MongoDb { "PEM file (empty = in the certificate file)" } else { "PEM file" };
+                ui.label(tr("Client key"));
+                let hint = if d.engine == EngineKind::MongoDb { tr("PEM file (empty = in the certificate file)") } else { tr("PEM file") };
                 file_row(ui, &mut d.ssl_key_path, hint, &[]);
                 ui.end_row();
             }
         });
         let note = if d.engine == EngineKind::Oracle {
-            "Oracle Instant Client does the encryption. The two Verify modes use TCPS: set the port of the TLS listener \
-             (usually 2484). Disabled connects with plain TCP; a server may still ask for native network encryption."
+            tr("Oracle Instant Client does the encryption. The two Verify modes use TCPS: set the port of the TLS listener \
+             (usually 2484). Disabled connects with plain TCP; a server may still ask for native network encryption.")
         } else {
-            "The cipher is negotiated by the built-in TLS library (TLS 1.2 and 1.3); it cannot be chosen per connection."
+            tr("The cipher is negotiated by the built-in TLS library (TLS 1.2 and 1.3); it cannot be chosen per connection.")
         };
         ui.label(RichText::new(note).small().color(theme::muted(ui)));
         if d.ssl_mode == SslMode::VerifyCa && d.ssl_ca_path.trim().is_empty() {
-            let note = "Without a CA file (or wallet) the host name is checked too.";
+            let note = tr("Without a CA file (or wallet) the host name is checked too.");
             ui.label(RichText::new(note).small().color(theme::muted(ui)));
         }
         if d.tunnelled() && !d.engine.is_sql() {
-            let note = "Through a tunnel this driver cannot check the server's host name.";
+            let note = tr("Through a tunnel this driver cannot check the server's host name.");
             ui.label(RichText::new(note).small().color(theme::muted(ui)));
         }
     }
@@ -1022,20 +1027,20 @@ impl ConnectionManager {
         let d = &mut self.draft;
         let mysql = d.engine == EngineKind::MySql;
         egui::Grid::new("adv_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
-            ui.label("Object browser colour");
+            ui.label(tr("Object browser colour"));
             if let Some(c) = theme::color_swatches(ui, d.color) {
                 d.color = c;
             }
             ui.end_row();
-            ui.label("Folder");
-            ui.add(egui::TextEdit::singleline(&mut d.group).hint_text("optional, e.g. Production"));
+            ui.label(tr("Folder"));
+            ui.add(egui::TextEdit::singleline(&mut d.group).hint_text(tr("optional, e.g. Production")));
             ui.end_row();
             if d.engine.is_networked() {
-                ui.label("Connect timeout");
+                ui.label(tr("Connect timeout"));
                 ui.add(egui::DragValue::new(&mut d.connect_timeout_secs).range(1..=300).suffix(" s"));
                 ui.end_row();
                 if d.engine.is_sql() {
-                    ui.label("Pool size");
+                    ui.label(tr("Pool size"));
                     ui.add(egui::DragValue::new(&mut d.pool_max).range(1..=32));
                     ui.end_row();
                 }
@@ -1043,7 +1048,7 @@ impl ConnectionManager {
             if !mysql {
                 return;
             }
-            ui.label("Character set");
+            ui.label(tr("Character set"));
             let shown = if d.charset.is_empty() { "utf8mb4" } else { &d.charset };
             egui::ComboBox::from_id_salt("charset").selected_text(shown).width(120.0).show_ui(ui, |ui| {
                 ui.selectable_value(&mut d.charset, String::new(), "utf8mb4");
@@ -1052,34 +1057,34 @@ impl ConnectionManager {
                 }
             });
             ui.end_row();
-            ui.label("SQL mode");
+            ui.label(tr("SQL mode"));
             ui.horizontal(|ui| {
                 let mut global = d.sql_mode.is_none();
-                if ui.checkbox(&mut global, "Use global value").changed() {
+                if ui.checkbox(&mut global, tr("Use global value")).changed() {
                     d.sql_mode = (!global).then(String::new);
                 }
                 if let Some(m) = &mut d.sql_mode {
-                    ui.add(egui::TextEdit::singleline(m).hint_text("empty, or e.g. ANSI,TRADITIONAL"));
+                    ui.add(egui::TextEdit::singleline(m).hint_text(tr("empty, or e.g. ANSI,TRADITIONAL")));
                 }
             });
             ui.end_row();
-            ui.label("Socket file");
+            ui.label(tr("Socket file"));
             ui.add_enabled_ui(cfg!(unix), |ui| {
-                let hint = if cfg!(unix) { "instead of host and port" } else { "not available on Windows" };
+                let hint = if cfg!(unix) { tr("instead of host and port") } else { tr("not available on Windows") };
                 file_row(ui, &mut d.socket, hint, &[]);
             })
             .response
-            .on_disabled_hover_text("The database driver supports Unix sockets only, not Windows named pipes");
+            .on_disabled_hover_text(tr("The database driver supports Unix sockets only, not Windows named pipes"));
             ui.end_row();
         });
         if !d.charset.is_empty() {
-            let note = "A character set other than utf8mb4 is for data stored that way by older programs: text is still read and \
-                        written as UTF-8 bytes, so accented letters typed here may be stored wrongly.";
+            let note = tr("A character set other than utf8mb4 is for data stored that way by older programs: text is still read and \
+                        written as UTF-8 bytes, so accented letters typed here may be stored wrongly.");
             ui.label(RichText::new(note).small().color(theme::warning()));
         }
-        ui.label("Commands to run after connecting");
+        ui.label(tr("Commands to run after connecting"));
         let a = ui.add(egui::TextEdit::multiline(&mut d.init_sql).code_editor().desired_rows(3).desired_width(f32::INFINITY));
-        ui.label("Notes");
+        ui.label(tr("Notes"));
         let b = ui.add(egui::TextEdit::multiline(&mut d.notes).desired_rows(2).desired_width(f32::INFINITY));
         self.multiline_focus = a.has_focus() || b.has_focus();
     }
@@ -1090,15 +1095,27 @@ fn a_review(team: &TeamHub, r: TeamRef) -> Review {
     found.map(|(a, e)| a.review(e)).unwrap_or_default()
 }
 
+/// The words the review puts where there is no value.
+fn shown(value: &str) -> &str {
+    if value == "none" || value == "yes" {
+        tr_or(value)
+    } else {
+        value
+    }
+}
+
 /// What changed, then everything that decides where the connection goes.
 fn review_ui(ui: &mut egui::Ui, review: &Review) {
     for (label, old, new) in &review.changes {
-        ui.label(RichText::new(format!("Changed {label}: was “{old}”, now “{new}”")).strong());
+        ui.label(
+            RichText::new(tr!("Changed {label}: was “{old}”, now “{new}”", label = tr_or(label), old = shown(old), new = shown(new)))
+                .strong(),
+        );
     }
     egui::Grid::new("review").num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
         for (label, value) in review.details.iter().filter(|d| d.1 != "none") {
-            ui.label(RichText::new(*label).small().color(theme::muted(ui)));
-            ui.add(egui::Label::new(RichText::new(value).small()).wrap());
+            ui.label(RichText::new(tr_or(label)).small().color(theme::muted(ui)));
+            ui.add(egui::Label::new(RichText::new(shown(value)).small()).wrap());
             ui.end_row();
         }
     });
@@ -1125,7 +1142,7 @@ fn file_row(ui: &mut egui::Ui, value: &mut String, hint: &str, ext: &[&str]) {
         if ui.button("…").clicked() {
             let mut d = rfd::FileDialog::new();
             if !ext.is_empty() {
-                d = d.add_filter("Database", ext).add_filter("All files", &["*"]);
+                d = d.add_filter(tr("Database"), ext).add_filter(tr("All files"), &["*"]);
             }
             if let Some(p) = d.pick_file() {
                 *value = p.display().to_string();
@@ -1149,35 +1166,35 @@ pub fn engine_icon(e: EngineKind) -> &'static str {
 /// The rows only MongoDB and Redis have.
 fn nosql_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
     let mongo = d.engine == EngineKind::MongoDb;
-    ui.label(if mongo { "Database" } else { "Database number" });
-    let hint = if mongo { "optional: opened first" } else { "0" };
+    ui.label(if mongo { tr("Database") } else { tr("Database number") });
+    let hint = if mongo { tr("optional: opened first") } else { "0" };
     ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
     ui.end_row();
     if !mongo {
         return;
     }
     ui.label("DNS");
-    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.srv, "SRV record (mongodb+srv)"));
+    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.srv, tr("SRV record (mongodb+srv)")));
     ui.end_row();
-    ui.label("Mechanism");
+    ui.label(tr("Mechanism"));
     ui.add_enabled_ui(!locked, |ui| {
-        egui::ComboBox::from_id_salt("mechanism").selected_text(d.mongo.mechanism.label()).width(220.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("mechanism").selected_text(tr_or(d.mongo.mechanism.label())).width(220.0).show_ui(ui, |ui| {
             for m in MongoMechanism::ALL {
-                ui.selectable_value(&mut d.mongo.mechanism, m, m.label());
+                ui.selectable_value(&mut d.mongo.mechanism, m, tr_or(m.label()));
             }
         });
     });
     ui.end_row();
     if d.mongo.mechanism != MongoMechanism::X509 {
-        ui.label("Authentication database");
+        ui.label(tr("Authentication database"));
         ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.auth_source).hint_text("admin"));
         ui.end_row();
     }
-    ui.label("Replica set");
-    ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.replica_set).hint_text("optional"));
+    ui.label(tr("Replica set"));
+    ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.replica_set).hint_text(tr("optional")));
     ui.end_row();
-    ui.label("Topology");
-    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.direct, "Talk to this server only (direct connection)"));
+    ui.label(tr("Topology"));
+    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.direct, tr("Talk to this server only (direct connection)")));
     ui.end_row();
 }
 
@@ -1198,28 +1215,32 @@ impl PasswordPrompt {
         let mut result = None;
         let mut cancel = false;
         egui::Modal::new(egui::Id::unique("pw_prompt")).show(ctx, |ui| {
-            ui.heading(format!("Connect to {}", p.name));
+            ui.heading(tr!("Connect to {name}", name = p.name));
             ui.label(p.display_target());
-            ui.label("Password");
+            ui.label(tr("Password"));
             let r = ui.add(egui::TextEdit::singleline(&mut *self.password).password(true));
             r.request_focus();
             if p.http_tunnel.enabled {
-                ui.label("HTTP tunnel key");
+                ui.label(tr("HTTP tunnel key"));
                 ui.add(egui::TextEdit::singleline(&mut *self.ssh).password(true));
             }
             if p.ssh.enabled {
-                ui.label(if p.ssh.key_path.is_empty() { "SSH password" } else { "Key passphrase" });
+                ui.label(if p.ssh.key_path.is_empty() { tr("SSH password") } else { tr("Key passphrase") });
                 ui.add(egui::TextEdit::singleline(&mut *self.ssh).password(true));
                 for (i, (j, secret)) in p.ssh.jumps.iter().zip(&mut self.hops).enumerate() {
                     if !j.use_agent && j.secret.is_empty() {
-                        let what = if j.key_path.is_empty() { "password" } else { "key passphrase" };
-                        ui.label(format!("Jump host {} ({}) {what}", i + 1, j.host));
+                        let (number, host) = (i + 1, &j.host);
+                        ui.label(if j.key_path.is_empty() {
+                            tr!("Jump host {number} ({host}) password", number = number, host = host)
+                        } else {
+                            tr!("Jump host {number} ({host}) key passphrase", number = number, host = host)
+                        });
                         ui.add(egui::TextEdit::singleline(&mut **secret).password(true));
                     }
                 }
             }
             ui.horizontal(|ui| {
-                if ui.button("Connect").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if ui.button(tr("Connect")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     let mut with = p.clone();
                     for (j, secret) in with.ssh.jumps.iter_mut().zip(&self.hops) {
                         if !secret.is_empty() {
@@ -1229,7 +1250,7 @@ impl PasswordPrompt {
                     result =
                         Some(ManagerAction::Connect(with, Some(self.password.clone()), (!self.ssh.is_empty()).then(|| self.ssh.clone())));
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     cancel = true;
                 }
             });

@@ -1,5 +1,6 @@
 //! Start screen: create or unlock the encrypted credential vault.
 
+use crate::i18n::tr;
 use std::path::Path;
 
 use egui::RichText;
@@ -43,14 +44,14 @@ pub fn missing(password: &str, repeated: &str) -> Option<String> {
     match n {
         0 => Some(String::new()),
         n if n < SHORTEST => Some(match SHORTEST - n {
-            1 => "1 more character needed".into(),
-            m => format!("{m} more characters needed"),
+            1 => tr("1 more character needed").into(),
+            m => tr!("{m} more characters needed", m = m),
         }),
-        _ if repeated.is_empty() => Some("Type it again to make sure it is right".into()),
+        _ if repeated.is_empty() => Some(tr("Type it again to make sure it is right").into()),
         _ if password != repeated => Some(if password.starts_with(repeated) {
-            "Type it again to make sure it is right".into()
+            tr("Type it again to make sure it is right").into()
         } else {
-            "The two passwords are different".into()
+            tr("The two passwords are different").into()
         }),
         _ => None,
     }
@@ -59,9 +60,11 @@ pub fn missing(password: &str, repeated: &str) -> Option<String> {
 /// The hint under the two fields of a new master password.
 pub fn new_password_hint(ui: &mut egui::Ui, missing: Option<&str>) {
     match missing {
-        None => ui.label(RichText::new("✔ This password can be used").color(theme::success())),
-        Some("") => ui.label(RichText::new("At least 8 characters. A few unrelated words are easy to remember.").color(theme::muted(ui))),
-        Some(m) if m.starts_with("The two") => ui.label(RichText::new(m).color(theme::danger())),
+        None => ui.label(RichText::new(tr("✔ This password can be used")).color(theme::success())),
+        Some("") => {
+            ui.label(RichText::new(tr("At least 8 characters. A few unrelated words are easy to remember.")).color(theme::muted(ui)))
+        }
+        Some(m) if m == tr("The two passwords are different") => ui.label(RichText::new(m).color(theme::danger())),
         Some(m) => ui.label(RichText::new(m).color(theme::muted(ui))),
     };
 }
@@ -73,20 +76,20 @@ pub enum LoginResult {
 impl Login {
     /// The fields and the button; true when the password was submitted.
     fn form(&mut self, ui: &mut egui::Ui, exists: bool, busy: bool, first: bool) -> bool {
-        ui.label(RichText::new(if exists { "Enter your master password" } else { "Create a master password" }).size(17.0).strong());
+        ui.label(RichText::new(if exists { tr("Enter your master password") } else { tr("Create a master password") }).size(17.0).strong());
         ui.add_space(2.0);
         let why = if exists {
-            "It unlocks the connection passwords saved on this computer."
+            tr("It unlocks the connection passwords saved on this computer.")
         } else {
-            "SQLvanta saves your connection passwords encrypted, and this password opens them. You type it when SQLvanta starts."
+            tr("SQLvanta saves your connection passwords encrypted, and this password opens them. You type it when SQLvanta starts.")
         };
         ui.label(RichText::new(why).color(theme::muted(ui)));
         if !exists {
             ui.add_space(4.0);
-            ui.label("Keep it safe: it cannot be recovered if you forget it.");
+            ui.label(tr("Keep it safe: it cannot be recovered if you forget it."));
         }
         ui.add_space(12.0);
-        let field = password_field(ui, "Master password", &mut self.password, self.visible);
+        let field = password_field(ui, tr("Master password"), &mut self.password, self.visible);
         if first || std::mem::take(&mut self.refocus) {
             field.request_focus();
         }
@@ -95,10 +98,10 @@ impl Login {
         }
         let mut missing_part = None;
         if !exists {
-            password_field(ui, "Repeat the password", &mut self.confirm, self.visible);
+            password_field(ui, tr("Repeat the password"), &mut self.confirm, self.visible);
             missing_part = missing(&self.password, &self.confirm);
         }
-        ui.checkbox(&mut self.visible, "Show password");
+        ui.checkbox(&mut self.visible, tr("Show password"));
         ui.add_space(6.0);
         if !exists {
             new_password_hint(ui, missing_part.as_deref());
@@ -109,10 +112,10 @@ impl Login {
         ui.add_space(8.0);
         let ready = !busy && missing_part.is_none() && !self.password.is_empty();
         let label = match (busy, exists) {
-            (true, true) => "Unlocking…",
-            (true, false) => "Creating…",
-            (false, true) => "Unlock",
-            (false, false) => "Create password and continue",
+            (true, true) => tr("Unlocking…"),
+            (true, false) => tr("Creating…"),
+            (false, true) => tr("Unlock"),
+            (false, false) => tr("Create password and continue"),
         };
         let text = RichText::new(label).strong();
         let button = if ready || busy {
@@ -128,26 +131,26 @@ impl Login {
     fn forgotten(&mut self, ui: &mut egui::Ui, data_dir: &Path) {
         ui.add_space(10.0);
         if !self.reset_confirm {
-            if ui.link("I forgot my master password").clicked() {
+            if ui.link(tr("I forgot my master password")).clicked() {
                 self.reset_confirm = true;
             }
             return;
         }
         ui.separator();
-        ui.label(RichText::new("Start again with a new master password?").strong());
+        ui.label(RichText::new(tr("Start again with a new master password?")).strong());
         ui.label(
-            "Your connections stay, but the passwords saved with them are deleted and you type them again. Nobody can recover the old master password.",
+            tr("Your connections stay, but the passwords saved with them are deleted and you type them again. Nobody can recover the old master password."),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("Delete the saved passwords").color(theme::danger())).clicked() {
+            if ui.button(RichText::new(tr("Delete the saved passwords")).color(theme::danger())).clicked() {
                 match Vault::destroy(data_dir) {
                     Ok(()) => *self = Self::default(),
                     Err(e) => self.error = Some(e.to_string()),
                 }
                 self.reset_confirm = false;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 self.reset_confirm = false;
             }
         });
