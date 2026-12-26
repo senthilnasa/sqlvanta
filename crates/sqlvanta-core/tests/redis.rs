@@ -325,5 +325,7 @@ async fn later_connections_stay_in_the_tunnel() {
     let mut r = RedisSession::connect(p, pw.as_deref()).await.expect("connect");
     r.profile.host = "server.invalid".into();
     assert_eq!(line(&r, 7, "PING").await.as_deref(), Ok("PONG"));
-    r.read(8, b"sv_nosql_none", KeyType::String, &Position::default(), 1, false).await.expect("another database");
+    // The answer is the server's own: it was reached.
+    let gone = r.read(8, b"sv_nosql_none", KeyType::String, &Position::default(), 1, false).await.err().unwrap();
+    assert!(gone.to_string().contains("no longer there"), "{gone}");
 }
