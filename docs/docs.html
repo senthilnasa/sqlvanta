@@ -211,11 +211,12 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="connect">
         <h2>Connections</h2>
         <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Open the connection dialog with <kbd>Ctrl+M</kbd> or <strong>File → New connection</strong>, then click <strong>New</strong>. Each connection opens in its own tab.</p>
-        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, HTTP, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
           <li><strong>TLS modes</strong> — disabled, preferred (may fall back to plain text), required, verify CA or verify identity, with a custom CA file. Token and LDAP sign-in need one of the verify modes, except on this computer.</li>
           <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from <code>~/.ssh/config</code>.</li>
+          <li><strong>HTTP tunnel</strong> — for a database whose port is closed, as on shared web hosting. <strong>Save tunnel script…</strong> writes a PHP script (7.4 or later) with a new random key and the database's host and port; upload it and enter its <code>https://</code> address. The script reaches only that database and accepts only signed requests, each once; the key is never sent and is left out of team files and exports. Each open connection holds one PHP process of the web server. On the command line add <code>?http_tunnel=https://…</code> to the URL and give the key in <code>SQLVANTA_TUNNEL_KEY</code>.</li>
           <li><strong>Sign-in methods</strong> — LDAP/PAM, Kerberos (PostgreSQL), Windows accounts and NTLM (SQL Server, on Windows), AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</li>
           <li><strong>Team connections</strong> — share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</li>
           <li><strong>Oracle</strong> — install the free 64-bit <a href="https://www.oracle.com/database/technologies/instant-client/downloads.html" rel="noopener" target="_blank" style="color:var(--brand-primary)">Oracle Instant Client</a> (Basic or Basic Light) and set its folder in <strong>Tools → Preferences → Others</strong> or in <code>SQLVANTA_ORACLE_CLIENT</code>. No other database needs extra software.</li>
@@ -223,7 +224,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
           <li><strong>Organise</strong> with per-connection colour tags and folders; add init SQL; query tabs reconnect automatically.</li>
           <li><strong>Environment</strong> — connections can also come from <code>SQLVANTA_CONNECTIONS</code>, for scripts and containers (see <a href="#configuration" style="color:var(--brand-primary)">Configuration</a>).</li>
         </ul>
-        <p>The status bar shows the engine, TLS, SSH and read-only state of the active connection.</p>
+        <p>The status bar shows the engine, TLS, tunnel and read-only state of the active connection.</p>
       </section>
 
       <!-- Editor -->
@@ -353,7 +354,7 @@ sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &g
 sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
-sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
+sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret or tunnel key)
 sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password of the job's mail
 sqlvanta-cli job forget-password "Production"</pre>
         <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
@@ -488,9 +489,9 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
           <li>Copying tables or a database is not available for Oracle.</li>
           <li>Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.</li>
           <li>MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no types; use JSON to keep them.</li>
-          <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.</li>
+          <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH or HTTP tunnel.</li>
           <li>Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.</li>
-          <li>HTTP proxies and SSH agent forwarding are not supported.</li>
+          <li>HTTP proxies for database connections and SSH agent forwarding are not supported.</li>
           <li>There is no web or mobile version (the old Flutter client had experimental ones).</li>
         </ul>
       </section>
