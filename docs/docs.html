@@ -321,8 +321,15 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Assistant -->
       <section id="assistant">
         <h2>AI Assistant</h2>
-        <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL and suggests indexes.</p>
-        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs SQL by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
+        <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes. It works in SQL and MongoDB query tabs and in the Redis console.</p>
+        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs anything by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
+        <h3>MongoDB and Redis</h3>
+        <ul>
+          <li><strong>MongoDB:</strong> collection names, indexes, and field names with their types from a sample of up to 20 documents, never their values. A field name that looks like data (an e-mail address, a number, an id) is sent as <code>*</code>.</li>
+          <li><strong>Redis / Valkey:</strong> patterns of key names with types and counts from a <code>SCAN</code> of at most 5000 keys. Common words such as <code>user</code> and first parts shared by several keys stay; every other part becomes <code>*</code>.</li>
+          <li>With <strong>Sample rows</strong> allowed, up to 3 documents or keys (names and values) of up to 5 collections or patterns a request is about are sent too.</li>
+          <li>An answer that the query tab or console could not read is marked before you insert it. Only the form of a Redis command is checked, not its arguments.</li>
+        </ul>
         <h3>Provider and model</h3>
         <ul>
           <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer only. A key is sent only to the address it was saved for.</li>
@@ -332,11 +339,11 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         </ul>
         <h3>In the panel</h3>
         <ul>
-          <li><strong>Fix with AI</strong> beside a failed statement in Messages, and <strong>Explain table with AI</strong> in the object browser, open the panel ready to send.</li>
-          <li><strong>Tables</strong> lets you pick tables to describe whatever you ask. The size of the schema that goes along is set in the preferences.</li>
+          <li><strong>Fix with AI</strong> beside a failed statement in Messages, and <strong>Explain table with AI</strong> or <strong>Explain collection with AI</strong> in the browser, open the panel ready to send.</li>
+          <li><strong>Tables</strong> (or <strong>Collections</strong>, <strong>Key patterns</strong>) lets you pick what to describe whatever you ask. The size of the schema that goes along is set in the preferences.</li>
           <li>The last exchange always goes along, shortened if it is very long; older ones while they fit.</li>
           <li>A failed question stays in the box. <strong>Retry</strong> sends the same request again, <strong>Regenerate</strong> asks for another answer.</li>
-          <li>Each query tab keeps its conversation across restarts, in the session file next to the tab's SQL (it may contain data; never the key). It is not put in a session you save elsewhere. <strong>New chat</strong> forgets it.</li>
+          <li>Each query tab and console keeps its conversation across restarts, in the session file next to its text (it may contain data; never the key). It is not put in a session you save elsewhere. <strong>New chat</strong> forgets it.</li>
         </ul>
       </section>
 
