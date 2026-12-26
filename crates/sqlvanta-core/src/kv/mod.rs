@@ -26,7 +26,7 @@ pub struct RedisSession {
     pub profile: ConnectionProfile,
     /// Where to connect: the local end of a tunnel if there is one, while
     /// `profile` names the server itself.
-    route: ConnectionProfile,
+    route: Box<ConnectionProfile>,
     pub info: ServerInfo,
     /// The server is one node of a cluster: only its own keys are shown.
     pub cluster: bool,
@@ -146,7 +146,7 @@ impl RedisSession {
         let (info, cluster) = hello(&mut conn, &profile).await?;
         tracing::info!("connected to {} ({} {})", profile.display_target(), info.flavor.name(), info.version);
         let conns = Mutex::new(HashMap::from([(db, conn)]));
-        Ok(Self { route: profile.clone(), profile, info, cluster, password, conns })
+        Ok(Self { route: Box::new(profile.clone()), profile, info, cluster, password, conns })
     }
 
     pub async fn test(profile: &ConnectionProfile, password: Option<&str>) -> Result<TestReport> {
