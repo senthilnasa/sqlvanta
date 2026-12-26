@@ -478,7 +478,7 @@ pub const TAG_COLORS: [[u8; 3]; 8] = [
 pub fn color_swatches(ui: &mut egui::Ui, current: Option<[u8; 3]>) -> Option<Option<[u8; 3]>> {
     let mut picked = None;
     ui.horizontal(|ui| {
-        if ui.selectable_label(current.is_none(), "none").clicked() {
+        if ui.selectable_label(current.is_none(), crate::i18n::tr("none")).clicked() {
             picked = Some(None);
         }
         for c in TAG_COLORS {

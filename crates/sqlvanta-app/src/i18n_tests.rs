@@ -136,6 +136,10 @@ fn language_files_match_the_sources() {
                 if places(form) != expected && !fewer {
                     wrong.push(format!("{code}: other places than {key:?}: {form:?}"));
                 }
+                // Texts glued to others bring their own spaces.
+                if form.starts_with(' ') != key.starts_with(' ') || form.ends_with(' ') != key.ends_with(' ') {
+                    wrong.push(format!("{code}: spaces at the ends differ: {key:?}"));
+                }
                 if form.trim().is_empty() {
                     wrong.push(format!("{code}: empty: {key:?}"));
                 }

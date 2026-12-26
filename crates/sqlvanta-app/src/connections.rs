@@ -1095,15 +1095,27 @@ fn a_review(team: &TeamHub, r: TeamRef) -> Review {
     found.map(|(a, e)| a.review(e)).unwrap_or_default()
 }
 
+/// The words the review puts where there is no value.
+fn shown(value: &str) -> &str {
+    if value == "none" || value == "yes" {
+        tr_or(value)
+    } else {
+        value
+    }
+}
+
 /// What changed, then everything that decides where the connection goes.
 fn review_ui(ui: &mut egui::Ui, review: &Review) {
     for (label, old, new) in &review.changes {
-        ui.label(RichText::new(tr!("Changed {label}: was “{old}”, now “{new}”", label = label, old = old, new = new)).strong());
+        ui.label(
+            RichText::new(tr!("Changed {label}: was “{old}”, now “{new}”", label = tr_or(label), old = shown(old), new = shown(new)))
+                .strong(),
+        );
     }
     egui::Grid::new("review").num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
         for (label, value) in review.details.iter().filter(|d| d.1 != "none") {
-            ui.label(RichText::new(*label).small().color(theme::muted(ui)));
-            ui.add(egui::Label::new(RichText::new(value).small()).wrap());
+            ui.label(RichText::new(tr_or(label)).small().color(theme::muted(ui)));
+            ui.add(egui::Label::new(RichText::new(shown(value)).small()).wrap());
             ui.end_row();
         }
     });

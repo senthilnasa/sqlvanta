@@ -1827,7 +1827,7 @@ impl SqlVantaApp {
                         }
                         if !state.is_empty() {
                             let isolation = t.isolation.map_or(tr("Server default"), |i| i.label());
-                            let points = if t.savepoints.is_empty() { "none".to_string() } else { t.savepoints.join(", ") };
+                            let points = if t.savepoints.is_empty() { tr("none").to_string() } else { t.savepoints.join(", ") };
                             ui.label(RichText::new(state.join(" · ")).strong().color(theme::warning())).on_hover_text(tr!(
                                 "Isolation level: {isolation}\nSavepoints: {points}",
                                 isolation = isolation,
