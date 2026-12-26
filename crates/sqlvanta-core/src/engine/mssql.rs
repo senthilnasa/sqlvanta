@@ -1727,8 +1727,13 @@ impl MsConn {
     pub async fn status(&mut self) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
         // TDS packets read from and written to the network by the whole
-        // server since it started. They are `int` there and can wrap.
-        let rows = self.fetch("SELECT CAST(@@PACK_RECEIVED AS BIGINT), CAST(@@PACK_SENT AS BIGINT)", &[]).await?;
+        // server since it started. They are `int` there and can wrap. A server
+        // that refuses the query (they are not listed for Azure SQL Database)
+        // still shows the rest.
+        let rows = match self.fetch("SELECT CAST(@@PACK_RECEIVED AS BIGINT), CAST(@@PACK_SENT AS BIGINT)", &[]).await {
+            Err(Error::Server { .. }) => Vec::new(),
+            other => other?,
+        };
         if let Some(r) = rows.first() {
             out.push(("Packets_received".to_string(), s(r, 0)));
             out.push(("Packets_sent".to_string(), s(r, 1)));
