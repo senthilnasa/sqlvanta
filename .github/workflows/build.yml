@@ -42,6 +42,38 @@ jobs:
       - name: Unit tests
         run: cargo test --workspace --locked
 
+  # ── Libraries with known problems (RustSec) ────────────────────────────────
+  audit:
+    name: Library advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      - name: Every advisory, the accepted ones too
+        run: cargo audit || true
+      # Accepted, each with its reason. Anything else fails the job.
+      #   RUSTSEC-2026-0620  curve25519-dalek 4 (MariaDB ed25519 sign-in, via mysql_async):
+      #                      the faulty AVX-512 code is only built by nightly Rust, and
+      #                      sign-in multiplies the base point only. Fixed once
+      #                      mysql_async releases on mysql_common 0.38.
+      #   RUSTSEC-2026-0543  chrono, unmaintained: used throughout and by tiberius.
+      #   RUSTSEC-2024-0436  paste, unmaintained: a build-time macro of the oracle crate.
+      #   RUSTSEC-2026-0370, -0371, -0372
+      #                      zvariant and zbus_names, moved into zbus 6: Linux keyring
+      #                      (keyring 3) and file dialog (rfd 0.15).
+      - name: No other advisory
+        run: >
+          cargo audit --deny warnings
+          --ignore RUSTSEC-2026-0620
+          --ignore RUSTSEC-2026-0543
+          --ignore RUSTSEC-2024-0436
+          --ignore RUSTSEC-2026-0370
+          --ignore RUSTSEC-2026-0371
+          --ignore RUSTSEC-2026-0372
+
   # ── Integration tests against real servers ─────────────────────────────────
   integration:
     name: Integration tests (MySQL, MariaDB, PostgreSQL, SQL Server, SQLite)
