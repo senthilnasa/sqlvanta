@@ -148,7 +148,13 @@ async fn restore_text(s: &Session, text: &str, target: Option<&str>) -> backup::
     backup::restore(
         s,
         Cursor::new(text.as_bytes().to_vec()),
-        RestoreOptions { target_database: target.map(str::to_string), continue_on_error: false, total_bytes: None, error_log: None },
+        RestoreOptions {
+            target_database: target.map(str::to_string),
+            continue_on_error: false,
+            total_bytes: None,
+            error_log: None,
+            exact_schema: false,
+        },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -247,7 +253,13 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let r = backup::restore(
         s,
         Cursor::new(script.as_bytes().to_vec()),
-        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: true, total_bytes: None, error_log: None },
+        RestoreOptions {
+            target_database: Some(gz.to_string()),
+            continue_on_error: true,
+            total_bytes: None,
+            error_log: None,
+            exact_schema: false,
+        },
         &mut |_| {},
         &CancelToken::new(),
     )
@@ -259,7 +271,13 @@ async fn backup_roundtrip_inner(s: &Session, label: &str, src: &str, dst: &str, 
     let r = backup::restore(
         s,
         Cursor::new(script2.as_bytes().to_vec()),
-        RestoreOptions { target_database: Some(gz.to_string()), continue_on_error: false, total_bytes: None, error_log: None },
+        RestoreOptions {
+            target_database: Some(gz.to_string()),
+            continue_on_error: false,
+            total_bytes: None,
+            error_log: None,
+            exact_schema: false,
+        },
         &mut |_| {},
         &CancelToken::new(),
     )

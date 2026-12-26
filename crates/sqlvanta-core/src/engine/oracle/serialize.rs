@@ -1,5 +1,7 @@
-//! The driver cannot fetch `JSON` or `VECTOR` columns. A query that returns one
-//! is run again with those columns turned into text by the server.
+//! The driver cannot fetch `JSON` or `VECTOR` columns, nor, with time zone
+//! files other than the server's, `TIMESTAMP WITH TIME ZONE` values of a named
+//! region. A query that returns one is run again with those columns turned into
+//! text by the server.
 
 use ::oracle::sql_type::{OracleType, ToSql};
 use ::oracle::Connection as Client;
@@ -11,10 +13,11 @@ use crate::{Error, Result};
 /// `DBMS_SQL`'s numbers for the types.
 const JSON: &str = "119";
 const VECTOR: &str = "127";
+const TIMESTAMP_TZ: &str = "181";
 
 pub(super) fn needed(e: &::oracle::Error) -> bool {
     let e = e.to_string();
-    e.contains("unsupported Oracle type JSON") || e.contains("unsupported Oracle type VECTOR")
+    e.contains("unsupported Oracle type JSON") || e.contains("unsupported Oracle type VECTOR") || e.contains("ORA-01805")
 }
 
 /// The query around `sql`, and for each column the type it really has when it
@@ -47,6 +50,7 @@ fn wrap(sql: &str, described: &str) -> Result<(String, Vec<Option<&'static str>>
         let (expr, real) = match kind {
             JSON => (format!("JSON_SERIALIZE({name} RETURNING CLOB) AS {name}"), Some("JSON")),
             VECTOR => (format!("VECTOR_SERIALIZE({name} RETURNING CLOB) AS {name}"), Some("VECTOR")),
+            TIMESTAMP_TZ => (format!("TO_CHAR({name}) AS {name}"), Some("TIMESTAMP WITH TIME ZONE")),
             _ => (name, None),
         };
         list.push(expr);

@@ -109,7 +109,7 @@ starts in well under a second.
 - Server dashboard: live connections, queries or transactions per second and buffer-pool hit-ratio charts, plus status and variables. Traffic: bytes on MySQL, MariaDB and Oracle, network packets on SQL Server; PostgreSQL counts no network traffic, so it charts rows and data read, found in buffers and written to temporary files (for the current database). Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
 - Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows). They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
-- Copy tables or a database to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server and SQLite. The last three copy in one transaction.
+- Copy tables or a database to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server, SQLite and Oracle. PostgreSQL, SQL Server and SQLite copy in one transaction. Oracle copies a schema, or tables of it, into an existing schema.
 - Table diagnostics on every SQL engine: check, analyze, optimize, vacuum or rebuild, as the engine has them. Flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
 - Schema synchronization on every SQL engine, between databases or servers of the same type: pick objects, see both definitions side by side, then run or save the script.
@@ -415,7 +415,13 @@ Features an engine doesn't support are hidden or show a short note, rather than 
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
 - Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.
 - SQL Server results are paged for a single SELECT with its own ORDER BY.
-- Copying tables or a database is not available for Oracle.
+- Copying on Oracle: the target schema (a user) has to exist. Oracle commits each definition, so a copy that stops
+  leaves what it created, and says what. Grants are not copied. Code that names the source schema in its text keeps
+  using it, and is listed. Into another user's schema the `CREATE ANY` and `INSERT ANY TABLE` privileges are needed, and
+  reading another user's schema needs `SELECT_CATALOG_ROLE`; connecting as the schema's own user needs neither. Rows go
+  in one `INSERT` at a time, roughly 1,000 a second on a local server. "Drop if exists" also removes foreign keys of
+  other tables that point to a dropped table. Values of object types, collections and `BFILE`
+  cannot be copied: with "Abort on error" such a table stops the copy before anything is written.
 - Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.
 - MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no
   types; use JSON to keep them.

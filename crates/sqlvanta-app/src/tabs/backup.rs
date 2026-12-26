@@ -20,8 +20,18 @@ use super::{Action, AppCtx, ServerHandle, TabView};
 use crate::runtime::{self, Task};
 use crate::theme;
 
-const KINDS: [ObjectKind; 6] =
-    [ObjectKind::Table, ObjectKind::View, ObjectKind::Procedure, ObjectKind::Function, ObjectKind::Trigger, ObjectKind::Event];
+const KINDS: [ObjectKind; 10] = [
+    ObjectKind::Table,
+    ObjectKind::View,
+    ObjectKind::MaterializedView,
+    ObjectKind::Procedure,
+    ObjectKind::Function,
+    ObjectKind::Package,
+    ObjectKind::Trigger,
+    ObjectKind::Sequence,
+    ObjectKind::Synonym,
+    ObjectKind::Event,
+];
 
 // ---------------------------------------------------------------------------
 // Object tree
@@ -68,6 +78,11 @@ impl ObjectTree {
         items.extend(o.functions.into_iter().map(|r| (ObjectKind::Function, r.name)));
         items.extend(o.triggers.into_iter().map(|t| (ObjectKind::Trigger, t.name)));
         items.extend(o.events.into_iter().map(|e| (ObjectKind::Event, e.name)));
+        // Listed for Oracle only.
+        items.extend(o.materialized_views.into_iter().map(|n| (ObjectKind::MaterializedView, n)));
+        items.extend(o.packages.into_iter().map(|n| (ObjectKind::Package, n)));
+        items.extend(o.sequences.into_iter().map(|n| (ObjectKind::Sequence, n)));
+        items.extend(o.synonyms.into_iter().map(|n| (ObjectKind::Synonym, n)));
         let pending = self.pending.take();
         self.items = items
             .into_iter()
@@ -507,6 +522,7 @@ impl BackupTab {
             continue_on_error: self.continue_on_error,
             total_bytes: None,
             error_log: self.log_errors.then(|| PathBuf::from(log)),
+            exact_schema: false,
         };
         let path = PathBuf::from(file);
         let sess = self.server.session.clone();

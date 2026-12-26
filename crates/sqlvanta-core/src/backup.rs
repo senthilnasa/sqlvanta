@@ -123,6 +123,10 @@ pub struct DumpOptions {
     /// between MySQL and MariaDB).
     #[serde(skip)]
     pub known_collations: Option<BTreeSet<String>>,
+    /// Oracle: write `CREATE`, not `CREATE OR REPLACE`, so that nothing in
+    /// the receiving schema is overwritten.
+    #[serde(skip)]
+    pub no_replace: bool,
 }
 
 impl Default for DumpOptions {
@@ -161,6 +165,7 @@ impl Default for DumpOptions {
             gzip: false,
             zip: false,
             known_collations: None,
+            no_replace: false,
         }
     }
 }
@@ -1435,6 +1440,10 @@ pub struct RestoreOptions {
     pub total_bytes: Option<u64>,
     /// Append every failing statement and its error to this file.
     pub error_log: Option<PathBuf>,
+    /// Oracle: `target_database` is a schema's exact name, not one to be read
+    /// as an unquoted name.
+    #[serde(default)]
+    pub exact_schema: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -23,6 +23,8 @@ use crate::profile::EngineKind;
 use crate::sql::quote_ident;
 use crate::{Error, Result};
 
+mod oracle;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyOptions {
     /// What to copy; `None` = every object.
@@ -241,18 +243,14 @@ pub async fn copy_database(
 /// Why objects of this engine cannot be copied, if so.
 pub fn unavailable(kind: EngineKind) -> Option<&'static str> {
     match kind {
-        EngineKind::MySql | EngineKind::Postgres | EngineKind::SqlServer | EngineKind::Sqlite => None,
-        EngineKind::Oracle => Some(
-            "Copying to another server is not available for Oracle yet. Back up the schema and restore the script on the target, \
-             or bring in tables with \"Import from another connection\".",
-        ),
+        EngineKind::MySql | EngineKind::Postgres | EngineKind::SqlServer | EngineKind::Sqlite | EngineKind::Oracle => None,
         EngineKind::MongoDb | EngineKind::Redis => Some("Copying is available for SQL databases only"),
     }
 }
 
 /// [`copy_database`] for two connections of the same engine. MySQL / MariaDB
-/// use their own path; PostgreSQL, SQL Server and SQLite go through their
-/// backup and restore.
+/// use their own path; PostgreSQL, SQL Server, SQLite and Oracle go through
+/// their backup and restore. An Oracle target schema has to exist.
 pub async fn copy_session(
     source: &AnySession,
     source_db: &str,
@@ -292,6 +290,9 @@ pub async fn copy_session(
     }
     // PostgreSQL schema names are case sensitive.
     let same_name = |a: &str, b: &str| if kind == EngineKind::Postgres { a == b } else { a.eq_ignore_ascii_case(b) };
+    if kind == EngineKind::Oracle {
+        return oracle::copy(source, source_db, target, target_db, opts, progress, cancel).await;
+    }
     let mut from = source.conn().await?;
     let mut to = target.conn().await?;
     if (kind == EngineKind::Sqlite || same_name(source_db, target_db))
