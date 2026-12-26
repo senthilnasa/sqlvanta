@@ -1064,3 +1064,63 @@ async fn query_results_name_their_source() {
     }
     s.drop_user().await;
 }
+
+/// Values and definitions that were lost or changed between a schema and its
+/// backup, and a table that schema synchronisation creates.
+#[tokio::test(flavor = "multi_thread")]
+async fn zones_invisible_columns_not_null_and_sequence_defaults() {
+    let Some(mut src) = Schema::new("kept_src").await else { return };
+    let Some(mut dst) = Schema::new("kept_dst").await else { return };
+    let Some(mut new) = Schema::new("kept_new").await else { return };
+    ok(
+        &mut src.c,
+        "CREATE SEQUENCE ids START WITH 5;\n\
+         CREATE TABLE kept (\n\
+           id NUMBER DEFAULT ids.NEXTVAL PRIMARY KEY,\n\
+           named VARCHAR2(10) CONSTRAINT named_there NOT NULL,\n\
+           plain NUMBER NOT NULL,\n\
+           paris TIMESTAMP(6) WITH TIME ZONE,\n\
+           here TIMESTAMP(6) WITH LOCAL TIME ZONE,\n\
+           unseen VARCHAR2(10) INVISIBLE\n\
+         );\n\
+         INSERT INTO kept (named, plain, paris, here, unseen) VALUES ('a', 1, TIMESTAMP '2026-01-02 03:04:05.5 Europe/Paris', \
+         TIMESTAMP '2026-06-02 03:04:05', 'still here');\nCOMMIT",
+    )
+    .await;
+    // A named region reads, in the editor and in the data tab.
+    let shown = table(&mut src.c, "SELECT paris FROM kept").await;
+    assert_eq!(shown, [["2026-01-02 03:04:05.500000 EUROPE/PARIS"]]);
+    let req = BrowseRequest { db: src.name.clone(), table: "KEPT".into(), limit: 10, ..Default::default() };
+    let page = src.c.browse(&req).await.expect("browse");
+    assert!(page.result.rows[0].iter().any(|c| c.display().ends_with("EUROPE/PARIS")), "{:?}", page.result.rows);
+
+    let mut script = Vec::new();
+    let opts = DumpOptions { use_database: false, add_drop: false, ..DumpOptions::for_database(src.name.clone()) };
+    backup::dump_session(&src.session, &opts, &mut script, &mut |_| {}, &CancelToken::new()).await.expect("dump");
+    let path = std::env::temp_dir().join(format!("sv_oracle_kept_{}.sql", std::process::id()));
+    std::fs::write(&path, &script).unwrap();
+    let opts = RestoreOptions { target_database: Some(dst.name.clone()), ..Default::default() };
+    let done = backup::restore_session_file(&src.admin, &path, opts, &mut |_| {}, &CancelToken::new()).await.expect("restore");
+    let _ = std::fs::remove_file(&path);
+    assert!(done.failed.is_empty(), "{:#?}", done.failed);
+
+    let read = "SELECT named, plain, paris, here, unseen FROM kept";
+    assert_eq!(table(&mut dst.c, read).await, table(&mut src.c, read).await);
+    let columns = "SELECT column_name, nullable, hidden_column FROM user_tab_cols ORDER BY column_name";
+    assert_eq!(table(&mut dst.c, columns).await, table(&mut src.c, columns).await);
+    let d = diff_of(&src, &src.name, &dst.name).await;
+    assert!(d.is_identical(), "{}", d.sync_script(true));
+
+    // Synchronisation into an empty schema keeps `NOT NULL` too.
+    let d = diff_of(&src, &src.name, &new.name).await;
+    let r = d.apply_to(&new.admin, None, SyncOptions::default(), &CancelToken::new()).await.expect("apply");
+    assert!(r.failures.is_empty(), "{:#?}", r.failures);
+    let after = diff_of(&src, &src.name, &new.name).await;
+    assert!(after.is_identical(), "{}", after.sync_script(true));
+    let nullable = "SELECT column_name, nullable FROM user_tab_columns ORDER BY column_name";
+    assert_eq!(table(&mut new.c, nullable).await, table(&mut src.c, nullable).await);
+
+    src.drop_user().await;
+    dst.drop_user().await;
+    new.drop_user().await;
+}

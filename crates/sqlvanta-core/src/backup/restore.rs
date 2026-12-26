@@ -99,7 +99,7 @@ fn read_quoted(text: &str) -> Option<String> {
 }
 
 fn set_schema(name: &str) -> String {
-    format!("ALTER SESSION SET CURRENT_SCHEMA = {}", Dialect::Oracle.quote_ident(&Dialect::Oracle.new_name(name)))
+    format!("ALTER SESSION SET CURRENT_SCHEMA = {}", Dialect::Oracle.quote_ident(name))
 }
 
 impl Redirect {
@@ -137,7 +137,7 @@ impl Redirect {
                             return Err(Error::invalid("The script holds several schemas, so it cannot be restored into one other schema"));
                         }
                         self.source = Some(found);
-                        return Ok(Some(set_schema(target)));
+                        return Ok(Some(set_schema(&Dialect::Oracle.new_name(target))));
                     }
                 }
                 Ok(Some(sql))
@@ -187,7 +187,8 @@ pub(super) async fn restore(
         Connection::MySql(_) => return Err(Error::invalid("MySQL scripts use the MySQL restore")),
         Connection::Oracle(c) => {
             if let Some(schema) = wanted {
-                c.run(set_schema(schema)).await?;
+                let name = if opts.exact_schema { schema.to_string() } else { Dialect::Oracle.new_name(schema) };
+                c.run(set_schema(&name)).await?;
             }
             (Target::Oracle(c), Flavor::Oracle)
         }

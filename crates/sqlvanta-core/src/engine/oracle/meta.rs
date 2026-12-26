@@ -24,8 +24,22 @@ pub(super) fn qualified(owner: &str, name: &str) -> String {
 
 /// `"X" IS NOT NULL`, the constraint behind every `NOT NULL` column.
 pub(crate) fn is_not_null_check(clause: &str) -> bool {
-    let c = clause.trim();
-    c.strip_prefix('"').and_then(|r| r.split_once('"')).is_some_and(|(_, rest)| rest.trim().eq_ignore_ascii_case("IS NOT NULL"))
+    not_null_column(clause).is_some()
+}
+
+/// The column of such a constraint.
+pub(crate) fn not_null_column(clause: &str) -> Option<&str> {
+    let (column, rest) = clause.trim().strip_prefix('"')?.split_once('"')?;
+    rest.trim().eq_ignore_ascii_case("IS NOT NULL").then_some(column)
+}
+
+/// Makes a column of a table mandatory. `DBMS_METADATA` leaves `NOT NULL` out
+/// when constraints are switched off, so it is written on its own; `name` is
+/// the constraint's, when the user gave one.
+pub(crate) fn set_not_null(table: &str, column: &str, name: &str, validated: bool) -> String {
+    let named = if name.is_empty() { String::new() } else { format!("CONSTRAINT {} ", quote(name)) };
+    let state = if validated { "" } else { " ENABLE NOVALIDATE" };
+    format!("ALTER TABLE {} MODIFY ({} {named}NOT NULL{state})", quote(table), quote(column))
 }
 
 /// The declared type, from the catalog's parts.
@@ -49,7 +63,7 @@ fn column_type(data_type: &str, length: u64, chars: u64, char_used: &str, precis
 }
 
 /// Columns of one owner's tables and views; the first value is the table.
-fn columns_sql(one_table: bool, major: u16) -> String {
+fn columns_sql(one_table: bool, invisible: bool, major: u16) -> String {
     // Identity columns came with 12.1.
     let identity = if major >= 12 {
         "(SELECT i.generation_type FROM all_tab_identity_cols i WHERE i.owner = c.owner AND i.table_name = c.table_name \
@@ -62,8 +76,14 @@ fn columns_sql(one_table: bool, major: u16) -> String {
          c.data_scale, c.nullable, c.data_default, c.virtual_column, {identity}, m.comments \
          FROM all_tab_cols c LEFT JOIN all_col_comments m ON m.owner = c.owner AND m.table_name = c.table_name \
          AND m.column_name = c.column_name \
-         WHERE c.owner = :1 AND c.hidden_column = 'NO' AND c.table_name NOT LIKE 'BIN$%'{} \
+         WHERE c.owner = :1 AND {} AND c.table_name NOT LIKE 'BIN$%'{} \
          ORDER BY c.table_name, c.column_id",
+        // Invisible columns are hidden ones that the user made.
+        if invisible {
+            "c.hidden_column = 'YES' AND c.user_generated = 'YES' AND c.column_name NOT LIKE 'SYS\\_%' ESCAPE '\\'"
+        } else {
+            "c.hidden_column = 'NO'"
+        },
         if one_table { " AND c.table_name = :2" } else { "" }
     )
 }
@@ -226,7 +246,7 @@ impl OraConn {
     pub(crate) async fn bare_columns(&mut self, db: &str, table: Option<&str>) -> Result<Vec<(String, ColumnInfo)>> {
         let mut binds = vec![text(db)];
         binds.extend(table.map(text));
-        let rows = self.rows(columns_sql(table.is_some(), self.major), binds).await?;
+        let rows = self.rows(columns_sql(table.is_some(), false, self.major), binds).await?;
         let mut out: Vec<(String, ColumnInfo)> = Vec::with_capacity(rows.len());
         let mut n = 0;
         for r in &rows {
@@ -235,6 +255,13 @@ impl OraConn {
             out.push((t, column_from_row(r, n)));
         }
         Ok(out)
+    }
+
+    /// The `INVISIBLE` columns of a table, which `SELECT *` and the other
+    /// column lists leave out.
+    pub(crate) async fn invisible_columns(&mut self, db: &str, table: &str) -> Result<Vec<ColumnInfo>> {
+        let rows = self.rows(columns_sql(true, true, self.major), vec![text(db), text(table)]).await?;
+        Ok(rows.iter().enumerate().map(|(n, r)| column_from_row(r, n as u32 + 1)).collect())
     }
 
     /// `(table, column, PRI | UNI | MUL)` for one table or a whole schema.
