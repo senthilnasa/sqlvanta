@@ -420,6 +420,8 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
         </table>
         </div>
         <p>The full list is under <strong>Help → Keyboard shortcuts</strong> in the app.</p>
+        <h3>Language</h3>
+        <p>The interface is available in English, Spanish, French, German, Portuguese (Brazil), Hindi and Tamil. It follows the system language; choose another under <strong>Preferences → Fonts &amp; colours → Language</strong>, and it changes at once. Server messages, SQL, object names, logs and the command line stay in English. Native speakers have not reviewed the translations yet, and <a href="https://github.com/senthilnasa/sqlvanta/blob/main/CONTRIBUTING.md#translating">corrections are welcome</a>.</p>
       </section>
 
       <!-- Configuration -->
@@ -491,6 +493,7 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
           <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.</li>
           <li>Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.</li>
           <li>HTTP proxies and SSH agent forwarding are not supported.</li>
+          <li>Translations: error messages from SQLvanta's core and from servers are shown in English, text already on screen when the language changes (notices, tab names) keeps the old language, and some counted texts have no separate singular form.</li>
           <li>There is no web or mobile version (the old Flutter client had experimental ones).</li>
         </ul>
       </section>
