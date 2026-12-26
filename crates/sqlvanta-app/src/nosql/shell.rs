@@ -1,10 +1,13 @@
 //! The query tab of MongoDB: mongosh-like statements with their results.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, RichText};
+use sqlvanta_core::assist::{mongo_explainable, read_mongo_plan};
 use sqlvanta_core::engine::Session;
 use sqlvanta_core::mongo::shell::{self, Action as Statement};
 use sqlvanta_core::mongo::{data, doc, Document, MongoSession};
@@ -16,6 +19,7 @@ use super::{confirm, mongo_task, Ask};
 use crate::icons::Icon;
 use crate::plan_view::{self, PlanNode};
 use crate::runtime::{self, Task};
+use crate::tabs::assist::{Host, Panel};
 use crate::tabs::{self, AppCtx, Cmd, ServerHandle, TabStatus, TabView};
 use crate::theme;
 use crate::widgets::editor::{CompletionItem, Completions};
@@ -35,6 +39,10 @@ enum Lower {
 #[derive(Default)]
 struct Report {
     messages: Vec<(bool, String)>,
+    /// The statement that failed, and why.
+    failed: Option<(String, String)>,
+    /// A statement that changes something was run.
+    wrote: bool,
     documents: Option<Vec<Document>>,
     truncated: bool,
     plan: Option<Document>,
@@ -60,6 +68,8 @@ pub struct ShellTab {
     ask: Option<Ask<Vec<(usize, String)>>>,
     collections: HashMap<String, Arc<Vec<String>>>,
     loading: Task<Result<(String, Vec<String>), String>>,
+    assist: Panel,
+    failed: Option<(String, String)>,
 }
 
 impl ShellTab {
@@ -69,7 +79,10 @@ impl ShellTab {
 
     pub fn restore(server: ServerHandle, saved: SavedTab, _number: usize) -> Self {
         let database = saved.database.clone();
-        Self::with_pane(server, database, ScriptPane::restore(saved))
+        let talk = saved.talk.clone();
+        let mut tab = Self::with_pane(server, database, ScriptPane::restore(saved));
+        tab.assist.restore(talk);
+        tab
     }
 
     fn with_pane(server: ServerHandle, database: Option<String>, pane: ScriptPane) -> Self {
@@ -92,6 +105,8 @@ impl ShellTab {
             ask: None,
             collections: HashMap::new(),
             loading: Task::idle(),
+            assist: Panel::default(),
+            failed: None,
         }
     }
 
@@ -136,6 +151,7 @@ impl ShellTab {
         if statements.is_empty() {
             return;
         }
+        self.assist.fix = None;
         self.started = Some(Instant::now());
         let session = self.server.session.clone();
         let (database, tag, name) = (self.database.clone(), self.tag.clone(), self.server.name.clone());
@@ -187,6 +203,10 @@ impl ShellTab {
             let failed = r.messages.iter().any(|m| !m.0);
             self.messages = r.messages;
             self.truncated = r.truncated;
+            self.failed = r.failed;
+            if r.wrote {
+                self.assist.forget_schema();
+            }
             if let Some(p) = r.plan {
                 self.plan = Some(plan_node(&data::plan(&p)));
                 self.lower = Lower::Plan;
@@ -251,12 +271,20 @@ impl ShellTab {
                 });
             }
             Lower::Messages => {
+                let mut fix = false;
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     for (ok, m) in &self.messages {
                         let color = if *ok { ui.visuals().text_color() } else { theme::danger() };
                         ui.add(egui::Label::new(RichText::new(m).monospace().color(color)).wrap_mode(egui::TextWrapMode::Wrap));
                     }
+                    if self.failed.is_some() {
+                        let tip = "Opens the assistant on this statement and error. Nothing is sent until you press Send.";
+                        fix = ui.small_button("Fix with AI").on_hover_text(tip).clicked();
+                    }
                 });
+                if let (true, Some((statement, error))) = (fix, self.failed.clone()) {
+                    self.assist.fix_error(statement, error);
+                }
             }
             Lower::History => {
                 if let Some(text) = history_ui(ui, ctx, &self.server.name, &mut self.history_filter) {
@@ -264,6 +292,52 @@ impl ShellTab {
                 }
             }
         });
+    }
+}
+
+impl Host for ShellTab {
+    fn id(&self) -> egui::Id {
+        egui::Id::unique(("shell-assist", self.pane.id))
+    }
+
+    fn session(&self) -> Arc<Session> {
+        self.server.session.clone()
+    }
+
+    fn database(&self) -> Option<String> {
+        Some(self.database.clone())
+    }
+
+    fn statement(&self) -> String {
+        self.statements(false).into_iter().map(|s| s.1).collect::<Vec<_>>().join("\n")
+    }
+
+    fn last_error(&self) -> (String, String) {
+        self.failed.clone().unwrap_or_default()
+    }
+
+    fn selection(&self) -> Option<bool> {
+        Some(self.pane.editor.selection.as_ref().is_some_and(|s| !s.is_empty()))
+    }
+
+    fn insert(&mut self, code: &str) {
+        self.pane.editor.insert_block(&mut self.pane.text, code);
+    }
+
+    fn replace(&mut self, code: &str) {
+        self.pane.editor.insert(&mut self.pane.text, code);
+    }
+
+    fn busy(&self) -> bool {
+        self.run.is_running()
+    }
+
+    fn explainable(&self, statement: &str) -> Option<String> {
+        mongo_explainable(statement)
+    }
+
+    fn plan(&self, statement: String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
+        Box::pin(read_mongo_plan(self.server.session.clone(), self.database.clone(), statement))
     }
 }
 
@@ -338,12 +412,15 @@ async fn execute(session: Arc<Session>, mut database: String, tag: String, name:
     for (line, text) in statements {
         let one = Instant::now();
         let result = statement(m, &mut database, &tag, &text, &mut report).await;
+        report.wrote |=
+            matches!(shell::parse(&text), Ok(s) if matches!(&s.action, Statement::Run { command, .. } if shell::is_write(command)));
         let took = one.elapsed();
         tabs::log_sql(&name, &database, &text, result.is_ok(), took);
         match result {
             Ok(message) => report.messages.push((true, format!("Line {line}: {message}  ({} ms)", took.as_millis()))),
             Err(e) => {
                 report.messages.push((false, format!("Line {line}: {e}")));
+                report.failed = Some((text, e.to_string()));
                 break;
             }
         }
@@ -446,7 +523,9 @@ impl TabView for ShellTab {
     }
 
     fn snapshot(&self) -> Option<SavedTab> {
-        Some(self.pane.snapshot(Some(self.database.clone())))
+        let mut saved = self.pane.snapshot(Some(self.database.clone()));
+        saved.talk = self.assist.saved();
+        Some(saved)
     }
 
     fn busy(&mut self) -> bool {
@@ -488,6 +567,8 @@ impl TabView for ShellTab {
             }
             Cmd::ShowHistory => self.lower = Lower::History,
             Cmd::SetDatabase(d) => self.database = d.clone(),
+            Cmd::ToggleAssistant => self.assist.toggle(),
+            Cmd::ExplainTable(collection) => self.assist.explain_table(collection),
             other => return self.pane.command(other, ctx, egui, "//", "js"),
         }
         true
@@ -503,7 +584,10 @@ impl TabView for ShellTab {
             }
         }
         ui.spacing_mut().item_spacing.y = 0.0;
-        let full = ui.available_rect_before_wrap();
+        let whole = ui.available_rect_before_wrap();
+        let mut panel = std::mem::take(&mut self.assist);
+        let full = panel.split(self, ui, whole, ctx);
+        self.assist = panel;
         let (show_editor, show_lower) = (ctx.panes.editor, ctx.panes.results || !ctx.panes.editor);
         let editor_h = match (show_editor, show_lower) {
             (true, true) => (full.height() * self.split).clamp(60.0, (full.height() - 80.0).max(60.0)),
@@ -540,7 +624,7 @@ impl TabView for ShellTab {
             low.set_clip_rect(rect.intersect(ui.clip_rect()));
             self.lower_ui(&mut low, ctx);
         }
-        ui.advance_cursor_after_rect(full);
+        ui.advance_cursor_after_rect(whole);
         let id = egui::Id::unique(("shell-ask", self.pane.id));
         if let Some(statements) = confirm(&egui, id, &mut self.ask) {
             self.start(&egui, statements);

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{plan_text, render_samples, Schema};
+use super::{plan_text, read_collections, read_key_samples, read_keys, read_mongo_samples, render_samples, Language, Schema};
 use crate::db::meta::IndexInfo;
 use crate::db::{CancelToken, ExecOptions};
 use crate::engine::{Connection, Session};
@@ -66,6 +66,29 @@ pub async fn read_samples(session: Arc<Session>, db: String, tables: Vec<String>
         }
     }
     out
+}
+
+/// What is described of a database, whatever kind it is.
+pub async fn read_outline(session: Arc<Session>, db: String) -> Result<Arc<Schema>, String> {
+    match Language::of(session.kind()) {
+        Language::Sql => read_schema(session, db).await,
+        Language::Mongo => read_collections(session, db).await,
+        Language::Redis => read_keys(session, db).await,
+    }
+}
+
+/// Sample data of the named entries of `outline`: rows, documents or keys.
+/// Call only when the user allows sample rows.
+pub async fn read_rows(session: Arc<Session>, db: String, outline: Arc<Schema>, names: Vec<String>) -> Vec<(String, String)> {
+    match Language::of(session.kind()) {
+        Language::Sql => read_samples(session, db, names).await,
+        Language::Mongo => read_mongo_samples(session, db, names).await,
+        Language::Redis => {
+            let examples = |n: &String| outline.tables.iter().find(|t| t.name == *n).map(|t| t.examples.clone()).unwrap_or_default();
+            let patterns = names.iter().map(|n| (n.clone(), examples(n))).collect();
+            read_key_samples(session, db, patterns).await
+        }
+    }
 }
 
 /// The execution plan of `sql`, which must have passed

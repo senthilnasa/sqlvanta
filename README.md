@@ -95,8 +95,9 @@ starts in well under a second.
 - Server information, slow log, clients with kill, pub/sub, ACL users, and export/import of keys as JSON.
 
 **AI assistant** (optional, off by default)
-- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement and "Explain table" in the object browser.
-- It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+- Writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement or command, and "Explain table" or "Explain collection" in the browser. It works in SQL and MongoDB query tabs and in the Redis console.
+- It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs anything by itself.
+- For MongoDB it sends collection names, indexes, and field names and types from a few documents. For Redis it sends key name patterns (`user:123` as `user:*`) with types and counts. Document and key values go only if you allow sample data.
 - The model is picked from the server's own list or typed. Ollama is told how much to read, so a long request is never cut silently; you are told when something is shortened or left out.
 - Follows `HTTPS_PROXY` and `NO_PROXY`, and trusts the operating system's certificates.
 
@@ -387,6 +388,7 @@ Features an engine doesn't support are hidden or show a short note, rather than 
 - Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.
 - MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no
   types; use JSON to keep them.
+- AI assistant: MongoDB field names that look like data are sent as `*`, and Redis key patterns keep only common words and first parts shared by several keys. Both rules are guesses; read **Context** before sending if names are sensitive. Smaller local models often get MongoDB joins or Redis syntax wrong, and only the form of a Redis command is checked, not its arguments.
 - Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.
 - Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.
 - HTTP proxies and SSH agent forwarding are not supported.

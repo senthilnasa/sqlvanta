@@ -717,3 +717,163 @@ async fn reads_from_sqlite() {
     drop(c);
     check(session, "main").await;
 }
+
+// ---- MongoDB and Redis (`SQLVANTA_TEST_{MONGODB,REDIS}_URL`) ----
+
+async fn open_url(var: &str) -> Option<Arc<Session>> {
+    let url = std::env::var(var).ok().filter(|s| !s.is_empty())?;
+    let (profile, password) = ConnectionProfile::from_url("assist-test", &url).expect("url");
+    Some(Arc::new(Session::connect(profile, password.as_deref()).await.expect("connect")))
+}
+
+/// What goes to the server for a question about `outline`, with rows allowed
+/// or not; the values are read as the panel reads them.
+async fn request_about(
+    session: Arc<Session>,
+    db: &str,
+    outline: Arc<Schema>,
+    language: Language,
+    question: &str,
+    statement: &str,
+    share_samples: bool,
+) -> String {
+    let config = AssistConfig { enabled: true, share_samples, ..Default::default() };
+    let redactor = Redactor::for_profile(session.profile());
+    let mut samples = BTreeMap::new();
+    loop {
+        let prepared = compose(
+            &config,
+            &Materials {
+                dialect: session.kind().label(),
+                server_version: &session.info().version,
+                schema: Some(&outline),
+                samples: &samples,
+                redactor: &redactor,
+                history: &[],
+                action: Action::Chat,
+                inputs: Inputs { prompt: question, sql: statement, language, ..Default::default() },
+                fit: Fit::default(),
+                picked: &[],
+            },
+        )
+        .unwrap();
+        assert!(prepared.missing_indexes.is_empty());
+        if prepared.missing_samples.is_empty() {
+            let (url, seen) = serve(streamed(&anthropic_body("end_turn"), 4096)).await;
+            let endpoint = Endpoint::new(ProviderKind::Anthropic, &url, "claude-opus-5-6");
+            stream(&endpoint, Some("k"), &prepared.chat, &CancellationToken::new(), |_| {}).await.unwrap();
+            let sent = seen.lock().unwrap()[0].clone();
+            let body = body_of(&sent);
+            assert!(prepared.chat.preview().contains(body["system"].as_str().unwrap()), "the preview is what is sent");
+            return prepared.chat.preview();
+        }
+        assert!(share_samples);
+        samples.extend(read_rows(session.clone(), db.to_string(), outline.clone(), prepared.missing_samples).await);
+    }
+}
+
+#[tokio::test]
+async fn mongodb_names_and_types_go_but_values_only_when_allowed() {
+    use sqlvanta_core::mongo::{doc, Document};
+    let Some(session) = open_url("SQLVANTA_TEST_MONGODB_URL").await else { return };
+    let m = session.as_mongo().unwrap();
+    let db = format!("sv_assist_{}", std::process::id());
+    m.create_database(&db, "orders").await.unwrap();
+    let docs: Vec<Document> = (0..30)
+        .map(|i| {
+            let mut scores = doc! {};
+            scores.insert(format!("member{i}@secret.example"), i);
+            doc! { "_id": i, "customer": { "email": "ann@secret.example" }, "total": 10.5, "items": [ { "sku": "SECRET-SKU" } ],
+            "by_person": scores }
+        })
+        .collect();
+    m.insert(&db, "orders", docs).await.unwrap();
+    m.create_index(&db, "orders", doc! { "customer.email": 1 }, doc! {}).await.unwrap();
+    m.create_collection(&db, "empty one", Document::new()).await.unwrap();
+
+    let outline = read_outline(session.clone(), db.clone()).await;
+    let checked = async {
+        let outline = outline.expect("outline");
+        let ask = |samples| request_about(session.clone(), &db, outline.clone(), Language::Mongo, "newest orders", "", samples);
+        let sent = ask(false).await;
+        for want in [
+            "MongoDB assistant",
+            "collection orders (_id int pk, customer object, customer.email string, total double",
+            "items[].sku string",
+            "by_person.* int",
+            "index customer.email_1 (customer.email)",
+            "collection empty one (",
+        ] {
+            assert!(sent.contains(want), "{want}\n{sent}");
+        }
+        for value in ["ann@secret.example", "SECRET-SKU", "member1@secret", "10.5"] {
+            assert!(!sent.contains(value), "{value}\n{sent}");
+        }
+        let sent = ask(true).await;
+        assert!(sent.contains("sample rows of orders:") && sent.contains("ann@secret.example"), "{sent}");
+        // A plan is made without running the statement.
+        let statement = mongo_explainable("db.orders.find({'customer.email': 'x'})").unwrap();
+        let plan = read_mongo_plan(session.clone(), db.clone(), statement).await.expect("plan");
+        assert!(plan.contains("IXSCAN") || plan.to_lowercase().contains("index"), "{plan}");
+    };
+    let checked = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(checked)).await;
+    m.drop_database(&db).await.unwrap();
+    checked.unwrap();
+}
+
+#[tokio::test]
+async fn redis_patterns_go_but_names_and_values_only_when_allowed() {
+    use sqlvanta_core::kv::keys::Edit;
+    let Some(session) = open_url("SQLVANTA_TEST_REDIS_URL").await else { return };
+    let r = session.as_redis().unwrap();
+    // A database of its own, emptied before and after.
+    const DB: u32 = 11;
+    let run = |line: &'static str| {
+        let r = session.as_redis().unwrap();
+        async move {
+            let mut conn = r.dedicated(DB).await.unwrap();
+            r.console(&mut conn, &sqlvanta_core::kv::commands::split(line).unwrap()).await.unwrap();
+        }
+    };
+    run("flushdb").await;
+    for i in 0..200 {
+        let key = format!("user:{}", 7000 + i);
+        r.create(DB, key.as_bytes(), &Edit::SetField { old_field: None, field: b"mail".to_vec(), value: b"TOPSECRET".to_vec() })
+            .await
+            .unwrap();
+    }
+    for name in ["annabel", "bobby", "cydney"] {
+        r.create(DB, format!("cart:{name}:items").as_bytes(), &Edit::PushItem { value: b"HIDDENITEM".to_vec(), front: false })
+            .await
+            .unwrap();
+    }
+    run("set dave.smith@secret.example PRIVATE").await;
+    run("zadd leaderboard 5 ZMEMBER").await;
+    run("sadd tags:ids SETMEMBER").await;
+    run("xadd events:log * what STREAMVALUE").await;
+
+    let db = DB.to_string();
+    let outline = read_outline(session.clone(), db.clone()).await;
+    let checked = async {
+        let outline = outline.expect("outline");
+        let question = "how many users and carts are there, and the leaderboard?";
+        let ask = |samples| request_about(session.clone(), &db, outline.clone(), Language::Redis, question, "AUTH hunter2", samples);
+        let sent = ask(false).await;
+        for want in
+            ["Redis assistant", "keys user:*  (hash × 200)", "keys cart:*:items  (list × 3)", "keys leaderboard  (zset × 1)", "AUTH ***"]
+        {
+            assert!(sent.contains(want), "{want}\n{sent}");
+        }
+        for secret in ["7000", "7123", "annabel", "bobby", "cydney", "dave", "TOPSECRET", "HIDDENITEM", "PRIVATE", "ZMEMBER", "hunter2"] {
+            assert!(!sent.contains(secret), "{secret}\n{sent}");
+        }
+        let sent = ask(true).await;
+        for want in ["sample keys of user:*:", "(hash): mail | TOPSECRET", "(list): HIDDENITEM", "(zset): ZMEMBER | 5"] {
+            assert!(sent.contains(want), "{want}\n{sent}");
+        }
+        assert!(!sent.contains("hunter2"));
+    };
+    let checked = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(checked)).await;
+    run("flushdb").await;
+    checked.unwrap();
+}

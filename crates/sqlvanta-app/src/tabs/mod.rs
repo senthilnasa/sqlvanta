@@ -3,6 +3,7 @@
 //! application (open other tabs, refresh the explorer, show toasts, ask for
 //! confirmation).
 
+pub mod assist;
 pub mod backup;
 pub mod builder;
 pub mod compare;

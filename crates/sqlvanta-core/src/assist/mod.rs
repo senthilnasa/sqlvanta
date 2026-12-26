@@ -7,6 +7,7 @@
 mod context;
 mod gather;
 mod http;
+mod nosql;
 mod prompts;
 mod provider;
 mod redact;
@@ -14,8 +15,14 @@ mod server;
 mod sse;
 
 pub use context::{build_schema, render_samples, Schema, SchemaContext, TableFk, TableInfo, MAX_SCHEMA_CHARS};
-pub use gather::{read_indexes, read_plan, read_samples, read_schema};
-pub use prompts::{compose, explainable, plan_text, user_message, Action, Fit, Inputs, Materials, Prepared, Turn, MAX_PART_CHARS};
+pub use gather::{read_indexes, read_outline, read_plan, read_rows, read_samples, read_schema};
+pub use nosql::{
+    describe_collection, key_patterns, mongo_explainable, read_collections, read_key_samples, read_keys, read_mongo_plan,
+    read_mongo_samples, runnable, tidy,
+};
+pub use prompts::{
+    compose, explainable, plan_text, user_message, Action, Fit, Inputs, Language, Materials, Prepared, Turn, MAX_PART_CHARS,
+};
 pub use provider::{stream, stream_noted, Chat, Endpoint, Finish, Message, Role};
 pub use redact::Redactor;
 pub use server::{list_models, preselect, probe, ServerInfo};
