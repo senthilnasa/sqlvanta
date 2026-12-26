@@ -108,4 +108,14 @@ pub const CORE_TEXTS: &[&str] = &[
     mark("Runs after connecting"),
     mark("Cloud settings"),
     mark("MongoDB settings"),
+    // Why the assistant has no request yet.
+    mark("Type a command in the console first."),
+    mark("Write or select a statement in the editor first."),
+    mark("Describe what the SQL should do."),
+    mark("Describe what the query should do."),
+    mark("Describe what the command should do."),
+    mark("Type a question."),
+    mark("There is no execution plan for this statement."),
+    mark("This is too long for the model's context window. Send less, or choose a model with a longer context."),
+    mark("No model is set. Choose one in Preferences, Assistant."),
 ];

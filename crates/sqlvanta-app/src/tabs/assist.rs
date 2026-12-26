@@ -927,7 +927,7 @@ impl Panel {
                 let b = ui.add_enabled(prepared.is_ok(), egui::Button::new(tr("Send")));
                 send = b.on_hover_text(tr("Enter. Shift+Enter starts a new line.")).clicked() || (entered && prepared.is_ok());
                 if let Err(why) = &prepared {
-                    ui.add(egui::Label::new(RichText::new(why).small().color(theme::muted(ui))).wrap());
+                    ui.add(egui::Label::new(RichText::new(crate::i18n::tr_or(why)).small().color(theme::muted(ui))).wrap());
                 }
             }
         });

@@ -250,7 +250,7 @@ impl ShellTab {
         }
         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| match self.lower {
             Lower::Result => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     self.docs.switch(ui);
                     ui.separator();
                     ui.label(trn!("{count} document", "{count} documents", self.docs.documents.len(), count = self.docs.documents.len()));
