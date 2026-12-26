@@ -181,13 +181,31 @@ function sv_read_exact($stream, $length)
     return $data;
 }
 
+// This session's file, locked. Another request that is counting sessions may
+// take it for a dead one before the lock is held, and delete it: then again.
+function sv_session_file($path)
+{
+    for ($try = 0; $try < 5; $try++) {
+        $file = @fopen($path, 'x');
+        if (!$file || !flock($file, LOCK_EX)) {
+            return null;
+        }
+        clearstatcache();
+        if (file_exists($path)) {
+            return $file;
+        }
+        fclose($file);
+    }
+    return null;
+}
+
 // The long request: relays the database to the client until either side ends.
 function sv_relay($dir, $sid, $db)
 {
     $server = function_exists('stream_socket_server') ? @stream_socket_server('tcp://127.0.0.1:0') : false;
     $path = $dir . '/p-' . $sid;
-    $session = $server ? @fopen($path, 'x') : false;
-    if (!$session || !flock($session, LOCK_EX)) {
+    $session = $server ? sv_session_file($path) : null;
+    if (!$session) {
         sv_stop('setup');
     }
     register_shutdown_function(function () use ($path) {
