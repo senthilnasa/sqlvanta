@@ -102,7 +102,7 @@ impl AssistantPage {
         let note = |ui: &mut Ui, t: &str| {
             ui.add(egui::Label::new(RichText::new(t).small().color(theme::muted(ui))).wrap());
         };
-        ui.checkbox(&mut config.enabled, "Use an AI assistant in query tabs");
+        ui.checkbox(&mut config.enabled, "Use an AI assistant in query tabs and the Redis console");
         note(ui, "Off until you turn it on. It uses your own API key or your own model server. SQLvanta sends a request only when you press Send or Test, or open the list of models (a server on this computer is also asked about itself), and never runs what comes back.");
         if !config.enabled {
             return;
@@ -209,8 +209,9 @@ impl AssistantPage {
         ui.add_space(8.0);
         ui.separator();
         ui.label(RichText::new("What may be shared").strong());
-        ui.checkbox(&mut config.share_schema, "Table and column names");
+        ui.checkbox(&mut config.share_schema, "Names of tables, columns, collections, fields and keys");
         note(ui, "Names, types, keys, indexes and comments of the tables, those a request is about first, limited in size.");
+        note(ui, "MongoDB: collection names, indexes, and field names and types from a few documents, never their values. Redis: key name patterns with their types and counts; common words and shared first parts stay, other parts of a name become *.");
         if config.share_schema {
             ui.horizontal(|ui| {
                 let mut automatic = config.schema_chars == 0;
@@ -228,7 +229,7 @@ impl AssistantPage {
         ui.checkbox(&mut config.share_samples, "Sample rows");
         ui.add(
             egui::Label::new(
-                RichText::new("⚠ Sends data: up to 3 rows of up to 5 tables a request is about.").small().color(theme::warning()),
+                RichText::new("⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.").small().color(theme::warning()),
             )
             .wrap(),
         );
@@ -236,7 +237,7 @@ impl AssistantPage {
         let to = host.unwrap_or_default();
         let whence = if config.is_local() { " (on this computer)" } else { "" };
         note(ui, &format!(
-            "Where it goes: {to}{whence}. With each request: your text, the statement it is about, the server's error or plan when you ask about those, the database type and version, what is allowed above, and this tab's earlier conversation. Passwords, hosts, user names and connection names are removed; sample rows are sent as they are. The panel shows the exact text before you send it."
+            "Where it goes: {to}{whence}. With each request: your text, the statement it is about, the server's error or plan when you ask about those, the database type and version, what is allowed above, and this tab's earlier conversation. Passwords, hosts, user names and connection names are removed; sample data is sent as it is. The panel shows the exact text before you send it."
         ));
     }
 }

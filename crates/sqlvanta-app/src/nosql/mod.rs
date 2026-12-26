@@ -69,6 +69,8 @@ pub enum Menu {
     Indexes,
     Schema,
     Validation,
+    /// Ask the assistant about a collection.
+    ExplainAi,
     Import,
     Export,
     Backup,
@@ -104,6 +106,7 @@ impl Menu {
             Indexes => "Indexes",
             Schema => "Analyse schema",
             Validation => "Validation rules",
+            ExplainAi => "Explain collection with AI…",
             Import => "Import documents…",
             Export => "Export documents…",
             Backup => "Back up database…",
