@@ -711,7 +711,8 @@ pub fn own_entry(mine: Option<&str>, theirs: Option<&str>, save_password: bool, 
 /// Drop everything saved for a connection: the vault's entries and those of the
 /// operating system's credential store.
 pub fn forget_secrets(p: &ConnectionProfile, vault: &mut Vault, delete: impl Fn(&str) -> sqlvanta_core::Result<()>) {
-    for suffix in p.secret_suffixes() {
+    // The HTTP tunnel's key is saved too, though it is never shared.
+    for suffix in p.secret_suffixes().into_iter().chain([":http".to_string()]) {
         if let Err(e) = vault.remove(&format!("{}{suffix}", p.id)) {
             tracing::warn!("cannot remove a saved password: {e}");
         }

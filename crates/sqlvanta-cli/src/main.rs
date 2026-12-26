@@ -269,7 +269,7 @@ enum JobCommand {
     SetPassword {
         /// Saved connection (or URL).
         connection: String,
-        /// Store the SSH password or key passphrase instead.
+        /// Store the SSH password or key passphrase, or the HTTP tunnel's key, instead.
         #[arg(long)]
         ssh: bool,
     },
@@ -282,7 +282,7 @@ enum JobCommand {
     ForgetPassword {
         /// Saved connection (or URL).
         connection: String,
-        /// Forget the SSH secret instead.
+        /// Forget the SSH secret or HTTP tunnel key instead.
         #[arg(long)]
         ssh: bool,
     },
@@ -784,8 +784,13 @@ async fn job(command: JobCommand) -> Result<bool> {
         }
         JobCommand::SetPassword { connection, ssh } => {
             let (p, _) = jobs::profile(&dir, &connection)?;
-            let value = read_secret(&format!("{} for {}: ", if ssh { "SSH secret" } else { "Password" }, p.display_target()))?;
-            let key = if ssh { format!("ssh:{}", p.id) } else { jobs::secret_key(&p) };
+            let what = match (ssh, p.http_tunnel.enabled) {
+                (false, _) => "Password",
+                (true, false) => "SSH secret",
+                (true, true) => "HTTP tunnel key",
+            };
+            let value = read_secret(&format!("{what} for {}: ", p.display_target()))?;
+            let key = if ssh { p.tunnel_store_key() } else { jobs::secret_key(&p) };
             jobs::secret::set(&key, &value)?;
             println!("Stored in the credential store.");
             Ok(true)
@@ -802,7 +807,7 @@ async fn job(command: JobCommand) -> Result<bool> {
         }
         JobCommand::ForgetPassword { connection, ssh } => {
             let (p, _) = jobs::profile(&dir, &connection)?;
-            jobs::secret::delete(&if ssh { format!("ssh:{}", p.id) } else { jobs::secret_key(&p) })?;
+            jobs::secret::delete(&if ssh { p.tunnel_store_key() } else { jobs::secret_key(&p) })?;
             println!("Removed.");
             Ok(true)
         }

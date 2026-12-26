@@ -6,7 +6,7 @@
 
 mod context;
 mod gather;
-mod http;
+pub(crate) mod http;
 mod nosql;
 mod prompts;
 mod provider;

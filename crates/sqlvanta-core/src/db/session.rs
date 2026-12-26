@@ -207,12 +207,12 @@ fn build_opts(profile: &ConnectionProfile, password: Option<&str>, with_tls: boo
     setup.reverse();
     let socket = Some(profile.socket.trim()).filter(|s| !s.is_empty() && cfg!(unix));
     let ssl = if with_tls && socket.is_none() { ssl_opts(profile) } else { None };
-    // A clear-text password only ever travels inside TLS or an SSH tunnel.
+    // A clear-text password only ever travels inside TLS or a tunnel.
     // LDAP, PAM and every token sign-in use it.
     let cleartext = if profile.auth.is_token() {
         ssl.is_some()
     } else {
-        (profile.cleartext_plugin || profile.auth == AuthKind::Ldap) && (ssl.is_some() || profile.ssh.enabled)
+        (profile.cleartext_plugin || profile.auth == AuthKind::Ldap) && (ssl.is_some() || profile.tunnelled())
     };
     let db = profile.first_database();
     let builder = OptsBuilder::default()

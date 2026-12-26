@@ -214,6 +214,9 @@ fn import_details(p: &ConnectionProfile) -> Vec<String> {
             key(&mut out, "Jump host key file", &j.key_path);
         }
     }
+    if p.http_tunnel.enabled {
+        out.push(format!("HTTP tunnel: {}", p.http_tunnel.url));
+    }
     key(&mut out, "Client key file", &p.ssl_key_path);
     key(&mut out, "Google key file", &p.auth_options.google_key_file);
     key(&mut out, "Runs after connecting", &p.init_sql);

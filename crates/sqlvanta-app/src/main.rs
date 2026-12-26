@@ -6,6 +6,7 @@ mod app;
 mod assets;
 mod assistant_prefs;
 mod conn_auth;
+mod conn_http;
 mod conn_ssh;
 mod connections;
 mod devscript;
