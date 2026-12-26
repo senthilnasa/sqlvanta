@@ -254,6 +254,10 @@ fn server_mark(c: &ConnectionProfile) -> String {
         jumps,
         [&o.aws_region, &o.entra_tenant, &o.entra_client, &o.krb_service],
     ]);
+    // Only when used, so that fingerprints of other connections stay as they were.
+    if let (true, Some(a)) = (c.http_tunnel.enabled, parts.as_array_mut()) {
+        a.push(serde_json::json!(["http_tunnel", c.http_tunnel.url]));
+    }
     // Only for MongoDB, so that fingerprints of other connections stay as they were.
     if let (crate::profile::EngineKind::MongoDb, Some(a)) = (c.engine, parts.as_array_mut()) {
         // A list, not the struct: the order of object keys depends on serde_json's features.
@@ -474,6 +478,7 @@ pub fn details(c: &ConnectionProfile) -> Vec<(&'static str, String)> {
         ("Sign-in", c.auth_kind().label(c.engine).to_string()),
         ("Encryption", tls),
         ("SSH tunnel", ssh),
+        ("HTTP tunnel", if c.http_tunnel.enabled { or_none(&c.http_tunnel.url) } else { "none".into() }),
         ("Jump hosts", or_none(&jumps.join(", "))),
         ("Read-only", if c.read_only { "yes" } else { "no" }.to_string()),
         ("Runs after connecting", or_none(&c.init_sql)),
@@ -489,7 +494,7 @@ fn moved(old: &ConnectionProfile, new: &ConnectionProfile) -> bool {
             let jumps: Vec<(String, u16)> = c.ssh.jumps.iter().map(|j| (j.host.clone(), j.port)).collect();
             (c.ssh.host.clone(), c.ssh.port, jumps)
         });
-        (c.host.clone(), c.port, ssh)
+        (c.host.clone(), c.port, ssh, c.http_tunnel.enabled.then(|| c.http_tunnel.url.clone()))
     };
     to(old) != to(new)
 }

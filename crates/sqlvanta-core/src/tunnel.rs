@@ -302,6 +302,8 @@ pub struct Tunnel {
     local_addr: SocketAddr,
     shutdown: watch::Sender<bool>,
     _task: JoinHandle<()>,
+    /// Why the last forwarded connection failed, when that is known.
+    problem: Arc<Mutex<Option<String>>>,
 }
 
 impl std::fmt::Debug for Tunnel {
@@ -362,6 +364,21 @@ impl Tunnel {
     /// `cfg.key_path` is set.
     pub async fn open(cfg: &SshConfig, secret: Option<&str>, remote_host: &str, remote_port: u16, timeout: Duration) -> Result<Tunnel> {
         Self::open_with(cfg, secret, remote_host, remote_port, timeout, KnownHosts::default_store()?).await
+    }
+
+    /// A forward run by someone else, stopped through `shutdown`.
+    pub(crate) fn from_parts(
+        local_addr: SocketAddr,
+        shutdown: watch::Sender<bool>,
+        task: JoinHandle<()>,
+        problem: Arc<Mutex<Option<String>>>,
+    ) -> Tunnel {
+        Tunnel { local_addr, shutdown, _task: task, problem }
+    }
+
+    /// Why the last forwarded connection failed (the HTTP tunnel only).
+    pub fn problem(&self) -> Option<String> {
+        self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Like [`Tunnel::open`] with an explicit known-hosts store.
@@ -447,7 +464,7 @@ impl Tunnel {
             }
         });
 
-        Ok(Tunnel { local_addr, shutdown, _task: task })
+        Ok(Tunnel { local_addr, shutdown, _task: task, problem: Arc::default() })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -570,15 +587,24 @@ fn describe_connect_error(e: &russh::Error) -> String {
     }
 }
 
-/// If the profile has SSH enabled, open a tunnel to its database host/port and
-/// return a copy of the profile that connects through it (`127.0.0.1:<port>`).
-/// Keep the returned [`Tunnel`] alive while the profile is in use.
-pub async fn apply_tunnel(profile: &ConnectionProfile, ssh_secret: Option<&str>) -> Result<(ConnectionProfile, Option<Tunnel>)> {
-    if !profile.ssh.enabled {
+/// If the profile has a tunnel (SSH or HTTP) enabled, open it to the database
+/// host/port and return a copy of the profile that connects through it
+/// (`127.0.0.1:<port>`). `secret` is the SSH password or key passphrase, or the
+/// HTTP tunnel's key. Keep the returned [`Tunnel`] alive while the profile is
+/// in use.
+pub async fn apply_tunnel(profile: &ConnectionProfile, secret: Option<&str>) -> Result<(ConnectionProfile, Option<Tunnel>)> {
+    if !profile.tunnelled() {
         return Ok((profile.clone(), None));
     }
     let timeout = Duration::from_secs(profile.connect_timeout_secs.max(1));
-    let tunnel = Tunnel::open(&profile.ssh, ssh_secret, &profile.host, profile.port, timeout).await?;
+    let tunnel = if profile.http_tunnel.enabled {
+        if profile.ssh.enabled {
+            return Err(Error::invalid("Use either the SSH tunnel or the HTTP tunnel, not both"));
+        }
+        crate::http_tunnel::open(&profile.http_tunnel.url, secret, &profile.host, profile.port, timeout).await?
+    } else {
+        Tunnel::open(&profile.ssh, secret, &profile.host, profile.port, timeout).await?
+    };
     let mut p = profile.clone();
     p.via_tunnel = Some((profile.host.trim().to_string(), profile.port));
     p.host = "127.0.0.1".to_string();

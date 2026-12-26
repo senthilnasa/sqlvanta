@@ -19,6 +19,7 @@ pub mod datagen;
 pub mod db;
 pub mod engine;
 pub mod error;
+pub mod http_tunnel;
 pub mod io;
 pub mod jobs;
 mod krb;

@@ -634,8 +634,8 @@ pub fn resolve(data_dir: &Path, endpoint: &Endpoint) -> Result<Resolved> {
             .or_else(|| std::env::var("SQLVANTA_PASSWORD").ok().map(Zeroizing::new))
             .or_else(|| from_vault(profile.id.to_string()))
     };
-    let ssh = if profile.ssh.enabled {
-        secret::get(&format!("ssh:{}", profile.id)).ok().flatten().or_else(|| from_vault(format!("{}:ssh", profile.id)))
+    let ssh = if profile.tunnelled() {
+        secret::get(&profile.tunnel_store_key()).ok().flatten().or_else(|| from_vault(format!("{}{}", profile.id, profile.tunnel_suffix())))
     } else {
         None
     };

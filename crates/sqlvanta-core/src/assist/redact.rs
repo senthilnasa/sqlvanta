@@ -36,7 +36,9 @@ impl Redactor {
     /// Hides what identifies this connection.
     pub fn for_profile(p: &ConnectionProfile) -> Self {
         // For SQLite the "host" is the path of the file.
+        let web = crate::http_tunnel::address(&p.http_tunnel.url).map(|u| u.host).unwrap_or_default();
         let mut words = vec![p.host.as_str(), p.name.as_str(), p.ssh.host.as_str(), p.ssh.username.as_str()];
+        words.extend([p.http_tunnel.url.as_str(), web.as_str()]);
         if p.engine != EngineKind::Sqlite {
             words.push(p.username.as_str());
         }
