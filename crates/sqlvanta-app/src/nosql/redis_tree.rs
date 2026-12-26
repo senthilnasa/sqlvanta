@@ -1,6 +1,7 @@
 //! The key browser of a Redis / Valkey connection. Keys are read with `SCAN`
 //! a batch at a time and shown as a tree split at the separator.
 
+use crate::i18n::tr;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
@@ -215,13 +216,14 @@ impl RedisTree {
             }
             Menu::ExpireKey => self.dialog = Some(Dialog::Expire { key: selected, seconds: String::new() }),
             Menu::DeleteKey => {
-                let message = format!("Delete the key “{}” of database {}? This cannot be undone.", show_bytes(&selected), self.db);
-                self.ask = Some(Ask::new("Delete key", message, "Delete", Op::Delete(self.db, selected)));
+                let message =
+                    tr!("Delete the key “{key}” of database {db}? This cannot be undone.", key = show_bytes(&selected), db = self.db);
+                self.ask = Some(Ask::new(tr("Delete key"), message, tr("Delete"), Op::Delete(self.db, selected)));
             }
             Menu::DeletePattern => self.dialog = Some(Dialog::DeletePattern { pattern: self.folder_pattern() }),
             Menu::ExportKeys => self.dialog = Some(Dialog::Export { pattern: self.folder_pattern() }),
             Menu::ImportKeys => {
-                if let Some(path) = crate::devshot::open_dialog(rfd::FileDialog::new().add_filter("Key export", &["json"])) {
+                if let Some(path) = crate::devshot::open_dialog(rfd::FileDialog::new().add_filter(tr("Key export"), &["json"])) {
                     self.dialog = Some(Dialog::Import { path, overwrite: false });
                 }
             }
@@ -330,7 +332,7 @@ impl RedisTree {
                 for db in 0..total {
                     let label = match used(db) {
                         0 => format!("db{db}"),
-                        n => format!("db{db}  ({n} keys)"),
+                        n => tr!("db{db}  ({n} keys)", db = db, n = n),
                     };
                     if ui.selectable_label(db == self.db, label).clicked() {
                         pick = Some(db);
@@ -340,30 +342,30 @@ impl RedisTree {
             if let Some(db) = pick {
                 self.select_database(&db.to_string());
             }
-            let selected = self.kind.map_or("All types", KeyType::name);
+            let selected = self.kind.map_or(tr("All types"), KeyType::name);
             egui::ComboBox::from_id_salt("redis-type").selected_text(selected).width(80.0).show_ui(ui, |ui| {
-                reload |= ui.selectable_value(&mut self.kind, None, "All types").changed();
+                reload |= ui.selectable_value(&mut self.kind, None, tr("All types")).changed();
                 for t in KeyType::ALL {
                     reload |= ui.selectable_value(&mut self.kind, Some(t), t.name()).changed();
                 }
             });
-            if icons::button(ui, Icon::Refresh, 14.0, true, false, "Scan again").clicked() {
+            if icons::button(ui, Icon::Refresh, 14.0, true, false, tr("Scan again")).clicked() {
                 reload = true;
             }
         });
         let r = super::filter_box(
             ui,
             &mut self.pattern,
-            &crate::icons::keys("Pattern: user:* or a part of a name (Ctrl+Shift+B)"),
+            &crate::icons::keys(tr("Pattern: user:* or a part of a name (Ctrl+Shift+B)")),
             &mut self.focus_filter,
         );
         reload |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Separator").small());
+            ui.label(RichText::new(tr("Separator")).small());
             if ui.add(egui::TextEdit::singleline(&mut self.separator).desired_width(30.0)).changed() {
                 self.rows = None;
             }
-            let total = self.total_keys.map_or_else(String::new, |n| format!(" of {n} keys"));
+            let total = self.total_keys.map_or_else(String::new, |n| tr!(" of {n} keys", n = n));
             ui.label(RichText::new(format!("{}{total}", self.keys.len())).small().color(theme::muted(ui)));
         });
         if reload {
@@ -372,17 +374,17 @@ impl RedisTree {
         ui.horizontal(|ui| {
             if self.scan.is_running() {
                 ui.spinner();
-                ui.label("Scanning…");
+                ui.label(tr("Scanning…"));
             } else if self.cursor != 0 {
-                if ui.button("Load more").clicked() {
+                if ui.button(tr("Load more")).clicked() {
                     self.step(&ctx);
                 }
-                ui.label(RichText::new("more keys to scan").small().color(theme::muted(ui)));
+                ui.label(RichText::new(tr("more keys to scan")).small().color(theme::muted(ui)));
             }
         });
         if let Some(r) = self.server.session.as_redis() {
             if r.cluster {
-                ui.label(RichText::new("Cluster node: only the keys it holds are shown.").small().color(theme::warning()));
+                ui.label(RichText::new(tr("Cluster node: only the keys it holds are shown.")).small().color(theme::warning()));
             }
         }
         super::error_label(ui, &self.error);
@@ -390,7 +392,7 @@ impl RedisTree {
         let mut changed = false;
         self.jobs.retain_mut(|j| {
             let running = j.ui(ui, toasts);
-            changed |= !running && j.title.starts_with('I');
+            changed |= !running && j.changes;
             running
         });
         if changed {
@@ -439,7 +441,7 @@ impl RedisTree {
                             picked = Some(*m);
                         }
                     }
-                    if row.folder.is_none() && icons::menu_item(ui, true, None, "Open in its own tab", "") {
+                    if row.folder.is_none() && icons::menu_item(ui, true, None, tr("Open in its own tab"), "") {
                         picked = Some(Menu::Open);
                         pinned = true;
                     }
@@ -472,9 +474,9 @@ impl RedisTree {
         }
     }
 
-    fn job(&mut self, title: String) -> (Arc<AtomicU64>, CancelToken) {
+    fn job(&mut self, title: String, changes: bool) -> (Arc<AtomicU64>, CancelToken) {
         let (count, cancel) = (Arc::new(AtomicU64::new(0)), CancelToken::new());
-        self.jobs.push(Job { title, count: count.clone(), cancel: cancel.clone(), task: Task::idle() });
+        self.jobs.push(Job { title, count: count.clone(), cancel: cancel.clone(), task: Task::idle(), changes });
         (count, cancel)
     }
 
@@ -495,10 +497,14 @@ impl RedisTree {
             self.change = Some(match op {
                 Op::Delete(db, key) => {
                     self.selected = None;
-                    redis_task!(ctx, s, |r| async { r.delete(db, std::slice::from_ref(&key)).await.map(|n| format!("Deleted {n} key(s)")) })
+                    redis_task!(ctx, s, |r| async {
+                        r.delete(db, std::slice::from_ref(&key)).await.map(|n| trn!("Deleted {n} key", "Deleted {n} keys", n, n = n))
+                    })
                 }
                 Op::DeletePattern(db, pattern) => {
-                    redis_task!(ctx, s, |r| async { r.delete_matching(db, &pattern, None).await.map(|n| format!("Deleted {n} key(s)")) })
+                    redis_task!(ctx, s, |r| async {
+                        r.delete_matching(db, &pattern, None).await.map(|n| trn!("Deleted {n} key", "Deleted {n} keys", n, n = n))
+                    })
                 }
             });
         }
@@ -530,48 +536,51 @@ impl RedisTree {
                 let key = name.into_bytes();
                 self.selected = Some(key.clone());
                 *self.target.borrow_mut() = Some((db, key.clone()));
-                self.change = Some(redis_task!(ctx, s, |r| async { r.create(db, &key, &edit).await.map(|()| "Key created".to_string()) }));
+                self.change =
+                    Some(redis_task!(ctx, s, |r| async { r.create(db, &key, &edit).await.map(|()| tr("Key created").to_string()) }));
             }
             Dialog::Rename { key, to } => {
                 let to = to.into_bytes();
                 self.selected = Some(to.clone());
-                self.change = Some(redis_task!(ctx, s, |r| async { r.rename(db, &key, &to).await.map(|()| "Renamed".to_string()) }));
+                self.change = Some(redis_task!(ctx, s, |r| async { r.rename(db, &key, &to).await.map(|()| tr("Renamed").to_string()) }));
             }
             Dialog::Expire { key, seconds } => {
                 let seconds = seconds.trim().parse::<u64>().ok();
                 self.change = Some(redis_task!(ctx, s, |r| async {
                     r.set_ttl(db, &key, seconds).await.map(|()| match seconds {
-                        Some(n) => format!("Expires in {n} seconds"),
-                        None => "The key no longer expires".to_string(),
+                        Some(n) => tr!("Expires in {n} seconds", n = n),
+                        None => tr("The key no longer expires").to_string(),
                     })
                 }));
             }
             Dialog::DeletePattern { pattern } => {
-                let message = format!(
-                    "Delete every key of database {db} that matches “{pattern}”? The keys are found while deleting; this cannot be undone."
+                let message = tr!(
+                    "Delete every key of database {db} that matches “{pattern}”? The keys are found while deleting; this cannot be undone.",
+                    db = db,
+                    pattern = pattern
                 );
-                self.ask = Some(Ask::new("Delete matching keys", message, "Delete them", Op::DeletePattern(db, pattern)));
+                self.ask = Some(Ask::new(tr("Delete matching keys"), message, tr("Delete them"), Op::DeletePattern(db, pattern)));
             }
             Dialog::Export { pattern } => {
-                let dialog = rfd::FileDialog::new().add_filter("Key export", &["json"]);
+                let dialog = rfd::FileDialog::new().add_filter(tr("Key export"), &["json"]);
                 let Some(path) = crate::devshot::save_dialog(dialog, &format!("redis-db{db}.json")) else { return };
-                let (count, cancel) = self.job("Exporting keys".into());
+                let (count, cancel) = self.job(tr("Exporting keys").into(), false);
                 let task = runtime::spawn(ctx, async move {
-                    let Some(r) = s.as_redis() else { return Err("Not a Redis connection".to_string()) };
+                    let Some(r) = s.as_redis() else { return Err(tr("Not a Redis connection").to_string()) };
                     let keys = r.keys_matching(db, &pattern).await.map_err(|e| e.to_string())?;
                     let progress = |n| count.store(n, Ordering::Relaxed);
                     let n = r.export(db, keys, &path, &cancel, progress).await.map_err(|e| e.to_string())?;
-                    Ok(format!("Exported {n} keys to {}", path.display()))
+                    Ok(tr!("Exported {n} keys to {path}", n = n, path = path.display()))
                 });
                 self.jobs.last_mut().expect("just added").task = task;
             }
             Dialog::Import { path, overwrite } => {
-                let (count, cancel) = self.job("Importing keys".into());
+                let (count, cancel) = self.job(tr("Importing keys").into(), true);
                 let task = runtime::spawn(ctx, async move {
-                    let Some(r) = s.as_redis() else { return Err("Not a Redis connection".to_string()) };
+                    let Some(r) = s.as_redis() else { return Err(tr("Not a Redis connection").to_string()) };
                     let progress = |n| count.store(n, Ordering::Relaxed);
                     let done = r.import(db, &path, overwrite, &cancel, progress).await.map_err(|e| e.to_string())?;
-                    Ok(format!("{} keys written, {} existing keys left alone", done.written, done.skipped))
+                    Ok(tr!("{written} keys written, {skipped} existing keys left alone", written = done.written, skipped = done.skipped))
                 });
                 self.jobs.last_mut().expect("just added").task = task;
             }
@@ -608,11 +617,11 @@ fn first_element(kind: KeyType, field: &str, value: &str) -> Result<Edit, String
         KeyType::List => Edit::PushItem { value: bytes, front: false },
         KeyType::Set => Edit::SetMember { old: None, member: bytes },
         KeyType::ZSet => {
-            let score = field.trim().parse().map_err(|_| "The score must be a number".to_string())?;
+            let score = field.trim().parse().map_err(|_| tr("The score must be a number").to_string())?;
             Edit::SetScored { old: None, member: bytes, score }
         }
         KeyType::Stream => Edit::AddEntry { id: "*".into(), fields: vec![(field.into(), bytes)] },
-        KeyType::Other => return Err("Pick a type".into()),
+        KeyType::Other => return Err(tr("Pick a type").into()),
     })
 }
 
@@ -620,8 +629,8 @@ fn dialog_ui(ui: &mut egui::Ui, dialog: &mut Dialog, db: u32) -> Option<bool> {
     let hint = |ui: &mut egui::Ui, text: &str| ui.label(RichText::new(text).small().color(theme::muted(ui)));
     match dialog {
         Dialog::NewKey { name, kind, field, value, error } => {
-            ui.heading(format!("New key in db{db}"));
-            ui.label("Name");
+            ui.heading(tr!("New key in db{db}", db = db));
+            ui.label(tr("Name"));
             ui.text_edit_singleline(name);
             ui.horizontal(|ui| {
                 for t in KeyType::ALL {
@@ -629,48 +638,48 @@ fn dialog_ui(ui: &mut egui::Ui, dialog: &mut Dialog, db: u32) -> Option<bool> {
                 }
             });
             let extra = match kind {
-                KeyType::Hash | KeyType::Stream => Some("Field"),
-                KeyType::ZSet => Some("Score"),
+                KeyType::Hash | KeyType::Stream => Some(tr("Field")),
+                KeyType::ZSet => Some(tr("Score")),
                 _ => None,
             };
             if let Some(label) = extra {
                 ui.label(label);
                 ui.text_edit_singleline(field);
             }
-            ui.label(if matches!(kind, KeyType::Set | KeyType::ZSet) { "Member" } else { "Value" });
+            ui.label(if matches!(kind, KeyType::Set | KeyType::ZSet) { tr("Member") } else { tr("Value") });
             ui.text_edit_multiline(value);
             super::error_label(ui, error);
-            buttons(ui, "Create", !name.is_empty() && (extra.is_none() || !field.is_empty()))
+            buttons(ui, tr("Create"), !name.is_empty() && (extra.is_none() || !field.is_empty()))
         }
         Dialog::Rename { key, to } => {
-            ui.heading(format!("Rename {}", show_bytes(key)));
+            ui.heading(tr!("Rename {key}", key = show_bytes(key)));
             ui.text_edit_singleline(to);
-            buttons(ui, "Rename", !to.is_empty() && to.as_bytes() != key.as_slice())
+            buttons(ui, tr("Rename"), !to.is_empty() && to.as_bytes() != key.as_slice())
         }
         Dialog::Expire { key, seconds } => {
-            ui.heading(format!("Time to live of {}", show_bytes(key)));
+            ui.heading(tr!("Time to live of {key}", key = show_bytes(key)));
             ui.text_edit_singleline(seconds);
-            hint(ui, "Seconds from now. Empty: the key does not expire.");
+            hint(ui, tr("Seconds from now. Empty: the key does not expire."));
             let ok = seconds.trim().is_empty() || seconds.trim().parse::<u64>().is_ok_and(|n| n > 0);
-            buttons(ui, "Set", ok)
+            buttons(ui, tr("Set"), ok)
         }
         Dialog::DeletePattern { pattern } => {
-            ui.heading("Delete keys matching a pattern");
+            ui.heading(tr("Delete keys matching a pattern"));
             ui.text_edit_singleline(pattern);
-            hint(ui, "* any text, ? one character, \\ before a literal * or ?.");
-            buttons(ui, "Delete…", !pattern.is_empty())
+            hint(ui, tr("* any text, ? one character, \\ before a literal * or ?."));
+            buttons(ui, tr("Delete…"), !pattern.is_empty())
         }
         Dialog::Export { pattern } => {
-            ui.heading("Export keys");
-            ui.label("Pattern");
+            ui.heading(tr("Export keys"));
+            ui.label(tr("Pattern"));
             ui.text_edit_singleline(pattern);
-            buttons(ui, "Export…", !pattern.is_empty())
+            buttons(ui, tr("Export…"), !pattern.is_empty())
         }
         Dialog::Import { path, overwrite } => {
-            ui.heading(format!("Import keys into db{db}"));
+            ui.heading(tr!("Import keys into db{db}", db = db));
             ui.label(path.display().to_string());
-            ui.checkbox(overwrite, "Overwrite keys that exist");
-            buttons(ui, "Import", true)
+            ui.checkbox(overwrite, tr("Overwrite keys that exist"));
+            buttons(ui, tr("Import"), true)
         }
     }
 }

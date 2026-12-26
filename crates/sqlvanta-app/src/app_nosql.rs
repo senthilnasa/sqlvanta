@@ -253,7 +253,7 @@ impl SqlVantaApp {
                     add(ui, true, None, if self.panes.results { tr("Hide results") } else { tr("Show results") }, Do::Pane(2));
                     add(ui, true, None, if self.panes.editor { tr("Hide editor") } else { tr("Show editor") }, Do::Pane(3));
                 }
-                add(ui, editor, Some(Icon::Message), "AI assistant", t(Cmd::ToggleAssistant));
+                add(ui, editor, Some(Icon::Message), tr("AI assistant"), t(Cmd::ToggleAssistant));
                 ui.separator();
                 add(ui, true, None, tr("Next tab"), Do::NextTab(1));
                 add(ui, true, None, tr("Previous tab"), Do::NextTab(-1));
@@ -304,7 +304,7 @@ impl SqlVantaApp {
         }
         // "AI" as text: Redis already shows the speech bubble for publish/subscribe.
         let assistant = ui.add_enabled(q, egui::Button::new("AI"));
-        let ask_ai = assistant.on_hover_text(icons::keys("AI assistant (Ctrl+Shift+A)")).clicked();
+        let ask_ai = assistant.on_hover_text(icons::keys(tr("AI assistant (Ctrl+Shift+A)"))).clicked();
         ui.separator();
         b(ui, Icon::Refresh, true, tr("Refresh browser"), Do::Obj(ObjCmd::Refresh));
         let cur = editor.and_then(|t| t.database()).or_else(|| browser.and_then(|b| b.database()));

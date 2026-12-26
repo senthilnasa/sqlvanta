@@ -66,10 +66,10 @@ impl ScriptPane {
             Ok(()) => {
                 Recent::add(ctx.data_dir, false, &path);
                 self.saved = self.text.clone();
-                ctx.toasts.success(format!("Saved {}", path.display()));
+                ctx.toasts.success(tr!("Saved {path}", path = path.display()));
                 self.file = Some(path);
             }
-            Err(e) => ctx.toasts.error(format!("Cannot save {}: {e}", path.display())),
+            Err(e) => ctx.toasts.error(tr!("Cannot save {path}: {e}", path = path.display(), e = e)),
         }
     }
 
@@ -82,7 +82,7 @@ impl ScriptPane {
                 self.text = t;
                 self.file = Some(path);
             }
-            Err(e) => ctx.toasts.error(format!("Cannot read {}: {e}", path.display())),
+            Err(e) => ctx.toasts.error(tr!("Cannot read {path}: {e}", path = path.display(), e = e)),
         }
     }
 

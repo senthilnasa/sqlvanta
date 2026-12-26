@@ -1,6 +1,7 @@
 //! The Redis console: one command per line, replies shown as `redis-cli`
 //! does, history and completion of command names.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,7 +67,7 @@ impl ConsoleTab {
     pub fn new(server: ServerHandle, database: Option<String>, text: String, number: usize) -> Self {
         Self {
             server,
-            title: format!("Console {number}"),
+            title: tr!("Console {number}", number = number),
             db: database.and_then(|d| d.parse().ok()).unwrap_or(0),
             input: text,
             output: Vec::new(),
@@ -110,7 +111,7 @@ impl ConsoleTab {
         if dangers.is_empty() || self.server.session.profile().read_only {
             self.start(egui, lines);
         } else {
-            self.ask = Some(Ask::new("Dangerous command", dangers.join("\n"), "Run anyway", lines));
+            self.ask = Some(Ask::new(tr("Dangerous command"), dangers.join("\n"), tr("Run anyway"), lines));
         }
     }
 
@@ -209,7 +210,7 @@ impl ConsoleTab {
                 .font(font)
                 .desired_rows(1)
                 .desired_width(f32::INFINITY)
-                .hint_text("A command, for example: scan 0 match user:*  (Enter runs, Up and Down walk the history)");
+                .hint_text(tr("A command, for example: scan 0 match user:*  (Enter runs, Up and Down walk the history)"));
             let r = ui.add(edit);
             // Also when the tab is shown again and nothing else has the keys.
             // Never from behind a dialog, where typing would end up here.
@@ -312,6 +313,10 @@ impl Host for ConsoleTab {
 }
 
 impl TabView for ConsoleTab {
+    fn running(&self) -> bool {
+        self.started.is_some()
+    }
+
     fn title(&self) -> String {
         self.title.clone()
     }
@@ -341,7 +346,9 @@ impl TabView for ConsoleTab {
 
     fn status(&self) -> TabStatus {
         TabStatus {
-            message: if self.started.is_some() { "Running…".into() } else { String::new() }, exec: self.took, ..Default::default()
+            message: if self.started.is_some() { tr("Running…").into() } else { String::new() },
+            exec: self.took,
+            ..Default::default()
         }
     }
 
@@ -370,15 +377,15 @@ impl TabView for ConsoleTab {
         let mut fix = false;
         egui::Frame::new().inner_margin(6.0).show(&mut console, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Clear").clicked() {
+                if ui.button(tr("Clear")).clicked() {
                     self.output.clear();
                 }
                 if self.run.is_running() {
                     ui.spinner();
                 }
                 if self.failed.is_some() {
-                    let tip = "Opens the assistant on the failed command and its error. Nothing is sent until you press Send.";
-                    fix = ui.button("Fix with AI").on_hover_text(tip).clicked();
+                    let tip = tr("Opens the assistant on the failed command and its error. Nothing is sent until you press Send.");
+                    fix = ui.button(tr("Fix with AI")).on_hover_text(tip).clicked();
                 }
             });
             let font = theme::font(theme::Area::Editor, ctx.settings.font_size);

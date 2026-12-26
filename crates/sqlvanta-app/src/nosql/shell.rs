@@ -1,5 +1,6 @@
 //! The query tab of MongoDB: mongosh-like statements with their results.
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -74,7 +75,7 @@ pub struct ShellTab {
 
 impl ShellTab {
     pub fn new(server: ServerHandle, database: Option<String>, text: String, number: usize) -> Self {
-        Self::with_pane(server, database, ScriptPane::new(format!("Query {number}"), text))
+        Self::with_pane(server, database, ScriptPane::new(tr!("Query {number}", number = number), text))
     }
 
     pub fn restore(server: ServerHandle, saved: SavedTab, _number: usize) -> Self {
@@ -143,7 +144,7 @@ impl ShellTab {
             self.start(egui, statements);
         } else {
             let message = dangers.join("\n");
-            self.ask = Some(Ask::new("Confirm destructive statements", message, "Run anyway", statements));
+            self.ask = Some(Ask::new(tr("Confirm destructive statements"), message, tr("Run anyway"), statements));
         }
     }
 
@@ -170,16 +171,16 @@ impl ShellTab {
             let started = Instant::now();
             let mut report = Report { database: database.clone(), ..Default::default() };
             let result = async {
-                let m = session.as_mongo().ok_or_else(|| "Not a MongoDB connection".to_string())?;
+                let m = session.as_mongo().ok_or_else(|| tr("Not a MongoDB connection").to_string())?;
                 let s = shell::parse(&text).map_err(|e| e.to_string())?;
-                let Statement::Run { command, .. } = s.action else { return Err("Only queries can be explained".to_string()) };
+                let Statement::Run { command, .. } = s.action else { return Err(tr("Only queries can be explained").to_string()) };
                 let db = s.database.unwrap_or(database);
                 m.explain(&db, command, "executionStats").await.map_err(|e| e.to_string())
             }
             .await;
             match result {
                 Ok(d) => report.plan = Some(d),
-                Err(e) => report.messages.push((false, format!("Line {line}: {e}"))),
+                Err(e) => report.messages.push((false, tr!("Line {line}: {e}", line = line, e = e))),
             }
             report.took = started.elapsed();
             report
@@ -232,12 +233,12 @@ impl ShellTab {
     }
 
     fn lower_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        let mut tabs = vec![(Lower::Result, Icon::Grid, "Result")];
+        let mut tabs = vec![(Lower::Result, Icon::Grid, tr("Result"))];
         if self.plan.is_some() {
-            tabs.push((Lower::Plan, Icon::Chart, "Plan"));
+            tabs.push((Lower::Plan, Icon::Chart, tr("Plan")));
         }
-        tabs.push((Lower::Messages, Icon::Message, "Messages"));
-        tabs.push((Lower::History, Icon::Clock, "History"));
+        tabs.push((Lower::Messages, Icon::Message, tr("Messages")));
+        tabs.push((Lower::History, Icon::Clock, tr("History")));
         let list: Vec<StripTab> = tabs
             .iter()
             .map(|(_, icon, l)| StripTab { icon: Some(*icon), label: l.to_string(), tip: String::new(), closable: false, color: None })
@@ -252,12 +253,12 @@ impl ShellTab {
                 ui.horizontal(|ui| {
                     self.docs.switch(ui);
                     ui.separator();
-                    ui.label(format!("{} document(s)", self.docs.documents.len()));
+                    ui.label(trn!("{count} document", "{count} documents", self.docs.documents.len(), count = self.docs.documents.len()));
                     if self.truncated {
-                        let more = format!("only the first {RESULT_LIMIT}; add .skip() or .limit()");
+                        let more = tr!("only the first {limit}; add .skip() or .limit()", limit = RESULT_LIMIT);
                         ui.label(RichText::new(more).color(theme::warning()));
                     }
-                    if ui.add_enabled(!self.docs.documents.is_empty(), egui::Button::new("Export…").small()).clicked() {
+                    if ui.add_enabled(!self.docs.documents.is_empty(), egui::Button::new(tr("Export…")).small()).clicked() {
                         self.docs.export(ctx, "result");
                     }
                 });
@@ -278,8 +279,8 @@ impl ShellTab {
                         ui.add(egui::Label::new(RichText::new(m).monospace().color(color)).wrap_mode(egui::TextWrapMode::Wrap));
                     }
                     if self.failed.is_some() {
-                        let tip = "Opens the assistant on this statement and error. Nothing is sent until you press Send.";
-                        fix = ui.small_button("Fix with AI").on_hover_text(tip).clicked();
+                        let tip = tr("Opens the assistant on this statement and error. Nothing is sent until you press Send.");
+                        fix = ui.small_button(tr("Fix with AI")).on_hover_text(tip).clicked();
                     }
                 });
                 if let (true, Some((statement, error))) = (fix, self.failed.clone()) {
@@ -343,7 +344,7 @@ impl Host for ShellTab {
 
 /// The history of this connection; returns what was double-clicked.
 pub fn history_ui(ui: &mut egui::Ui, ctx: &mut AppCtx, connection: &str, filter: &mut String) -> Option<String> {
-    ui.add(egui::TextEdit::singleline(filter).hint_text("Search history (double-click inserts)").desired_width(300.0));
+    ui.add(egui::TextEdit::singleline(filter).hint_text(tr("Search history (double-click inserts)")).desired_width(300.0));
     let entries: Vec<&HistoryEntry> = ctx.history.search(filter).filter(|e| e.connection == connection).take(2000).collect();
     let mut picked = None;
     let height = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
@@ -352,7 +353,7 @@ pub fn history_ui(ui: &mut egui::Ui, ctx: &mut AppCtx, connection: &str, filter:
             ui.horizontal(|ui| {
                 let at = e.at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S");
                 let color = if e.ok { theme::muted(ui) } else { theme::danger() };
-                ui.label(RichText::new(format!("[{at}] {} ms", e.duration_ms)).monospace().color(color));
+                ui.label(RichText::new(tr!("[{at}] {duration_ms} ms", at = at, duration_ms = e.duration_ms)).monospace().color(color));
                 let line: String = e.sql.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
                 let label = egui::Label::new(RichText::new(line).monospace()).sense(egui::Sense::click());
                 let r = ui.add(label.wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(&e.sql);
@@ -382,24 +383,24 @@ async fn statement(m: &MongoSession, database: &mut String, tag: &str, text: &st
     Ok(match s.action {
         Statement::Use(name) => {
             *database = name;
-            format!("Switched to database {database}")
+            tr!("Switched to database {database}", database = database)
         }
         Statement::Databases => {
             let list = m.databases().await?;
             report.documents = Some(list.into_iter().map(|d| doc! { "name": d.name, "sizeOnDisk": d.size }).collect());
-            "Databases listed".to_string()
+            tr("Databases listed").to_string()
         }
         Statement::Run { command, cursor } => match s.explain {
             Some(verbosity) => {
                 report.plan = Some(m.explain(&db, command, &verbosity).await?);
-                "Explained".to_string()
+                tr("Explained").to_string()
             }
             None => {
                 let reply = m.run(&db, command, cursor, RESULT_LIMIT, tag).await?;
                 let n = reply.documents.len();
                 report.truncated = reply.truncated;
                 report.documents = Some(reply.documents);
-                format!("{n} document(s)")
+                trn!("{n} document", "{n} documents", n, n = n)
             }
         },
     })
@@ -417,9 +418,11 @@ async fn execute(session: Arc<Session>, mut database: String, tag: String, name:
         let took = one.elapsed();
         tabs::log_sql(&name, &database, &text, result.is_ok(), took);
         match result {
-            Ok(message) => report.messages.push((true, format!("Line {line}: {message}  ({} ms)", took.as_millis()))),
+            Ok(message) => report
+                .messages
+                .push((true, tr!("Line {line}: {message}  ({ms} ms)", line = line, message = message, ms = took.as_millis()))),
             Err(e) => {
-                report.messages.push((false, format!("Line {line}: {e}")));
+                report.messages.push((false, tr!("Line {line}: {e}", line = line, e = e)));
                 report.failed = Some((text, e.to_string()));
                 break;
             }
@@ -498,6 +501,10 @@ fn complete(collections: &[String], text: &str, cursor: usize) -> Completions {
 }
 
 impl TabView for ShellTab {
+    fn running(&self) -> bool {
+        self.run.is_running()
+    }
+
     fn title(&self) -> String {
         self.pane.shown_title()
     }
@@ -507,7 +514,7 @@ impl TabView for ShellTab {
     }
 
     fn tip(&self) -> String {
-        format!("{} — database {}", self.pane.shown_title(), self.database)
+        tr!("{title} — database {database}", title = self.pane.shown_title(), database = self.database)
     }
 
     fn server(&self) -> Option<uuid::Uuid> {
@@ -535,7 +542,7 @@ impl TabView for ShellTab {
     fn status(&self) -> TabStatus {
         TabStatus {
             message: match self.started {
-                Some(t) => format!("Running… {:.1} s", t.elapsed().as_secs_f64()),
+                Some(t) => tr!("Running… {as_secs_f64} s", as_secs_f64 = format!("{:.1}", t.elapsed().as_secs_f64())),
                 None => String::new(),
             },
             exec: self.took,
@@ -600,7 +607,7 @@ impl TabView for ShellTab {
             top.set_clip_rect(rect.intersect(ui.clip_rect()));
             egui::Frame::new().fill(theme::tree_bg(ctx.dark)).inner_margin(egui::Margin::symmetric(8, 2)).show(&mut top, |ui| {
                 ui.set_width(ui.available_width());
-                let hint = format!("Database {}.  mongosh-like statements: db.collection.find({{…}}), aggregate, show collections, use name. No JavaScript.", self.database);
+                let hint = tr!("Database {database}.  mongosh-like statements: db.collection.find({…}), aggregate, show collections, use name. No JavaScript.", database = self.database);
                 ui.add(egui::Label::new(RichText::new(hint).small().color(theme::muted(ui))).truncate());
             });
             let collections = self.collections.get(&self.database).cloned().unwrap_or_default();

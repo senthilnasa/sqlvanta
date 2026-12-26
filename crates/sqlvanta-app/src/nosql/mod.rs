@@ -12,6 +12,7 @@ pub mod redis_tree;
 pub mod shell;
 pub mod view;
 
+use crate::i18n::tr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ macro_rules! mongo_task {
         $crate::runtime::spawn($ctx, async move {
             let out: Result<_, String> = match session.as_mongo() {
                 Some($m) => $body.await.map_err(|e| e.to_string()),
-                None => Err("Not a MongoDB connection".to_string()),
+                None => Err(tr("Not a MongoDB connection").to_string()),
             };
             out
         })
@@ -47,7 +48,7 @@ macro_rules! redis_task {
         $crate::runtime::spawn($ctx, async move {
             let out: Result<_, String> = match session.as_redis() {
                 Some($r) => $body.await.map_err(|e| e.to_string()),
-                None => Err("Not a Redis connection".to_string()),
+                None => Err(tr("Not a Redis connection").to_string()),
             };
             out
         })
@@ -95,36 +96,36 @@ impl Menu {
     pub fn label(self) -> &'static str {
         use Menu::*;
         match self {
-            Refresh => "Refresh",
-            CopyName => "Copy name",
-            Open => "Open",
-            NewDatabase => "New database…",
-            NewCollection => "New collection…",
-            RenameCollection => "Rename collection…",
-            DropCollection => "Drop collection…",
-            DropDatabase => "Drop database…",
-            Indexes => "Indexes",
-            Schema => "Analyse schema",
-            Validation => "Validation rules",
-            ExplainAi => "Explain collection with AI…",
-            Import => "Import documents…",
-            Export => "Export documents…",
-            Backup => "Back up database…",
-            Restore => "Restore from a backup…",
-            Users => "Users and roles",
-            Status => "Server status",
-            Operations => "Current operations",
-            NewKey => "New key…",
-            RenameKey => "Rename key…",
-            ExpireKey => "Set time to live…",
-            DeleteKey => "Delete key…",
-            DeletePattern => "Delete keys matching a pattern…",
-            ExportKeys => "Export keys…",
-            ImportKeys => "Import keys…",
-            Info => "Server information",
-            SlowLog => "Slow log",
-            Clients => "Clients",
-            PubSub => "Publish / subscribe",
+            Refresh => tr("Refresh"),
+            CopyName => tr("Copy name"),
+            Open => tr("Open"),
+            NewDatabase => tr("New database…"),
+            NewCollection => tr("New collection…"),
+            RenameCollection => tr("Rename collection…"),
+            DropCollection => tr("Drop collection…"),
+            DropDatabase => tr("Drop database…"),
+            Indexes => tr("Indexes"),
+            Schema => tr("Analyse schema"),
+            Validation => tr("Validation rules"),
+            ExplainAi => tr("Explain collection with AI…"),
+            Import => tr("Import documents…"),
+            Export => tr("Export documents…"),
+            Backup => tr("Back up database…"),
+            Restore => tr("Restore from a backup…"),
+            Users => tr("Users and roles"),
+            Status => tr("Server status"),
+            Operations => tr("Current operations"),
+            NewKey => tr("New key…"),
+            RenameKey => tr("Rename key…"),
+            ExpireKey => tr("Set time to live…"),
+            DeleteKey => tr("Delete key…"),
+            DeletePattern => tr("Delete keys matching a pattern…"),
+            ExportKeys => tr("Export keys…"),
+            ImportKeys => tr("Import keys…"),
+            Info => tr("Server information"),
+            SlowLog => tr("Slow log"),
+            Clients => tr("Clients"),
+            PubSub => tr("Publish / subscribe"),
         }
     }
 }
@@ -268,7 +269,7 @@ pub fn confirm<T>(ctx: &egui::Context, id: egui::Id, pending: &mut Option<Ask<T>
             if ui.button(RichText::new(&ask.ok).color(theme::danger())).clicked() {
                 answer = Some(true);
             }
-            if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 answer = Some(false);
             }
         });
@@ -290,7 +291,7 @@ pub fn buttons(ui: &mut egui::Ui, ok: &str, ready: bool) -> Option<bool> {
         if ui.add_enabled(ready, egui::Button::new(ok)).clicked() {
             out = Some(true);
         }
-        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             out = Some(false);
         }
     });
@@ -303,6 +304,8 @@ pub struct Job {
     pub count: Arc<AtomicU64>,
     pub cancel: CancelToken,
     pub task: Task<Result<String, String>>,
+    /// Whether it changes data, so that what is listed has to be read again.
+    pub changes: bool,
 }
 
 impl Job {
@@ -318,7 +321,7 @@ impl Job {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.add(egui::Label::new(format!("{} ({})", self.title, self.count.load(Ordering::Relaxed))).truncate());
-            if ui.small_button("Cancel").clicked() {
+            if ui.small_button(tr("Cancel")).clicked() {
                 self.cancel.cancel();
             }
         });

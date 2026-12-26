@@ -242,7 +242,7 @@ impl SchemaPane {
         if self.ask {
             let sel = chosen(&diff, &self.unchecked, &self.hidden, &self.filter, self.include_drops);
             let lossy = sel.iter().filter(|&&i| !diff.data_loss(i, self.include_drops).is_empty()).count();
-            let mut text = tr!("{count} object change(s) will be executed on database '{db}' of {name}.{else} This cannot be undone.", count = sel.len(), db = ends.target.db, name = ends.name(ctx, &ends.target), else = if self.include_drops { tr(" DROP statements are included.") } else { "" });
+            let mut text = trn!("{count} object change will be executed on database '{db}' of {name}.{else} This cannot be undone.", "{count} object changes will be executed on database '{db}' of {name}.{else} This cannot be undone.", sel.len(), count = sel.len(), db = ends.target.db, name = ends.name(ctx, &ends.target), else = if self.include_drops { tr(" DROP statements are included.") } else { "" });
             if lossy > 0 {
                 text.push_str(&tr!(" {lossy} of them can lose data (marked ⚠).", lossy = lossy));
             }

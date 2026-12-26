@@ -883,7 +883,7 @@ impl QueryBuilderTab {
                 ui.colored_label(theme::danger(), e);
             }
             Some(Ok(rs)) => {
-                ui.weak(tr!("{count} row(s){else} in {as_secs_f64} ms", count = rs.rows.len(), else = if rs.truncated { tr(" (truncated)") } else { "" }, as_secs_f64 = format!("{:.0}", self.elapsed.as_secs_f64() * 1000.0)));
+                ui.weak(trn!("{count} row{else} in {as_secs_f64} ms", "{count} rows{else} in {as_secs_f64} ms", rs.rows.len(), count = rs.rows.len(), else = if rs.truncated { tr(" (truncated)") } else { "" }, as_secs_f64 = format!("{:.0}", self.elapsed.as_secs_f64() * 1000.0)));
                 grid::simple_grid(ui, egui::Id::unique(self.id).with("qb_grid"), rs, &mut self.grid, ctx.settings.font_size);
             }
         }

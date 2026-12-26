@@ -3,6 +3,7 @@
 //! sent before the user presses Send, what will be sent can be read first,
 //! and nothing an answer holds is ever run.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -73,7 +74,7 @@ pub trait Host {
         None
     }
     fn plan(&self, _statement: String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
-        Box::pin(async { Err("There is no plan here".into()) })
+        Box::pin(async { Err(tr("There is no plan here").into()) })
     }
 }
 
@@ -96,43 +97,43 @@ struct Words {
 fn words(language: Language) -> Words {
     match language {
         Language::Sql => Words {
-            entries: "Tables",
-            names: "Table names",
-            reading: "Reading table and column names…",
-            copied: "SQL in answers is only ever copied into the editor; you run it yourself.",
-            include: "Include the selected or current statement",
-            target: "The selected statement, or the one at the cursor.",
-            failed: "The statement that failed in the last run, with the server's error message.",
-            plan: "The statement at the cursor, with the server's execution plan (EXPLAIN; it is not run).",
-            ask: "Ask about your SQL or database",
-            write: "Describe the query, e.g. the ten newest orders with their customer",
-            sampled: "⚠ Sample rows of your tables are sent.",
+            entries: tr("Tables"),
+            names: tr("Table names"),
+            reading: tr("Reading table and column names…"),
+            copied: tr("SQL in answers is only ever copied into the editor; you run it yourself."),
+            include: tr("Include the selected or current statement"),
+            target: tr("The selected statement, or the one at the cursor."),
+            failed: tr("The statement that failed in the last run, with the server's error message."),
+            plan: tr("The statement at the cursor, with the server's execution plan (EXPLAIN; it is not run)."),
+            ask: tr("Ask about your SQL or database"),
+            write: tr("Describe the query, e.g. the ten newest orders with their customer"),
+            sampled: tr("⚠ Sample rows of your tables are sent."),
         },
         Language::Mongo => Words {
-            entries: "Collections",
-            names: "Collection names",
-            reading: "Reading collection and field names…",
-            copied: "Statements in answers are only ever copied into the editor; you run them yourself.",
-            include: "Include the selected or current statement",
-            target: "The selected statement, or the one at the cursor.",
-            failed: "The statement that failed in the last run, with the server's error message.",
-            plan: "The statement at the cursor, with the server's query plan (explain; it is not run).",
-            ask: "Ask about your data or a query",
-            write: "Describe the query, e.g. the ten newest orders over 100",
-            sampled: "⚠ Sample documents of your collections are sent.",
+            entries: tr("Collections"),
+            names: tr("Collection names"),
+            reading: tr("Reading collection and field names…"),
+            copied: tr("Statements in answers are only ever copied into the editor; you run them yourself."),
+            include: tr("Include the selected or current statement"),
+            target: tr("The selected statement, or the one at the cursor."),
+            failed: tr("The statement that failed in the last run, with the server's error message."),
+            plan: tr("The statement at the cursor, with the server's query plan (explain; it is not run)."),
+            ask: tr("Ask about your data or a query"),
+            write: tr("Describe the query, e.g. the ten newest orders over 100"),
+            sampled: tr("⚠ Sample documents of your collections are sent."),
         },
         Language::Redis => Words {
-            entries: "Key patterns",
-            names: "Key names",
-            reading: "Reading key names…",
-            copied: "Commands in answers are only ever copied into the console; you run them yourself.",
-            include: "Include the typed commands, or the last ones run",
-            target: "The commands typed in the console, or the last ones run.",
-            failed: "The command that failed in the last run, with the server's error message.",
-            plan: "The commands typed in the console, or the last ones run.",
-            ask: "Ask about your keys or commands",
-            write: "Describe it, e.g. make one session live an hour longer",
-            sampled: "⚠ Names and values of a few keys are sent.",
+            entries: tr("Key patterns"),
+            names: tr("Key names"),
+            reading: tr("Reading key names…"),
+            copied: tr("Commands in answers are only ever copied into the console; you run them yourself."),
+            include: tr("Include the typed commands, or the last ones run"),
+            target: tr("The commands typed in the console, or the last ones run."),
+            failed: tr("The command that failed in the last run, with the server's error message."),
+            plan: tr("The commands typed in the console, or the last ones run."),
+            ask: tr("Ask about your keys or commands"),
+            write: tr("Describe it, e.g. make one session live an hour longer"),
+            sampled: tr("⚠ Names and values of a few keys are sent."),
         },
     }
 }
@@ -290,11 +291,11 @@ impl Panel {
                         }
                     }
                     said.note = match result {
-                        Ok(Finish::Complete) if said.turn.answer.trim().is_empty() => Some(("The answer was empty.".into(), true)),
+                        Ok(Finish::Complete) if said.turn.answer.trim().is_empty() => Some((tr("The answer was empty.").into(), true)),
                         Ok(Finish::Complete) => None,
-                        Ok(Finish::Truncated) => Some(("The answer reached the length limit and is cut off.".into(), true)),
-                        Ok(Finish::Refused) => Some(("The model declined to answer. Do not rely on a partial answer.".into(), true)),
-                        Err(AssistError::Cancelled) => Some(("Stopped.".into(), false)),
+                        Ok(Finish::Truncated) => Some((tr("The answer reached the length limit and is cut off.").into(), true)),
+                        Ok(Finish::Refused) => Some((tr("The model declined to answer. Do not rely on a partial answer.").into(), true)),
+                        Err(AssistError::Cancelled) => Some((tr("Stopped.").into(), false)),
                         Err(e) => Some((e.to_string(), true)),
                     };
                     // A declined answer is not sent back with the next request.
@@ -434,24 +435,24 @@ fn answer_ui(ui: &mut egui::Ui, answer: &str, language: Language, selection: Opt
                         ui.add(egui::Label::new(RichText::new(&code).monospace()).wrap().selectable(true));
                         let ours = is_code(language, &lang);
                         if let (true, true, Err(why)) = (ours, closed, assist::runnable(language, &code)) {
-                            let text = format!("SQLvanta cannot run this as written. {why}");
+                            let text = tr!("SQLvanta cannot run this as written. {why}", why = why);
                             ui.add(egui::Label::new(RichText::new(text).small().color(theme::warning())).wrap());
                         }
                         ui.horizontal(|ui| {
                             if ours {
-                                let tip = "Puts it in the editor at the cursor. It is not run.";
-                                if ui.add_enabled(closed, egui::Button::new("Insert").small()).on_hover_text(tip).clicked() {
+                                let tip = tr("Puts it in the editor at the cursor. It is not run.");
+                                if ui.add_enabled(closed, egui::Button::new(tr("Insert")).small()).on_hover_text(tip).clicked() {
                                     out = Some(Use::Insert(assist::tidy(language, &code)));
                                 }
                                 if let Some(selected) = selection {
-                                    let tip = "Replaces the text selected in the editor. It is not run.";
-                                    let b = egui::Button::new("Replace selection").small();
+                                    let tip = tr("Replaces the text selected in the editor. It is not run.");
+                                    let b = egui::Button::new(tr("Replace selection")).small();
                                     if ui.add_enabled(closed && selected, b).on_hover_text(tip).clicked() {
                                         out = Some(Use::Replace(assist::tidy(language, &code)));
                                     }
                                 }
                             }
-                            if ui.add(egui::Button::new("Copy").small()).clicked() {
+                            if ui.add(egui::Button::new(tr("Copy")).small()).clicked() {
                                 ui.ctx().copy_text(code.clone());
                             }
                         });
@@ -497,13 +498,13 @@ impl Panel {
         let config = ctx.settings.assistant.clone();
         ui.horizontal(|ui| {
             crate::icons::show(ui, Icon::Message, 16.0);
-            ui.strong("Assistant");
+            ui.strong(tr("Assistant"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✖").on_hover_text(crate::icons::keys("Close (Ctrl+Shift+A)")).clicked() {
+                if ui.small_button("✖").on_hover_text(crate::icons::keys(tr("Close (Ctrl+Shift+A)"))).clicked() {
                     self.open = false;
                 }
-                let tip = "Forget this tab's conversation, here and in the saved session";
-                if ui.add_enabled(!self.talk.is_empty(), egui::Button::new("New chat").small()).on_hover_text(tip).clicked() {
+                let tip = tr("Forget this tab's conversation, here and in the saved session");
+                if ui.add_enabled(!self.talk.is_empty(), egui::Button::new(tr("New chat")).small()).on_hover_text(tip).clicked() {
                     self.clear();
                 }
                 if config.enabled {
@@ -515,10 +516,10 @@ impl Panel {
         ui.separator();
         if !config.enabled {
             self.stop();
-            ui.label(
+            ui.label(tr(
                 "The assistant is off. It works with your own API key or a model server of your own, and sends nothing until you ask.",
-            );
-            if ui.button("Set up the assistant…").clicked() {
+            ));
+            if ui.button(tr("Set up the assistant…")).clicked() {
                 ctx.push(tabs::Action::AssistantSettings);
             }
             return;
@@ -542,9 +543,9 @@ impl Panel {
         let mut used = None;
         egui::ScrollArea::vertical().id_salt("assist-talk").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             if self.talk.is_empty() {
-                let text = format!(
-                    "Pick what you want done, read under “Context” what would be sent, then press Send. {}",
-                    words(language).copied
+                let text = tr!(
+                    "Pick what you want done, read under “Context” what would be sent, then press Send. {copied}",
+                    copied = words(language).copied
                 );
                 ui.label(RichText::new(text).color(theme::muted(ui)));
             }
@@ -560,7 +561,7 @@ impl Panel {
                     if streaming && n == last {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            let what = if said.turn.answer.is_empty() { "Waiting for the answer…" } else { "Answering…" };
+                            let what = if said.turn.answer.is_empty() { tr("Waiting for the answer…") } else { tr("Answering…") };
                             ui.label(RichText::new(what).color(theme::muted(ui)));
                         });
                     }
@@ -570,8 +571,8 @@ impl Panel {
                     }
                     if can_again && n == last {
                         let failed = said.note.as_ref().is_some_and(|n| n.1);
-                        let tip = "Sends the same request once more and replaces this answer.";
-                        again = ui.small_button(if failed { "Retry" } else { "Regenerate" }).on_hover_text(tip).clicked();
+                        let tip = tr("Sends the same request once more and replaces this answer.");
+                        again = ui.small_button(if failed { tr("Retry") } else { tr("Regenerate") }).on_hover_text(tip).clicked();
                     }
                 });
             }
@@ -678,22 +679,22 @@ impl Panel {
         if action == Action::Optimise && language != Language::Redis {
             let Some(one) = host.explainable(&sql) else {
                 return wait(match language {
-                    Language::Mongo => "Put the cursor in a single find, aggregate, count or distinct statement.",
-                    _ => "Put the cursor in a single SELECT, INSERT, UPDATE or DELETE statement.",
+                    Language::Mongo => tr("Put the cursor in a single find, aggregate, count or distinct statement."),
+                    _ => tr("Put the cursor in a single SELECT, INSERT, UPDATE or DELETE statement."),
                 });
             };
             let wanted = format!("{}\n{one}", database.as_deref().unwrap_or_default());
             self.ask_plan(host, egui, wanted.clone(), &one);
             match &self.plan {
                 Some((s, Ok(p))) if *s == wanted => plan = p.clone(),
-                Some((s, Err(e))) if *s == wanted => return Err(format!("The server could not explain the statement: {e}")),
-                _ => return wait("Asking the server for the execution plan…"),
+                Some((s, Err(e))) if *s == wanted => return Err(tr!("The server could not explain the statement: {e}", e = e)),
+                _ => return wait(tr("Asking the server for the execution plan…")),
             }
             sql = one;
         }
         let table = if action == Action::Table { self.table.clone() } else { String::new() };
         if asks_first(config) && self.server_info(config).is_none() {
-            return wait("Asking the server about the model…");
+            return wait(tr("Asking the server about the model…"));
         }
         let window = self.server_info(config).and_then(|i| i.context);
 
@@ -737,7 +738,7 @@ impl Panel {
                     (db, rows)
                 });
             }
-            return wait("Reading sample rows…");
+            return wait(tr("Reading sample rows…"));
         }
         if !made.missing_indexes.is_empty() {
             if let (Some(db), false) = (database.clone(), self.indexes_task.is_running()) {
@@ -748,7 +749,7 @@ impl Panel {
                     (db, found)
                 });
             }
-            return wait("Reading indexes…");
+            return wait(tr("Reading indexes…"));
         }
         Ok(made)
     }
@@ -759,13 +760,13 @@ impl Panel {
         let Some(Ok(schema)) = self.schema.as_ref().map(|s| s.1.clone()) else { return };
         self.picked.retain(|p| schema.tables.iter().any(|t| t.name == *p));
         let title = match self.picked.len() {
-            0 => format!("{entries}: chosen by what you ask"),
-            n => format!("{entries}: {n} picked, then what you ask"),
+            0 => tr!("{entries}: chosen by what you ask", entries = entries),
+            n => tr!("{entries}: {n} picked, then what you ask", entries = entries, n = n),
         };
         egui::CollapsingHeader::new(title).id_salt(host.id().with("assist-tables")).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter").desired_width(160.0));
-                if ui.add_enabled(!self.picked.is_empty(), egui::Button::new("None").small()).clicked() {
+                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Filter")).desired_width(160.0));
+                if ui.add_enabled(!self.picked.is_empty(), egui::Button::new(tr("None")).small()).clicked() {
                     self.picked.clear();
                 }
             });
@@ -794,8 +795,8 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             for a in Action::ALL {
                 let on = a != Action::Table || config.share_schema;
-                let r = ui.add_enabled(on, egui::Button::selectable(self.action == a, a.label_for(language)));
-                let r = r.on_disabled_hover_text("Needs names to be shared (Preferences, Assistant).");
+                let r = ui.add_enabled(on, egui::Button::selectable(self.action == a, crate::i18n::tr_or(a.label_for(language))));
+                let r = r.on_disabled_hover_text(tr("Needs names to be shared (Preferences, Assistant)."));
                 if r.clicked() {
                     self.action = a;
                     self.focus_input = true;
@@ -826,8 +827,12 @@ impl Panel {
                         let selected = ctx.selection.table.as_ref().map(|t| t.0.clone()).filter(|t| known(t));
                         self.table = selected.unwrap_or_default();
                     }
-                    let empty = format!("Choose a {}", language.noun());
-                    let shown = if self.table.is_empty() { &empty } else { &self.table };
+                    let empty = match language {
+                        Language::Sql => tr("Choose a table"),
+                        Language::Mongo => tr("Choose a collection"),
+                        Language::Redis => tr("Choose a key pattern"),
+                    };
+                    let shown = if self.table.is_empty() { empty } else { &self.table };
                     egui::ComboBox::from_id_salt(host.id().with("assist-table")).selected_text(shown).width(220.0).height(300.0).show_ui(
                         ui,
                         |ui| {
@@ -844,14 +849,14 @@ impl Panel {
         if config.share_schema {
             self.pick_tables_ui(host, ui);
             if language == Language::Redis {
-                hint(ui, "Key names are sent as patterns: common words and shared first parts stay, other parts become *.");
+                hint(ui, tr("Key names are sent as patterns: common words and shared first parts stay, other parts become *."));
             }
         }
         let input_id = host.id().with("assist-input");
         let example = match action {
             Action::Chat => said.ask,
             Action::Write => said.write,
-            _ => "Anything to add (optional)",
+            _ => tr("Anything to add (optional)"),
         };
         let entered = ui.memory(|m| m.has_focus(input_id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         let r = ui.add(
@@ -869,10 +874,13 @@ impl Panel {
         let prepared = self.prepare(host, &egui, config);
         if config.share_schema {
             match (host.database(), &self.schema) {
-                (None, _) => hint(ui, "No database is selected, so no table names are sent."),
+                (None, _) => hint(ui, tr("No database is selected, so no table names are sent.")),
                 (_, Some((_, Err(e)))) => {
                     ui.add(
-                        egui::Label::new(RichText::new(format!("{} could not be read: {e}", said.names)).color(theme::warning())).wrap(),
+                        egui::Label::new(
+                            RichText::new(tr!("{names} could not be read: {e}", names = said.names, e = e)).color(theme::warning()),
+                        )
+                        .wrap(),
                     );
                 }
                 _ => {}
@@ -886,18 +894,17 @@ impl Panel {
                 ui.add(egui::Label::new(RichText::new(note).small().color(theme::warning())).wrap());
             }
         }
-        egui::CollapsingHeader::new("Context: what will be sent").id_salt(host.id().with("assist-context")).show(
-            ui,
-            |ui| match &prepared {
+        egui::CollapsingHeader::new(tr("Context: what will be sent")).id_salt(host.id().with("assist-context")).show(ui, |ui| {
+            match &prepared {
                 Ok(p) => {
                     let to = config.host().unwrap_or_default();
                     let what = match language {
-                        Language::Sql => "tables and views",
-                        Language::Mongo => "collections and views",
-                        Language::Redis => "key patterns",
+                        Language::Sql => tr("tables and views"),
+                        Language::Mongo => tr("collections and views"),
+                        Language::Redis => tr("key patterns"),
                     };
-                    let tables = format!("{} of {} {what} described", p.tables.0, p.tables.1);
-                    hint(ui, &format!("To {to}, model {}. {tables}.", config.endpoint().model));
+                    let tables = tr!("{done} of {total} {what} described", done = p.tables.0, total = p.tables.1, what = what);
+                    hint(ui, &tr!("To {to}, model {model}. {tables}.", to = to, model = config.endpoint().model, tables = tables));
                     let text = p.chat.preview();
                     egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(4.0).show(ui, |ui| {
                         egui::ScrollArea::vertical().id_salt("assist-preview").max_height(220.0).show(ui, |ui| {
@@ -906,19 +913,19 @@ impl Panel {
                         });
                     });
                 }
-                Err(_) => hint(ui, "Nothing to send yet."),
-            },
-        );
+                Err(_) => hint(ui, tr("Nothing to send yet.")),
+            }
+        });
         let streaming = self.stream.is_some();
         let mut send = false;
         ui.horizontal(|ui| {
             if streaming {
-                if ui.button("Stop").clicked() {
+                if ui.button(tr("Stop")).clicked() {
                     self.stop();
                 }
             } else {
-                let b = ui.add_enabled(prepared.is_ok(), egui::Button::new("Send"));
-                send = b.on_hover_text("Enter. Shift+Enter starts a new line.").clicked() || (entered && prepared.is_ok());
+                let b = ui.add_enabled(prepared.is_ok(), egui::Button::new(tr("Send")));
+                send = b.on_hover_text(tr("Enter. Shift+Enter starts a new line.")).clicked() || (entered && prepared.is_ok());
                 if let Err(why) = &prepared {
                     ui.add(egui::Label::new(RichText::new(why).small().color(theme::muted(ui))).wrap());
                 }
@@ -937,7 +944,7 @@ impl Panel {
             a => {
                 let about = if a == Action::Table { format!(" {}", self.table) } else { String::new() };
                 let extra = if typed.is_empty() { String::new() } else { format!(": {typed}") };
-                format!("{}{about}{extra}", a.label_for(language))
+                format!("{}{about}{extra}", crate::i18n::tr_or(a.label_for(language)))
             }
         };
         if self.request(egui, ctx, config, asked, typed, prepared) {
@@ -957,7 +964,7 @@ impl Panel {
     ) -> bool {
         let key = match ctx.vault.map(|v| v.get(&config.vault_entry())) {
             Some(Err(e)) => {
-                ctx.toasts.error(format!("The key cannot be read: {e}"));
+                ctx.toasts.error(tr!("The key cannot be read: {e}", e = e));
                 return false;
             }
             Some(Ok(k)) => k,

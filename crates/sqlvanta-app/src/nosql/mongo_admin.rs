@@ -1,5 +1,6 @@
 //! Users and roles, server status and running operations of MongoDB.
 
+use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
 use egui::RichText;
@@ -120,7 +121,7 @@ impl AdminTab {
 
     fn users_ui(&mut self, ui: &mut egui::Ui) {
         let writable = !self.server.session.profile().read_only;
-        if ui.add_enabled(writable, egui::Button::new("New user…")).clicked() {
+        if ui.add_enabled(writable, egui::Button::new(tr("New user…"))).clicked() {
             let database = self.server.session.profile().first_database().to_string();
             let database = if database.is_empty() { "admin".to_string() } else { database };
             self.form = Some(UserForm {
@@ -145,17 +146,17 @@ impl AdminTab {
         let (mut edit, mut drop) = (None, None);
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("users").striped(true).num_columns(4).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["", "User", "Database", "Roles"] {
+                for h in ["", tr("User"), tr("Database"), tr("Roles")] {
                     ui.strong(h);
                 }
                 ui.end_row();
                 for u in users {
                     // The buttons come first: many roles must not push them off.
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(writable, egui::Button::new("Edit…").small()).clicked() {
+                        if ui.add_enabled(writable, egui::Button::new(tr("Edit…")).small()).clicked() {
                             edit = Some(u.clone());
                         }
-                        if ui.add_enabled(writable, egui::Button::new("Drop").small()).clicked() {
+                        if ui.add_enabled(writable, egui::Button::new(tr("Drop")).small()).clicked() {
                             drop = Some((u.db.clone(), u.name.clone()));
                         }
                     });
@@ -180,8 +181,8 @@ impl AdminTab {
             });
         }
         if let Some((db, name)) = drop {
-            let message = format!("Drop the user “{name}” of the database “{db}”?");
-            self.ask = Some(Ask::new("Drop user", message, "Drop user", Op::DropUser(db, name)));
+            let message = tr!("Drop the user “{name}” of the database “{db}”?", name = name, db = db);
+            self.ask = Some(Ask::new(tr("Drop user"), message, tr("Drop user"), Op::DropUser(db, name)));
         }
     }
 
@@ -190,25 +191,25 @@ impl AdminTab {
         let mut answer = None;
         egui::Modal::new(egui::Id::unique(("mongo-user", self.server.id))).show(egui, |ui| {
             ui.set_min_width(380.0);
-            ui.heading(if f.existing { format!("User {}", f.name) } else { "New user".to_string() });
+            ui.heading(if f.existing { tr!("User {name}", name = f.name) } else { tr("New user").to_string() });
             egui::Grid::new("user-form").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                ui.label("Name");
+                ui.label(tr("Name"));
                 ui.add_enabled(!f.existing, egui::TextEdit::singleline(&mut f.name));
                 ui.end_row();
-                ui.label("Database");
+                ui.label(tr("Database"));
                 ui.add_enabled(!f.existing, egui::TextEdit::singleline(&mut f.database));
                 ui.end_row();
-                ui.label("Password");
+                ui.label(tr("Password"));
                 let hint = if f.existing { "unchanged" } else { "" };
                 ui.add(egui::TextEdit::singleline(&mut f.password).password(true).hint_text(hint));
                 ui.end_row();
             });
-            ui.strong("Roles");
+            ui.strong(tr("Roles"));
             let mut remove = None;
             for (i, r) in f.roles.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("{}@{}", r.role, r.db));
-                    if ui.small_button("×").on_hover_text("Remove").clicked() {
+                    if ui.small_button("×").on_hover_text(tr("Remove")).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -223,9 +224,9 @@ impl AdminTab {
                         ui.selectable_value(&mut f.role, r.to_string(), *r);
                     }
                 });
-                ui.label("on");
+                ui.label(tr("on"));
                 ui.add(egui::TextEdit::singleline(&mut f.role_database).desired_width(120.0));
-                if ui.button("Add role").clicked() && !f.role_database.trim().is_empty() {
+                if ui.button(tr("Add role")).clicked() && !f.role_database.trim().is_empty() {
                     let role = RoleRef { role: f.role.clone(), db: f.role_database.trim().to_string() };
                     if !f.roles.contains(&role) {
                         f.roles.push(role);
@@ -234,7 +235,7 @@ impl AdminTab {
             });
             error_label(ui, &f.error);
             let ready = !f.name.trim().is_empty() && !f.database.trim().is_empty() && (f.existing || !f.password.is_empty());
-            answer = buttons(ui, "Save", ready);
+            answer = buttons(ui, tr("Save"), ready);
         });
         match answer {
             None => self.form = Some(f),
@@ -248,14 +249,14 @@ impl AdminTab {
                     } else {
                         m.create_user(&database, &name, &password, &roles).await?;
                     }
-                    Ok::<_, sqlvanta_core::Error>(format!("Saved the user {name}"))
+                    Ok::<_, sqlvanta_core::Error>(tr!("Saved the user {name}", name = name))
                 });
             }
         }
     }
 
     fn status_ui(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Refresh").clicked() {
+        if ui.button(tr("Refresh")).clicked() {
             self.status_doc = None;
         }
         let status = match &self.status_doc {
@@ -276,19 +277,19 @@ impl AdminTab {
                     d.get(path[path.len() - 1]).map(plain)
                 };
                 for (label, path) in [
-                    ("Host", &["host"][..]),
-                    ("Version", &["version"]),
-                    ("Uptime (seconds)", &["uptime"]),
-                    ("Connections in use", &["connections", "current"]),
-                    ("Connections available", &["connections", "available"]),
-                    ("Memory resident (MB)", &["mem", "resident"]),
-                    ("Inserts", &["opcounters", "insert"]),
-                    ("Queries", &["opcounters", "query"]),
-                    ("Updates", &["opcounters", "update"]),
-                    ("Deletes", &["opcounters", "delete"]),
-                    ("Commands", &["opcounters", "command"]),
-                    ("Bytes received", &["network", "bytesIn"]),
-                    ("Bytes sent", &["network", "bytesOut"]),
+                    (tr("Host"), &["host"][..]),
+                    (tr("Version"), &["version"]),
+                    (tr("Uptime (seconds)"), &["uptime"]),
+                    (tr("Connections in use"), &["connections", "current"]),
+                    (tr("Connections available"), &["connections", "available"]),
+                    (tr("Memory resident (MB)"), &["mem", "resident"]),
+                    (tr("Inserts"), &["opcounters", "insert"]),
+                    (tr("Queries"), &["opcounters", "query"]),
+                    (tr("Updates"), &["opcounters", "update"]),
+                    (tr("Deletes"), &["opcounters", "delete"]),
+                    (tr("Commands"), &["opcounters", "command"]),
+                    (tr("Bytes received"), &["network", "bytesIn"]),
+                    (tr("Bytes sent"), &["network", "bytesOut"]),
                 ] {
                     if let Some(v) = at(path) {
                         ui.label(label);
@@ -311,10 +312,10 @@ impl AdminTab {
     fn operations_ui(&mut self, ui: &mut egui::Ui) {
         let writable = !self.server.session.profile().read_only;
         ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+            if ui.button(tr("Refresh")).clicked() {
                 self.operation_list = None;
             }
-            ui.checkbox(&mut self.auto_refresh, "Every 2 seconds");
+            ui.checkbox(&mut self.auto_refresh, tr("Every 2 seconds"));
         });
         let list = match &self.operation_list {
             None => {
@@ -327,12 +328,12 @@ impl AdminTab {
         let mut kill = None;
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("operations").striped(true).num_columns(7).spacing([14.0, 4.0]).show(ui, |ui| {
-                for h in ["", "Operation", "Namespace", "Seconds", "Client", "Description", "Command"] {
+                for h in ["", tr("Operation"), tr("Namespace"), tr("Seconds"), tr("Client"), tr("Description"), tr("Command")] {
                     ui.strong(h);
                 }
                 ui.end_row();
                 for o in list {
-                    if ui.add_enabled(writable, egui::Button::new("Kill").small()).clicked() {
+                    if ui.add_enabled(writable, egui::Button::new(tr("Kill")).small()).clicked() {
                         kill = Some(o.clone());
                     }
                     ui.label(&o.kind);
@@ -346,12 +347,12 @@ impl AdminTab {
                 }
             });
             if list.is_empty() {
-                ui.label(RichText::new("No operations.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("No operations.")).color(theme::muted(ui)));
             }
         });
         if let Some(o) = kill {
-            let message = format!("Stop the {} operation on {}?", o.kind, o.namespace);
-            self.ask = Some(Ask::new("Kill operation", message, "Kill", Op::Kill(Box::new(o))));
+            let message = tr!("Stop the {kind} operation on {namespace}?", kind = o.kind, namespace = o.namespace);
+            self.ask = Some(Ask::new(tr("Kill operation"), message, tr("Kill"), Op::Kill(Box::new(o))));
         }
     }
 }
@@ -359,9 +360,9 @@ impl AdminTab {
 impl TabView for AdminTab {
     fn title(&self) -> String {
         match self.page {
-            AdminPage::Users => "Users".into(),
-            AdminPage::Status => "Server status".into(),
-            AdminPage::Operations => "Operations".into(),
+            AdminPage::Users => tr("Users").into(),
+            AdminPage::Status => tr("Server status").into(),
+            AdminPage::Operations => tr("Operations").into(),
         }
     }
 
@@ -402,10 +403,10 @@ impl TabView for AdminTab {
         if let Some(op) = confirm(&egui, id, &mut self.ask) {
             self.change = match op {
                 Op::DropUser(db, name) => mongo_task!(&egui, self.server.session, |m| async {
-                    m.drop_user(&db, &name).await.map(|()| format!("Dropped the user {name}"))
+                    m.drop_user(&db, &name).await.map(|()| tr!("Dropped the user {name}", name = name))
                 }),
                 Op::Kill(o) => mongo_task!(&egui, self.server.session, |m| async {
-                    m.kill_operation(&o.id).await.map(|()| "Asked the server to stop the operation".to_string())
+                    m.kill_operation(&o.id).await.map(|()| tr("Asked the server to stop the operation").to_string())
                 }),
             };
         }

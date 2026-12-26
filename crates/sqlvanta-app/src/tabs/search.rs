@@ -463,10 +463,20 @@ impl SearchTab {
                 ui.label(tr!("Table {done} of {max}: {current}", done = p.done + 1, max = p.total.max(p.done + 1), current = p.current));
             } else {
                 let stopped = if self.cancel.is_cancelled() { tr(" (stopped)") } else { "" };
-                ui.label(tr!("Searched {done} of {total} table(s){stopped}.", done = p.done, total = p.total, stopped = stopped));
+                ui.label(trn!(
+                    "Searched {done} of {total} table{stopped}.",
+                    "Searched {done} of {total} tables{stopped}.",
+                    p.total,
+                    done = p.done,
+                    total = p.total,
+                    stopped = stopped
+                ));
             }
             let limit = if p.hits.len() >= MAX_HITS { tr(" (the limit; narrow the search)") } else { "" };
-            ui.label(RichText::new(tr!("{count} match(es){limit}", count = p.hits.len(), limit = limit)).strong());
+            ui.label(
+                RichText::new(trn!("{count} match{limit}", "{count} matches{limit}", p.hits.len(), count = p.hits.len(), limit = limit))
+                    .strong(),
+            );
             if !p.errors.is_empty() {
                 ui.colored_label(
                     theme::danger(),
