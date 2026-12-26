@@ -1572,7 +1572,7 @@ impl PgConn {
             .rows(
                 "SELECT EXTRACT(EPOCH FROM now() - pg_postmaster_start_time())::bigint::text, \
                  (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend')::text, \
-                 current_setting('max_connections'), pg_database_size(current_database())::text",
+                 current_setting('max_connections'), pg_database_size(current_database())::text, current_setting('block_size')",
                 &[],
             )
             .await?;
@@ -1581,6 +1581,7 @@ impl PgConn {
             out.push(("Threads_connected".into(), s(r, 1)));
             out.push(("max_connections".into(), s(r, 2)));
             out.push(("database_size_bytes".into(), s(r, 3)));
+            out.push(("block_size".into(), s(r, 4)));
         }
         let names = [
             "numbackends",
@@ -1599,13 +1600,14 @@ impl PgConn {
             "deadlocks",
         ];
         let sql = format!(
-            "SELECT {} FROM pg_stat_database WHERE datname = current_database()",
+            "SELECT {}, COALESCE(EXTRACT(EPOCH FROM stats_reset), 0)::text FROM pg_stat_database WHERE datname = current_database()",
             names.iter().map(|n| format!("{n}::text")).collect::<Vec<_>>().join(", ")
         );
         if let Some(r) = self.rows(&sql, &[]).await?.first() {
             for (i, n) in names.iter().enumerate() {
                 out.push((n.to_string(), s(r, i)));
             }
+            out.push(("stats_reset".into(), s(r, names.len())));
         }
         Ok(out)
     }

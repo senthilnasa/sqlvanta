@@ -4,6 +4,7 @@
 //! (the database must contain the `teams` / `users` sample tables from
 //! `docker/postgres/01-sample.sql`). Without it the tests are skipped.
 
+use sqlvanta_core::dashboard::{names, Sampler, Snapshot};
 use sqlvanta_core::db::data::{BrowseRequest, Filter, FilterOp, RowChange};
 use sqlvanta_core::db::ddl::{ColumnDef, DefaultValue, IndexDef, IndexKind, IndexPart, TableDesign};
 use sqlvanta_core::db::meta::ObjectKind;
@@ -608,4 +609,52 @@ async fn a_self_join_cannot_be_saved_to() {
     assert!(cols.iter().all(|m| m.org_table == "emp") && cols[0].primary_key);
     assert!(table_use_problem(&join.sql, "emp").is_some());
     assert_eq!(table_use_problem(&plain.sql, "emp"), None);
+}
+
+/// The dashboard's rows and temp figures follow real work in the database.
+#[tokio::test]
+async fn dashboard_rates_under_load() {
+    let Some((session, mut c)) = connect().await else { return };
+    let mut sampler = Sampler::new(4);
+    let first = Snapshot::now(&c.status().await.unwrap());
+    sampler.feed(first.clone());
+
+    // A session of its own: closing it hands its statistics to the server.
+    // Not a temporary table: PostgreSQL drops the counts of one with it.
+    let table = format!("sqlvanta_dash_{}", std::process::id());
+    let mut load = session.dedicated(0).await.unwrap();
+    for sql in [
+        format!("CREATE TABLE {table} (n int, pad text)"),
+        format!("INSERT INTO {table} SELECT g, repeat('x', 200) FROM generate_series(1, 50000) g"),
+        "SET work_mem = '64kB'".to_string(),
+        format!("SELECT count(*) FROM (SELECT * FROM {table} ORDER BY pad, n) s"),
+    ] {
+        let out = load.execute_script(&sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+        assert!(out.iter().all(|o| o.ok()), "{sql}: {out:?}");
+    }
+    drop(load);
+
+    let grew = |now: &Snapshot, name: &str| now.get(name).unwrap() - first.get(name).unwrap();
+    let mut now = first.clone();
+    for _ in 0..60 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        now = Snapshot::now(&c.status().await.unwrap());
+        if grew(&now, "tup_inserted") >= 50_000.0 && grew(&now, "temp_bytes") > 0.0 {
+            break;
+        }
+    }
+    c.execute_script(&format!("DROP TABLE {table}"), &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+    let secs = now.elapsed_since(&first);
+    let metrics = sampler.feed(now).to_vec();
+    let get = |name: &str| metrics.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("{name}: {metrics:?}")).value;
+    for m in &metrics {
+        println!("{}: {}", m.name, m.display());
+    }
+    // 50,000 rows of some 230 bytes each were written, read and sorted.
+    assert!(get(names::ROWS_INSERTED_PER_SEC) * secs >= 49_999.0);
+    assert!(get(names::ROWS_RETURNED_PER_SEC) * secs >= 49_999.0);
+    assert!(get(names::TEMP_WRITTEN_PER_SEC) * secs >= 5_000_000.0);
+    assert!(get(names::CACHE_READ_PER_SEC) > 0.0);
+    assert!(get(names::TRANSACTIONS_PER_SEC) > 0.0);
+    assert!(metrics.iter().all(|m| m.name != names::BYTES_IN_PER_SEC && m.name != names::PACKETS_IN_PER_SEC));
 }

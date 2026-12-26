@@ -112,7 +112,7 @@ impl Workspace {
         let db = database
             .or_else(|| self.explorer.selected.database().map(str::to_string))
             .or_else(|| Some(s.session.start_database()).filter(|d| !d.is_empty()));
-        self.add(Box::new(QueryTab::new(s, db, sql, self.counter)));
+        self.add(Box::new(QueryTab::new(s, db, sql, self.counter).ready()));
     }
 
     /// Whether closing the workspace would lose something worth asking about.
@@ -516,7 +516,8 @@ impl SqlVantaApp {
             self.vault.as_ref().and_then(|v| v.get(&profile.id.to_string()).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
         });
         let ssh = ssh.or_else(|| {
-            self.vault.as_ref().and_then(|v| v.get(&format!("{}:ssh", profile.id)).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
+            let key = format!("{}{}", profile.id, profile.tunnel_suffix());
+            self.vault.as_ref().and_then(|v| v.get(&key).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
         });
         let mut profile = profile;
         let origin = self.session.origin(profile.id);
@@ -914,7 +915,7 @@ impl SqlVantaApp {
         let secret = |k: String| self.vault.as_ref().and_then(|v| v.get(&k).ok().flatten()).map(|s| Zeroizing::new(s.to_string()));
         let pw = self.env_passwords.get(&old.id).cloned().or_else(|| secret(old.id.to_string()));
         let pw = pw.or_else(|| self.manager.team_password(self.session.origin(old.id)));
-        let ssh = secret(format!("{}:ssh", old.id));
+        let ssh = secret(format!("{}{}", old.id, old.tunnel_suffix()));
         let base = old.name.split(" (").next().unwrap_or(&old.name).to_string();
         let name = (2..).map(|n| format!("{base} ({n})")).find(|n| !self.servers.values().any(|s| s.name == *n)).unwrap_or(base);
         let p = ConnectionProfile { id: Uuid::new_v4(), name, ephemeral: true, save_password: pw.is_some() && old.save_password, ..old };
@@ -987,7 +988,7 @@ impl SqlVantaApp {
                 let origin = self.session.origin(p.id);
                 let secret = |k: String| self.vault.as_ref().and_then(|v| v.get(&k).ok().flatten()).map(|s| Zeroizing::new(s.to_string()));
                 let password = secret(origin.to_string()).or_else(|| self.env_passwords.get(&p.id).cloned());
-                let ssh = secret(format!("{origin}:ssh"));
+                let ssh = secret(format!("{origin}{}", p.tunnel_suffix()));
                 started = true;
                 self.connect(ctx, p, password, ssh);
             }
@@ -1837,8 +1838,9 @@ impl SqlVantaApp {
                     }
                     let text = if st.message.is_empty() { format!("{} — {}", s.name, info.label()) } else { st.message.clone() };
                     let net = s.session.profile().engine.is_networked();
-                    let enc = match (net, info.tls, s.session.profile().ssh.enabled) {
+                    let enc = match (net, info.tls, s.session.profile().tunnelled()) {
                         (false, ..) => tr("Local file"),
+                        (_, _, true) if s.session.profile().http_tunnel.enabled => tr("Connected through an HTTP tunnel"),
                         (_, _, true) => tr("Connected through an SSH tunnel"),
                         (_, true, _) => tr("Encrypted connection (TLS)"),
                         _ => tr("The connection is not encrypted"),
@@ -2228,7 +2230,8 @@ fn connection_tip(s: &ServerHandle) -> String {
         if !p.username.is_empty() {
             tip.push_str(&tr!("\nUser: {username}", username = p.username));
         }
-        let via = match (p.ssh.enabled, s.session.info().tls) {
+        let via = match (p.tunnelled(), s.session.info().tls) {
+            (true, _) if p.http_tunnel.enabled => tr("HTTP tunnel"),
             (true, _) => tr("SSH tunnel"),
             (_, true) => tr("TLS encryption"),
             _ => tr("Not encrypted"),

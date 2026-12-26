@@ -1,0 +1,27 @@
+wait 4000
+size 1300,850
+wait 800
+shot 1_start
+key Ctrl+T
+wait 800
+type select id, name from people order by id
+key F9
+wait 1500
+expect Grace
+shot 2_query
+key Ctrl+A
+key Delete
+key Ctrl+H
+wait 700
+shot 3_find
+key Escape
+key Escape
+click Tools
+wait 600
+shot 4_tools
+click Preferences…
+wait 900
+click AI apps
+wait 900
+shot 5_ai_apps
+audit

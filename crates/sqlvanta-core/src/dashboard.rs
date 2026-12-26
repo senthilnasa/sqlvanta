@@ -11,14 +11,18 @@
 //!   `Threads_running`, `Bytes_received`, `Bytes_sent`,
 //!   `Innodb_buffer_pool_read_requests`, `Innodb_buffer_pool_reads`,
 //!   `Slow_queries`, `Uptime`, `Com_select/insert/update/delete/commit/rollback`.
-//! * PostgreSQL (`pg_stat_database` columns summed over the database, plus
-//!   `numbackends`): `xact_commit`, `xact_rollback`, `blks_hit`,
-//!   `blks_read`, `numbackends`, `tup_returned`, `tup_inserted`,
-//!   `tup_updated`, `tup_deleted`, `deadlocks`, `temp_files`.
-//! * SQL Server (`sys.dm_os_performance_counters` by counter name, best
-//!   effort): `Batch Requests/sec`, `Transactions/sec`, `User Connections`,
-//!   `Buffer cache hit ratio` (+ `Buffer cache hit ratio base`),
-//!   `Page life expectancy`.
+//! * PostgreSQL (`pg_stat_database` row of the current database):
+//!   `xact_commit`, `xact_rollback`, `blks_hit`, `blks_read` (with
+//!   `block_size`), `numbackends`, `tup_returned`, `tup_fetched`,
+//!   `tup_inserted`, `tup_updated`, `tup_deleted`, `temp_bytes`, `deadlocks`,
+//!   `temp_files`, `stats_reset`. PostgreSQL counts no network bytes, so
+//!   there is no traffic chart: rows and data read are shown instead.
+//! * SQL Server: `Packets_received` and `Packets_sent` (`@@PACK_RECEIVED`,
+//!   `@@PACK_SENT`), and, best effort, `sys.dm_os_performance_counters` by
+//!   counter name: `Batch Requests/sec`, `Transactions/sec`,
+//!   `User Connections`, `Buffer cache hit ratio` (+
+//!   `Buffer cache hit ratio base`), `Page life expectancy`. The server counts
+//!   network packets, not bytes.
 //! * SQLite (best effort, from PRAGMAs): `page_count`, `page_size`,
 //!   `freelist_count`.
 //!
@@ -29,9 +33,13 @@ use std::collections::{BTreeMap, VecDeque};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+/// Status name of a sentence the dashboard shows above the figures.
+pub const NOTE: &str = "Dashboard_note";
+
 /// Metric names (stable keys for charts and layouts).
 pub mod names {
     pub const QUERIES_PER_SEC: &str = "Queries/sec";
+    pub const TRANSACTIONS_PER_SEC: &str = "Transactions/sec";
     pub const COMMITS_PER_SEC: &str = "Commits/sec";
     pub const ROLLBACKS_PER_SEC: &str = "Rollbacks/sec";
     pub const SELECTS_PER_SEC: &str = "Selects/sec";
@@ -42,6 +50,16 @@ pub mod names {
     pub const RUNNING_THREADS: &str = "Running threads";
     pub const BYTES_IN_PER_SEC: &str = "Bytes in/sec";
     pub const BYTES_OUT_PER_SEC: &str = "Bytes out/sec";
+    pub const PACKETS_IN_PER_SEC: &str = "Packets in/sec";
+    pub const PACKETS_OUT_PER_SEC: &str = "Packets out/sec";
+    pub const ROWS_RETURNED_PER_SEC: &str = "Rows returned/sec";
+    pub const ROWS_FETCHED_PER_SEC: &str = "Rows fetched/sec";
+    pub const ROWS_INSERTED_PER_SEC: &str = "Rows inserted/sec";
+    pub const ROWS_UPDATED_PER_SEC: &str = "Rows updated/sec";
+    pub const ROWS_DELETED_PER_SEC: &str = "Rows deleted/sec";
+    pub const DISK_READ_PER_SEC: &str = "Read into buffers/sec";
+    pub const CACHE_READ_PER_SEC: &str = "Found in buffers/sec";
+    pub const TEMP_WRITTEN_PER_SEC: &str = "Temp written/sec";
     pub const BUFFER_HIT_RATIO: &str = "Buffer pool hit ratio";
     pub const SLOW_QUERIES: &str = "Slow queries";
     pub const SLOW_QUERIES_PER_MIN: &str = "Slow queries/min";
@@ -250,6 +268,13 @@ fn sum_delta(prev: &Snapshot, cur: &Snapshot, names: &[&str]) -> Option<f64> {
 pub fn rates(prev: &Snapshot, cur: &Snapshot, elapsed: f64) -> Vec<Metric> {
     use names::*;
     let mut out = gauges(cur);
+    // A restart or a statistics reset: the totals started over, even where
+    // they have already passed the earlier reading again.
+    let restarted =
+        matches!((prev.get("Uptime"), cur.get("Uptime")), (Some(a), Some(b)) if b < a) || prev.get("stats_reset") != cur.get("stats_reset");
+    if restarted {
+        return out;
+    }
     let per_sec = |d: Option<f64>| d.filter(|_| elapsed > 0.0).map(|d| d / elapsed);
     let push_rate = |out: &mut Vec<Metric>, name: &str, value: Option<f64>, unit: Unit| {
         if let Some(v) = value {
@@ -257,22 +282,38 @@ pub fn rates(prev: &Snapshot, cur: &Snapshot, elapsed: f64) -> Vec<Metric> {
         }
     };
 
-    // Statement / transaction throughput.
+    // Statement / transaction throughput. PostgreSQL has no statement counter,
+    // and SQL Server counts transactions started, not commits.
     push_rate(&mut out, QUERIES_PER_SEC, per_sec(delta(prev, cur, &["Questions", "Queries", "Batch Requests/sec"])), Unit::PerSec);
-    if cur.get("Questions").is_none() && cur.get("Queries").is_none() && cur.get("Batch Requests/sec").is_none() {
-        // PostgreSQL has no statement counter: transactions are the closest measure.
-        push_rate(&mut out, QUERIES_PER_SEC, per_sec(sum_delta(prev, cur, &["xact_commit", "xact_rollback"])), Unit::PerSec);
-    }
-    push_rate(&mut out, COMMITS_PER_SEC, per_sec(delta(prev, cur, &["Com_commit", "xact_commit", "Transactions/sec"])), Unit::PerSec);
+    let transactions = sum_delta(prev, cur, &["xact_commit", "xact_rollback"]).or_else(|| delta(prev, cur, &["Transactions/sec"]));
+    push_rate(&mut out, TRANSACTIONS_PER_SEC, per_sec(transactions), Unit::PerSec);
+    push_rate(&mut out, COMMITS_PER_SEC, per_sec(delta(prev, cur, &["Com_commit", "xact_commit"])), Unit::PerSec);
     push_rate(&mut out, ROLLBACKS_PER_SEC, per_sec(delta(prev, cur, &["Com_rollback", "xact_rollback"])), Unit::PerSec);
-    push_rate(&mut out, SELECTS_PER_SEC, per_sec(delta(prev, cur, &["Com_select", "tup_returned"])), Unit::PerSec);
-    push_rate(&mut out, INSERTS_PER_SEC, per_sec(delta(prev, cur, &["Com_insert", "tup_inserted"])), Unit::PerSec);
-    push_rate(&mut out, UPDATES_PER_SEC, per_sec(delta(prev, cur, &["Com_update", "tup_updated"])), Unit::PerSec);
-    push_rate(&mut out, DELETES_PER_SEC, per_sec(delta(prev, cur, &["Com_delete", "tup_deleted"])), Unit::PerSec);
+    // Statements on MySQL and MariaDB, rows on PostgreSQL.
+    for (name, counter) in [
+        (SELECTS_PER_SEC, "Com_select"),
+        (INSERTS_PER_SEC, "Com_insert"),
+        (UPDATES_PER_SEC, "Com_update"),
+        (DELETES_PER_SEC, "Com_delete"),
+        (ROWS_RETURNED_PER_SEC, "tup_returned"),
+        (ROWS_FETCHED_PER_SEC, "tup_fetched"),
+        (ROWS_INSERTED_PER_SEC, "tup_inserted"),
+        (ROWS_UPDATED_PER_SEC, "tup_updated"),
+        (ROWS_DELETED_PER_SEC, "tup_deleted"),
+    ] {
+        push_rate(&mut out, name, per_sec(delta(prev, cur, &[counter])), Unit::PerSec);
+    }
+    let block = cur.get("block_size");
+    let bytes = |counter: &str| Some(delta(prev, cur, &[counter])? * block?);
+    push_rate(&mut out, DISK_READ_PER_SEC, per_sec(bytes("blks_read")), Unit::BytesPerSec);
+    push_rate(&mut out, CACHE_READ_PER_SEC, per_sec(bytes("blks_hit")), Unit::BytesPerSec);
+    push_rate(&mut out, TEMP_WRITTEN_PER_SEC, per_sec(delta(prev, cur, &["temp_bytes"])), Unit::BytesPerSec);
 
     // Network.
     push_rate(&mut out, BYTES_IN_PER_SEC, per_sec(delta(prev, cur, &["Bytes_received"])), Unit::BytesPerSec);
     push_rate(&mut out, BYTES_OUT_PER_SEC, per_sec(delta(prev, cur, &["Bytes_sent"])), Unit::BytesPerSec);
+    push_rate(&mut out, PACKETS_IN_PER_SEC, per_sec(delta(prev, cur, &["Packets_received"])), Unit::PerSec);
+    push_rate(&mut out, PACKETS_OUT_PER_SEC, per_sec(delta(prev, cur, &["Packets_sent"])), Unit::PerSec);
 
     // Slow queries.
     if elapsed > 0.0 {
@@ -553,10 +594,12 @@ mod tests {
         let m = rates(&a, &b, 5.0);
         assert_eq!(get(&m, names::COMMITS_PER_SEC), 20.0);
         assert_eq!(get(&m, names::ROLLBACKS_PER_SEC), 1.0);
-        assert_eq!(get(&m, names::QUERIES_PER_SEC), 21.0, "transactions/sec stand in for queries");
+        assert_eq!(get(&m, names::TRANSACTIONS_PER_SEC), 21.0);
+        assert!(!has(&m, names::QUERIES_PER_SEC), "no statement counter");
         assert_eq!(get(&m, names::CONNECTIONS), 9.0);
-        assert_eq!(get(&m, names::SELECTS_PER_SEC), 200.0);
-        assert_eq!(get(&m, names::INSERTS_PER_SEC), 10.0);
+        assert_eq!(get(&m, names::ROWS_RETURNED_PER_SEC), 200.0);
+        assert_eq!(get(&m, names::ROWS_INSERTED_PER_SEC), 10.0);
+        assert!(!has(&m, names::SELECTS_PER_SEC), "rows are not statements");
         assert_eq!(get(&m, names::DEADLOCKS), 1.0);
         // 900 hits, 10 reads
         assert!((get(&m, names::BUFFER_HIT_RATIO) - 100.0 * 900.0 / 910.0).abs() < 1e-9);
@@ -589,11 +632,49 @@ mod tests {
         );
         let m = rates(&a, &b, 10.0);
         assert_eq!(get(&m, names::QUERIES_PER_SEC), 50.0);
-        assert_eq!(get(&m, names::COMMITS_PER_SEC), 10.0);
+        assert_eq!(get(&m, names::TRANSACTIONS_PER_SEC), 10.0);
+        assert!(!has(&m, names::COMMITS_PER_SEC));
         assert_eq!(get(&m, names::CONNECTIONS), 22.0);
         assert_eq!(get(&m, names::PAGE_LIFE_EXPECTANCY), 3700.0);
         assert!((get(&m, names::BUFFER_HIT_RATIO) - 99.0).abs() < 1e-9);
         assert_eq!(m.iter().filter(|x| x.name == names::BUFFER_HIT_RATIO).count(), 1);
+    }
+
+    #[test]
+    fn postgres_data_rates_and_reset() {
+        let at = |t, reset: &str, n: u64| {
+            let n = n.to_string();
+            snap(
+                t,
+                &[
+                    ("block_size", "8192"),
+                    ("stats_reset", reset),
+                    ("blks_read", &n),
+                    ("blks_hit", &n),
+                    ("temp_bytes", &n),
+                    ("tup_fetched", &n),
+                ],
+            )
+        };
+        let m = rates(&at(0, "0", 100), &at(2, "0", 300), 2.0);
+        assert_eq!(get(&m, names::DISK_READ_PER_SEC), 819_200.0);
+        assert_eq!(get(&m, names::CACHE_READ_PER_SEC), 819_200.0);
+        assert_eq!(get(&m, names::TEMP_WRITTEN_PER_SEC), 100.0);
+        assert_eq!(get(&m, names::ROWS_FETCHED_PER_SEC), 100.0);
+        // Reset between two polls, with the totals already past the last ones.
+        let m = rates(&at(0, "0", 100), &at(2, "1700000000.5", 300), 2.0);
+        assert!(!has(&m, names::DISK_READ_PER_SEC) && !has(&m, names::ROWS_FETCHED_PER_SEC), "{m:?}");
+    }
+
+    #[test]
+    fn packets_and_their_wrap() {
+        let at = |t, up: &str, i: &str, o: &str| snap(t, &[("Uptime", up), ("Packets_received", i), ("Packets_sent", o)]);
+        let m = rates(&at(0, "10", "100", "2147483600"), &at(2, "12", "500", "-2147483000"), 2.0);
+        assert_eq!(get(&m, names::PACKETS_IN_PER_SEC), 200.0);
+        assert!(!has(&m, names::PACKETS_OUT_PER_SEC), "no rate over a wrap");
+        assert!(!has(&m, names::BYTES_IN_PER_SEC), "packets are not bytes");
+        let m = rates(&at(0, "500", "100", "100"), &at(2, "1", "900", "900"), 2.0);
+        assert!(!has(&m, names::PACKETS_IN_PER_SEC), "restarted");
     }
 
     #[test]

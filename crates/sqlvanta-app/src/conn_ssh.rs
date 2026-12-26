@@ -116,11 +116,13 @@ fn server_rows(ui: &mut egui::Ui, host: &mut String, port: &mut u16, username: &
 /// `locked`: the servers come from a team file that is not edited here; user
 /// names, keys and passwords stay the person's own.
 pub fn ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, secret: &mut Zeroizing<String>, import: &mut SshImport, locked: bool) {
-    ui.add_enabled(!locked, egui::Checkbox::new(&mut d.ssh.enabled, "Use SSH tunneling"));
+    if ui.add_enabled(!locked, egui::Checkbox::new(&mut d.ssh.enabled, "Use SSH tunneling")).changed() && d.ssh.enabled {
+        d.http_tunnel.enabled = false;
+    }
     ui.add_space(4.0);
     if !d.ssh.enabled {
         if !locked && ui.button("Import from SSH config…").clicked() {
-            (d.ssh.enabled, import.open) = (true, true);
+            (d.ssh.enabled, d.http_tunnel.enabled, import.open) = (true, false, true);
         }
         return;
     }

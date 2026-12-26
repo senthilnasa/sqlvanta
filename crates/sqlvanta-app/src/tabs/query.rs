@@ -340,7 +340,7 @@ pub struct QueryTab {
     started_tab: bool,
     last_ping: Instant,
     ping: Task<()>,
-    assist: assist::Panel,
+    assist: crate::tabs::assist::Panel,
 }
 
 impl QueryTab {
@@ -402,6 +402,12 @@ impl QueryTab {
             ping: Task::idle(),
             assist: Default::default(),
         }
+    }
+
+    /// Take the keyboard when first shown, with the cursor after the text.
+    pub fn ready(mut self) -> Self {
+        self.editor.set_cursor(self.sql.len());
+        self
     }
 
     pub fn with_file(mut self, path: PathBuf, bytes: &[u8]) -> Self {
@@ -1404,7 +1410,7 @@ impl QueryTab {
             self.editor.set_cursor(j);
         }
         if let Some((sql, error)) = fix {
-            self.assistant_fix(sql, error);
+            self.assist.fix_error(sql, error);
         }
     }
 
@@ -1843,8 +1849,8 @@ impl TabView for QueryTab {
             },
             Cmd::ReloadCompletion => self.refresh_catalog(),
             Cmd::Rename(t) => self.title = t.clone(),
-            Cmd::ToggleAssistant => self.toggle_assistant(),
-            Cmd::ExplainTable(table) => self.assistant_explain_table(table),
+            Cmd::ToggleAssistant => self.assist.toggle(),
+            Cmd::ExplainTable(table) => self.assist.explain_table(table),
             Cmd::SetDatabase(d) => self.set_database(d.clone()),
         }
         true

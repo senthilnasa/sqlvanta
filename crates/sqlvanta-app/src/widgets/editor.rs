@@ -440,6 +440,18 @@ impl EditorState {
         self.set_cursor(self.cursor);
     }
 
+    /// Put `code` behind the selection or cursor on lines of its own, without
+    /// replacing anything.
+    pub fn insert_block(&mut self, text: &mut String, code: &str) {
+        let at = self.selection.take().map_or(self.cursor, |s| s.end).min(text.len());
+        let at = (0..=at).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        self.cursor = at;
+        let before = &text[..at];
+        let lead = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
+        let tail = if text[at..].starts_with('\n') { "" } else { "\n" };
+        self.insert(text, &format!("{lead}{code}{tail}"));
+    }
+
     /// Rewrite the selected lines (or the cursor's line) with `f`.
     pub fn map_lines(&mut self, text: &mut String, f: impl Fn(&str) -> String) {
         let r = self.selection.clone().unwrap_or(self.cursor..self.cursor);

@@ -85,3 +85,27 @@ async fn client_certificate_signs_in() {
     assert!(without.is_err(), "the server let the user in without a certificate");
     assert!(with.expect("sign in with the certificate").info.tls);
 }
+
+/// MariaDB's `client_ed25519` sign-in, on a server that has the plugin.
+#[tokio::test]
+async fn mariadb_ed25519_signs_in() {
+    let Some((p, password)) = server("SQLVANTA_TEST_MARIADB_URL") else { return };
+    let admin = Session::connect(p.clone(), password.as_deref()).await.unwrap();
+    let mut a = admin.conn().await.unwrap();
+    let plugin: Option<String> =
+        a.query_first("SELECT plugin_status FROM information_schema.plugins WHERE plugin_name = 'ed25519'").await.unwrap();
+    if plugin.as_deref() != Some("ACTIVE") {
+        eprintln!("the MariaDB server has no auth_ed25519 plugin: skipping");
+        return;
+    }
+    let user = format!("sv_t_ed25519_{}", std::process::id());
+    let secret = format!("Aa1!{}", uuid::Uuid::new_v4().simple());
+    a.query_drop(format!("CREATE USER '{user}'@'%' IDENTIFIED VIA ed25519 USING PASSWORD('{secret}')")).await.unwrap();
+
+    let q = ConnectionProfile { username: user.clone(), database: String::new(), ..p };
+    let right = Session::test(&q, Some(&secret)).await;
+    let wrong = Session::test(&q, Some("not-the-password")).await;
+    a.query_drop(format!("DROP USER '{user}'@'%'")).await.unwrap();
+    assert!(right.expect("sign in with ed25519").info.current_user.starts_with(&user));
+    assert!(wrong.is_err(), "a wrong password got in");
+}

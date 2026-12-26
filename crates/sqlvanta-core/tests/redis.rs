@@ -315,3 +315,17 @@ async fn console_read_only_acl_admin_and_pubsub() {
     assert_eq!(rx.recv().await.unwrap(), (b"sv_nosql_channel".to_vec(), b"\x00hello\xff".to_vec()));
     line(r, DB, "flushdb").await.unwrap();
 }
+
+/// Through a tunnel the session keeps the server's own name for display, and
+/// every connection made later must still take the tunnel.
+#[tokio::test]
+async fn later_connections_stay_in_the_tunnel() {
+    let Some(url) = std::env::var("SQLVANTA_TEST_REDIS_URL").ok().filter(|s| !s.is_empty()) else { return };
+    let (p, pw) = ConnectionProfile::from_url("redis-test", &url).expect("url");
+    let mut r = RedisSession::connect(p, pw.as_deref()).await.expect("connect");
+    r.profile.host = "server.invalid".into();
+    assert_eq!(line(&r, 7, "PING").await.as_deref(), Ok("PONG"));
+    // The answer is the server's own: it was reached.
+    let gone = r.read(8, b"sv_nosql_none", KeyType::String, &Position::default(), 1, false).await.err().unwrap();
+    assert!(gone.to_string().contains("no longer there"), "{gone}");
+}

@@ -211,11 +211,12 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="connect">
         <h2>Connections</h2>
         <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Open the connection dialog with <kbd>Ctrl+M</kbd> or <strong>File → New connection</strong>, then click <strong>New</strong>. Each connection opens in its own tab.</p>
-        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, HTTP, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
           <li><strong>TLS modes</strong> — disabled, preferred (may fall back to plain text), required, verify CA or verify identity, with a custom CA file. Token and LDAP sign-in need one of the verify modes, except on this computer.</li>
           <li><strong>SSH tunnels</strong> — with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from <code>~/.ssh/config</code>.</li>
+          <li><strong>HTTP tunnel</strong> — for a database whose port is closed, as on shared web hosting. <strong>Save tunnel script…</strong> writes a PHP script (7.4 or later) with a new random key and the database's host and port; upload it and enter its <code>https://</code> address. The script reaches only that database and accepts only signed requests, each once; the key is never sent and is left out of team files and exports. Each open connection holds one PHP process of the web server. On the command line add <code>?http_tunnel=https://…</code> to the URL and give the key in <code>SQLVANTA_TUNNEL_KEY</code>.</li>
           <li><strong>Sign-in methods</strong> — LDAP/PAM, Kerberos (PostgreSQL), Windows accounts and NTLM (SQL Server, on Windows), AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</li>
           <li><strong>Team connections</strong> — share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</li>
           <li><strong>Oracle</strong> — install the free 64-bit <a href="https://www.oracle.com/database/technologies/instant-client/downloads.html" rel="noopener" target="_blank" style="color:var(--brand-primary)">Oracle Instant Client</a> (Basic or Basic Light) and set its folder in <strong>Tools → Preferences → Others</strong> or in <code>SQLVANTA_ORACLE_CLIENT</code>. No other database needs extra software.</li>
@@ -223,7 +224,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
           <li><strong>Organise</strong> with per-connection colour tags and folders; add init SQL; query tabs reconnect automatically.</li>
           <li><strong>Environment</strong> — connections can also come from <code>SQLVANTA_CONNECTIONS</code>, for scripts and containers (see <a href="#configuration" style="color:var(--brand-primary)">Configuration</a>).</li>
         </ul>
-        <p>The status bar shows the engine, TLS, SSH and read-only state of the active connection.</p>
+        <p>The status bar shows the engine, TLS, tunnel and read-only state of the active connection.</p>
       </section>
 
       <!-- Editor -->
@@ -295,7 +296,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <ul>
           <li><strong>Users and privileges</strong> — create, clone, rename, drop, limits, grant and revoke, down to columns and routines. Users, roles and permissions on PostgreSQL, SQL Server and Oracle too, with the SQL shown first.</li>
           <li><strong>Process list</strong> — auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).</li>
-          <li><strong>Server dashboard</strong> — live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.</li>
+          <li><strong>Server dashboard</strong> — live connections, queries or transactions per second and buffer-pool hit-ratio charts, plus status and variables. Traffic: bytes on MySQL, MariaDB and Oracle, network packets on SQL Server; PostgreSQL counts no network traffic, so it charts rows and data read, found in buffers and written to temporary files (for the current database). Works on all engines, with fewer metrics on SQLite.</li>
           <li><strong>Backup</strong> to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle. <strong>Restore</strong> with progress and a report of failed statements.</li>
           <li><strong>Scheduled jobs</strong> — backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows); in the app, through Windows Task Scheduler, or with <code>sqlvanta-cli job run</code>.</li>
           <li><strong>SQLite</strong> — online file backup and restore.</li>
@@ -321,8 +322,15 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Assistant -->
       <section id="assistant">
         <h2>AI Assistant</h2>
-        <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL and suggests indexes.</p>
-        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs SQL by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
+        <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes. It works in SQL and MongoDB query tabs and in the Redis console.</p>
+        <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs anything by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
+        <h3>MongoDB and Redis</h3>
+        <ul>
+          <li><strong>MongoDB:</strong> collection names, indexes, and field names with their types from a sample of up to 20 documents, never their values. A field name that looks like data (an e-mail address, a number, an id) is sent as <code>*</code>.</li>
+          <li><strong>Redis / Valkey:</strong> patterns of key names with types and counts from a <code>SCAN</code> of at most 5000 keys. Common words such as <code>user</code> and first parts shared by several keys stay; every other part becomes <code>*</code>.</li>
+          <li>With <strong>Sample rows</strong> allowed, up to 3 documents or keys (names and values) of up to 5 collections or patterns a request is about are sent too.</li>
+          <li>An answer that the query tab or console could not read is marked before you insert it. Only the form of a Redis command is checked, not its arguments.</li>
+        </ul>
         <h3>Provider and model</h3>
         <ul>
           <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer only. A key is sent only to the address it was saved for.</li>
@@ -332,11 +340,11 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         </ul>
         <h3>In the panel</h3>
         <ul>
-          <li><strong>Fix with AI</strong> beside a failed statement in Messages, and <strong>Explain table with AI</strong> in the object browser, open the panel ready to send.</li>
-          <li><strong>Tables</strong> lets you pick tables to describe whatever you ask. The size of the schema that goes along is set in the preferences.</li>
+          <li><strong>Fix with AI</strong> beside a failed statement in Messages, and <strong>Explain table with AI</strong> or <strong>Explain collection with AI</strong> in the browser, open the panel ready to send.</li>
+          <li><strong>Tables</strong> (or <strong>Collections</strong>, <strong>Key patterns</strong>) lets you pick what to describe whatever you ask. The size of the schema that goes along is set in the preferences.</li>
           <li>The last exchange always goes along, shortened if it is very long; older ones while they fit.</li>
           <li>A failed question stays in the box. <strong>Retry</strong> sends the same request again, <strong>Regenerate</strong> asks for another answer.</li>
-          <li>Each query tab keeps its conversation across restarts, in the session file next to the tab's SQL (it may contain data; never the key). It is not put in a session you save elsewhere. <strong>New chat</strong> forgets it.</li>
+          <li>Each query tab and console keeps its conversation across restarts, in the session file next to its text (it may contain data; never the key). It is not put in a session you save elsewhere. <strong>New chat</strong> forgets it.</li>
         </ul>
       </section>
 
@@ -353,7 +361,7 @@ sqlvanta-cli schema-diff "mysql://root@db/" shop "mysql://root@staging/" shop &g
 sqlvanta-cli data-diff   "mysql://root@db/" shop "mysql://root@staging/" shop customers       # every SQL engine; --exit-code too
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
-sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
+sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret or tunnel key)
 sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password of the job's mail
 sqlvanta-cli job forget-password "Production"</pre>
         <p>Passwords come from the URL, <code>SQLVANTA_PASSWORD</code>, an environment profile, the vault (<code>SQLVANTA_MASTER_PASSWORD</code> or a prompt), or an interactive prompt. They are never printed. Destructive commands ask for confirmation unless you pass <code>--yes</code>.</p>
@@ -490,9 +498,9 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
           <li>Copying tables or a database is not available for Oracle.</li>
           <li>Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.</li>
           <li>MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no types; use JSON to keep them.</li>
-          <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.</li>
+          <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH or HTTP tunnel.</li>
           <li>Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.</li>
-          <li>HTTP proxies and SSH agent forwarding are not supported.</li>
+          <li>HTTP proxies for database connections and SSH agent forwarding are not supported.</li>
           <li>Translations: error messages from SQLvanta's core and from servers are shown in English, text already on screen when the language changes (notices, tab names) keeps the old language, and some counted texts have no separate singular form.</li>
           <li>There is no web or mobile version (the old Flutter client had experimental ones).</li>
         </ul>

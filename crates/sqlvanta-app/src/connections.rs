@@ -11,13 +11,15 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::conn_auth::{self, DeviceSignIn};
+use crate::conn_http;
 use crate::conn_ssh::{self, SshImport};
 use crate::runtime::{self, Task};
 use crate::team::{self, TeamHub, TeamRef};
 use crate::theme;
 
 pub enum ManagerAction {
-    /// Connect to this profile with these secrets (db password, ssh secret).
+    /// Connect to this profile with these secrets (db password, the SSH secret
+    /// or HTTP tunnel key).
     Connect(ConnectionProfile, Option<Zeroizing<String>>, Option<Zeroizing<String>>),
 }
 
@@ -27,6 +29,9 @@ pub struct ConnectionManager {
     draft: ConnectionProfile,
     password: Zeroizing<String>,
     ssh_secret: Zeroizing<String>,
+    /// The HTTP tunnel's key. Never shared through a team file.
+    http_key: Zeroizing<String>,
+    script_saved: conn_http::Saved,
     tab: usize,
     naming: bool,
     naming_open: bool,
@@ -60,6 +65,8 @@ impl Default for ConnectionManager {
             draft: ConnectionProfile::default(),
             password: Zeroizing::new(String::new()),
             ssh_secret: Zeroizing::new(String::new()),
+            http_key: Zeroizing::new(String::new()),
+            script_saved: None,
             tab: 0,
             naming: false,
             naming_open: false,
@@ -101,7 +108,7 @@ impl ConnectionManager {
     /// Show the dialog on one of its tabs (for the screenshot tool).
     pub fn show_tab(&mut self, tab: &str) {
         self.open = true;
-        self.tab = ["server", "ssh", "ssl", "advanced"].iter().position(|t| *t == tab).unwrap_or(0);
+        self.tab = ["server", "ssh", "http", "ssl", "advanced"].iter().position(|t| *t == tab).unwrap_or(0);
     }
 
     pub fn show_new(&mut self) {
@@ -114,6 +121,8 @@ impl ConnectionManager {
         self.draft = ConnectionProfile::default();
         self.password = Zeroizing::new(String::new());
         self.ssh_secret = Zeroizing::new(String::new());
+        self.http_key = Zeroizing::new(String::new());
+        self.script_saved = None;
         self.confirm_delete = false;
         self.naming = false;
         self.naming_open = false;
@@ -136,6 +145,9 @@ impl ConnectionManager {
             Zeroizing::new(vault.and_then(|v| v.get(&p.id.to_string()).ok().flatten()).map(|s| s.to_string()).unwrap_or_default());
         self.ssh_secret =
             Zeroizing::new(vault.and_then(|v| v.get(&format!("{}:ssh", p.id)).ok().flatten()).map(|s| s.to_string()).unwrap_or_default());
+        self.http_key =
+            Zeroizing::new(vault.and_then(|v| v.get(&format!("{}:http", p.id)).ok().flatten()).map(|s| s.to_string()).unwrap_or_default());
+        self.script_saved = None;
         self.draft.load_jump_secrets(p.id, |k| vault.and_then(|v| v.get(k).ok().flatten()));
         self.confirm_delete = false;
         self.naming = false;
@@ -215,7 +227,19 @@ impl ConnectionManager {
                 _ => {}
             }
         }
-        Ok(())
+        self.save_http_key(v, connecting)
+    }
+
+    /// The tunnel key is the person's own, so it is not among [`Self::secrets`].
+    fn save_http_key(&self, v: &mut Vault, connecting: bool) -> Result<(), String> {
+        let key = format!("{}:http", self.draft.id);
+        let mine = Some(self.http_key.trim()).filter(|k| !k.is_empty() && self.draft.http_tunnel.enabled);
+        let connecting = connecting && self.team_ref.is_some();
+        match (team::own_entry(mine, None, self.draft.save_password, connecting), mine) {
+            (team::Own::Set, Some(k)) => v.set(&key, k).map_err(|e| e.to_string()),
+            (team::Own::Remove, _) => v.remove(&key).map_err(|e| e.to_string()),
+            _ => Ok(()),
+        }
     }
 
     /// Keep the person's own parts of the team connection shown. Never writes
@@ -414,9 +438,19 @@ impl ConnectionManager {
         action
     }
 
+    /// The secret of the tunnel the draft uses.
+    fn tunnel_secret(&self) -> &Zeroizing<String> {
+        if self.draft.http_tunnel.enabled {
+            &self.http_key
+        } else {
+            &self.ssh_secret
+        }
+    }
+
     fn connect_action(&self) -> ManagerAction {
         let pw = (self.draft.needs_password() && !self.password.is_empty()).then(|| self.password.clone());
-        let ssh = (!self.ssh_secret.is_empty()).then(|| self.ssh_secret.clone());
+        let secret = self.tunnel_secret();
+        let ssh = (!secret.is_empty()).then(|| secret.clone());
         ManagerAction::Connect(self.draft.clone(), pw, ssh)
     }
 
@@ -425,7 +459,8 @@ impl ConnectionManager {
         self.error = None;
         let p = self.draft.clone();
         let pw = (!self.password.is_empty()).then(|| self.password.to_string());
-        let ssh = (!self.ssh_secret.is_empty()).then(|| self.ssh_secret.to_string());
+        let secret = self.tunnel_secret();
+        let ssh = (!secret.is_empty()).then(|| secret.to_string());
         self.test = runtime::spawn(ctx, async move {
             let r = Session::test_with_ssh(&p, pw.as_deref(), ssh.as_deref()).await.map_err(|e| e.to_string())?;
             Ok(format!(
@@ -674,7 +709,7 @@ impl ConnectionManager {
             // Accepting a new destination is what lets saved passwords go there.
             let own = |key: String| vault.is_some_and(|v| v.get(&key).ok().flatten().is_some());
             let id = self.draft.id;
-            let saved = self.draft.secret_suffixes().iter().any(|s| own(format!("{id}{s}")));
+            let saved = self.draft.secret_suffixes().iter().any(|s| own(format!("{id}{s}"))) || own(format!("{id}:http"));
             let resend = review.new_destination && saved;
             if resend {
                 let note = "The server or SSH host is new: accepting sends your saved passwords there when you connect.";
@@ -731,7 +766,7 @@ impl ConnectionManager {
     fn tabs(&mut self, ui: &mut egui::Ui, height: f32) {
         use crate::widgets::strip::{strip, StripEvent, StripTab};
         let net = self.draft.engine.is_networked();
-        let names: Vec<&str> = if net { vec!["Server", "SSH", "SSL", "Advanced"] } else { vec!["Server", "Advanced"] };
+        let names: Vec<&str> = if net { vec!["Server", "SSH", "HTTP", "SSL", "Advanced"] } else { vec!["Server", "Advanced"] };
         self.tab = self.tab.min(names.len() - 1);
         let list: Vec<StripTab> =
             names.iter().map(|n| StripTab { icon: None, label: n.to_string(), tip: String::new(), closable: false, color: None }).collect();
@@ -749,6 +784,7 @@ impl ConnectionManager {
                 match names[self.tab] {
                     "Server" => self.server_tab(ui, locked),
                     "SSH" => conn_ssh::ui(ui, &mut self.draft, &mut self.ssh_secret, &mut self.ssh_import, locked),
+                    "HTTP" => conn_http::ui(ui, &mut self.draft, &mut self.http_key, &mut self.script_saved, locked),
                     "SSL" => self.ssl_tab(ui, locked),
                     _ => {
                         ui.add_enabled_ui(!locked, |ui| self.advanced_tab(ui));
@@ -976,8 +1012,8 @@ impl ConnectionManager {
             let note = "Without a CA file (or wallet) the host name is checked too.";
             ui.label(RichText::new(note).small().color(theme::muted(ui)));
         }
-        if d.ssh.enabled && !d.engine.is_sql() {
-            let note = "Through an SSH tunnel this driver cannot check the server's host name.";
+        if d.tunnelled() && !d.engine.is_sql() {
+            let note = "Through a tunnel this driver cannot check the server's host name.";
             ui.label(RichText::new(note).small().color(theme::muted(ui)));
         }
     }
@@ -1167,6 +1203,10 @@ impl PasswordPrompt {
             ui.label("Password");
             let r = ui.add(egui::TextEdit::singleline(&mut *self.password).password(true));
             r.request_focus();
+            if p.http_tunnel.enabled {
+                ui.label("HTTP tunnel key");
+                ui.add(egui::TextEdit::singleline(&mut *self.ssh).password(true));
+            }
             if p.ssh.enabled {
                 ui.label(if p.ssh.key_path.is_empty() { "SSH password" } else { "Key passphrase" });
                 ui.add(egui::TextEdit::singleline(&mut *self.ssh).password(true));
