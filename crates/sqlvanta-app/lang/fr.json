@@ -979,7 +979,7 @@
  "Filter…": "Filtrer…",
  "Find": "Rechercher",
  "Find in grid": "Rechercher dans la grille",
- "Find in messages": "Rechercher dans les messages",
+ "Find in messages": "Filtrer les messages",
  "Find next": "Suivant",
  "Find previous": "Précédent",
  "Find redundant indexes": "Rechercher les index redondants",
@@ -2781,7 +2781,7 @@
  "its database file": "son fichier de base",
  "jump host {i}": "hôte de rebond {i}",
  "key patterns": "motifs de clés",
- "leave empty to keep it": "laisser vide pour le conserver",
+ "leave empty to keep it": "vide = inchangé",
  "length": "longueur",
  "made when the script is saved": "créée à l'enregistrement du script",
  "materialized view": "vue matérialisée",
@@ -2911,7 +2911,7 @@
   "one": "{count} ligne{else} en {as_secs_f64} ms",
   "other": "{count} lignes{else} en {as_secs_f64} ms"
  },
- "{count} saved": "{count} enregistré(s)",
+ "{count} saved": "Enregistrées : {count}",
  "{count} selected objects. Connect and pick one database to change them.": "{count} objets sélectionnés. Connectez-vous et choisissez une base pour les modifier.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "{count} instruction(s) sur la cible '{db}' et {count2} sur la source '{db2}' seront exécutées dans une transaction. Action irréversible.",
  "{count} table(s) failed": {

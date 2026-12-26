@@ -2781,7 +2781,7 @@
  "its database file": "su archivo de base de datos",
  "jump host {i}": "host de salto {i}",
  "key patterns": "patrones de claves",
- "leave empty to keep it": "déjalo vacío para conservarla",
+ "leave empty to keep it": "vacío = no cambia",
  "length": "longitud",
  "made when the script is saved": "se crea al guardar el script",
  "materialized view": "vista materializada",
@@ -2911,7 +2911,7 @@
   "one": "{count} fila{else} en {as_secs_f64} ms",
   "other": "{count} filas{else} en {as_secs_f64} ms"
  },
- "{count} saved": "{count} guardado(s)",
+ "{count} saved": "Guardadas: {count}",
  "{count} selected objects. Connect and pick one database to change them.": "{count} objetos seleccionados. Conecta y elige una base de datos para cambiarlos.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "Se ejecutarán en una transacción {count} sentencia(s) en el destino '{db}' y {count2} en el origen '{db2}'. Esto no se puede deshacer.",
  "{count} table(s) failed": {

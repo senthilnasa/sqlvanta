@@ -772,14 +772,18 @@ fn account_fields(ui: &mut egui::Ui, s: &Server, f: &mut Form, id: Uuid, new: bo
         if s.has_plugins() {
             ui.label(tr("Authentication plugin"));
             let shown = if f.settings.plugin.is_empty() { tr("(server default)") } else { &f.settings.plugin };
-            egui::ComboBox::from_id_salt((id, "plugin", new)).selected_text(shown).width(ui.available_width().min(220.0)).truncate().show_ui(ui, |ui| {
-                if new {
-                    ui.selectable_value(&mut f.settings.plugin, String::new(), tr("(server default)"));
-                }
-                for p in &s.plugins {
-                    ui.selectable_value(&mut f.settings.plugin, p.clone(), p);
-                }
-            });
+            egui::ComboBox::from_id_salt((id, "plugin", new))
+                .selected_text(shown)
+                .width(ui.available_width().min(220.0))
+                .truncate()
+                .show_ui(ui, |ui| {
+                    if new {
+                        ui.selectable_value(&mut f.settings.plugin, String::new(), tr("(server default)"));
+                    }
+                    for p in &s.plugins {
+                        ui.selectable_value(&mut f.settings.plugin, p.clone(), p);
+                    }
+                });
             ui.end_row();
         }
         let limit = |ui: &mut egui::Ui, label: &str, v: &mut u64| {

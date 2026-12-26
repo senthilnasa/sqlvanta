@@ -361,7 +361,7 @@ fn tile(ui: &mut egui::Ui, m: &Metric, width: f32) {
             // The value goes below a name that leaves it no room.
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(crate::i18n::tr_or(&m.name)).small().color(theme::muted(ui)));
-                ui.label(RichText::new(m.display()).size(20.0).strong());
+                ui.add(egui::Label::new(RichText::new(m.display()).size(20.0).strong()).extend());
             });
         });
 }
