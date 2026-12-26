@@ -141,9 +141,13 @@ impl ServerUsers {
                 if !p.owned_schemas.is_empty() || !p.owned_roles.is_empty() || !p.owned_objects.is_empty() {
                     warnings.push(tr("What it owns is handed to dbo first.").to_string());
                 }
-                let kind = if p.role { "role" } else { "user" };
+                let title = if p.role {
+                    tr!("Delete role {name} in {db}? This cannot be undone.", name = p.name, db = p.db)
+                } else {
+                    tr!("Delete user {name} in {db}? This cannot be undone.", name = p.name, db = p.db)
+                };
                 self.pending = Some(delete_pending(
-                    tr!("Delete {kind} {name} in {db}? This cannot be undone.", kind = kind, name = p.name, db = p.db),
+                    title,
                     warnings,
                     ms::drop_principal(p),
                     if p.role { tr("Delete role") } else { tr("Delete user") },
@@ -352,7 +356,7 @@ impl ServerUsers {
         if let Some(mut d) = self.dialog.take() {
             let (mut keep, mut submit) = (true, false);
             let error = self.dialog_error.clone();
-            let noun = self.noun().to_lowercase();
+            let noun = crate::i18n::lower(self.noun());
             egui::Modal::new(egui::Id::unique(self.id).with("dialog")).show(egui_ctx, |ui| {
                 ui.set_width(460.0);
                 let max = ui.ctx().content_rect().height() - 190.0;
@@ -387,7 +391,11 @@ impl ServerUsers {
                         }
                     }
                     Dialog::DropOracle { state, owned, cascade } => {
-                        ui.heading(tr!("Delete {user} {name}", user = if state.role { "role" } else { "user" }, name = state.name));
+                        ui.heading(if state.role {
+                            tr!("Delete role {name}", name = state.name)
+                        } else {
+                            tr!("Delete user {name}", name = state.name)
+                        });
                         egui::ScrollArea::vertical().max_height(max).show(ui, |ui| Self::oracle_delete_body(ui, state, owned, cascade));
                     }
                     Dialog::Discard(who) => {

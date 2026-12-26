@@ -921,7 +921,7 @@ impl ImportTab {
                     Ok(d) => {
                         self.odbc.dsns = d
                             .into_iter()
-                            .map(|d| (d.name, format!("{}, {}", d.driver, if d.system { "system" } else { "user" })))
+                            .map(|d| (d.name, format!("{}, {}", d.driver, if d.system { tr("system") } else { tr("user") })))
                             .collect();
                     }
                     Err(e) => self.error = Some(e.to_string()),

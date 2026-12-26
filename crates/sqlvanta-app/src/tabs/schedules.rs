@@ -294,11 +294,15 @@ impl Editor {
                 match engine {
                     // Only MySQL tells user data and the `mysql` database apart.
                     Some(EngineKind::Postgres | EngineKind::SqlServer | EngineKind::Sqlite) => {
-                        let all = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
+                        let all = if engine == Some(EngineKind::Postgres) {
+                            tr("All schemas, including new ones")
+                        } else {
+                            tr("All databases, including new ones")
+                        };
                         if t.databases == DbSelect::All {
                             t.databases = DbSelect::AllUser;
                         }
-                        ui.radio_value(&mut t.databases, DbSelect::AllUser, tr!("All {all}, including new ones", all = all));
+                        ui.radio_value(&mut t.databases, DbSelect::AllUser, all);
                     }
                     _ => {
                         ui.radio_value(&mut t.databases, DbSelect::AllUser, tr("All user data (without mysql), including new databases"));
@@ -306,8 +310,8 @@ impl Editor {
                     }
                 }
                 let named = matches!(t.databases, DbSelect::Named(_));
-                let what = if engine == Some(EngineKind::Postgres) { "schemas" } else { "databases" };
-                if ui.radio(named, tr!("Selected {what}", what = what)).clicked() && !named {
+                let label = if engine == Some(EngineKind::Postgres) { tr("Selected schemas") } else { tr("Selected databases") };
+                if ui.radio(named, label).clicked() && !named {
                     t.databases = DbSelect::Named(comma_list(&self.databases_text));
                 }
                 if let DbSelect::Named(list) = &mut t.databases {
@@ -397,8 +401,11 @@ impl Editor {
                     }
                 }
                 None => {
-                    let one = if server.is_some_and(|s| s.session.kind() == EngineKind::Postgres) { "schema" } else { "database" };
-                    let text = tr!("All objects. To choose some, pick one {one} of a connected server.", one = one);
+                    let text = if server.is_some_and(|s| s.session.kind() == EngineKind::Postgres) {
+                        tr("All objects. To choose some, pick one schema of a connected server.")
+                    } else {
+                        tr("All objects. To choose some, pick one database of a connected server.")
+                    };
                     ui.label(RichText::new(text).color(theme::muted(ui)));
                 }
             },

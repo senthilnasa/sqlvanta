@@ -821,7 +821,7 @@ impl Explorer {
         let scope = scope_of(&self.selected);
         let what = match &scope {
             (_, None) => tr("Filter databases").to_string(),
-            (db, Some(k)) => tr!("Filter {plural} in {db}", plural = crate::i18n::tr_or(k.plural()).to_lowercase(), db = db),
+            (db, Some(k)) => tr!("Filter {plural} in {db}", plural = crate::i18n::lower(crate::i18n::tr_or(k.plural())), db = db),
         };
         ui.add(egui::Label::new(RichText::new(what).small()).truncate());
         let mut f = self.filters.get(&scope).cloned().unwrap_or_default();

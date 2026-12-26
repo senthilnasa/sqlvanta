@@ -532,7 +532,7 @@ impl MySqlUsers {
             Node::Database(d) => tr!("database {d}", d = d),
             Node::Table(d, t) => tr!("table {d}.{t}", d = d, t = t),
             Node::Column(d, t, c) => tr!("column {d}.{t}.{c}", d = d, t = t, c = c),
-            Node::Routine(d, n, p) => format!("{} {d}.{n}", if *p { "procedure" } else { "function" }),
+            Node::Routine(d, n, p) => format!("{} {d}.{n}", if *p { tr("procedure") } else { tr("function") }),
         };
         let mut list = um::privileges(&s, &o);
         // Privileges held that the list does not know are shown too.

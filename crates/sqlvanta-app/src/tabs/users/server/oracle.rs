@@ -232,12 +232,15 @@ impl ServerUsers {
         }
         let cascade = cascade && !owned.is_empty();
         let statements = ora::drop_principal(state, cascade).map_err(|e| e.to_string())?;
-        let kind = if state.role { "role" } else { "user" };
         let warnings = match cascade {
             true => vec![tr!("Everything in the schema {name} is deleted with its data.", name = state.name)],
             false => Vec::new(),
         };
-        let title = tr!("Delete {kind} {name}? This cannot be undone.", kind = kind, name = state.name);
+        let title = if state.role {
+            tr!("Delete role {name}? This cannot be undone.", name = state.name)
+        } else {
+            tr!("Delete user {name}? This cannot be undone.", name = state.name)
+        };
         Ok(delete_pending(title, warnings, statements, if state.role { tr("Delete role") } else { tr("Delete user") }, &state.name))
     }
 

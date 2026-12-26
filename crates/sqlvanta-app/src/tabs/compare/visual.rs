@@ -120,7 +120,7 @@ impl Default for VisualPane {
 /// What the arrows mean for a row, as shown in the grid.
 fn action_label(d: Option<Direction>) -> &'static str {
     match d {
-        None => "skip",
+        None => tr("skip"),
         Some(Direction::ToTarget) => tr("-> target"),
         Some(Direction::ToSource) => tr("<- source"),
     }

@@ -7,7 +7,7 @@ mod dialogs;
 mod oracle;
 mod panes;
 
-use crate::i18n::tr;
+use crate::i18n::{mark, tr};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::Hash;
@@ -350,22 +350,22 @@ async fn lists(c: &mut sqlvanta_core::engine::Connection, engine: &Engine, scope
     match engine {
         Engine::Pg(_) => {
             out.roles = pg::list_roles(c).await?;
-            out.entries.push(Entry { who: Who::Role { name: pg::PUBLIC.into(), public: true }, note: "everyone" });
+            out.entries.push(Entry { who: Who::Role { name: pg::PUBLIC.into(), public: true }, note: mark("everyone") });
             out.entries.extend(
-                out.roles
-                    .iter()
-                    .filter(|r| !r.builtin)
-                    .map(|r| Entry { who: Who::Role { name: r.name.clone(), public: false }, note: if r.login { "" } else { "group" } }),
+                out.roles.iter().filter(|r| !r.builtin).map(|r| Entry {
+                    who: Who::Role { name: r.name.clone(), public: false },
+                    note: if r.login { "" } else { mark("group") },
+                }),
             );
         }
         Engine::Ora(_) => {
             out.oracle = ora::list(c).await?;
-            out.entries.push(Entry { who: Who::Role { name: ora::PUBLIC.into(), public: true }, note: "everyone" });
+            out.entries.push(Entry { who: Who::Role { name: ora::PUBLIC.into(), public: true }, note: mark("everyone") });
             out.entries.extend(
-                out.oracle
-                    .iter()
-                    .filter(|p| !p.builtin)
-                    .map(|p| Entry { who: Who::Role { name: p.name.clone(), public: false }, note: if p.role { "role" } else { "" } }),
+                out.oracle.iter().filter(|p| !p.builtin).map(|p| Entry {
+                    who: Who::Role { name: p.name.clone(), public: false },
+                    note: if p.role { mark("role") } else { "" },
+                }),
             );
         }
         Engine::Ms(s) => {
@@ -374,13 +374,15 @@ async fn lists(c: &mut sqlvanta_core::engine::Connection, engine: &Engine, scope
             }
             match scope {
                 None => out.entries.extend(
-                    out.logins.iter().map(|l| Entry { who: Who::Login(l.name.clone()), note: if l.disabled { "disabled" } else { "" } }),
+                    out.logins
+                        .iter()
+                        .map(|l| Entry { who: Who::Login(l.name.clone()), note: if l.disabled { mark("disabled") } else { "" } }),
                 ),
                 Some(db) => out.entries.extend(ms::list_principals(c, s, db).await?.into_iter().map(|p| Entry {
                     who: Who::Principal { db: db.to_string(), name: p.name },
                     note: match (p.orphaned, p.role) {
-                        (true, _) => "orphaned",
-                        (_, true) => "role",
+                        (true, _) => mark("orphaned"),
+                        (_, true) => mark("role"),
                         _ => "",
                     },
                 })),
@@ -756,7 +758,7 @@ impl ServerUsers {
                     }
                     let mut row = line(0, Node::On(on.clone()), db, Icon::Database);
                     if current {
-                        row.note = "connected".into();
+                        row.note = tr("connected").into();
                         row.open = Some(self.expanded.contains(&on));
                     }
                     out.push(row);
@@ -947,7 +949,7 @@ impl ServerUsers {
     fn entry_text(&self, e: &Entry) -> String {
         match e.note {
             "" => e.who.name().to_string(),
-            note => format!("{}  ({note})", e.who.name()),
+            note => format!("{}  ({})", e.who.name(), crate::i18n::tr_or(note)),
         }
     }
 

@@ -117,6 +117,16 @@ pub const fn mark(en: &'static str) -> &'static str {
     en
 }
 
+/// A noun used inside a sentence: lower case, except in German, which keeps
+/// the capital.
+pub fn lower(noun: &str) -> String {
+    if LANGUAGES[current()].code == "de" {
+        noun.to_string()
+    } else {
+        noun.to_lowercase()
+    }
+}
+
 /// Put values into the `{name}` places of a text. Unknown names stay.
 pub fn fill(text: &str, values: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(text.len() + 16);

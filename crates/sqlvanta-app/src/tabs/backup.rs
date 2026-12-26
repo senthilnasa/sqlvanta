@@ -230,14 +230,14 @@ pub fn options_ui(ui: &mut egui::Ui, o: &mut DumpOptions, engine: Option<EngineK
         });
     });
     if !sqlite && !oracle {
-        let (label, what) =
-            if postgres { (tr("Include \"DROP SCHEMA\""), "schema") } else { (tr("Include \"DROP DATABASE\""), "database") };
+        let (label, warning) = if postgres {
+            (tr("Include \"DROP SCHEMA\""), tr("Running the script deletes the whole schema first, with everything in it."))
+        } else {
+            (tr("Include \"DROP DATABASE\""), tr("Running the script deletes the whole database first, with everything in it."))
+        };
         ui.checkbox(&mut o.drop_database, label);
         if o.drop_database {
-            ui.colored_label(
-                theme::danger(),
-                tr!("Running the script deletes the whole {what} first, with everything in it.", what = what),
-            );
+            ui.colored_label(theme::danger(), warning);
         }
     }
 
@@ -605,8 +605,7 @@ impl BackupTab {
 
         let options = self.build_options();
         let problem = if options.databases.is_empty() {
-            let what = noun(self.kind());
-            Some(tr!("Select at least one {what}", what = what))
+            Some(if schemas(self.kind()) { tr("Select at least one schema") } else { tr("Select at least one database") }.to_string())
         } else if options.objects.as_ref().is_some_and(Vec::is_empty) {
             Some(tr("Select at least one object").to_string())
         } else {
@@ -718,18 +717,21 @@ impl BackupTab {
                 });
                 ui.end_row();
                 let kind = self.server.session.kind();
-                let what = noun(kind);
-                ui.label(tr!("Target {what}", what = what));
+                let (target, new, name) = if schemas(kind) {
+                    (tr("Target schema"), tr("New schema…"), tr("schema name"))
+                } else {
+                    (tr("Target database"), tr("New database…"), tr("database name"))
+                };
+                ui.label(target);
                 ui.horizontal(|ui| {
                     if kind == EngineKind::Sqlite {
                         ui.label(tr("The database file of this connection"));
                         return;
                     }
-                    let new = tr!("New {what}…", what = what);
                     let text = match &self.restore_target {
                         RestoreTarget::FromFile => tr("As named in the file").to_string(),
                         RestoreTarget::Existing(d) => d.clone(),
-                        RestoreTarget::New => new.clone(),
+                        RestoreTarget::New => new.to_string(),
                     };
                     egui::ComboBox::from_id_salt("rs_target").selected_text(text).show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.restore_target, RestoreTarget::FromFile, tr("As named in the file"));
@@ -738,13 +740,11 @@ impl BackupTab {
                         }
                         // A new Oracle schema is a new user: the user manager makes it.
                         if kind != EngineKind::Oracle {
-                            ui.selectable_value(&mut self.restore_target, RestoreTarget::New, &new);
+                            ui.selectable_value(&mut self.restore_target, RestoreTarget::New, new);
                         }
                     });
                     if self.restore_target == RestoreTarget::New {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_db).hint_text(tr!("{what} name", what = what)).desired_width(160.0),
-                        );
+                        ui.add(egui::TextEdit::singleline(&mut self.new_db).hint_text(name).desired_width(160.0));
                     }
                 });
                 ui.end_row();
@@ -850,9 +850,11 @@ impl BackupTab {
             let what = noun(self.kind());
             let target = match &self.restore_target {
                 _ if self.kind() == EngineKind::Sqlite => tr("its database file").to_string(),
-                RestoreTarget::FromFile => tr!("the {what}s named in the file", what = what),
+                RestoreTarget::FromFile if schemas(self.kind()) => tr("the schemas named in the file").to_string(),
+                RestoreTarget::FromFile => tr("the databases named in the file").to_string(),
                 RestoreTarget::Existing(d) => format!("{what} '{d}'"),
-                RestoreTarget::New => tr!("the new {what} '{new_db}'", what = what, new_db = self.new_db.trim()),
+                RestoreTarget::New if schemas(self.kind()) => tr!("the new schema '{name}'", name = self.new_db.trim()),
+                RestoreTarget::New => tr!("the new database '{name}'", name = self.new_db.trim()),
             };
             let mut decision = None;
             egui::Modal::new(egui::Id::unique("rs_confirm")).show(ui.ctx(), |ui| {
@@ -967,9 +969,9 @@ fn schemas(kind: EngineKind) -> bool {
 
 fn noun(kind: EngineKind) -> &'static str {
     if schemas(kind) {
-        "schema"
+        tr("schema")
     } else {
-        "database"
+        tr("database")
     }
 }
 

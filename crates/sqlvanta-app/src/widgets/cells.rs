@@ -195,7 +195,7 @@ fn choice_ui(
     }
     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
         for (i, v) in values.iter().enumerate() {
-            let shown = if v.is_empty() { "(empty)" } else { v };
+            let shown = if v.is_empty() { tr("(empty)") } else { v };
             let r = if multi {
                 let mut on = picked.contains(&i);
                 let text = if i == *cursor { RichText::new(shown).strong() } else { RichText::new(shown) };

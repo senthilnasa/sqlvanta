@@ -7,7 +7,7 @@ Form of address: Spanish informal (tú), French vous, German Sie, Portuguese (Br
 (-ங்கள் / -வும்). Buttons and menu items use the usual short form of the platform (infinitive in es, fr, de and pt-BR).
 
 Not translated: SQL keywords, engine and product names, object names, server messages, logs, key names in shortcuts
-(German writes Strg, Umschalt, Entf).
+(shortcuts read as in the menus: Ctrl, Shift, Del).
 
 | English | es | fr | de | pt-BR | hi | ta |
 |---|---|---|---|---|---|---|

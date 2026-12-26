@@ -1295,7 +1295,7 @@ impl Dialog for OptimizerDialog {
                         ui.add_enabled(differs, egui::Checkbox::new(on, p.column.as_str()));
                         ui.label(&p.current);
                         ui.label(if p.proposed == p.current { RichText::new("-") } else { RichText::new(&p.proposed).strong() });
-                        ui.label(if p.not_null { "NOT NULL possible" } else { "" });
+                        ui.label(if p.not_null { tr("NOT NULL possible") } else { "" });
                         ui.label(p.distinct.to_string());
                         ui.end_row();
                     }

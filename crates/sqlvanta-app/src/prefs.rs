@@ -54,11 +54,13 @@ impl Security {
                 egui::DragValue::new(&mut s.auto_lock_minutes)
                     .range(0..=1440)
                     .custom_formatter(|v, _| match v as u32 {
-                        0 => "never".into(),
+                        0 => tr("never").into(),
                         1 => tr("1 minute").into(),
                         n => tr!("{n} minutes", n = n),
                     })
-                    .custom_parser(|t| t.split_whitespace().next().and_then(|t| if t == "never" { Some(0.0) } else { t.parse().ok() })),
+                    .custom_parser(|t| {
+                        t.split_whitespace().next().and_then(|t| if t == "never" || t == tr("never") { Some(0.0) } else { t.parse().ok() })
+                    }),
             )
             .on_hover_text(tr("Disconnects and asks for the master password again. Drag the number or click it to type; 0 turns it off."));
             ui.end_row();
@@ -221,7 +223,7 @@ fn fonts(ui: &mut Ui, s: &mut Settings) {
                 if ui.add(egui::DragValue::new(&mut size).range(8.0..=32.0).suffix(tr(" pt"))).changed() {
                     font.size = size;
                 }
-                if ui.add_enabled(font.size > 0.0, egui::Button::new("general")).clicked() {
+                if ui.add_enabled(font.size > 0.0, egui::Button::new(tr("general"))).clicked() {
                     font.size = 0.0;
                 }
             });
@@ -230,7 +232,7 @@ fn fonts(ui: &mut Ui, s: &mut Settings) {
     });
     ui.add_space(8.0);
     let dark = ui.visuals().dark_mode;
-    ui.label(RichText::new(tr!("Editor colours of the {light} theme", light = if dark { "dark" } else { "light" })).strong());
+    ui.label(RichText::new(if dark { tr("Editor colours of the dark theme") } else { tr("Editor colours of the light theme") }).strong());
     let colors = if dark { &mut s.dark_colors } else { &mut s.light_colors };
     egui::Grid::new("prefs-colors").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
         for (i, (name, label)) in theme::COLOR_NAMES.map(|(name, label)| (name, tr(label))).into_iter().enumerate() {
