@@ -1861,7 +1861,10 @@ impl SqlVantaApp {
                     if narrow && t.is_empty() {
                         return;
                     }
-                    ui.add_sized([w, 16.0], egui::Label::new(t).truncate());
+                    // Wider where a translation needs it.
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let text = ui.painter().layout_no_wrap(t.clone(), font, egui::Color32::WHITE);
+                    ui.add_sized([w.max(text.size().x.ceil()), 16.0], egui::Label::new(t).truncate());
                     ui.separator();
                 };
                 seg(tr!("Connections: {count}", count = self.servers.len()), 105.0);

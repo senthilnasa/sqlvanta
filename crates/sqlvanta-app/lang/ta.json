@@ -782,7 +782,7 @@
  "Filter roles": "பங்குகளை வடிகட்டு",
  "Filter tables": "அட்டவணைகளை வடிகட்டு",
  "Filter these rows": "இவ்வரிசைகளை வடிகட்டு",
- "Filter {plural} in {db}": "{db} இல் {plural} ஐ வடிகட்டு",
+ "Filter {plural} in {db}": "{db} இல் {plural} வடிகட்டு",
  "Filter: {tr}\nClick to change, right-click to reset": "வடிப்பான்: {tr}\nமாற்றச் சொடுக்கவும், மீட்டமைக்க வலச்சொடுக்கு",
  "Filter…": "வடிகட்டு…",
  "Find": "கண்டுபிடி",

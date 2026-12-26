@@ -596,7 +596,10 @@ impl BackupTab {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(tr("Export to file"));
-                ui.add(egui::TextEdit::singleline(&mut self.out_path).desired_width((ui.available_width() - 90.0).max(120.0)));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.out_path)
+                        .desired_width((ui.available_width() - theme::button_room(ui, tr("Browse…"), 90.0)).max(120.0)),
+                );
                 if ui.button(tr("Browse…")).clicked() {
                     self.browse();
                 }

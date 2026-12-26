@@ -132,6 +132,15 @@ pub fn execute_f5() -> bool {
     EXECUTE_F5.load(Ordering::Relaxed)
 }
 
+/// Width to leave beside a text field for the button after it: `least`, or
+/// more when a translation is longer.
+pub fn button_room(ui: &egui::Ui, text: &str, least: f32) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(text.to_string(), font, egui::Color32::WHITE);
+    let spacing = ui.spacing();
+    (text.size().x + 2.0 * spacing.button_padding.x + 2.0 * spacing.item_spacing.x).max(least)
+}
+
 /// Font of an area; `general` is the size when the area has none of its own.
 pub fn font(area: Area, general: f32) -> FontId {
     let own = CUSTOM.read().unwrap().sizes[area as usize];

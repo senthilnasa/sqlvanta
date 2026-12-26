@@ -247,7 +247,9 @@ impl SnippetsTab {
     fn list_ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, engine: Option<EngineKind>) {
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.search).hint_text(tr("Search snippets")).desired_width(ui.available_width() - 70.0),
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(tr("Search snippets"))
+                    .desired_width(ui.available_width() - theme::button_room(ui, tr("➕ New"), 70.0)),
             );
             if ui.button(tr("➕ New")).clicked() {
                 self.selected = None;
