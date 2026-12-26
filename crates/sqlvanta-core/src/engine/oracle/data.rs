@@ -56,6 +56,12 @@ pub(crate) fn select_expr(c: &ColumnInfo) -> String {
         "XMLTYPE" => format!("CASE WHEN {q} IS NOT NULL THEN XMLSERIALIZE(CONTENT {q} AS CLOB) END AS {n}"),
         "BOOLEAN" => format!("CASE WHEN {q} THEN 'TRUE' WHEN NOT {q} THEN 'FALSE' END AS {n}"),
         "BFILE" => format!("CASE WHEN {q} IS NOT NULL THEN '(BFILE)' END AS {n}"),
+        // As the server writes them. The driver loses a region's name and fails
+        // when its time zone files are not the server's (ORA-01805); a local
+        // time it gives an offset that cannot be written back.
+        _ if t.starts_with("TIMESTAMP") && t.ends_with("TIME ZONE") => {
+            format!("TO_CHAR({q}) AS {n}")
+        }
         _ if is_builtin(t) => q,
         // Object types, collections, spatial data.
         _ => format!("CASE WHEN {q} IS NOT NULL THEN '({})' END AS {n}", t.replace('\'', "''")),
