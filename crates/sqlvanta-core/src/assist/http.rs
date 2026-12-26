@@ -227,6 +227,13 @@ async fn tunnel<S: AsyncRead + AsyncWrite + Unpin>(io: &mut S, url: &Url, proxy:
     let status = text.lines().next().unwrap_or_default();
     match status.split_whitespace().nth(1) {
         Some(code) if code.starts_with('2') => Ok(()),
+        Some("407") => {
+            let hint = if proxy.auth.is_some() { "did not accept its user name and password" } else { "wants a user name and password" };
+            Err(AssistError::Invalid(format!(
+                "The proxy {}:{} {hint}. Set HTTPS_PROXY to http://user:password@host:port.",
+                proxy.host, proxy.port
+            )))
+        }
         _ => Err(through(format!("it answered \"{}\"", status.chars().take(100).collect::<String>()))),
     }
 }
@@ -510,6 +517,7 @@ mod tests {
             theirs.write_all(answer.as_bytes()).await.unwrap();
             let got = tunnel(&mut ours, &api, &proxy).await;
             assert_eq!(got.is_ok(), ok, "{got:?}");
+            assert!(ok || got.unwrap_err().to_string().contains("did not accept its user name and password"));
             let mut asked = [0u8; 1024];
             let n = theirs.read(&mut asked).await.unwrap();
             let asked = String::from_utf8_lossy(&asked[..n]);
