@@ -20,8 +20,19 @@ use crate::icons::{self, Icon};
 use crate::runtime::{self, Task};
 use crate::theme;
 
-/// Room the paging controls, refresh and filter need in the toolbar.
-const PAGING_WIDTH: f32 = 390.0;
+/// Room the paging controls, refresh and filter need in the toolbar, besides
+/// their words.
+const PAGING_WIDTH: f32 = 225.0;
+
+/// Width of the words of the paging controls in the language on screen.
+fn paging_words(ui: &egui::Ui) -> f32 {
+    [tr("Limit rows"), tr("First row"), tr("# of rows")]
+        .into_iter()
+        .map(|t| {
+            egui::WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x
+        })
+        .sum()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum ViewMode {
@@ -563,7 +574,7 @@ impl DataView {
                 if let Some(p) = o.paging {
                     let shown = rs.rows.len() as u64;
                     // In a narrow window the controls would cover the buttons.
-                    if ui.available_width() >= PAGING_WIDTH {
+                    if ui.available_width() >= PAGING_WIDTH + paging_words(ui) {
                         self.paging(ui, p, o, shown, acts);
                     } else {
                         let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
