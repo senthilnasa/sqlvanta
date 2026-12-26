@@ -172,4 +172,20 @@ fn values_and_plural_forms() {
     assert_eq!(code_for("pt-PT"), "pt-BR");
     assert_eq!(code_for("C"), "en");
     assert_eq!(code_for("ja-JP"), "en");
+    assert_eq!(code_for("es-419"), "es");
+    assert_eq!(code_for("fr_CA.UTF-8@euro"), "fr");
+    assert_eq!(code_for("hi-IN"), "hi");
+    assert_eq!(code_for("ta_LK"), "ta");
+    assert_eq!(code_for("POSIX"), "en");
+    assert_eq!(code_for(""), "en");
+}
+
+/// Asks this computer; `--nocapture` shows the answer.
+#[test]
+fn system_language() {
+    let locale = system_locale();
+    println!("system locale {locale:?}, language {}", system());
+    // Elsewhere a bare environment has none.
+    #[cfg(windows)]
+    assert!(locale.is_some_and(|l| l.len() >= 2));
 }
