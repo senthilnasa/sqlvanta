@@ -299,7 +299,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
           <li><strong>Backup</strong> to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle. <strong>Restore</strong> with progress and a report of failed statements.</li>
           <li><strong>Scheduled jobs</strong> — backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows); in the app, through Windows Task Scheduler, or with <code>sqlvanta-cli job run</code>.</li>
           <li><strong>SQLite</strong> — online file backup and restore.</li>
-          <li><strong>Copy tables or a database</strong> — to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server and SQLite.</li>
+          <li><strong>Copy tables or a database</strong> — to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server, SQLite and Oracle (into an existing schema).</li>
           <li><strong>Table diagnostics</strong> — check, analyze, optimize, vacuum or rebuild, as the engine has them, on every SQL engine.</li>
           <li><strong>Schema synchronization</strong>, <strong>data synchronization</strong> and <strong>visual data compare</strong> between servers of the same type.</li>
         </ul>
@@ -485,7 +485,7 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
           <li>Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.</li>
           <li>Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.</li>
           <li>SQL Server results are paged for a single SELECT with its own ORDER BY.</li>
-          <li>Copying tables or a database is not available for Oracle.</li>
+          <li>Copying on Oracle: the target schema (a user) has to exist. Oracle commits each definition, so a copy that stops leaves what it created, and says what. Grants are not copied. Code that names the source schema in its text keeps using it, and is listed. Into another user's schema the <code>CREATE ANY</code> and <code>INSERT ANY TABLE</code> privileges are needed, and reading another user's schema needs <code>SELECT_CATALOG_ROLE</code>.</li>
           <li>Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.</li>
           <li>MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no types; use JSON to keep them.</li>
           <li>Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.</li>
