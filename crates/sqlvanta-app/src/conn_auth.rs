@@ -151,7 +151,7 @@ pub fn footer(ui: &mut egui::Ui, d: &ConnectionProfile, device: &mut DeviceSignI
     if auth == AuthKind::EntraDevice {
         device.ui(ui, d);
     }
-    if (auth.is_token() || auth == AuthKind::Ldap) && !d.ssl_mode.verifies() && !d.on_this_computer() && !d.ssh.enabled {
+    if (auth.is_token() || auth == AuthKind::Ldap) && !d.ssl_mode.verifies() && !d.on_this_computer() && !d.tunnelled() {
         let note = "This sign-in needs a checked certificate: choose a Verify mode on the SSL page.";
         ui.label(RichText::new(note).small().color(theme::warning()));
     }
