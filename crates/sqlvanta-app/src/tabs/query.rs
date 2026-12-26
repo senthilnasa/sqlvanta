@@ -403,6 +403,12 @@ impl QueryTab {
         }
     }
 
+    /// Take the keyboard when first shown, with the cursor after the text.
+    pub fn ready(mut self) -> Self {
+        self.editor.set_cursor(self.sql.len());
+        self
+    }
+
     pub fn with_file(mut self, path: PathBuf, bytes: &[u8]) -> Self {
         let (sql, encoding) = decode(bytes);
         self.encoding = encoding;

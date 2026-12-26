@@ -111,7 +111,7 @@ impl Workspace {
         let db = database
             .or_else(|| self.explorer.selected.database().map(str::to_string))
             .or_else(|| Some(s.session.start_database()).filter(|d| !d.is_empty()));
-        self.add(Box::new(QueryTab::new(s, db, sql, self.counter)));
+        self.add(Box::new(QueryTab::new(s, db, sql, self.counter).ready()));
     }
 
     /// Whether closing the workspace would lose something worth asking about.
