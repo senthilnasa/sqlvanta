@@ -136,15 +136,18 @@ impl CopyTab {
             return Some(format!("{} is a read-only connection", target.name));
         }
         let db = self.target_db.trim();
+        let oracle = self.source.session.kind() == EngineKind::Oracle;
         if db.is_empty() {
-            return Some("Type or pick the target database".into());
+            return Some(format!("Type or pick the target {}", if oracle { "schema" } else { "database" }));
         }
         let same_name = match self.source.session.kind() {
             EngineKind::Postgres => db == self.database,
+            // As the copy reads it: the exact name, or the unquoted one.
+            EngineKind::Oracle => db == self.database || (!self.target_dbs.iter().any(|d| d == db) && db.to_uppercase() == self.database),
             _ => db.eq_ignore_ascii_case(&self.database),
         };
         if target.id == self.source.id && same_name {
-            return Some("Source and target are the same database".into());
+            return Some(format!("Source and target are the same {}", if oracle { "schema" } else { "database" }));
         }
         if self.tree.selection().is_some_and(|s| s.is_empty()) {
             return Some("Select at least one object".into());
@@ -153,11 +156,13 @@ impl CopyTab {
     }
 
     fn target_ui(&mut self, ui: &mut egui::Ui, servers: &HashMap<Uuid, ServerHandle>) {
-        ui.label(RichText::new("Copy to host / database").strong());
         let kind = self.source.session.kind();
+        let heading = if kind == EngineKind::Oracle { "Copy to host / schema" } else { "Copy to host / database" };
+        ui.label(RichText::new(heading).strong());
         let mut names: Vec<&ServerHandle> = servers.values().filter(|s| s.session.kind() == kind).collect();
         names.sort_by_key(|s| s.name.to_lowercase());
         let current = self.target.and_then(|t| servers.get(&t)).map(|s| s.name.clone()).unwrap_or_else(|| "Choose…".into());
+        let oracle = kind == EngineKind::Oracle;
         egui::Grid::new("copy_target").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label("Connection");
             egui::ComboBox::from_id_salt("copy_conn").width(240.0).selected_text(current).show_ui(ui, |ui| {
@@ -166,13 +171,17 @@ impl CopyTab {
                 }
             });
             ui.end_row();
-            ui.label("Database");
+            ui.label(if oracle { "Schema" } else { "Database" });
             ui.horizontal(|ui| {
                 if kind == EngineKind::Sqlite {
                     ui.label("main (the database file of the connection)");
                     return;
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.target_db).desired_width(212.0).hint_text("new or existing"));
+                ui.add(egui::TextEdit::singleline(&mut self.target_db).desired_width(212.0).hint_text(if oracle {
+                    "existing schema"
+                } else {
+                    "new or existing"
+                }));
                 egui::ComboBox::from_id_salt("copy_db").width(20.0).selected_text("").show_ui(ui, |ui| {
                     for d in &self.target_dbs {
                         ui.selectable_value(&mut self.target_db, d.clone(), d);
@@ -192,11 +201,20 @@ impl CopyTab {
         ui.add_space(4.0);
         ui.checkbox(&mut o.drop_if_exists, "Drop if exists in target");
         ui.checkbox(&mut o.triggers, "Copy associated triggers");
-        if kind == EngineKind::MySql {
-            ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
-            ui.checkbox(&mut o.abort_on_error, "Abort on error");
-        } else {
-            ui.checkbox(&mut o.abort_on_error, "Abort on error and change nothing");
+        match kind {
+            EngineKind::MySql => {
+                ui.checkbox(&mut o.strip_definer, "Ignore DEFINER");
+                ui.checkbox(&mut o.abort_on_error, "Abort on error");
+            }
+            EngineKind::Oracle => {
+                ui.checkbox(&mut o.abort_on_error, "Abort on error");
+                let note = "Oracle commits each definition: a run that stops leaves what it has created. Grants are not copied.";
+                ui.label(RichText::new(note).small().color(theme::muted(ui)));
+                return;
+            }
+            _ => {
+                ui.checkbox(&mut o.abort_on_error, "Abort on error and change nothing");
+            }
         }
         ui.horizontal(|ui| {
             ui.label("Bulk insert size");
@@ -291,8 +309,9 @@ impl TabView for CopyTab {
         self.poll(ctx, &egui_ctx);
         let busy = self.run.is_some();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.heading("Copy database to different host / database");
-            ui.label(format!("Source: {} · database {}", self.source.name, self.database));
+            let what = if self.source.session.kind() == EngineKind::Oracle { "schema" } else { "database" };
+            ui.heading(format!("Copy {what} to different host / {what}"));
+            ui.label(format!("Source: {} · {what} {}", self.source.name, self.database));
             ui.separator();
             ui.add_enabled_ui(!busy, |ui| {
                 let size = egui::vec2(ui.available_width(), 390.0);
@@ -338,11 +357,16 @@ impl TabView for CopyTab {
             egui::Modal::new(egui::Id::unique("copy_confirm")).show(&egui_ctx, |ui| {
                 ui.set_max_width(480.0);
                 ui.heading("Drop and replace in the target?");
+                let oracle = self.source.session.kind() == EngineKind::Oracle;
                 ui.label(format!(
-                    "Objects of database '{}' on {} that have the same name as a copied object are dropped first, with their data. This cannot be undone.",
+                    "Objects of {} '{}' on {} that have the same name as a copied object are dropped first, with their data. This cannot be undone.",
+                    if oracle { "schema" } else { "database" },
                     self.target_db.trim(),
                     target.name
                 ));
+                if oracle {
+                    ui.label("Foreign keys of other tables that point to a dropped table are removed with it.");
+                }
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("Drop and copy").color(theme::danger())).clicked() {
                         decision = Some(true);
