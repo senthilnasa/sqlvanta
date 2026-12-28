@@ -1,6 +1,7 @@
 //! The "Assistant" page of the preferences: turning it on, the provider, the
 //! key (kept in the vault only) and what may be shared.
 
+use crate::i18n::tr;
 use egui::{RichText, Ui};
 use sqlvanta_core::assist::{self, AssistConfig, Chat, Endpoint, Message, ProviderKind, Role};
 use sqlvanta_core::vault::Vault;
@@ -60,7 +61,7 @@ impl AssistantPage {
             ui.add(egui::TextEdit::singleline(model).hint_text(default).desired_width(270.0));
             let shown = egui::ComboBox::from_id_salt("assist-models").selected_text("").width(24.0).height(300.0).show_ui(ui, |ui| {
                 match &found {
-                    Some(Ok(list)) if list.is_empty() => _ = ui.label("The server lists no models."),
+                    Some(Ok(list)) if list.is_empty() => _ = ui.label(tr("The server lists no models.")),
                     Some(Ok(list)) => {
                         for name in list {
                             if ui.selectable_label(name == model, name).clicked() {
@@ -69,9 +70,9 @@ impl AssistantPage {
                         }
                     }
                     Some(Err(e)) => _ = ui.label(e),
-                    None => _ = ui.label("Reading the list from the server…"),
+                    None => _ = ui.label(tr("Reading the list from the server…")),
                 }
-                ui.button("Read the list again").clicked()
+                ui.button(tr("Read the list again")).clicked()
             });
             // Opening the list is what asks a remote service for it.
             load = shown.inner.is_some_and(|again| again || (found.is_none()));
@@ -95,15 +96,15 @@ impl AssistantPage {
         }
         if let Some(r) = self.test.take() {
             self.said = Some(match r {
-                Ok(()) => ("The provider answered. It works.".into(), false),
+                Ok(()) => (tr("The provider answered. It works.").into(), false),
                 Err(e) => (e, true),
             });
         }
         let note = |ui: &mut Ui, t: &str| {
             ui.add(egui::Label::new(RichText::new(t).small().color(theme::muted(ui))).wrap());
         };
-        ui.checkbox(&mut config.enabled, "Use an AI assistant in query tabs");
-        note(ui, "Off until you turn it on. It uses your own API key or your own model server. SQLvanta sends a request only when you press Send or Test, or open the list of models (a server on this computer is also asked about itself), and never runs what comes back.");
+        ui.checkbox(&mut config.enabled, tr("Use an AI assistant in query tabs and the Redis console"));
+        note(ui, tr("Off until you turn it on. It uses your own API key or your own model server. SQLvanta sends a request only when you press Send or Test, or open the list of models (a server on this computer is also asked about itself), and never runs what comes back."));
         if !config.enabled {
             return;
         }
@@ -116,10 +117,10 @@ impl AssistantPage {
             self.load_models(ui.ctx(), config, vault.as_deref(), false);
         }
         egui::Grid::new("prefs-assistant").num_columns(2).spacing([16.0, 7.0]).show(ui, |ui| {
-            ui.label("Provider");
+            ui.label(tr("Provider"));
             ui.horizontal(|ui| {
                 for p in ProviderKind::ALL {
-                    if ui.selectable_value(&mut config.provider, p, p.label()).changed() {
+                    if ui.selectable_value(&mut config.provider, p, crate::i18n::tr_or(p.label())).changed() {
                         self.key.zeroize();
                         self.said = None;
                     }
@@ -127,11 +128,11 @@ impl AssistantPage {
             });
             ui.end_row();
             if config.provider == ProviderKind::OpenAiCompatible {
-                ui.label("Base URL");
+                ui.label(tr("Base URL"));
                 ui.horizontal(|ui| {
                     let url = egui::TextEdit::singleline(&mut config.openai_url).id(egui::Id::unique("assist-url"));
                     ui.add(url.hint_text(assist::OPENAI_URL).desired_width(270.0));
-                    ui.menu_button("Presets", |ui| {
+                    ui.menu_button(tr("Presets"), |ui| {
                         for (name, url) in assist::ADDRESS_PRESETS {
                             if ui.button(name).clicked() {
                                 config.openai_url = url.into();
@@ -144,14 +145,14 @@ impl AssistantPage {
                 });
                 ui.end_row();
             }
-            ui.label("Model");
+            ui.label(tr("Model"));
             self.model_ui(ui, config, vault.as_deref());
             ui.end_row();
-            ui.label("API key");
+            ui.label(tr("API key"));
             ui.add(egui::TextEdit::singleline(&mut self.key).password(true).desired_width(300.0).hint_text(if config.needs_key() {
-                "paste your key"
+                tr("paste your key")
             } else {
-                "usually none for a local server"
+                tr("usually none for a local server")
             }));
             ui.end_row();
         });
@@ -160,23 +161,23 @@ impl AssistantPage {
         let saved = vault.as_ref().is_some_and(|v| v.contains(&entry));
         ui.horizontal(|ui| {
             let can = vault.is_some() && host.is_ok();
-            if ui.add_enabled(can && !self.key.trim().is_empty(), egui::Button::new("Save key")).clicked() {
+            if ui.add_enabled(can && !self.key.trim().is_empty(), egui::Button::new(tr("Save key"))).clicked() {
                 if let Some(v) = vault.as_deref_mut() {
                     self.said = Some(match v.set(&entry, self.key.trim()) {
-                        Ok(()) => ("The key is saved in the vault.".into(), false),
-                        Err(e) => (format!("The key could not be saved: {e}"), true),
+                        Ok(()) => (tr("The key is saved in the vault.").into(), false),
+                        Err(e) => (tr!("The key could not be saved: {e}", e = e), true),
                     });
                     self.key.zeroize();
                 }
             }
-            if ui.add_enabled(can && saved, egui::Button::new("Remove key")).clicked() {
+            if ui.add_enabled(can && saved, egui::Button::new(tr("Remove key"))).clicked() {
                 if let Some(v) = vault.as_deref_mut() {
                     self.said = v.remove(&entry).err().map(|e| (e.to_string(), true));
                 }
             }
             let idle = !self.test.is_running();
-            let tip = "Sends a few words, and nothing about your database.";
-            if ui.add_enabled(idle && host.is_ok(), egui::Button::new("Test")).on_hover_text(tip).clicked() {
+            let tip = tr("Sends a few words, and nothing about your database.");
+            if ui.add_enabled(idle && host.is_ok(), egui::Button::new(tr("Test"))).on_hover_text(tip).clicked() {
                 let typed = self.key.trim();
                 let key = if typed.is_empty() {
                     vault.as_deref().and_then(|v| v.get(&entry).ok().flatten())
@@ -193,10 +194,11 @@ impl AssistantPage {
         match &host {
             Ok(h) => note(
                 ui,
-                &format!(
-                    "{} for {h}. A key is only ever sent to the address it was saved for.",
-                    if saved { "A key is saved" } else { "No key is saved" }
-                ),
+                &if saved {
+                    tr!("A key is saved for {host}. A key is only ever sent to the address it was saved for.", host = h)
+                } else {
+                    tr!("No key is saved for {host}. A key is only ever sent to the address it was saved for.", host = h)
+                },
             ),
             Err(e) => {
                 ui.add(egui::Label::new(RichText::new(e.to_string()).color(theme::danger())).wrap());
@@ -208,36 +210,35 @@ impl AssistantPage {
         }
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("What may be shared").strong());
-        ui.checkbox(&mut config.share_schema, "Table and column names");
-        note(ui, "Names, types, keys, indexes and comments of the tables, those a request is about first, limited in size.");
+        ui.label(RichText::new(tr("What may be shared")).strong());
+        ui.checkbox(&mut config.share_schema, tr("Names of tables, columns, collections, fields and keys"));
+        note(ui, tr("Names, types, keys, indexes and comments of the tables, those a request is about first, limited in size."));
+        note(ui, tr("MongoDB: collection names, indexes, and field names and types from a few documents, never their values. Redis: key name patterns with their types and counts; common words and shared first parts stay, other parts of a name become *."));
         if config.share_schema {
             ui.horizontal(|ui| {
                 let mut automatic = config.schema_chars == 0;
-                if ui.checkbox(&mut automatic, "Automatic size").changed() {
+                if ui.checkbox(&mut automatic, tr("Automatic size")).changed() {
                     config.schema_chars = if automatic { 0 } else { config.schema_limit() };
                 }
                 if automatic {
-                    ui.label(RichText::new(format!("{} characters", config.schema_limit())).color(theme::muted(ui)));
+                    ui.label(RichText::new(tr!("{count} characters", count = config.schema_limit())).color(theme::muted(ui)));
                 } else {
                     let drag = egui::DragValue::new(&mut config.schema_chars).range(2_000..=400_000).speed(500.0);
-                    ui.add(drag.suffix(" characters"));
+                    ui.add(drag.suffix(tr(" characters")));
                 }
             });
         }
-        ui.checkbox(&mut config.share_samples, "Sample rows");
+        ui.checkbox(&mut config.share_samples, tr("Sample rows"));
         ui.add(
             egui::Label::new(
-                RichText::new("⚠ Sends data: up to 3 rows of up to 5 tables a request is about.").small().color(theme::warning()),
+                RichText::new(tr("⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.")).small().color(theme::warning()),
             )
             .wrap(),
         );
         ui.add_space(8.0);
         let to = host.unwrap_or_default();
-        let whence = if config.is_local() { " (on this computer)" } else { "" };
-        note(ui, &format!(
-            "Where it goes: {to}{whence}. With each request: your text, the statement it is about, the server's error or plan when you ask about those, the database type and version, what is allowed above, and this tab's earlier conversation. Passwords, hosts, user names and connection names are removed; sample rows are sent as they are. The panel shows the exact text before you send it."
-        ));
+        let whence = if config.is_local() { tr(" (on this computer)") } else { "" };
+        note(ui, &tr!("Where it goes: {to}{whence}. With each request: your text, the statement it is about, the server's error or plan when you ask about those, the database type and version, what is allowed above, and this tab's earlier conversation. Passwords, hosts, user names and connection names are removed; sample data is sent as it is. The panel shows the exact text before you send it.", to = to, whence = whence));
     }
 }
 

@@ -6,6 +6,7 @@
 //!
 //! The Profiler tab shows these plans with the other profile sections.
 
+use crate::i18n::tr;
 use egui::{Color32, RichText};
 use serde_json::Value;
 use sqlvanta_core::db::query::ProfileSection;
@@ -50,15 +51,15 @@ fn pg_node(plan: &Value) -> PlanNode {
     let idx = plan.get("Index Name").and_then(|v| v.as_str());
     let mut label = ty.clone();
     if let Some(r) = rel {
-        label.push_str(&format!(" on {r}"));
+        label.push_str(&tr!(" on {r}", r = r));
     }
     if let Some(i) = idx {
-        label.push_str(&format!(" using {i}"));
+        label.push_str(&tr!(" using {i}", i = i));
     }
     let mut detail = Vec::new();
     if let Some(o) = obj {
         for (k, v) in o {
-            if k == "Plans" {
+            if k == tr("Plans") {
                 continue;
             }
             if let Some(s) = scalar(v) {
@@ -66,8 +67,8 @@ fn pg_node(plan: &Value) -> PlanNode {
             }
         }
     }
-    let warning =
-        (ty == "Seq Scan" || ty == "TABLE ACCESS FULL").then(|| "Sequential scan: consider an index on the filtered columns".to_string());
+    let warning = (ty == "Seq Scan" || ty == "TABLE ACCESS FULL")
+        .then(|| tr("Sequential scan: consider an index on the filtered columns").to_string());
     PlanNode {
         label,
         detail,
@@ -87,9 +88,9 @@ fn mysql_node(key: &str, v: &Value) -> PlanNode {
             if key == "table" {
                 let name = o.get("table_name").and_then(|x| x.as_str()).unwrap_or("?");
                 let access = o.get("access_type").and_then(|x| x.as_str()).unwrap_or("");
-                node.label = format!("table {name} ({access})");
+                node.label = tr!("table {name} ({access})", name = name, access = access);
                 if access == "ALL" {
-                    node.warning = Some("Full table scan".into());
+                    node.warning = Some(tr("Full table scan").into());
                 }
                 node.rows = num(o.get("rows_examined_per_scan")).or(num(o.get("rows")));
             }
@@ -171,10 +172,10 @@ fn node_ui(ui: &mut egui::Ui, n: &PlanNode, depth: usize, max: f64, path: &mut V
                 let mut fill = rect;
                 fill.set_width(rect.width() * frac.clamp(0.0, 1.0));
                 ui.painter().rect_filled(fill, 2.0, Color32::from_rgb(0x3b, 0x82, 0xf6).gamma_multiply(0.8));
-                ui.label(RichText::new(format!("cost {c:.1}")).small());
+                ui.label(RichText::new(tr!("cost {c}", c = format!("{:.1}", c))).small());
             }
             if let Some(r) = n.rows {
-                ui.label(RichText::new(format!("rows {r:.0}")).small().color(theme::muted(ui)));
+                ui.label(RichText::new(tr!("rows {r}", r = format!("{:.0}", r))).small().color(theme::muted(ui)));
             }
             if let Some(w) = &n.warning {
                 ui.label(RichText::new(format!("⚠ {w}")).small().color(theme::warning()));
@@ -236,23 +237,26 @@ pub fn profile_ui(ui: &mut egui::Ui, id: egui::Id, p: &Profile, font: f32) -> bo
             if !s.note.is_empty() {
                 ui.label(RichText::new(&s.note).color(theme::muted(ui)));
             } else if s.table.rows.is_empty() {
-                ui.label(RichText::new("Nothing to show.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Nothing to show.")).color(theme::muted(ui)));
             } else {
                 section_grid(ui, id.with(("section", i)), &s.table, font);
             }
         }
         if let Some(tree) = p.json.as_deref().and_then(parse_plan) {
             ui.add_space(14.0);
-            egui::CollapsingHeader::new(RichText::new("Visual plan").strong().size(font + 2.0)).id_salt(id.with("tree")).show(ui, |ui| {
-                node_ui(ui, &tree, 0, max_cost(&tree), &mut Vec::new());
-                if ui.button("Copy JSON").clicked() {
-                    ui.ctx().copy_text(p.json.clone().unwrap_or_default());
-                }
-            });
+            egui::CollapsingHeader::new(RichText::new(tr("Visual plan")).strong().size(font + 2.0)).id_salt(id.with("tree")).show(
+                ui,
+                |ui| {
+                    node_ui(ui, &tree, 0, max_cost(&tree), &mut Vec::new());
+                    if ui.button(tr("Copy JSON")).clicked() {
+                        ui.ctx().copy_text(p.json.clone().unwrap_or_default());
+                    }
+                },
+            );
         }
     });
     back.context_menu(|ui| {
-        if ui.button("Save Profiler to File…").clicked() {
+        if ui.button(tr("Save Profiler to File…")).clicked() {
             save = true;
             ui.close();
         }

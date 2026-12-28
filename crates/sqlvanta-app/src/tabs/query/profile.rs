@@ -1,5 +1,6 @@
 //! What the Profiler tab collects for a statement.
 
+use crate::i18n::tr;
 use sqlvanta_core::db::query::{explain_sections, profile_finish, profile_start, ProfileSection};
 use sqlvanta_core::db::{CancelToken, ExecOptions, StatementOutcome};
 use sqlvanta_core::engine::{Connection, Dialect};
@@ -25,7 +26,7 @@ async fn plan_sections(c: &mut Connection, sql: &str, analyze: bool) -> Vec<Prof
             Some(mut o) if !o.result_sets.is_empty() => {
                 out.push(ProfileSection { title: title.into(), note: String::new(), table: o.result_sets.remove(0) })
             }
-            _ => out.push(ProfileSection::note(title, "The server returned no plan.")),
+            _ => out.push(ProfileSection::note(title, tr("The server returned no plan."))),
         }
     }
     match c.explain(sql).await {
@@ -44,7 +45,7 @@ pub(super) async fn profile(c: &mut Connection, sql: &str, run: bool, opts: &Exe
             let out = c.execute_script(sql, opts, &CancelToken::new(), |_, _| {}).await;
             match (out.into_iter().find_map(|o| o.error), &mut *c) {
                 (None, Connection::MySql(m)) => profile_finish(m, sql, start).await,
-                (error, _) => vec![ProfileSection::note("Query", error.unwrap_or_default())],
+                (error, _) => vec![ProfileSection::note(tr("Query"), error.unwrap_or_default())],
             }
         }
         _ => plan_sections(c, sql, run).await,

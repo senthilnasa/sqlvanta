@@ -38,7 +38,7 @@ pub fn new_host_keys(accept_new: bool, may_ask: bool) {
 pub struct Target {
     pub profile: ConnectionProfile,
     pub password: Option<String>,
-    /// The SSH server's password or key passphrase.
+    /// The SSH server's password or key passphrase, or the HTTP tunnel's key.
     pub ssh: Option<String>,
 }
 
@@ -75,7 +75,8 @@ fn open_vault(dir: &Path) -> Result<Option<Vault>> {
 fn wants_vault(p: &ConnectionProfile, have_password: bool) -> bool {
     let database = !have_password && p.needs_password() && p.save_password;
     let ssh = p.ssh.enabled && (!p.ssh.use_agent || p.ssh.jumps.iter().any(|j| !j.use_agent));
-    database || (ssh && p.save_password)
+    let http = p.http_tunnel.enabled && std::env::var_os(sqlvanta_core::http_tunnel::KEY_ENV).is_none();
+    database || ((ssh || http) && p.save_password)
 }
 
 /// Turn a URL or saved-connection name into a profile and its secrets.
@@ -122,7 +123,10 @@ pub fn resolve(target: &str) -> Result<Target> {
         let id = profile.id;
         let secret = |suffix: &str| get(format!("{id}{suffix}")).or_else(|| theirs.get(suffix).cloned());
         password = password.or_else(|| secret("").map(|s| s.to_string()));
-        ssh = secret(":ssh").map(|s| s.to_string());
+        // The environment's key goes before a saved one.
+        if !profile.http_tunnel.enabled || std::env::var_os(sqlvanta_core::http_tunnel::KEY_ENV).is_none() {
+            ssh = secret(profile.tunnel_suffix()).map(|s| s.to_string());
+        }
         for j in &mut profile.ssh.jumps {
             if let Some(s) = secret(&format!(":ssh:{}", j.id)) {
                 j.secret = Secret::new(s.as_str());

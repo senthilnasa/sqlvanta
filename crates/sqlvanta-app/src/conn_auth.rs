@@ -1,5 +1,6 @@
 //! The sign-in part of the connection dialog: the method and its settings.
 
+use crate::i18n::tr;
 use egui::RichText;
 use sqlvanta_core::auth::{self, AuthKind};
 use sqlvanta_core::cloud::azure;
@@ -41,25 +42,25 @@ impl DeviceSignIn {
         }
         if let Some(w) = &self.waiting {
             ui.horizontal(|ui| {
-                ui.label("Enter the code");
+                ui.label(tr("Enter the code"));
                 ui.add(egui::Label::new(RichText::new(&w.code).strong().monospace().size(16.0)).selectable(true));
-                if ui.button("Copy").clicked() {
+                if ui.button(tr("Copy")).clicked() {
                     ui.ctx().copy_text(w.code.clone());
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("at");
+                ui.label(tr("at"));
                 ui.hyperlink(&w.url);
                 ui.spinner();
             });
-            if ui.button("Stop waiting").clicked() {
+            if ui.button(tr("Stop waiting")).clicked() {
                 self.waiting = None;
             }
             return;
         }
         let ready = !profile.auth_options.entra_client.trim().is_empty() && !self.start.is_running();
         ui.horizontal(|ui| {
-            if ui.add_enabled(ready, egui::Button::new("Sign in with a code…")).clicked() {
+            if ui.add_enabled(ready, egui::Button::new(tr("Sign in with a code…"))).clicked() {
                 self.result = None;
                 let p = profile.clone();
                 self.start = runtime::spawn(ui.ctx(), async move { azure::start_device_code(&p).await.map_err(|e| e.to_string()) });
@@ -67,7 +68,7 @@ impl DeviceSignIn {
             if self.start.is_running() {
                 ui.spinner();
             } else if azure::signed_in(profile) {
-                ui.colored_label(theme::success(), "Signed in");
+                ui.colored_label(theme::success(), tr("Signed in"));
             }
         });
         if let Some(Err(e)) = &self.result {
@@ -83,12 +84,12 @@ pub fn method_row(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
         return;
     }
     let current = d.auth_kind();
-    ui.label("Sign-in method");
+    ui.label(tr("Sign-in method"));
     ui.add_enabled_ui(!locked, |ui| {
         let mut pick = current;
-        egui::ComboBox::from_id_salt("auth").selected_text(current.label(d.engine)).width(260.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("auth").selected_text(crate::i18n::tr_or(current.label(d.engine))).width(260.0).show_ui(ui, |ui| {
             for m in methods {
-                ui.selectable_value(&mut pick, m, m.label(d.engine));
+                ui.selectable_value(&mut pick, m, crate::i18n::tr_or(m.label(d.engine)));
             }
         });
         if pick != current {
@@ -113,21 +114,21 @@ pub fn option_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
     let o = &mut d.auth_options;
     match auth {
         AuthKind::AwsIam => {
-            text_row(ui, "AWS profile", &mut o.aws_profile, "empty = environment or default", true);
-            text_row(ui, "AWS region", &mut o.aws_region, "empty = from the host name", !locked);
+            text_row(ui, tr("AWS profile"), &mut o.aws_profile, tr("empty = environment or default"), true);
+            text_row(ui, tr("AWS region"), &mut o.aws_region, tr("empty = from the host name"), !locked);
         }
         AuthKind::EntraCli | AuthKind::EntraDevice => {
-            text_row(ui, "Tenant", &mut o.entra_tenant, "optional: id or domain", !locked);
+            text_row(ui, tr("Tenant"), &mut o.entra_tenant, tr("optional: id or domain"), !locked);
             if auth == AuthKind::EntraDevice {
-                text_row(ui, "Application (client) ID", &mut o.entra_client, "of your app registration", !locked);
+                text_row(ui, tr("Application (client) ID"), &mut o.entra_client, tr("of your app registration"), !locked);
             }
         }
         AuthKind::GoogleIam => {
-            ui.label("Service-account key");
+            ui.label(tr("Service-account key"));
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut o.google_key_file).hint_text("empty = use gcloud").desired_width(230.0));
+                ui.add(egui::TextEdit::singleline(&mut o.google_key_file).hint_text(tr("empty = use gcloud")).desired_width(230.0));
                 if ui.button("…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("JSON key", &["json"]).pick_file() {
+                    if let Some(p) = rfd::FileDialog::new().add_filter(tr("JSON key"), &["json"]).pick_file() {
                         o.google_key_file = p.display().to_string();
                     }
                 }
@@ -135,7 +136,7 @@ pub fn option_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
             ui.end_row();
         }
         AuthKind::Kerberos if engine == EngineKind::Postgres => {
-            text_row(ui, "Service name", &mut o.krb_service, "postgres", !locked);
+            text_row(ui, tr("Service name"), &mut o.krb_service, "postgres", !locked);
         }
         _ => {}
     }
@@ -151,8 +152,8 @@ pub fn footer(ui: &mut egui::Ui, d: &ConnectionProfile, device: &mut DeviceSignI
     if auth == AuthKind::EntraDevice {
         device.ui(ui, d);
     }
-    if (auth.is_token() || auth == AuthKind::Ldap) && !d.ssl_mode.verifies() && !d.on_this_computer() && !d.ssh.enabled {
-        let note = "This sign-in needs a checked certificate: choose a Verify mode on the SSL page.";
+    if (auth.is_token() || auth == AuthKind::Ldap) && !d.ssl_mode.verifies() && !d.on_this_computer() && !d.tunnelled() {
+        let note = tr("This sign-in needs a checked certificate: choose a Verify mode on the SSL page.");
         ui.label(RichText::new(note).small().color(theme::warning()));
     }
 }

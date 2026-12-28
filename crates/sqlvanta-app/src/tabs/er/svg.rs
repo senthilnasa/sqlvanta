@@ -1,5 +1,6 @@
 //! Hand-written SVG writer for the ER diagram.
 
+use crate::i18n::tr;
 use std::fmt::Write;
 
 use super::model::{end_marks, EndStyle, Route, HEADER_H, ROW_H};
@@ -129,7 +130,7 @@ pub fn picture(doc: &str) -> Result<Vec<u8>, String> {
     let (w, h) = (tree.size().width(), tree.size().height());
     let scale = 2f32.min(MAX_SIDE / w.max(h)).min((MAX_AREA / (w * h)).sqrt());
     let px = |v: f32| ((v * scale).ceil() as u32).max(1);
-    let mut picture = tiny_skia::Pixmap::new(px(w), px(h)).ok_or("the diagram is too large")?;
+    let mut picture = tiny_skia::Pixmap::new(px(w), px(h)).ok_or(tr("the diagram is too large"))?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut picture.as_mut());
     // The background is opaque, so the pixels are plain RGBA.
     let mut out = Vec::new();

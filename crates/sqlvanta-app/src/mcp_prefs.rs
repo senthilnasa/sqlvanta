@@ -1,6 +1,7 @@
 //! The "AI apps" page of the preferences: which connections `sqlvanta-cli mcp`
 //! may give to AI apps, what to add to their configuration, and what they ran.
 
+use crate::i18n::tr;
 use std::path::Path;
 
 use egui::{RichText, Ui};
@@ -39,25 +40,25 @@ fn note(ui: &mut Ui, text: &str) {
 
 fn label(level: Level) -> &'static str {
     match level {
-        Level::Off => "Off",
-        Level::Read => "Read only",
-        Level::Write => "Read and write",
+        Level::Off => tr("Off"),
+        Level::Read => tr("Read only"),
+        Level::Write => tr("Read and write"),
     }
 }
 
 impl AiAppsPage {
     pub fn ui(&mut self, ui: &mut Ui, data_dir: &Path) {
         let loaded = self.loaded.get_or_insert_with(|| Loaded::read(data_dir));
-        note(ui, "Let AI apps such as Claude Desktop, Claude Code, Cursor or VS Code use your databases through sqlvanta-cli (Model Context Protocol). They see only the connections you turn on here. What a query returns goes to the app and to its AI model.");
-        note(ui, "Passwords are never given to them. They connect with passwords saved for unattended use: run sqlvanta-cli job set-password with the connection's name once.");
+        note(ui, tr("Let AI apps such as Claude Desktop, Claude Code, Cursor or VS Code use your databases through sqlvanta-cli (Model Context Protocol). They see only the connections you turn on here. What a query returns goes to the app and to its AI model."));
+        note(ui, tr("Passwords are never given to them. They connect with passwords saved for unattended use: run sqlvanta-cli job set-password with the connection's name once."));
         ui.add_space(8.0);
-        ui.label(RichText::new("Connections").strong());
+        ui.label(RichText::new(tr("Connections")).strong());
         let mut change = None;
         match &loaded.connections {
             Err(e) => {
                 ui.colored_label(theme::danger(), e);
             }
-            Ok((candidates, _)) if candidates.is_empty() => note(ui, "No saved connections yet."),
+            Ok((candidates, _)) if candidates.is_empty() => note(ui, tr("No saved connections yet.")),
             Ok((candidates, allowed)) => {
                 egui::Grid::new("prefs-mcp").num_columns(3).spacing([16.0, 7.0]).show(ui, |ui| {
                     for c in candidates {
@@ -74,7 +75,7 @@ impl AiAppsPage {
                             for level in [Level::Off, Level::Read, Level::Write] {
                                 let button = egui::Button::selectable(now == level, label(level));
                                 let enabled = level != Level::Write || writable;
-                                let why = if p.read_only { "This connection is read-only." } else { "AI apps can only read it." };
+                                let why = if p.read_only { tr("This connection is read-only.") } else { tr("AI apps can only read it.") };
                                 if ui.add_enabled(enabled, button).on_disabled_hover_text(why).clicked() && now != level {
                                     change = Some((p.id, p.name.clone(), level));
                                 }
@@ -83,7 +84,7 @@ impl AiAppsPage {
                         ui.end_row();
                     }
                 });
-                note(ui, "Read and write lets the AI change and delete data, as far as the database user may. A database user with few rights is the safest.");
+                note(ui, tr("Read and write lets the AI change and delete data, as far as the database user may. A database user with few rights is the safest."));
             }
         }
         if let Some((id, name, level)) = change {
@@ -93,15 +94,15 @@ impl AiAppsPage {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("Set up an AI app").strong());
-        note(ui, "Copy the text for your app and add it to the app's configuration. SQLvanta does not change other programs' files.");
+        ui.label(RichText::new(tr("Set up an AI app")).strong());
+        note(ui, tr("Copy the text for your app and add it to the app's configuration. SQLvanta does not change other programs' files."));
         let cli = std::env::current_exe().map(|e| access::cli_path(&e)).unwrap_or_else(|_| "sqlvanta-cli".into());
         let variable = std::env::var(config::ENV_DATA_DIR).ok().filter(|v| !v.trim().is_empty());
         ui.horizontal_wrapped(|ui| {
             for (app, text) in access::client_configs(&cli, variable.as_deref()) {
-                if ui.button(format!("Copy for {app}")).on_hover_text(&text).clicked() {
+                if ui.button(tr!("Copy for {app}", app = app)).on_hover_text(&text).clicked() {
                     ui.ctx().copy_text(text);
-                    self.said = Some((format!("Copied the configuration for {app}."), false));
+                    self.said = Some((tr!("Copied the configuration for {app}.", app = app), false));
                 }
             }
         });
@@ -113,20 +114,20 @@ impl AiAppsPage {
         ui.add_space(8.0);
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Recent activity").strong());
-            if ui.small_button("Refresh").clicked() {
+            ui.label(RichText::new(tr("Recent activity")).strong());
+            if ui.small_button(tr("Refresh")).clicked() {
                 self.loaded = None;
             }
         });
         let Some(loaded) = &self.loaded else { return };
         if loaded.recent.is_empty() {
-            note(ui, "Nothing yet.");
+            note(ui, tr("Nothing yet."));
             return;
         }
         for e in &loaded.recent {
             let outcome = match &e.error {
                 Some(error) => error.clone(),
-                None => format!("{} row(s)", e.rows),
+                None => trn!("{rows} row(s)", "{rows} row(s)", e.rows, rows = e.rows),
             };
             let head = format!("{}  {}  {}  {}", e.time, e.connection, e.tool, e.statement.replace('\n', " "));
             ui.add(egui::Label::new(RichText::new(head).small()).truncate()).on_hover_text(format!("{}\n\n{outcome}", e.statement));
@@ -134,6 +135,6 @@ impl AiAppsPage {
                 ui.add(egui::Label::new(RichText::new(outcome).small().color(theme::warning())).truncate());
             }
         }
-        note(ui, &format!("Kept in {}", activity::path(data_dir).display()));
+        note(ui, &tr!("Kept in {path}", path = activity::path(data_dir).display()));
     }
 }

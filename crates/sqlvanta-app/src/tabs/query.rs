@@ -6,6 +6,7 @@ mod dialogs;
 mod profile;
 mod txn;
 
+use crate::i18n::{mark, tr};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -83,12 +84,12 @@ enum MessageFilter {
 
 impl MessageFilter {
     const ALL: [(Self, &'static str); 6] = [
-        (Self::All, "All"),
-        (Self::WithResults, "With results"),
-        (Self::WithoutResults, "Without results"),
-        (Self::Errors, "Errors"),
-        (Self::Warnings, "Warnings"),
-        (Self::Success, "Success"),
+        (Self::All, mark("All")),
+        (Self::WithResults, mark("With results")),
+        (Self::WithoutResults, mark("Without results")),
+        (Self::Errors, mark("Errors")),
+        (Self::Warnings, mark("Warnings")),
+        (Self::Success, mark("Success")),
     ];
 }
 
@@ -182,12 +183,12 @@ fn sources_of(rs: &ResultSet, sql: &str, dialect: Dialect) -> (Vec<Source>, Opti
     (out, locked)
 }
 
-const TWO_ALIASES: &str = "Read only: the query uses the table more than once, so a value could belong to either row.";
-const THROUGH_VIEW: &str = "Read only: the query reads a view, so the row a value belongs to is not known.";
+const TWO_ALIASES: &str = mark("Read only: the query uses the table more than once, so a value could belong to either row.");
+const THROUGH_VIEW: &str = mark("Read only: the query reads a view, so the row a value belongs to is not known.");
 
 /// Why a SQL Server query cannot be paged.
 const NO_PAGING: &str =
-    "SQL Server can page a query only when it is a single SELECT with its own ORDER BY and without TOP, OFFSET, FOR or OPTION.";
+    mark("SQL Server can page a query only when it is a single SELECT with its own ORDER BY and without TOP, OFFSET, FOR or OPTION.");
 
 /// Where a SQL Server batch that is one query ends, and whether it has an
 /// ORDER BY of its own; `None` for anything else.
@@ -339,7 +340,7 @@ pub struct QueryTab {
     started_tab: bool,
     last_ping: Instant,
     ping: Task<()>,
-    assist: assist::Panel,
+    assist: crate::tabs::assist::Panel,
 }
 
 impl QueryTab {
@@ -349,7 +350,7 @@ impl QueryTab {
         editor.words = Arc::new(words.collect());
         Self {
             id: Uuid::new_v4(),
-            title: format!("Query {n}"),
+            title: tr!("Query {n}", n = n),
             server,
             saved_sql: sql.clone(),
             sql,
@@ -403,6 +404,12 @@ impl QueryTab {
         }
     }
 
+    /// Take the keyboard when first shown, with the cursor after the text.
+    pub fn ready(mut self) -> Self {
+        self.editor.set_cursor(self.sql.len());
+        self
+    }
+
     pub fn with_file(mut self, path: PathBuf, bytes: &[u8]) -> Self {
         let (sql, encoding) = decode(bytes);
         self.encoding = encoding;
@@ -453,7 +460,7 @@ impl QueryTab {
             return;
         }
         if self.results.iter().any(|r| r.view.dirty()) {
-            ctx.toasts.warn("Save or cancel your changes in the result grid first.");
+            ctx.toasts.warn(tr("Save or cancel your changes in the result grid first."));
             return;
         }
         let (sql, offset) = self.target_sql(current);
@@ -540,7 +547,7 @@ impl QueryTab {
                 *guard = None;
                 if let Some(o) = outcomes.first_mut() {
                     let e = o.error.get_or_insert_default();
-                    e.push_str(" Nothing was run again, because the session may have had an open transaction or settings. Check your data, then run it once more.");
+                    e.push_str(tr(" Nothing was run again, because the session may have had an open transaction or settings. Check your data, then run it once more."));
                 }
             } else if lost == Some(true) {
                 if let Ok(mut fresh) = session.dedicated(timeout).await {
@@ -578,8 +585,8 @@ impl QueryTab {
         self.started = None;
         self.last_elapsed = Some(r.elapsed);
         if r.reconnected {
-            ctx.toasts.warn("The connection was lost and has been re-established.");
-            self.session_lost("Reconnected after the connection was lost");
+            ctx.toasts.warn(tr("The connection was lost and has been re-established."));
+            self.session_lost(tr("Reconnected after the connection was lost"));
         }
         if r.database != self.database {
             self.database = r.database.clone();
@@ -615,18 +622,18 @@ impl QueryTab {
         for o in &r.outcomes {
             if self.txn.open && implicit_commit(&o.sql, dialect) {
                 let database = self.database.clone().unwrap_or_default();
-                tabs::log_note(&self.server.name, &database, "The open transaction was committed implicitly");
+                tabs::log_note(&self.server.name, &database, tr("The open transaction was committed implicitly"));
             }
             self.txn.apply(&o.sql, dialect, o.error.as_deref());
             if o.ok() && txn::releases(&o.sql) {
                 // The server has closed the session.
                 let conn = self.conn.clone();
                 runtime::detach(async move { *conn.lock().await = None });
-                self.session_lost("Disconnected by RELEASE; the next statement connects again");
+                self.session_lost(tr("Disconnected by RELEASE; the next statement connects again"));
             }
         }
         if r.lost {
-            self.session_lost("The connection was lost");
+            self.session_lost(tr("The connection was lost"));
         }
         if let Some(p) = r.profile {
             self.profile = Some(p);
@@ -646,7 +653,8 @@ impl QueryTab {
                 if std::mem::take(&mut self.edit_next) {
                     it.source = (!it.sources.is_empty()).then_some(0);
                     if it.source.is_none() {
-                        ctx.toasts.warn(it.locked.unwrap_or("This result cannot be edited: it needs a table's primary key columns."));
+                        ctx.toasts
+                            .warn(tr(it.locked.unwrap_or(mark("This result cannot be edited: it needs a table's primary key columns."))));
                     }
                 }
                 if let Some(kept) = self.charts.get_mut(self.results.len()) {
@@ -703,7 +711,7 @@ impl QueryTab {
                     }
                     profile::profile(&mut c, &sql, run, &opts).await
                 }
-                Err(e) => Profile { sql, sections: vec![ProfileSection::note("Profiler", e.to_string())], json: None },
+                Err(e) => Profile { sql, sections: vec![ProfileSection::note(tr("Profiler"), e.to_string())], json: None },
             }
         });
     }
@@ -713,15 +721,15 @@ impl QueryTab {
         let mut save = false;
         ui.horizontal(|ui| {
             let idle = !self.profile_task.is_running() && !self.running();
-            let tip = "Explains the statement at the cursor. A single SELECT is also run again to measure it.";
-            if ui.add_enabled(idle, egui::Button::new("Profile current query")).on_hover_text(tip).clicked() {
+            let tip = tr("Explains the statement at the cursor. A single SELECT is also run again to measure it.");
+            if ui.add_enabled(idle, egui::Button::new(tr("Profile current query"))).on_hover_text(tip).clicked() {
                 self.explain(&egui, true);
             }
             let mut auto = self.profile_auto.unwrap_or(ctx.settings.query_profiler);
-            if ui.checkbox(&mut auto, "Profile every single SELECT").changed() {
+            if ui.checkbox(&mut auto, tr("Profile every single SELECT")).changed() {
                 self.profile_auto = Some(auto);
             }
-            save = ui.add_enabled(self.profile.is_some(), egui::Button::new("Save to file…")).clicked();
+            save = ui.add_enabled(self.profile.is_some(), egui::Button::new(tr("Save to file…"))).clicked();
             if self.profile_task.is_running() {
                 ui.spinner();
             }
@@ -730,7 +738,7 @@ impl QueryTab {
         match &self.profile {
             Some(p) => save |= profile_ui(ui, egui::Id::unique(self.id).with("profile"), p, ctx.settings.font_size),
             None => {
-                let t = "Shows how the server executes a statement: the plan, the optimizer's rewrite, timings and status counters.";
+                let t = tr("Shows how the server executes a statement: the plan, the optimizer's rewrite, timings and status counters.");
                 ui.label(RichText::new(t).color(theme::muted(ui)));
             }
         }
@@ -738,8 +746,8 @@ impl QueryTab {
             let file = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name("profile.html").save_file();
             if let Some(f) = file {
                 match std::fs::write(f, profile_html(p)) {
-                    Ok(()) => ctx.toasts.success("Profiler saved"),
-                    Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+                    Ok(()) => ctx.toasts.success(tr("Profiler saved")),
+                    Err(e) => ctx.toasts.error(tr!("Cannot save: {e}", e = e)),
                 }
             }
         }
@@ -823,7 +831,7 @@ impl QueryTab {
             let (bytes, encoding) = match encode(&self.sql, self.encoding) {
                 Some(b) => (b, self.encoding),
                 None => {
-                    ctx.toasts.warn("The text has characters ANSI cannot hold, so it was saved as UTF-8.");
+                    ctx.toasts.warn(tr("The text has characters ANSI cannot hold, so it was saved as UTF-8."));
                     (self.sql.clone().into_bytes(), Encoding::Utf8)
                 }
             };
@@ -834,9 +842,9 @@ impl QueryTab {
                     Recent::add(ctx.data_dir, false, &p);
                     self.file = Some(p);
                     self.saved_sql = self.sql.clone();
-                    ctx.toasts.success("Saved");
+                    ctx.toasts.success(tr("Saved"));
                 }
-                Err(e) => ctx.toasts.error(format!("Cannot save: {e}")),
+                Err(e) => ctx.toasts.error(tr!("Cannot save: {e}", e = e)),
             }
         }
     }
@@ -851,12 +859,15 @@ pub fn read_sql_file(path: &std::path::Path, toasts: &mut crate::toast::Toasts) 
         Ok(b) => {
             if b.len() > LARGE_FILE {
                 let mb = b.len() as f64 / 1_000_000.0;
-                toasts.warn(format!("This file is large ({mb:.0} MB): the editor will be slow. To run a dump, use Restore."));
+                toasts.warn(tr!(
+                    "This file is large ({mb} MB): the editor will be slow. To run a dump, use Restore.",
+                    mb = format!("{:.0}", mb)
+                ));
             }
             Some(b)
         }
         Err(e) => {
-            toasts.error(format!("Cannot open {}: {e}", path.display()));
+            toasts.error(tr!("Cannot open {path}: {e}", path = path.display(), e = e));
             None
         }
     }
@@ -1047,29 +1058,33 @@ impl QueryTab {
     fn lower_tabs(&self) -> Vec<(Bottom, Icon, String)> {
         let mut v: Vec<(Bottom, Icon, String)> = Vec::new();
         for i in 0..self.results.len().max(1) {
-            let name = if self.results.len() > 1 { format!("Result {}", i + 1) } else { "Result".into() };
+            let name = if self.results.len() > 1 { tr!("Result {i}", i = i + 1) } else { tr("Result").into() };
             v.push((Bottom::Result(i), Icon::Grid, name));
         }
         let errors = self.outcomes.iter().filter(|o| !o.ok()).count();
-        v.push((Bottom::Profiler, Icon::Chart, "Profiler".into()));
-        v.push((Bottom::Messages, Icon::Message, if errors > 0 { format!("Messages ({errors} error)") } else { "Messages".into() }));
-        v.push((Bottom::TableData, Icon::Table, "Table Data".into()));
-        v.push((Bottom::Info, Icon::Info, "Info".into()));
-        v.push((Bottom::History, Icon::Clock, "History".into()));
+        v.push((Bottom::Profiler, Icon::Chart, tr("Profiler").into()));
+        v.push((
+            Bottom::Messages,
+            Icon::Message,
+            if errors > 0 { tr!("Messages ({errors} error)", errors = errors) } else { tr("Messages").into() },
+        ));
+        v.push((Bottom::TableData, Icon::Table, tr("Table Data").into()));
+        v.push((Bottom::Info, Icon::Info, tr("Info").into()));
+        v.push((Bottom::History, Icon::Clock, tr("History").into()));
         v
     }
 
     fn reload_result(&mut self, i: usize, p: Paging, ctx: &mut AppCtx, egui: &egui::Context) {
         let Some(it) = self.results.get_mut(i) else { return };
         if it.view.dirty() {
-            ctx.toasts.warn("Save or cancel your changes first.");
+            ctx.toasts.warn(tr("Save or cancel your changes first."));
             return;
         }
         let dialect = self.server.session.dialect();
         let Some((sql, limit)) = reload_query(&it.sql, it.paging, it.paged, p, dialect, ctx.settings.result_row_limit) else {
             ctx.toasts.warn(match dialect {
-                Dialect::SqlServer => "This result cannot be fetched again here. Run the query again.",
-                _ => "Only plain SELECT statements without their own LIMIT can be paged.",
+                Dialect::SqlServer => tr("This result cannot be fetched again here. Run the query again."),
+                _ => tr("Only plain SELECT statements without their own LIMIT can be paged."),
             });
             return;
         };
@@ -1082,12 +1097,12 @@ impl QueryTab {
         let cancel = self.cancel.clone();
         it.page_task = runtime::spawn(egui, async move {
             let mut g = conn.lock().await;
-            let c = g.as_mut().ok_or("The connection was closed. Run the query again.")?;
+            let c = g.as_mut().ok_or(tr("The connection was closed. Run the query again."))?;
             let out = c.execute_script(&sql, &opts, &cancel, |_, _| {}).await;
-            let o = out.into_iter().next().ok_or("No result")?;
+            let o = out.into_iter().next().ok_or(tr("No result"))?;
             match o.error {
                 Some(e) => Err(e),
-                None => o.result_sets.into_iter().next().ok_or_else(|| "No result".to_string()),
+                None => o.result_sets.into_iter().next().ok_or_else(|| tr("No result").to_string()),
             }
         });
     }
@@ -1109,7 +1124,7 @@ impl QueryTab {
         it.save_task = runtime::spawn(egui, async move {
             let started = Instant::now();
             let mut g = conn.lock().await;
-            let c = g.as_mut().ok_or("The connection was closed. Run the query again.")?;
+            let c = g.as_mut().ok_or(tr("The connection was closed. Run the query again."))?;
             let sql = c.preview_changes(&db, &t, &changes, false, &numeric);
             let r = if nested {
                 c.apply_changes_nested(&db, &t, &changes, false).await
@@ -1118,8 +1133,14 @@ impl QueryTab {
             };
             tabs::log_sql(&server, &db, &sql, r.is_ok(), started.elapsed());
             let r = r.map_err(|e| e.to_string())?;
-            let pending = if nested { " (not committed yet)" } else { "" };
-            Ok(format!("Saved: {} inserted, {} updated, {} deleted{pending}", r.inserted, r.updated, r.deleted))
+            let pending = if nested { tr(" (not committed yet)") } else { "" };
+            Ok(tr!(
+                "Saved: {inserted} inserted, {updated} updated, {deleted} deleted{pending}",
+                inserted = r.inserted,
+                updated = r.updated,
+                deleted = r.deleted,
+                pending = pending
+            ))
         });
     }
 
@@ -1149,8 +1170,8 @@ impl QueryTab {
         if self.running() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Running…");
-                if ui.button("Stop").clicked() {
+                ui.label(tr("Running…"));
+                if ui.button(tr("Stop")).clicked() {
                     self.cancel_run();
                 }
             });
@@ -1161,7 +1182,7 @@ impl QueryTab {
         let Some(it) = self.results.get_mut(i) else {
             ui.add_space(8.0);
             let key = run_key();
-            let hint = format!("Press {key} to run the statement at the cursor, Shift+{key} to run the whole script.");
+            let hint = tr!("Press {key} to run the statement at the cursor, Shift+{key} to run the whole script.", key = key);
             ui.label(RichText::new(hint).color(theme::muted(ui)));
             return;
         };
@@ -1188,7 +1209,7 @@ impl QueryTab {
                     if !reload {
                         apply_edits(Arc::make_mut(&mut it.rs), &edits);
                         it.view.reset();
-                        ctx.toasts.warn("The grid shows what you saved. Run the query again to see values the server generates.");
+                        ctx.toasts.warn(tr("The grid shows what you saved. Run the query again to see values the server generates."));
                     }
                 }
                 Err(e) => ctx.toasts.error(e),
@@ -1205,10 +1226,10 @@ impl QueryTab {
             editable: &editable,
             sources: &sources,
             source: it.source,
-            locked: it.locked.filter(|_| !ro),
+            locked: it.locked.filter(|_| !ro).map(tr),
             server: None,
             paging: Some(it.paging),
-            paging_off: (dialect == Dialect::SqlServer && paged_sql(&it.sql, it.paging, dialect).is_none()).then_some(NO_PAGING),
+            paging_off: (dialect == Dialect::SqlServer && paged_sql(&it.sql, it.paging, dialect).is_none()).then_some(tr(NO_PAGING)),
             total: None,
             busy: it.page_task.is_running() || it.save_task.is_running(),
         };
@@ -1219,7 +1240,7 @@ impl QueryTab {
         let acts = it.view.ui(&mut body, &rs, &opts, &mut |ui, g| copy_menu(ui, &rs, g, dialect));
         let mut text = it.sql.replace("    ", " ");
         if rs.truncated {
-            text = format!("First {} rows of {}. {text}", rs.rows.len(), rs.total_rows);
+            text = tr!("First {count} rows of {total_rows}. {text}", count = rs.rows.len(), total_rows = rs.total_rows, text = text);
         }
         footer_strip(ui, rect.with_min_y(rect.bottom() - footer), &text);
         ui.advance_cursor_after_rect(rect);
@@ -1229,7 +1250,7 @@ impl QueryTab {
                 DataAct::PickSource(s) => {
                     let it = &mut self.results[i];
                     if it.view.dirty() {
-                        ctx.toasts.warn("Save or cancel your changes first.");
+                        ctx.toasts.warn(tr("Save or cancel your changes first."));
                     } else {
                         it.source = s;
                         let target = s.and_then(|i| it.sources.get(i)).map(|s| (s.schema.clone(), s.table.clone()));
@@ -1263,9 +1284,13 @@ impl QueryTab {
         }
         if let Some(t) = &self.preview {
             let mut open = true;
-            egui::Window::new("Pending changes (SQL)").open(&mut open).default_size([600.0, 300.0]).show(ui.ctx(), |ui| {
-                egui::ScrollArea::both().show(ui, |ui| ui.add(egui::Label::new(RichText::new(t).monospace()).selectable(true)));
-            });
+            egui::Window::new(tr("Pending changes (SQL)"))
+                .id(egui::Id::unique(self.id).with("pending-sql"))
+                .open(&mut open)
+                .default_size([600.0, 300.0])
+                .show(ui.ctx(), |ui| {
+                    egui::ScrollArea::both().show(ui, |ui| ui.add(egui::Label::new(RichText::new(t).monospace()).selectable(true)));
+                });
             if !open {
                 self.preview = None;
             }
@@ -1274,20 +1299,26 @@ impl QueryTab {
 
     fn messages_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let current = MessageFilter::ALL.iter().find(|f| f.0 == self.messages).map_or("All", |f| f.1);
+            let current = MessageFilter::ALL.iter().find(|f| f.0 == self.messages).map_or(tr("All"), |f| tr(f.1));
             egui::ComboBox::from_id_salt((self.id, "msg-filter")).selected_text(current).width(130.0).show_ui(ui, |ui| {
                 for (m, l) in MessageFilter::ALL {
-                    ui.selectable_value(&mut self.messages, m, l);
+                    ui.selectable_value(&mut self.messages, m, tr(l));
                 }
             });
             let search_id = self.pane_search_id();
-            let search = egui::TextEdit::singleline(&mut self.msg_search).hint_text("Find in messages");
+            let search = egui::TextEdit::singleline(&mut self.msg_search).hint_text(tr("Find in messages"));
             ui.add(search.id(search_id).desired_width(180.0));
             if !self.outcomes.is_empty() {
                 let bad = self.outcomes.iter().filter(|o| !o.ok()).count();
                 let warn: u64 = self.outcomes.iter().map(|o| o.warnings as u64).sum();
                 let n = self.outcomes.len();
-                ui.label(format!("{n} queries executed, {} success, {bad} errors, {warn} warnings", n - bad));
+                ui.label(tr!(
+                    "{n} queries executed, {good} success, {bad} errors, {warn} warnings",
+                    n = n,
+                    good = n - bad,
+                    bad = bad,
+                    warn = warn
+                ));
             }
         });
         ui.separator();
@@ -1296,7 +1327,7 @@ impl QueryTab {
         let needle = self.msg_search.to_lowercase();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.outcomes.is_empty() {
-                ui.label(RichText::new("Messages from the server appear here after you run a statement.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Messages from the server appear here after you run a statement.")).color(theme::muted(ui)));
             }
             for (n, o) in self.outcomes.iter().enumerate() {
                 let sets: Vec<&ResultItem> = self.results.iter().filter(|r| r.stmt == n).collect();
@@ -1316,30 +1347,44 @@ impl QueryTab {
                 }
                 ui.push_id(n, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.link(format!("Line {}", o.line)).on_hover_text("Go to this statement").clicked() {
+                        if ui.link(tr!("Line {line}", line = o.line)).on_hover_text(tr("Go to this statement")).clicked() {
                             jump = Some(o.start);
                         }
-                        ui.add(egui::Label::new(RichText::new(format!("Query: {}", first_line(&o.sql))).monospace()).selectable(true));
+                        ui.add(
+                            egui::Label::new(RichText::new(tr!("Query: {first_line}", first_line = first_line(&o.sql))).monospace())
+                                .selectable(true),
+                        );
                     });
                     let text = |ui: &mut egui::Ui, t: RichText| ui.add(egui::Label::new(t.monospace()).selectable(true));
                     match &o.error {
                         Some(e) => {
-                            let code = o.error_code.as_ref().map(|c| format!("Error Code: {c}\n")).unwrap_or_default();
+                            let code = o.error_code.as_ref().map(|c| tr!("Error Code: {c}\n", c = c)).unwrap_or_default();
                             text(ui, RichText::new(format!("{code}{e}")).color(theme::danger()));
-                            let tip = "Opens the assistant on this statement and error. Nothing is sent until you press Send.";
-                            if ui.small_button("Fix with AI").on_hover_text(tip).clicked() {
+                            let tip = tr("Opens the assistant on this statement and error. Nothing is sent until you press Send.");
+                            if ui.small_button(tr("Fix with AI")).on_hover_text(tip).clicked() {
                                 fix = Some((o.sql.clone(), e.clone()));
                             }
                         }
                         None => {
                             let line = if sets.is_empty() {
-                                format!("{} row(s) affected", o.affected_rows)
+                                trn!(
+                                    "{affected_rows} row(s) affected",
+                                    "{affected_rows} row(s) affected",
+                                    o.affected_rows,
+                                    affected_rows = o.affected_rows
+                                )
                             } else {
-                                format!("{} row(s) returned", sets.iter().map(|r| r.rs.total_rows).sum::<u64>())
+                                {
+                                    let n = sets.iter().map(|r| r.rs.total_rows).sum::<u64>();
+                                    trn!("{n} row(s) returned", "{n} row(s) returned", n, n = n)
+                                }
                             };
                             text(ui, RichText::new(line));
                             if o.warnings > 0 {
-                                ui.colored_label(theme::warning(), format!("{} warning(s)", o.warnings));
+                                ui.colored_label(
+                                    theme::warning(),
+                                    trn!("{warnings} warning(s)", "{warnings} warning(s)", o.warnings, warnings = o.warnings),
+                                );
                             }
                         }
                     }
@@ -1349,12 +1394,12 @@ impl QueryTab {
                     if !o.info.is_empty() {
                         text(ui, RichText::new(&o.info).color(theme::muted(ui)));
                     }
-                    let secs = |d: Duration| format!("{:.3} sec", d.as_secs_f64());
-                    let t = format!(
-                        "Execution Time : {}\nTransfer Time  : {}\nTotal Time     : {}",
-                        secs(o.duration),
-                        secs(o.transfer),
-                        secs(o.duration + o.transfer)
+                    let secs = |d: Duration| tr!("{as_secs_f64} sec", as_secs_f64 = format!("{:.3}", d.as_secs_f64()));
+                    let t = tr!(
+                        "Execution Time : {execution}\nTransfer Time  : {transfer}\nTotal Time     : {total}",
+                        execution = secs(o.duration),
+                        transfer = secs(o.transfer),
+                        total = secs(o.duration + o.transfer)
                     );
                     text(ui, RichText::new(t).color(theme::muted(ui)));
                     ui.add_space(8.0);
@@ -1365,7 +1410,7 @@ impl QueryTab {
             self.editor.set_cursor(j);
         }
         if let Some((sql, error)) = fix {
-            self.assistant_fix(sql, error);
+            self.assist.fix_error(sql, error);
         }
     }
 
@@ -1378,12 +1423,12 @@ impl QueryTab {
         ui.horizontal(|ui| {
             crate::icons::show(ui, Icon::Search, 15.0);
             let search_id = self.pane_search_id();
-            let search = egui::TextEdit::singleline(&mut self.history_filter).hint_text("Search history");
+            let search = egui::TextEdit::singleline(&mut self.history_filter).hint_text(tr("Search history"));
             ui.add(search.id(search_id).desired_width(260.0));
-            if ui.button("Clear history").clicked() {
+            if ui.button(tr("Clear history")).clicked() {
                 self.confirm_clear_history = true;
             }
-            ui.label(RichText::new("Double-click to insert into the editor").small().color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Double-click to insert into the editor")).small().color(theme::muted(ui)));
         });
         self.clear_history_ui(ui.ctx(), ctx);
         let mut insert = None;
@@ -1409,11 +1454,11 @@ impl QueryTab {
                         insert = Some(e.sql.clone());
                     }
                     r.context_menu(|ui| {
-                        if ui.button("Insert into editor").clicked() {
+                        if ui.button(tr("Insert into editor")).clicked() {
                             insert = Some(e.sql.clone());
                             ui.close();
                         }
-                        if ui.button("Copy").clicked() {
+                        if ui.button(tr("Copy")).clicked() {
                             ui.ctx().copy_text(e.sql.clone());
                             ui.close();
                         }
@@ -1432,14 +1477,14 @@ impl QueryTab {
         }
         let mut decision = None;
         egui::Modal::new(egui::Id::unique(self.id).with("clear-history")).show(egui_ctx, |ui| {
-            ui.heading("Clear history");
-            ui.label("Delete the history of all connections? This cannot be undone.");
+            ui.heading(tr("Clear history"));
+            ui.label(tr("Delete the history of all connections? This cannot be undone."));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Clear history").color(theme::danger())).clicked() {
+                if ui.button(RichText::new(tr("Clear history")).color(theme::danger())).clicked() {
                     decision = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     decision = Some(false);
                 }
             });
@@ -1448,7 +1493,7 @@ impl QueryTab {
             self.confirm_clear_history = false;
             if yes {
                 if let Err(e) = ctx.history.clear() {
-                    ctx.toasts.error(format!("Cannot clear the history: {e}"));
+                    ctx.toasts.error(tr!("Cannot clear the history: {e}", e = e));
                 }
             }
         }
@@ -1461,7 +1506,10 @@ impl QueryTab {
             if !same {
                 if self.table.as_ref().is_some_and(|x| x.dirty()) {
                     let old = self.table.as_ref().map(|x| x.table.clone()).unwrap_or_default();
-                    ui.colored_label(theme::warning(), format!("“{old}” has unsaved changes. Save or cancel them to open “{t}”."));
+                    ui.colored_label(
+                        theme::warning(),
+                        tr!("“{old}” has unsaved changes. Save or cancel them to open “{t}”.", old = old, t = t),
+                    );
                 } else {
                     let tab = TableTab::new(self.server.clone(), d, t, v, ctx.settings.page_size);
                     self.table = Some(tab.paged(ctx.settings.auto_paging).embedded());
@@ -1472,7 +1520,7 @@ impl QueryTab {
             Some(t) => t.ui(ui, ctx),
             None => {
                 ui.add_space(8.0);
-                ui.label(RichText::new("Select a table in the object browser to see its data.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Select a table in the object browser to see its data.")).color(theme::muted(ui)));
             }
         }
     }
@@ -1487,56 +1535,56 @@ impl QueryTab {
             }
         };
         let idle = !self.run.is_running();
-        add(ui, idle, Some(Icon::Run), "Execute query", run_key(), Cmd::RunCurrent);
-        add(ui, idle && sel, None, "Execute selected query", &format!("Ctrl+{}", run_key()), Cmd::RunSelected);
-        add(ui, idle, Some(Icon::RunAll), "Execute all queries", &format!("Shift+{}", run_key()), Cmd::RunAll);
-        add(ui, idle, Some(Icon::RunEdit), "Execute and edit result", "F8", Cmd::RunEdit);
-        add(ui, true, Some(Icon::Chart), "Explain query", "", Cmd::Explain);
-        add(ui, true, None, "Insert template…", "Ctrl+Shift+T", Cmd::Template);
-        add(ui, true, None, "Add to favorites…", "Ctrl+Shift+F", Cmd::AddFavorite);
+        add(ui, idle, Some(Icon::Run), tr("Execute query"), run_key(), Cmd::RunCurrent);
+        add(ui, idle && sel, None, tr("Execute selected query"), &format!("Ctrl+{}", run_key()), Cmd::RunSelected);
+        add(ui, idle, Some(Icon::RunAll), tr("Execute all queries"), &format!("Shift+{}", run_key()), Cmd::RunAll);
+        add(ui, idle, Some(Icon::RunEdit), tr("Execute and edit result"), "F8", Cmd::RunEdit);
+        add(ui, true, Some(Icon::Chart), tr("Explain query"), "", Cmd::Explain);
+        add(ui, true, None, tr("Insert template…"), "Ctrl+Shift+T", Cmd::Template);
+        add(ui, true, None, tr("Add to favorites…"), "Ctrl+Shift+F", Cmd::AddFavorite);
         ui.separator();
         let editor = self.editor.widget_id();
         for (label, key, req) in [
-            ("Cut", "Ctrl+X", egui::ViewportCommand::RequestCut),
-            ("Copy", "Ctrl+C", egui::ViewportCommand::RequestCopy),
-            ("Paste", "Ctrl+V", egui::ViewportCommand::RequestPaste),
+            (mark("Cut"), "Ctrl+X", egui::ViewportCommand::RequestCut),
+            (mark("Copy"), "Ctrl+C", egui::ViewportCommand::RequestCopy),
+            (mark("Paste"), "Ctrl+V", egui::ViewportCommand::RequestPaste),
         ] {
-            if item(ui, sel || label == "Paste", None, label, key) {
+            if item(ui, sel || label == tr("Paste"), None, tr(label), key) {
                 if let Some(id) = editor {
                     ui.ctx().memory_mut(|m| m.request_focus(id));
                 }
                 ui.ctx().send_viewport_cmd(req);
             }
         }
-        if item(ui, true, None, "Select all", "Ctrl+A") {
+        if item(ui, true, None, tr("Select all"), "Ctrl+A") {
             self.editor.select(0..self.sql.len());
         }
-        add(ui, true, None, "Copy as one line", "Alt+C", Cmd::CopyOneLine);
+        add(ui, true, None, tr("Copy as one line"), "Alt+C", Cmd::CopyOneLine);
         ui.separator();
-        ui.menu_button(crate::icons::indented("Format"), |ui| {
-            add(ui, true, Some(Icon::Format), "Format current query", "F12", Cmd::FormatCurrent);
-            add(ui, sel, None, "Format selected query", "Ctrl+F12", Cmd::FormatSelected);
-            add(ui, true, None, "Format all queries", "Shift+F12", Cmd::FormatAll);
+        ui.menu_button(crate::icons::indented(tr("Format")), |ui| {
+            add(ui, true, Some(Icon::Format), tr("Format current query"), "F12", Cmd::FormatCurrent);
+            add(ui, sel, None, tr("Format selected query"), "Ctrl+F12", Cmd::FormatSelected);
+            add(ui, true, None, tr("Format all queries"), "Shift+F12", Cmd::FormatAll);
             ui.separator();
-            add(ui, sel, None, "Make selection upper case", "Ctrl+Shift+U", Cmd::Upper);
-            add(ui, sel, None, "Make selection lower case", "Ctrl+Shift+L", Cmd::Lower);
+            add(ui, sel, None, tr("Make selection upper case"), "Ctrl+Shift+U", Cmd::Upper);
+            add(ui, sel, None, tr("Make selection lower case"), "Ctrl+Shift+L", Cmd::Lower);
             ui.separator();
-            add(ui, true, None, "Comment lines", "Ctrl+Shift+C", Cmd::Comment);
-            add(ui, true, None, "Remove comment", "Ctrl+Shift+R", Cmd::Uncomment);
+            add(ui, true, None, tr("Comment lines"), "Ctrl+Shift+C", Cmd::Comment);
+            add(ui, true, None, tr("Remove comment"), "Ctrl+Shift+R", Cmd::Uncomment);
         });
         ui.separator();
-        add(ui, true, Some(Icon::Search), "Find…", "Ctrl+F", Cmd::Find);
-        add(ui, true, None, "Find next", "F3", Cmd::FindNext);
-        add(ui, true, None, "Find previous", "Shift+F3", Cmd::FindPrevious);
-        add(ui, true, None, "Replace…", "Ctrl+H", Cmd::Replace);
-        add(ui, true, None, "Go to line…", "Ctrl+G", Cmd::Goto);
-        add(ui, true, None, "Set or remove bookmark", "Ctrl+F2", Cmd::ToggleBookmark);
-        add(ui, true, None, "Next bookmark", "Ctrl+F3", Cmd::NextBookmark);
-        add(ui, true, None, "Previous bookmark", "Ctrl+Shift+F3", Cmd::PreviousBookmark);
-        add(ui, true, None, "Remove all bookmarks", "Ctrl+Shift+F2", Cmd::ClearBookmarks);
+        add(ui, true, Some(Icon::Search), tr("Find…"), "Ctrl+F", Cmd::Find);
+        add(ui, true, None, tr("Find next"), "F3", Cmd::FindNext);
+        add(ui, true, None, tr("Find previous"), "Shift+F3", Cmd::FindPrevious);
+        add(ui, true, None, tr("Replace…"), "Ctrl+H", Cmd::Replace);
+        add(ui, true, None, tr("Go to line…"), "Ctrl+G", Cmd::Goto);
+        add(ui, true, None, tr("Set or remove bookmark"), "Ctrl+F2", Cmd::ToggleBookmark);
+        add(ui, true, None, tr("Next bookmark"), "Ctrl+F3", Cmd::NextBookmark);
+        add(ui, true, None, tr("Previous bookmark"), "Ctrl+Shift+F3", Cmd::PreviousBookmark);
+        add(ui, true, None, tr("Remove all bookmarks"), "Ctrl+Shift+F2", Cmd::ClearBookmarks);
         ui.separator();
-        add(ui, true, None, "Insert from file…", "", Cmd::InsertFile);
-        add(ui, true, Some(Icon::Save), "Save", "Ctrl+S", Cmd::Save);
+        add(ui, true, None, tr("Insert from file…"), "", Cmd::InsertFile);
+        add(ui, true, Some(Icon::Save), tr("Save"), "Ctrl+S", Cmd::Save);
         c
     }
 
@@ -1591,6 +1639,10 @@ impl QueryTab {
 }
 
 impl TabView for QueryTab {
+    fn running(&self) -> bool {
+        QueryTab::running(self)
+    }
+
     fn title(&self) -> String {
         if self.edited() {
             format!("{} •", self.title)
@@ -1664,9 +1716,9 @@ impl TabView for QueryTab {
             _ => None,
         };
         let message = match (running, self.started) {
-            (true, Some(t)) => format!("Running… {:.1} s", t.elapsed().as_secs_f32()),
-            _ if self.outcomes.iter().any(|o| !o.ok()) => "Finished with errors".into(),
-            _ if !self.outcomes.is_empty() => "Query executed".into(),
+            (true, Some(t)) => tr!("Running… {as_secs_f32} s", as_secs_f32 = format!("{:.1}", t.elapsed().as_secs_f32())),
+            _ if self.outcomes.iter().any(|o| !o.ok()) => tr("Finished with errors").into(),
+            _ if !self.outcomes.is_empty() => tr("Query executed").into(),
             _ => String::new(),
         };
         TabStatus {
@@ -1710,7 +1762,7 @@ impl TabView for QueryTab {
                 let text = one_line(&self.current_text());
                 if !text.is_empty() {
                     egui.copy_text(text);
-                    ctx.toasts.success("Copied as one line");
+                    ctx.toasts.success(tr("Copied as one line"));
                 }
             }
             Cmd::Template => self.templates = Some(Default::default()),
@@ -1791,14 +1843,14 @@ impl TabView for QueryTab {
                             r.view.mode = if here { toggle_chart(r.view.mode) } else { ViewMode::Chart };
                             self.bottom = Bottom::Result(i);
                         }
-                        None => ctx.toasts.warn("Run a query that returns rows, then chart its result."),
+                        None => ctx.toasts.warn(tr("Run a query that returns rows, then chart its result.")),
                     }
                 }
             },
             Cmd::ReloadCompletion => self.refresh_catalog(),
             Cmd::Rename(t) => self.title = t.clone(),
-            Cmd::ToggleAssistant => self.toggle_assistant(),
-            Cmd::ExplainTable(table) => self.assistant_explain_table(table),
+            Cmd::ToggleAssistant => self.assist.toggle(),
+            Cmd::ExplainTable(table) => self.assist.explain_table(table),
             Cmd::SetDatabase(d) => self.set_database(d.clone()),
         }
         true
@@ -1866,7 +1918,7 @@ impl QueryTab {
         let mut sql = std::mem::take(&mut self.sql);
         self.editor.bars(ui, &mut sql);
         let hint =
-            format!("Ctrl+Space lists tables, columns and functions, Ctrl+J keywords, Ctrl+Shift+Space parameters.  {} runs the statement at the cursor.", run_key());
+            tr!("Ctrl+Space lists tables, columns and functions, Ctrl+J keywords, Ctrl+Shift+Space parameters.  {key} runs the statement at the cursor.", key = run_key());
         egui::Frame::new().fill(theme::tree_bg(ctx.dark)).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(crate::icons::keys(&hint)).small().color(theme::muted(ui))).truncate());
@@ -1963,7 +2015,7 @@ impl QueryTab {
         let mut decision = None;
         egui::Modal::new(egui::Id::unique(self.id).with("confirm")).show(egui_ctx, |ui| {
             ui.set_max_width(520.0);
-            let title = if dangers.is_empty() { "⚠ This commits your transaction" } else { "⚠ Confirm destructive statements" };
+            let title = if dangers.is_empty() { tr("⚠ This commits your transaction") } else { tr("⚠ Confirm destructive statements") };
             ui.heading(RichText::new(title).color(theme::warning()));
             let list = |ui: &mut egui::Ui, intro: &str, items: &[String]| {
                 if !items.is_empty() {
@@ -1972,18 +2024,22 @@ impl QueryTab {
                         ui.label(RichText::new(format!("• {d}")).monospace());
                     }
                     if items.len() > 12 {
-                        ui.label(format!("… and {} more", items.len() - 12));
+                        ui.label(tr!("… and {len} more", len = items.len() - 12));
                     }
                     ui.add_space(6.0);
                 }
             };
-            list(ui, "The script contains statements that can destroy data:", &dangers);
-            list(ui, "A transaction is open. The server commits it before these statements, so it can no longer be rolled back:", &commits);
+            list(ui, tr("The script contains statements that can destroy data:"), &dangers);
+            list(
+                ui,
+                tr("A transaction is open. The server commits it before these statements, so it can no longer be rolled back:"),
+                &commits,
+            );
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Run anyway").color(theme::danger())).clicked() {
+                if ui.button(RichText::new(tr("Run anyway")).color(theme::danger())).clicked() {
                     decision = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     decision = Some(false);
                 }
             });

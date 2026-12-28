@@ -1,5 +1,6 @@
 //! Tab strips: connection tabs, query tabs and the numbered result tabs.
 
+use crate::i18n::tr;
 use egui::{pos2, vec2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use crate::icons::{self, Icon};
@@ -123,7 +124,7 @@ pub fn strip_with(
                         let k = c.shrink(4.0);
                         ui.painter().line_segment([k.left_top(), k.right_bottom()], st);
                         ui.painter().line_segment([k.right_top(), k.left_bottom()], st);
-                        cr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {}", t.label)));
+                        cr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("Close {t}", t = t.label)));
                         if cr.clicked() {
                             event = Some(StripEvent::Close(i));
                         }
@@ -158,7 +159,7 @@ pub fn strip_with(
                     let st = Stroke::new(2.0, on_strip);
                     ui.painter().line_segment([c - vec2(4.5, 0.0), c + vec2(4.5, 0.0)], st);
                     ui.painter().line_segment([c - vec2(0.0, 4.5), c + vec2(0.0, 4.5)], st);
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New tab"));
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("New tab")));
                     match plus_menu.as_mut() {
                         Some(m) => {
                             egui::Popup::menu(&resp).show(|ui| m(ui));
@@ -176,14 +177,14 @@ pub fn strip_with(
     }
     if overflow {
         let r = Rect::from_min_max(pos2(bar.right() - list_w, bar.top()), bar.max);
-        let resp = ui.interact(r, id.with("list"), Sense::click()).on_hover_text("List of all tabs");
+        let resp = ui.interact(r, id.with("list"), Sense::click()).on_hover_text(tr("List of all tabs"));
         if resp.hovered() {
             ui.painter().rect_filled(r.shrink(3.0), 3.0, on_strip.gamma_multiply(0.2));
         }
         let c = r.center();
         let points = vec![c + vec2(-5.0, -2.5), c + vec2(5.0, -2.5), c + vec2(0.0, 3.5)];
         ui.painter().add(egui::Shape::convex_polygon(points, on_strip, Stroke::NONE));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "List of all tabs"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("List of all tabs")));
         egui::Popup::menu(&resp).show(|ui| {
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 for (i, t) in tabs.iter().enumerate() {

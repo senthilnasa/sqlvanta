@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::profile::{percent_decode, ConnectionProfile, EngineKind, MongoMechanism, SslMode};
+use crate::profile::{percent_decode, ConnectionProfile, EngineKind, HttpConfig, MongoMechanism, SslMode};
 use crate::{Error, Result};
 
 type Parsed = Result<(ConnectionProfile, Option<String>)>;
@@ -82,6 +82,10 @@ fn build(name: &str, rest: &str, engine: EngineKind, srv: bool, tls: bool) -> Pa
             "tlscertificatekeyfile" | "ssl-cert" => p.ssl_cert_path = v,
             "ssl-key" => p.ssl_key_path = v,
             "read-only" | "read_only" => p.read_only = flag(&v),
+            "http-tunnel" | "http_tunnel" => {
+                crate::http_tunnel::address(&v)?;
+                p.http_tunnel = HttpConfig { enabled: true, url: v };
+            }
             "authsource" => p.mongo.auth_source = v,
             "authmechanism" => {
                 p.mongo.mechanism = match v.to_ascii_uppercase().as_str() {
@@ -138,5 +142,14 @@ mod tests {
         assert_eq!((p.ssl_mode, p.username.as_str()), (SslMode::Preferred, "u"));
         assert!(ConnectionProfile::from_url("r", "redis://h/x").is_err());
         assert!(ConnectionProfile::from_url("r", "redis://a,b").is_err());
+    }
+
+    #[test]
+    fn an_http_tunnel_is_named_in_the_address() {
+        for scheme in ["redis", "mongodb"] {
+            let (p, _) = ConnectionProfile::from_url("t", &format!("{scheme}://h?http_tunnel=https%3A%2F%2Fw.example%2Ft.php")).unwrap();
+            assert!(p.http_tunnel.enabled && p.http_tunnel.url == "https://w.example/t.php");
+            assert!(ConnectionProfile::from_url("t", &format!("{scheme}://h?http_tunnel=http://w.example/t.php")).is_err());
+        }
     }
 }

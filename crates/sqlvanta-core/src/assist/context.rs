@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use super::Language;
+
 use crate::db::meta::{ColumnInfo, ForeignKeyInfo};
 use crate::db::{Cell, ResultSet};
 
@@ -31,6 +33,9 @@ pub struct TableInfo {
     pub column_comments: BTreeMap<String, String>,
     /// The indexes besides the primary key, when they have been read.
     pub indexes: Option<Vec<String>>,
+    /// A few real keys of a Redis pattern, to read sample values from. They
+    /// stay here: only the pattern, in `name`, is described.
+    pub examples: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,14 +120,27 @@ fn note(comment: &str, clean: &dyn Fn(&str) -> String) -> String {
 }
 
 /// Whether a table is named, with or without its schema (`sales.orders`).
-fn mentioned(words: &std::collections::HashSet<String>, name: &str) -> bool {
+fn mentioned(words: &std::collections::HashSet<String>, name: &str, language: Language) -> bool {
+    // A key pattern is named by any of its fixed parts.
+    if language == Language::Redis {
+        return name.split([':', '/', '|']).any(|part| part != "*" && mentioned(words, part, Language::Sql));
+    }
     let n = name.rsplit('.').next().unwrap_or(name).to_lowercase();
     let singular = n.strip_suffix("ies").map(|s| format!("{s}y")).or_else(|| n.strip_suffix('s').map(str::to_string));
     words.contains(&n) || words.contains(&format!("{n}s")) || singular.is_some_and(|s| words.contains(&s))
 }
 
 fn describe(t: &TableInfo, style: &Style) -> String {
-    let mut out = format!("{} {} (", if t.is_view { "view" } else { "table" }, name(&t.name, style));
+    // A Redis entry is a key pattern with its types and counts.
+    if style.language == Language::Redis {
+        return format!("keys {}  ({})\n", plain(&t.name), plain(&t.comment));
+    }
+    let noun = match (t.is_view, style.language) {
+        (true, _) => "view",
+        (false, Language::Mongo) => "collection",
+        (false, _) => "table",
+    };
+    let mut out = format!("{noun} {} (", name(&t.name, style));
     let columns: Vec<String> = t
         .columns
         .iter()
@@ -165,11 +183,13 @@ pub(super) struct Style<'a> {
     pub clean: &'a dyn Fn(&str) -> String,
     /// Write names that are not plain lower case in double quotes.
     pub quote_mixed_case: bool,
+    /// What the entries are: tables, collections or key patterns.
+    pub language: Language,
 }
 
 impl Default for Style<'_> {
     fn default() -> Self {
-        Self { picked: &[], clean: &|s| s.to_string(), quote_mixed_case: false }
+        Self { picked: &[], clean: &|s| s.to_string(), quote_mixed_case: false, language: Language::Sql }
     }
 }
 
@@ -186,7 +206,7 @@ pub(super) fn build_styled(schema: &Schema, mentions: &[&str], focus: Option<&st
         .map(|t| {
             if focus == Some(t.name.as_str()) || style.picked.contains(&t.name) {
                 0
-            } else if mentioned(&words, &t.name) {
+            } else if mentioned(&words, &t.name, style.language) {
                 1
             } else {
                 3
@@ -226,7 +246,7 @@ pub(super) fn build_styled(schema: &Schema, mentions: &[&str], focus: Option<&st
         }
     }
     if !left_out.is_empty() {
-        let mut note = format!("{} more table(s) are not described", left_out.len());
+        let mut note = format!("{} more {}(s) are not described", left_out.len(), style.language.noun());
         let mut names = String::new();
         for n in &left_out {
             if out.text.len() + note.len() + names.len() + n.len() + 8 > limit {

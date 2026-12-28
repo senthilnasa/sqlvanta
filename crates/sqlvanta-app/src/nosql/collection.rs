@@ -1,5 +1,6 @@
 //! A collection: its documents, indexes, schema and validation rules.
 
+use crate::i18n::tr;
 use egui::{Key, Modifiers, RichText};
 use sqlvanta_core::mongo::data::{FindSpec, Saved, Schema};
 use sqlvanta_core::mongo::{json, Bson, Document};
@@ -153,9 +154,9 @@ impl CollectionTab {
         let read = |label: &str, text: &str| json::parse_document(text).map_err(|e| format!("{label}: {e}"));
         let spec = (|| {
             Ok::<_, String>(FindSpec {
-                filter: read("Filter", &self.filter)?,
-                projection: read("Projection", &self.projection)?,
-                sort: read("Sort", &self.sort)?,
+                filter: read(tr("Filter"), &self.filter)?,
+                projection: read(tr("Projection"), &self.projection)?,
+                sort: read(tr("Sort"), &self.sort)?,
                 skip: 0,
                 limit: self.limit.max(1) as u64,
             })
@@ -209,7 +210,7 @@ impl CollectionTab {
     fn edit(&mut self, egui: &egui::Context, i: usize, duplicate: bool) {
         let Some(shown) = self.docs.documents.get(i) else { return };
         let Some(id) = shown.get("_id").cloned() else {
-            self.error = "This document has no _id (the projection left it out), so it cannot be edited.".into();
+            self.error = tr("This document has no _id (the projection left it out), so it cannot be edited.").into();
             return;
         };
         let (d, c) = (self.database.clone(), self.name.clone());
@@ -224,9 +225,9 @@ impl CollectionTab {
         let mut editing = Editing::new((!duplicate).then_some(document.clone()), text);
         if !json::survives(&document) {
             editing.original = None;
-            editing.error = "This document holds values that cannot be written as text without changing their type; \
-                             saving would insert a copy, so editing it here is not offered."
-                .into();
+            editing.error = tr("This document holds values that cannot be written as text without changing their type; \
+                             saving would insert a copy, so editing it here is not offered.")
+            .into();
             if !duplicate {
                 self.error = editing.error;
                 return;
@@ -246,15 +247,16 @@ impl CollectionTab {
             return;
         }
         if chosen.iter().any(|d| !d.contains_key("_id")) || !self.spec.projection.is_empty() {
-            self.error = "Remove the projection first: deleting checks that the whole document is unchanged.".into();
+            self.error = tr("Remove the projection first: deleting checks that the whole document is unchanged.").into();
             return;
         }
         let what = match chosen.as_slice() {
-            [one] => format!("the document {}", one.get("_id").map(json::compact).unwrap_or_default()),
-            many => format!("{} documents", many.len()),
+            [one] => tr!("the document {id}", id = one.get("_id").map(json::compact).unwrap_or_default()),
+            many => trn!("{count} document", "{count} documents", many.len(), count = many.len()),
         };
-        let message = format!("Delete {what} from {}.{}? This cannot be undone.", self.database, self.name);
-        self.ask = Some(Ask::new("Delete documents", message, "Delete", Op::Delete(chosen)));
+        let message =
+            tr!("Delete {what} from {database}.{name}? This cannot be undone.", what = what, database = self.database, name = self.name);
+        self.ask = Some(Ask::new(tr("Delete documents"), message, tr("Delete"), Op::Delete(chosen)));
     }
 
     fn run_op(&mut self, egui: &egui::Context, op: Op) {
@@ -270,15 +272,19 @@ impl CollectionTab {
                         }
                     }
                     Ok::<_, sqlvanta_core::Error>(if changed == 0 {
-                        format!("Deleted {done} document(s)")
+                        trn!("Deleted {n} document", "Deleted {n} documents", done, n = done)
                     } else {
-                        format!("Deleted {done}; {changed} had changed meanwhile and were kept. Look at them again.")
+                        tr!(
+                            "Deleted {done}; {changed} had changed meanwhile and were kept. Look at them again.",
+                            done = done,
+                            changed = changed
+                        )
                     })
                 });
             }
             Op::DropIndex(name) => {
                 self.change = mongo_task!(egui, self.server.session, |m| async {
-                    m.drop_index(&d, &c, &name).await.map(|()| format!("Dropped the index {name}"))
+                    m.drop_index(&d, &c, &name).await.map(|()| tr!("Dropped the index {name}", name = name))
                 });
             }
         }
@@ -362,9 +368,9 @@ impl CollectionTab {
         let mut go = false;
         egui::Grid::new("query-boxes").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
             for (label, text, hint) in [
-                ("Filter", &mut self.filter, "{ name: \"Ann\", age: { $gt: 30 } }"),
-                ("Projection", &mut self.projection, "{ name: 1, age: 1 }"),
-                ("Sort", &mut self.sort, "{ age: -1 }"),
+                (tr("Filter"), &mut self.filter, "{ name: \"Ann\", age: { $gt: 30 } }"),
+                (tr("Projection"), &mut self.projection, "{ name: 1, age: 1 }"),
+                (tr("Sort"), &mut self.sort, "{ age: -1 }"),
             ] {
                 ui.label(label);
                 let font = theme::font(theme::Area::Editor, ctx.settings.font_size);
@@ -378,39 +384,39 @@ impl CollectionTab {
         let writable = self.writable();
         ui.horizontal_wrapped(|ui| {
             if running {
-                if ui.button("Stop").clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                if ui.button(tr("Stop")).clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                     self.cancel(&egui);
                 }
                 ui.spinner();
             } else {
-                go |= ui.button("Find").clicked();
+                go |= ui.button(tr("Find")).clicked();
             }
-            if ui.button("Reset").clicked() {
+            if ui.button(tr("Reset")).clicked() {
                 self.filter.clear();
                 self.projection.clear();
                 self.sort.clear();
                 go = true;
             }
-            ui.label("Page size");
+            ui.label(tr("Page size"));
             go |= ui.add(egui::DragValue::new(&mut self.limit).range(1..=10_000)).changed() && !ui.input(|i| i.pointer.any_down());
             ui.separator();
             let tool = |ui: &mut egui::Ui, icon, enabled, tip| icons::button(ui, icon, 16.0, enabled, false, tip).clicked();
-            if tool(ui, Icon::RowAdd, writable, "Insert documents") {
+            if tool(ui, Icon::RowAdd, writable, tr("Insert documents")) {
                 self.insert_new();
             }
-            if tool(ui, Icon::TableEdit, writable && selected.len() == 1, "Edit the document (double-click)") {
+            if tool(ui, Icon::TableEdit, writable && selected.len() == 1, tr("Edit the document (double-click)")) {
                 self.edit(&egui, selected[0], false);
             }
-            if tool(ui, Icon::RowCopy, writable && selected.len() == 1, "Duplicate the document") {
+            if tool(ui, Icon::RowCopy, writable && selected.len() == 1, tr("Duplicate the document")) {
                 self.edit(&egui, selected[0], true);
             }
-            if tool(ui, Icon::Trash, writable && !selected.is_empty(), "Delete the selected documents") {
+            if tool(ui, Icon::Trash, writable && !selected.is_empty(), tr("Delete the selected documents")) {
                 self.delete_selected();
             }
-            if tool(ui, Icon::Export, !self.docs.documents.is_empty(), "Export the shown documents") {
+            if tool(ui, Icon::Export, !self.docs.documents.is_empty(), tr("Export the shown documents")) {
                 self.docs.export(ctx, &self.name);
             }
-            if tool(ui, Icon::Refresh, !running, "Refresh") {
+            if tool(ui, Icon::Refresh, !running, tr("Refresh")) {
                 self.load(&egui);
                 self.load_count(&egui);
             }
@@ -419,19 +425,19 @@ impl CollectionTab {
             ui.separator();
             let page = self.spec.limit.max(1);
             let shown = self.docs.documents.len() as u64;
-            if ui.add_enabled(self.skip > 0 && !running, egui::Button::new("◀")).on_hover_text("Previous page").clicked() {
+            if ui.add_enabled(self.skip > 0 && !running, egui::Button::new("◀")).on_hover_text(tr("Previous page")).clicked() {
                 self.skip = self.skip.saturating_sub(page);
                 self.load(&egui);
             }
             let range = if shown == 0 { "0".to_string() } else { format!("{}–{}", self.skip + 1, self.skip + shown) };
             let total = match self.total {
-                Some((n, true)) => format!(" of {n}"),
-                Some((n, false)) => format!(" of about {n}"),
+                Some((n, true)) => tr!(" of {n}", n = n),
+                Some((n, false)) => tr!(" of about {n}", n = n),
                 None => String::new(),
             };
             ui.label(format!("{range}{total}"));
             let more = shown == page && self.total.is_none_or(|t| !t.1 || self.skip + shown < t.0);
-            if ui.add_enabled(more && !running, egui::Button::new("▶")).on_hover_text("Next page").clicked() {
+            if ui.add_enabled(more && !running, egui::Button::new("▶")).on_hover_text(tr("Next page")).clicked() {
                 self.skip += page;
                 self.load(&egui);
             }
@@ -454,14 +460,14 @@ impl CollectionTab {
         if let Some(r) = e.saving.take() {
             match r {
                 Ok(Saved::Done) => {
-                    ctx.toasts.success(if e.original.is_some() { "Document saved" } else { "Inserted" });
+                    ctx.toasts.success(if e.original.is_some() { tr("Document saved") } else { tr("Inserted") });
                     self.load(egui);
                     self.load_count(egui);
                     return;
                 }
                 Ok(Saved::Changed(now)) => e.conflict = Some(now),
                 Ok(Saved::Gone) => {
-                    e.error = "The document was deleted meanwhile. Saving now inserts it again.".into();
+                    e.error = tr("The document was deleted meanwhile. Saving now inserts it again.").into();
                     e.original = None;
                 }
                 Err(m) => e.error = m,
@@ -469,16 +475,18 @@ impl CollectionTab {
         }
         let (mut save, mut close) = (false, false);
         let (mut reload, mut overwrite) = (false, false);
-        let title = if e.original.is_some() { "Edit document" } else { "Insert documents" };
+        let title = if e.original.is_some() { tr("Edit document") } else { tr("Insert documents") };
         let id = egui::Id::unique(("document", self.server.id, &self.database, &self.name));
         egui::Modal::new(id).show(egui, |ui| {
             let size = egui.content_rect().size();
             ui.set_width((size.x * 0.6).clamp(420.0, 900.0));
             ui.heading(format!("{title} — {}.{}", self.database, self.name));
             ui.label(
-                RichText::new("Extended JSON: ObjectId(\"…\"), ISODate(\"…\"), NumberLong(1), NumberDecimal(\"1.5\") keep their types.")
-                    .small()
-                    .color(theme::muted(ui)),
+                RichText::new(tr(
+                    "Extended JSON: ObjectId(\"…\"), ISODate(\"…\"), NumberLong(1), NumberDecimal(\"1.5\") keep their types.",
+                ))
+                .small()
+                .color(theme::muted(ui)),
             );
             e.editor.opts = ctx.settings.into();
             egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(4.0).show(ui, |ui| {
@@ -488,14 +496,14 @@ impl CollectionTab {
             });
             error_label(ui, &e.error);
             if e.conflict.is_some() {
-                ui.label(RichText::new("⚠ Someone else changed this document since you opened it.").color(theme::warning()));
+                ui.label(RichText::new(tr("⚠ Someone else changed this document since you opened it.")).color(theme::warning()));
                 ui.horizontal(|ui| {
-                    reload = ui.button("Load their version").on_hover_text("Your changes in the editor are lost").clicked();
-                    overwrite = ui.button(RichText::new("Overwrite with mine").color(theme::danger())).clicked();
-                    close = ui.button("Cancel").clicked();
+                    reload = ui.button(tr("Load their version")).on_hover_text(tr("Your changes in the editor are lost")).clicked();
+                    overwrite = ui.button(RichText::new(tr("Overwrite with mine")).color(theme::danger())).clicked();
+                    close = ui.button(tr("Cancel")).clicked();
                 });
             } else {
-                match buttons(ui, "Save", !e.saving.is_running()) {
+                match buttons(ui, tr("Save"), !e.saving.is_running()) {
                     Some(true) => save = true,
                     Some(false) => close = true,
                     None => {}
@@ -528,7 +536,7 @@ impl CollectionTab {
                 a.into_iter().filter_map(|v| v.as_document().cloned()).collect()
             }
             Ok(_) => {
-                e.error = "Write one document, or when inserting an array of documents.".into();
+                e.error = tr("Write one document, or when inserting an array of documents.").into();
                 return;
             }
             Err(m) => {
@@ -557,13 +565,13 @@ impl CollectionTab {
         let mut drop = None;
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("indexes").striped(true).num_columns(4).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["", "Name", "Keys", "Properties"] {
+                for h in ["", tr("Name"), tr("Keys"), tr("Properties")] {
                     ui.strong(h);
                 }
                 ui.end_row();
                 for i in self.index_list.iter().flatten() {
                     let name = i.get_str("name").unwrap_or_default().to_string();
-                    if ui.add_enabled(writable && name != "_id_", egui::Button::new("Drop").small()).clicked() {
+                    if ui.add_enabled(writable && name != "_id_", egui::Button::new(tr("Drop")).small()).clicked() {
                         drop = Some(name.clone());
                     }
                     ui.label(&name);
@@ -583,46 +591,46 @@ impl CollectionTab {
             }
             ui.add_space(12.0);
             ui.add_enabled_ui(writable, |ui| {
-                ui.strong("New index");
+                ui.strong(tr("New index"));
                 let f = &mut self.form;
                 egui::Grid::new("new-index").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                    ui.label("Keys");
-                    let hint = "{ name: 1, born: -1 }  or  { notes: \"text\" }";
+                    ui.label(tr("Keys"));
+                    let hint = tr("{ name: 1, born: -1 }  or  { notes: \"text\" }");
                     ui.add(egui::TextEdit::singleline(&mut f.keys).hint_text(hint).desired_width(420.0));
                     ui.end_row();
-                    ui.label("Name");
-                    ui.add(egui::TextEdit::singleline(&mut f.name).hint_text("automatic").desired_width(420.0));
+                    ui.label(tr("Name"));
+                    ui.add(egui::TextEdit::singleline(&mut f.name).hint_text(tr("automatic")).desired_width(420.0));
                     ui.end_row();
-                    ui.label("Options");
+                    ui.label(tr("Options"));
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut f.unique, "Unique");
-                        ui.checkbox(&mut f.sparse, "Sparse");
-                        ui.label("Expire after (seconds)");
+                        ui.checkbox(&mut f.unique, tr("Unique"));
+                        ui.checkbox(&mut f.sparse, tr("Sparse"));
+                        ui.label(tr("Expire after (seconds)"));
                         ui.add(egui::TextEdit::singleline(&mut f.ttl).desired_width(80.0));
                     });
                     ui.end_row();
-                    ui.label("Partial filter");
-                    ui.add(egui::TextEdit::singleline(&mut f.partial).hint_text("{ age: { $gt: 18 } }").desired_width(420.0));
+                    ui.label(tr("Partial filter"));
+                    ui.add(egui::TextEdit::singleline(&mut f.partial).hint_text(tr("{ age: { $gt: 18 } }")).desired_width(420.0));
                     ui.end_row();
                 });
-                if ui.add_enabled(!f.keys.trim().is_empty() && !self.change.is_running(), egui::Button::new("Create index")).clicked() {
+                if ui.add_enabled(!f.keys.trim().is_empty() && !self.change.is_running(), egui::Button::new(tr("Create index"))).clicked() {
                     self.create_index(&egui);
                 }
             });
             error_label(ui, &self.form.error);
         });
         if let Some(name) = drop {
-            let message = format!("Drop the index “{name}” of {}.{}?", self.database, self.name);
-            self.ask = Some(Ask::new("Drop index", message, "Drop", Op::DropIndex(name)));
+            let message = tr!("Drop the index “{name}” of {database}.{name2}?", name = name, database = self.database, name2 = self.name);
+            self.ask = Some(Ask::new(tr("Drop index"), message, tr("Drop"), Op::DropIndex(name)));
         }
     }
 
     fn create_index(&mut self, egui: &egui::Context) {
         let f = &mut self.form;
         let options = (|| {
-            let keys = json::parse_document(&f.keys).map_err(|e| format!("Keys: {e}"))?;
+            let keys = json::parse_document(&f.keys).map_err(|e| tr!("Keys: {e}", e = e))?;
             if keys.is_empty() {
-                return Err("Name at least one field".to_string());
+                return Err(tr("Name at least one field").to_string());
             }
             let mut o = Document::new();
             if !f.name.trim().is_empty() {
@@ -635,11 +643,11 @@ impl CollectionTab {
                 o.insert("sparse", true);
             }
             if !f.ttl.trim().is_empty() {
-                let seconds: i64 = f.ttl.trim().parse().map_err(|_| "Expire after: a number of seconds".to_string())?;
+                let seconds: i64 = f.ttl.trim().parse().map_err(|_| tr("Expire after: a number of seconds").to_string())?;
                 o.insert("expireAfterSeconds", seconds);
             }
             if !f.partial.trim().is_empty() {
-                o.insert("partialFilterExpression", json::parse_document(&f.partial).map_err(|e| format!("Partial filter: {e}"))?);
+                o.insert("partialFilterExpression", json::parse_document(&f.partial).map_err(|e| tr!("Partial filter: {e}", e = e))?);
             }
             Ok((keys, o))
         })();
@@ -648,7 +656,7 @@ impl CollectionTab {
                 f.error.clear();
                 let (d, c) = (self.database.clone(), self.name.clone());
                 self.change = mongo_task!(egui, self.server.session, |m| async {
-                    m.create_index(&d, &c, keys, options).await.map(|()| "Index created".to_string())
+                    m.create_index(&d, &c, keys, options).await.map(|()| tr("Index created").to_string())
                 });
             }
             Err(e) => f.error = e,
@@ -658,9 +666,9 @@ impl CollectionTab {
     fn schema_ui(&mut self, ui: &mut egui::Ui) {
         let egui = ui.ctx().clone();
         ui.horizontal(|ui| {
-            ui.label("Sample size");
+            ui.label(tr("Sample size"));
             ui.add(egui::DragValue::new(&mut self.sample).range(1..=100_000));
-            if ui.add_enabled(!self.analysis.is_running(), egui::Button::new("Analyse")).clicked()
+            if ui.add_enabled(!self.analysis.is_running(), egui::Button::new(tr("Analyse"))).clicked()
                 || self.schema.is_none() && !self.analysis.is_running()
             {
                 self.schema = Some(Schema { sampled: 0, fields: Vec::new() });
@@ -672,10 +680,13 @@ impl CollectionTab {
             }
         });
         let Some(s) = &self.schema else { return };
-        ui.label(RichText::new(format!("{} documents sampled, {} fields", s.sampled, s.fields.len())).color(theme::muted(ui)));
+        ui.label(
+            RichText::new(tr!("{sampled} documents sampled, {count} fields", sampled = s.sampled, count = s.fields.len()))
+                .color(theme::muted(ui)),
+        );
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("schema").striped(true).num_columns(4).spacing([18.0, 3.0]).show(ui, |ui| {
-                for h in ["Field", "In documents", "Types", "Example"] {
+                for h in [tr("Field"), tr("In documents"), tr("Types"), tr("Example")] {
                     ui.strong(h);
                 }
                 ui.end_row();
@@ -704,25 +715,28 @@ impl CollectionTab {
         let writable = self.writable();
         let mut save = false;
         ui.horizontal(|ui| {
-            ui.label("Level");
+            ui.label(tr("Level"));
             egui::ComboBox::from_id_salt("level").selected_text(self.level.clone()).show_ui(ui, |ui| {
                 for l in ["off", "moderate", "strict"] {
                     ui.selectable_value(&mut self.level, l.to_string(), l);
                 }
             });
-            ui.label("On failure");
+            ui.label(tr("On failure"));
             egui::ComboBox::from_id_salt("action").selected_text(self.action.clone()).show_ui(ui, |ui| {
                 for a in ["error", "warn"] {
                     ui.selectable_value(&mut self.action, a.to_string(), a);
                 }
             });
-            save = ui.add_enabled(writable && self.rules_loaded && !self.change.is_running(), egui::Button::new("Save rules")).clicked();
-            if ui.button("Reload").clicked() {
+            save =
+                ui.add_enabled(writable && self.rules_loaded && !self.change.is_running(), egui::Button::new(tr("Save rules"))).clicked();
+            if ui.button(tr("Reload")).clicked() {
                 self.rules_loaded = false;
             }
         });
         ui.label(
-            RichText::new("The validator, a query filter or { $jsonSchema: … }. Empty = no validation.").small().color(theme::muted(ui)),
+            RichText::new(tr("The validator, a query filter or { $jsonSchema: … }. Empty = no validation."))
+                .small()
+                .color(theme::muted(ui)),
         );
         self.validator_editor.opts = ctx.settings.into();
         let id = egui::Id::unique(("validator", self.server.id, &self.database, &self.name));
@@ -737,16 +751,20 @@ impl CollectionTab {
                 Ok(v) => {
                     let (d, c, level, action) = (self.database.clone(), self.name.clone(), self.level.clone(), self.action.clone());
                     self.change = mongo_task!(&egui, self.server.session, |m| async {
-                        m.set_validation(&d, &c, v, &level, &action).await.map(|()| "Validation rules saved".to_string())
+                        m.set_validation(&d, &c, v, &level, &action).await.map(|()| tr("Validation rules saved").to_string())
                     });
                 }
-                Err(e) => ctx.toasts.error(format!("Validator: {e}")),
+                Err(e) => ctx.toasts.error(tr!("Validator: {e}", e = e)),
             }
         }
     }
 }
 
 impl TabView for CollectionTab {
+    fn running(&self) -> bool {
+        self.find.is_running()
+    }
+
     fn title(&self) -> String {
         self.name.clone()
     }
@@ -781,7 +799,7 @@ impl TabView for CollectionTab {
 
     fn status(&self) -> TabStatus {
         TabStatus {
-            message: if self.find.is_running() { "Running…".into() } else { String::new() },
+            message: if self.find.is_running() { tr("Running…").into() } else { String::new() },
             exec: self.took,
             total: None,
             rows: (self.page == Page::Documents).then_some(self.docs.documents.len() as u64),
@@ -817,16 +835,16 @@ impl TabView for CollectionTab {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{}.{}", self.database, self.name)).strong());
             if self.view {
-                ui.label(RichText::new("view").small().color(theme::muted(ui)));
+                ui.label(RichText::new(tr("view")).small().color(theme::muted(ui)));
             }
             ui.separator();
-            ui.selectable_value(&mut self.page, Page::Documents, "Documents");
+            ui.selectable_value(&mut self.page, Page::Documents, tr("Documents"));
             if !self.view {
-                ui.selectable_value(&mut self.page, Page::Indexes, "Indexes");
+                ui.selectable_value(&mut self.page, Page::Indexes, tr("Indexes"));
             }
-            ui.selectable_value(&mut self.page, Page::Schema, "Schema");
+            ui.selectable_value(&mut self.page, Page::Schema, tr("Schema"));
             if !self.view {
-                ui.selectable_value(&mut self.page, Page::Validation, "Validation");
+                ui.selectable_value(&mut self.page, Page::Validation, tr("Validation"));
             }
         });
         ui.separator();

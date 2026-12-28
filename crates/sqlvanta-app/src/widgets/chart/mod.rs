@@ -4,6 +4,7 @@
 mod draw;
 mod scene;
 
+use crate::i18n::tr;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -120,7 +121,7 @@ impl ChartView {
             let (rs, rows) = (src.rs.clone(), rows());
             self.job = runtime::spawn(ctx, async move {
                 tokio::task::spawn_blocking(move || compute(&rs, rows, wanted)).await.unwrap_or_else(|e| {
-                    let why = format!("The chart could not be prepared: {e}");
+                    let why = tr!("The chart could not be prepared: {e}", e = e);
                     Outcome { columns: Vec::new(), spec: Err(why.clone()), data: Err(why) }
                 })
             });
@@ -158,7 +159,7 @@ impl ChartView {
                 None => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Preparing the chart…");
+                        ui.label(tr("Preparing the chart…"));
                     });
                 }
             }
@@ -170,29 +171,32 @@ impl ChartView {
         let mut export = None;
         let domain = self.scene.as_ref().and_then(|s| s.1.domain);
         let bar = ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt(id.with("kind")).selected_text(changed.kind.label()).width(120.0).show_ui(ui, |ui| {
-                for k in ChartKind::ALL {
-                    ui.selectable_value(&mut changed.kind, k, k.label());
-                }
-            });
+            egui::ComboBox::from_id_salt(id.with("kind")).selected_text(crate::i18n::tr_or(changed.kind.label())).width(120.0).show_ui(
+                ui,
+                |ui| {
+                    for k in ChartKind::ALL {
+                        ui.selectable_value(&mut changed.kind, k, crate::i18n::tr_or(k.label()));
+                    }
+                },
+            );
             ui.separator();
             ui.add_enabled_ui(domain.is_some(), |ui| {
                 let zoomed = |f| domain.and_then(|d| scene::zoom(d, f, 0.5));
-                if ui.small_button(" + ").on_hover_text("Zoom in (mouse wheel over the chart)").clicked() {
+                if ui.small_button(" + ").on_hover_text(tr("Zoom in (mouse wheel over the chart)")).clicked() {
                     self.view = zoomed(0.6);
                 }
-                if ui.small_button(" − ").on_hover_text("Zoom out").clicked() {
+                if ui.small_button(" − ").on_hover_text(tr("Zoom out")).clicked() {
                     self.view = zoomed(1.0 / 0.6);
                 }
-                if ui.add_enabled(self.view.is_some(), egui::Button::new("Reset zoom").small()).clicked() {
+                if ui.add_enabled(self.view.is_some(), egui::Button::new(tr("Reset zoom")).small()).clicked() {
                     self.view = None;
                 }
             });
             ui.separator();
             let ready = self.scene.is_some() && self.capture.is_none();
             ui.add_enabled_ui(ready, |ui| {
-                ui.menu_button("Export chart ⏷", |ui| {
-                    for (label, what) in [("Save as PNG…", 0), ("Save as SVG…", 1), ("Copy image", 2)] {
+                ui.menu_button(tr("Export chart ⏷"), |ui| {
+                    for (label, what) in [(tr("Save as PNG…"), 0), (tr("Save as SVG…"), 1), (tr("Copy image"), 2)] {
                         if ui.button(label).clicked() {
                             export = Some(what);
                             ui.close();
@@ -205,7 +209,7 @@ impl ChartView {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut open = !self.options_closed;
-                if ui.toggle_value(&mut open, "Options").changed() {
+                if ui.toggle_value(&mut open, tr("Options")).changed() {
                     self.options_closed = !open;
                 }
             });
@@ -351,8 +355,8 @@ impl ChartView {
             1 => {
                 let path = file("svg")?;
                 return Some(match std::fs::write(&path, draw::svg(scene)) {
-                    Ok(()) => Ok(format!("Saved {}", path.display())),
-                    Err(e) => Err(format!("Could not save SVG: {e}")),
+                    Ok(()) => Ok(tr!("Saved {path}", path = path.display())),
+                    Err(e) => Err(tr!("Could not save SVG: {e}", e = e)),
                 });
             }
             _ => self.capture = Some(Capture { target: Target::Clipboard, frames: 0, slot: Slot::default() }),
@@ -381,7 +385,7 @@ impl ChartView {
         let image = c.slot.lock().ok().and_then(|mut s| s.take());
         let Some(image) = image else {
             if c.frames > 300 {
-                return Some(Err("Timed out while capturing the chart".into()));
+                return Some(Err(tr("Timed out while capturing the chart").into()));
             }
             self.capture = Some(c);
             return None;
@@ -390,16 +394,16 @@ impl ChartView {
         let px = |v: f32| (v * ppp).round().max(0.0) as usize;
         let end = origin + scene.size.floor();
         let Some((rgba, w, h)) = crop_rgba(image.as_raw(), image.resolution(), px(origin.x), px(origin.y), px(end.x), px(end.y)) else {
-            return Some(Err("Could not capture the chart".into()));
+            return Some(Err(tr("Could not capture the chart").into()));
         };
         Some(match c.target {
             Target::Clipboard => {
                 ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba));
-                Ok("Chart copied as an image".into())
+                Ok(tr("Chart copied as an image").into())
             }
             Target::File(path) => match encode_png(&rgba, w, h).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-                Ok(()) => Ok(format!("Saved {}", path.display())),
-                Err(e) => Err(format!("Could not save PNG: {e}")),
+                Ok(()) => Ok(tr!("Saved {path}", path = path.display())),
+                Err(e) => Err(tr!("Could not save PNG: {e}", e = e)),
             },
         })
     }
@@ -407,7 +411,7 @@ impl ChartView {
 
 fn message(ui: &mut egui::Ui, rect: Rect, why: &str) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)));
-    child.add(egui::Label::new(RichText::new("This cannot be charted").strong()));
+    child.add(egui::Label::new(RichText::new(tr("This cannot be charted")).strong()));
     child.add_space(4.0);
     child.add(egui::Label::new(RichText::new(why).color(theme::muted(&child))).wrap());
 }
@@ -514,17 +518,17 @@ fn options(ui: &mut egui::Ui, id: egui::Id, columns: &[ColumnProfile], s: &mut C
         };
         let card = s.kind == ChartKind::Card;
         if !card {
-            heading(ui, if s.kind.is_pie() { "Slices" } else { "X axis" });
-            column_combo(ui, id.with("x"), &mut s.x, "(row number)", columns.iter().filter(usable));
+            heading(ui, if s.kind.is_pie() { tr("Slices") } else { tr("X axis") });
+            column_combo(ui, id.with("x"), &mut s.x, tr("(row number)"), columns.iter().filter(usable));
         }
         heading(
             ui,
             if card {
-                "Values"
+                tr("Values")
             } else if s.kind.is_pie() {
-                "Size"
+                tr("Size")
             } else {
-                "Y columns"
+                tr("Y columns")
             },
         );
         let count = s.aggregate == Aggregate::Count;
@@ -532,7 +536,7 @@ fn options(ui: &mut egui::Ui, id: egui::Id, columns: &[ColumnProfile], s: &mut C
         let choices: Vec<&ColumnProfile> =
             columns.iter().filter(usable).filter(|c| count || c.kind == ColumnKind::Number || s.ys.contains(&c.name)).collect();
         if choices.is_empty() {
-            ui.label(RichText::new("No column holds numbers.").small());
+            ui.label(RichText::new(tr("No column holds numbers.")).small());
         }
         for c in choices {
             let mut on = s.ys.contains(&c.name);
@@ -548,33 +552,33 @@ fn options(ui: &mut egui::Ui, id: egui::Id, columns: &[ColumnProfile], s: &mut C
             }
         }
         if !card && !s.kind.is_pie() {
-            heading(ui, "Series from column");
+            heading(ui, tr("Series from column"));
             column_combo(ui, id.with("series"), &mut s.series, "(none)", columns.iter().filter(usable));
         }
-        heading(ui, "Aggregation");
-        egui::ComboBox::from_id_salt(id.with("agg")).selected_text(s.aggregate.label()).width(ui.available_width() - 8.0).show_ui(
-            ui,
-            |ui| {
+        heading(ui, tr("Aggregation"));
+        egui::ComboBox::from_id_salt(id.with("agg"))
+            .selected_text(crate::i18n::tr_or(s.aggregate.label()))
+            .width(ui.available_width() - 8.0)
+            .show_ui(ui, |ui| {
                 for a in Aggregate::ALL {
-                    ui.selectable_value(&mut s.aggregate, a, a.label());
+                    ui.selectable_value(&mut s.aggregate, a, crate::i18n::tr_or(a.label()));
                 }
-            },
-        );
+            });
         if matches!(s.kind, ChartKind::Column | ChartKind::Bar) || s.kind.is_pie() {
-            heading(ui, "Sort");
-            egui::ComboBox::from_id_salt(id.with("sort")).selected_text(s.sort.label()).width(ui.available_width() - 8.0).show_ui(
-                ui,
-                |ui| {
+            heading(ui, tr("Sort"));
+            egui::ComboBox::from_id_salt(id.with("sort"))
+                .selected_text(crate::i18n::tr_or(s.sort.label()))
+                .width(ui.available_width() - 8.0)
+                .show_ui(ui, |ui| {
                     for o in SortOrder::ALL {
-                        ui.selectable_value(&mut s.sort, o, o.label());
+                        ui.selectable_value(&mut s.sort, o, crate::i18n::tr_or(o.label()));
                     }
-                },
-            );
-            heading(ui, "Categories (rest as “Other”)");
+                });
+            heading(ui, tr("Categories (rest as “Other”)"));
             let text = |t: TopN| match t {
-                TopN::Auto => "Automatic".to_string(),
-                TopN::All => "All".to_string(),
-                TopN::Keep(n) => format!("Top {n}"),
+                TopN::Auto => tr("Automatic").to_string(),
+                TopN::All => tr("All").to_string(),
+                TopN::Keep(n) => tr!("Top {n}", n = n),
             };
             egui::ComboBox::from_id_salt(id.with("top")).selected_text(text(s.top)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                 let numbers = [3, 5, 7, 10, 20, 50, 100].map(TopN::Keep);
@@ -585,19 +589,19 @@ fn options(ui: &mut egui::Ui, id: egui::Id, columns: &[ColumnProfile], s: &mut C
         }
         ui.add_space(4.0);
         if s.kind.can_stack() {
-            ui.checkbox(&mut s.stacked, "Stacked");
+            ui.checkbox(&mut s.stacked, tr("Stacked"));
         }
         if !card && !s.kind.is_pie() {
-            ui.checkbox(&mut s.log, "Log scale");
+            ui.checkbox(&mut s.log, tr("Log scale"));
         }
         if !card {
-            ui.checkbox(&mut s.legend, "Legend");
-            ui.checkbox(&mut s.labels, "Data labels");
+            ui.checkbox(&mut s.legend, tr("Legend"));
+            ui.checkbox(&mut s.labels, tr("Data labels"));
         }
-        heading(ui, "Title");
-        ui.add(egui::TextEdit::singleline(&mut s.title).desired_width(ui.available_width() - 8.0).hint_text("No title"));
+        heading(ui, tr("Title"));
+        ui.add(egui::TextEdit::singleline(&mut s.title).desired_width(ui.available_width() - 8.0).hint_text(tr("No title")));
         ui.add_space(4.0);
-        automatic = ui.button("Automatic").on_hover_text("Choose type and columns again").clicked();
+        automatic = ui.button(tr("Automatic")).on_hover_text(tr("Choose type and columns again")).clicked();
     });
     automatic
 }

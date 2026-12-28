@@ -67,6 +67,7 @@ pub(super) async fn open(data_dir: &Path, c: &Candidate, writable: bool, stop: &
     let password = resolved.password.as_deref().map(String::as_str);
     let ssh = resolved.ssh.as_deref().map(String::as_str);
     let mut secrets = vec![profile.host.as_str(), profile.ssh.host.as_str(), profile.ssh.username.as_str()];
+    secrets.push(profile.http_tunnel.url.as_str());
     secrets.extend(profile.ssh.jumps.iter().flat_map(|j| [j.host.as_str(), j.secret.expose()]));
     secrets.extend(password);
     secrets.extend(ssh);

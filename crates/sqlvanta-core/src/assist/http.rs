@@ -84,8 +84,11 @@ impl Url {
     }
 }
 
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+/// An open connection to a server.
+pub(crate) type Conn = Box<dyn Stream>;
 
 enum Body {
     /// Bytes still to come.
@@ -100,6 +103,10 @@ pub struct Response {
     /// `Content-Type` in lower case, and where a redirect points.
     pub content_type: String,
     pub location: Option<String>,
+    /// The server's clock, as it sent it.
+    pub date: Option<String>,
+    /// The server leaves the connection open for another request.
+    keep: bool,
     io: Box<dyn Stream>,
     /// Read past the head, not yet handed out.
     pending: Vec<u8>,
@@ -227,6 +234,13 @@ async fn tunnel<S: AsyncRead + AsyncWrite + Unpin>(io: &mut S, url: &Url, proxy:
     let status = text.lines().next().unwrap_or_default();
     match status.split_whitespace().nth(1) {
         Some(code) if code.starts_with('2') => Ok(()),
+        Some("407") => {
+            let hint = if proxy.auth.is_some() { "did not accept its user name and password" } else { "wants a user name and password" };
+            Err(AssistError::Invalid(format!(
+                "The proxy {}:{} {hint}. Set HTTPS_PROXY to http://user:password@host:port.",
+                proxy.host, proxy.port
+            )))
+        }
         _ => Err(through(format!("it answered \"{}\"", status.chars().take(100).collect::<String>()))),
     }
 }
@@ -290,7 +304,19 @@ async fn exchange(
         head.push_str("\r\n");
     }
     head.push_str("\r\n");
-    let mut io = tokio::time::timeout(CONNECT, connect(url)).await.map_err(|_| AssistError::Timeout(host.clone()))??;
+    let io = open(url).await?;
+    request(io, url, &head, body, idle).await
+}
+
+/// Connect to the server of `url`, through the proxy if one is named.
+pub(crate) async fn open(url: &Url) -> Result<Conn, AssistError> {
+    tokio::time::timeout(CONNECT, connect(url)).await.map_err(|_| AssistError::Timeout(url.authority()))?
+}
+
+/// Send one request on an open connection and read the head of the answer.
+/// `head` ends with the empty line.
+pub(crate) async fn request(mut io: Conn, url: &Url, head: &str, body: &[u8], idle: Duration) -> Result<Response, AssistError> {
+    let host = url.authority();
     let send = async {
         io.write_all(head.as_bytes()).await?;
         io.write_all(body).await?;
@@ -330,7 +356,7 @@ async fn exchange(
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| AssistError::Protocol("this is not an HTTP server".into()))?;
     let (mut length, mut chunked, mut retry_after) = (None, false, None);
-    let (mut content_type, mut location) = (String::new(), None);
+    let (mut content_type, mut location, mut date, mut keep) = (String::new(), None, None, true);
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
@@ -339,6 +365,8 @@ async fn exchange(
             "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
             "retry-after" => retry_after = value.parse().ok(),
             "content-type" => content_type = value.to_ascii_lowercase(),
+            "date" => date = Some(value.to_string()),
+            "connection" => keep = !value.eq_ignore_ascii_case("close"),
             // Without its query, which may hold a token.
             "location" => location = value.split('?').next().map(|v| v.chars().take(200).collect()),
             _ => {}
@@ -350,10 +378,16 @@ async fn exchange(
         (false, None) => Body::UntilClose,
     };
     let pending = got.split_off(end + 4);
-    Ok(Response { status, retry_after, content_type, location, io, pending, body, idle, host })
+    Ok(Response { status, retry_after, content_type, location, date, keep, io, pending, body, idle, host })
 }
 
 impl Response {
+    /// The connection, for another request, once an answer of a stated length
+    /// has been read to its end.
+    pub(crate) fn into_conn(self) -> Option<Conn> {
+        (self.keep && self.pending.is_empty() && matches!(self.body, Body::Length(0))).then_some(self.io)
+    }
+
     /// The next piece of the body; `None` at its end.
     pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, AssistError> {
         loop {
@@ -363,7 +397,7 @@ impl Response {
                 _ => {}
             }
             let raw = if self.pending.is_empty() {
-                let mut buf = vec![0u8; 8192];
+                let mut buf = vec![0u8; 32 * 1024];
                 let read =
                     tokio::time::timeout(self.idle, self.io.read(&mut buf)).await.map_err(|_| AssistError::Timeout(self.host.clone()))?;
                 // Closed without a TLS goodbye, or reset, reads as the end.
@@ -510,6 +544,7 @@ mod tests {
             theirs.write_all(answer.as_bytes()).await.unwrap();
             let got = tunnel(&mut ours, &api, &proxy).await;
             assert_eq!(got.is_ok(), ok, "{got:?}");
+            assert!(ok || got.unwrap_err().to_string().contains("did not accept its user name and password"));
             let mut asked = [0u8; 1024];
             let n = theirs.read(&mut asked).await.unwrap();
             let asked = String::from_utf8_lossy(&asked[..n]);

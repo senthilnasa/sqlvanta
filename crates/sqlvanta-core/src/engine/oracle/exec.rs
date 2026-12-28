@@ -38,10 +38,14 @@ fn is_binary(t: &OracleType) -> bool {
 
 /// A fetched value, exactly as the server formats it.
 pub(super) fn cell(v: &SqlValue, t: &OracleType) -> Result<Cell> {
-    if v.is_null().map_err(map_err)? {
+    value(v, t).map_err(map_err)
+}
+
+fn value(v: &SqlValue, t: &OracleType) -> ::oracle::Result<Cell> {
+    if v.is_null()? {
         return Ok(Cell::Null);
     }
-    Ok(if is_binary(t) { Cell::Bytes(v.get::<Vec<u8>>().map_err(map_err)?) } else { Cell::Text(v.get::<String>().map_err(map_err)?) })
+    Ok(if is_binary(t) { Cell::Bytes(v.get::<Vec<u8>>()?) } else { Cell::Text(v.get::<String>()?) })
 }
 
 /// Every row of a query, one at a time, until `f` returns false.
@@ -84,6 +88,45 @@ struct Ran {
     kind: Option<StatementType>,
 }
 
+/// The result of a query; `real` names the columns that were turned into text.
+fn read_set(stmt: &mut ::oracle::Statement, row_limit: usize, real: &[Option<&'static str>]) -> ::oracle::Result<ResultSet> {
+    let none: &[&dyn ToSql] = &[];
+    let rows = stmt.query(none)?;
+    let types: Vec<OracleType> = rows.column_info().iter().map(|i| i.oracle_type().clone()).collect();
+    let columns = rows
+        .column_info()
+        .iter()
+        .enumerate()
+        .map(|(n, i)| ColumnMeta {
+            name: i.name().to_string(),
+            org_name: String::new(),
+            table: String::new(),
+            org_table: String::new(),
+            schema: String::new(),
+            type_name: real.get(n).copied().flatten().map_or_else(|| type_name(i.oracle_type()), str::to_string),
+            numeric: is_numeric(i.oracle_type()),
+            binary: is_binary(i.oracle_type()),
+            primary_key: false,
+            not_null: !i.nullable(),
+            auto_increment: false,
+            unsigned: false,
+        })
+        .collect();
+    let mut set = ResultSet { columns, ..Default::default() };
+    for row in rows {
+        let row = row?;
+        set.total_rows += 1;
+        if row_limit > 0 && set.rows.len() >= row_limit {
+            // Stop here: reading the rest could take arbitrarily long.
+            set.truncated = true;
+            break;
+        }
+        let values = row.sql_values();
+        set.rows.push(values.iter().zip(&types).map(|(v, t)| value(v, t)).collect::<::oracle::Result<_>>()?);
+    }
+    Ok(set)
+}
+
 fn fetch(c: &Client, sql: &str, row_limit: usize) -> Result<Ran> {
     let mut stmt = c.statement(sql).fetch_array_size(200).build().map_err(map_err)?;
     let kind = stmt.statement_type();
@@ -96,50 +139,16 @@ fn fetch(c: &Client, sql: &str, row_limit: usize) -> Result<Ran> {
     let none: &[&dyn ToSql] = &[];
     let mut ran = Ran { kind: Some(kind), ..Default::default() };
     if stmt.is_query() {
-        let mut wrapped;
-        let mut real = Vec::new();
-        let rows = match stmt.query(none) {
+        let set = match read_set(&mut stmt, row_limit, &[]) {
+            // Run again with what the driver cannot read turned into text.
             Err(e) if serialize::needed(&e) => {
                 let (again, types) = serialize::rewrite(c, sql)?;
-                real = types;
-                wrapped = c.statement(&again).fetch_array_size(200).build().map_err(map_err)?;
-                wrapped.query(none)
+                let mut wrapped = c.statement(&again).fetch_array_size(200).build().map_err(map_err)?;
+                read_set(&mut wrapped, row_limit, &types).map_err(map_err)?
             }
-            rows => rows,
-        }
-        .map_err(map_err)?;
-        let types: Vec<OracleType> = rows.column_info().iter().map(|i| i.oracle_type().clone()).collect();
-        let columns = rows
-            .column_info()
-            .iter()
-            .enumerate()
-            .map(|(n, i)| ColumnMeta {
-                name: i.name().to_string(),
-                org_name: String::new(),
-                table: String::new(),
-                org_table: String::new(),
-                schema: String::new(),
-                type_name: real.get(n).copied().flatten().map_or_else(|| type_name(i.oracle_type()), str::to_string),
-                numeric: is_numeric(i.oracle_type()),
-                binary: is_binary(i.oracle_type()),
-                primary_key: false,
-                not_null: !i.nullable(),
-                auto_increment: false,
-                unsigned: false,
-            })
-            .collect();
-        let mut set = ResultSet { columns, ..Default::default() };
-        for row in rows {
-            let row = row.map_err(map_err)?;
-            set.total_rows += 1;
-            if row_limit > 0 && set.rows.len() >= row_limit {
-                // Stop here: reading the rest could take arbitrarily long.
-                set.truncated = true;
-                break;
-            }
-            let values = row.sql_values();
-            set.rows.push(values.iter().zip(&types).map(|(v, t)| cell(v, t)).collect::<Result<_>>()?);
-        }
+            set => set.map_err(map_err)?,
+        };
+        let mut set = set;
         // Without it the result is only read-only.
         let _ = editable::annotate(c, sql, &mut set);
         ran.sets.push(set);

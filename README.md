@@ -39,9 +39,10 @@ starts in well under a second.
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Oracle needs the free [Oracle Instant Client](#oracle).
 - TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file.
 - SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from `~/.ssh/config`.
+- [HTTP tunnel](#http-tunnel) for a database whose port is closed, as on shared web hosting: a PHP script you upload to your web server passes the connection on.
 - Sign-in beyond passwords: see [Sign-in methods](#sign-in-methods).
 - Team connections in a shared file (a network or synchronized folder). Passwords stay personal, or are encrypted with a team passphrase.
-- A connection dialog with Server, SSH, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
+- A connection dialog with Server, SSH, HTTP, SSL and Advanced pages; query tabs, and connections with a saved password, can be restored at the next start.
 - Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.
 - Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity (Tools → Preferences → Security, where the password can also be changed).
 - Connections can also come from environment variables (`SQLVANTA_CONNECTIONS`), for scripts and containers.
@@ -95,8 +96,9 @@ starts in well under a second.
 - Server information, slow log, clients with kill, pub/sub, ACL users, and export/import of keys as JSON.
 
 **AI assistant** (optional, off by default)
-- Writes, explains and fixes SQL and suggests indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement and "Explain table" in the object browser.
-- It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs SQL by itself.
+- Writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement or command, and "Explain table" or "Explain collection" in the browser. It works in SQL and MongoDB query tabs and in the Redis console.
+- It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs anything by itself.
+- For MongoDB it sends collection names, indexes, and field names and types from a few documents. For Redis it sends key name patterns (`user:123` as `user:*`) with types and counts. Document and key values go only if you allow sample data.
 - The model is picked from the server's own list or typed. Ollama is told how much to read, so a long request is never cut silently; you are told when something is shortened or left out.
 - Follows `HTTPS_PROXY` and `NO_PROXY`, and trusts the operating system's certificates.
 
@@ -104,10 +106,10 @@ starts in well under a second.
 - Users and privileges down to columns and routines: create, clone, rename, drop, limits, grant and revoke.
 - Users, roles and permissions on PostgreSQL (role attributes, memberships, default privileges, safe drop of roles that own objects), SQL Server (logins, database users and roles, GRANT/DENY, orphaned users) and Oracle (users, quotas, roles, system, object and column privileges), with the SQL shown before it runs.
 - Process list with auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).
-- Server dashboard: live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.
+- Server dashboard: live connections, queries or transactions per second and buffer-pool hit-ratio charts, plus status and variables. Traffic: bytes on MySQL, MariaDB and Oracle, network packets on SQL Server; PostgreSQL counts no network traffic, so it charts rows and data read, found in buffers and written to temporary files (for the current database). Works on all engines, with fewer metrics on SQLite.
 - Backup to `.sql` / `.sql.gz` covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots; also for PostgreSQL, SQL Server, SQLite and Oracle, with what each engine has. Restore with progress and a report of failed statements.
 - Scheduled jobs: backups with retention, data synchronization, imports, and queries mailed as reports (always, on error, or only when the query returns rows). They run in the app, or without it through Windows Task Scheduler or `sqlvanta-cli job run`.
-- Copy tables or a database to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server and SQLite. The last three copy in one transaction.
+- Copy tables or a database to another server of the same type: MySQL/MariaDB, PostgreSQL, SQL Server, SQLite and Oracle. PostgreSQL, SQL Server and SQLite copy in one transaction. Oracle copies a schema, or tables of it, into an existing schema.
 - Table diagnostics on every SQL engine: check, analyze, optimize, vacuum or rebuild, as the engine has them. Flush, redundant-index finder, and schema documentation as HTML.
 - SQLite: online file backup and restore.
 - Schema synchronization on every SQL engine, between databases or servers of the same type: pick objects, see both definitions side by side, then run or save the script.
@@ -117,7 +119,10 @@ starts in well under a second.
 **Interface**
 - The classic three-pane layout of SQLyog: menus, toolbar, object browser on the left, editor above the results, with the same function keys.
 - Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).
-- Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, SSH and read-only state.
+- Interface in English, Spanish, French, German, Portuguese (Brazil), Hindi or Tamil: it follows the system language, or
+  choose one under Preferences → Fonts & colours → Language. It changes at once. The translations have not been reviewed by
+  native speakers yet; [corrections are welcome](CONTRIBUTING.md#translating).
+- Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, tunnel and read-only state.
 - A popup when a newer version is out, with the right download for your system. It asks GitHub for the latest release at start and once a day, and sends nothing about you; turn it off in the popup or in Tools > Preferences > Others.
 
 ## Install
@@ -180,6 +185,32 @@ Oracle connections need the free 64-bit [Oracle Instant Client](https://www.orac
 `SQLVANTA_ORACLE_CLIENT`. On Linux the libraries must also be on `LD_LIBRARY_PATH` or registered with `ldconfig`.
 Every other database works without it. To sign in as an administrator, write the user name as `sys as sysdba`.
 
+## HTTP tunnel
+
+For a database that only the web server can reach (its port closed, no SSH), as on many shared hosts.
+
+1. On the connection's **Server** page enter the database's host and port as the web server reaches it, often `localhost` and `3306`.
+2. On the **HTTP** page tick **Use HTTP tunneling** and press **Save tunnel script…**. The app makes a random key and writes it, with that host and port, into `sqlvanta_tunnel.php`.
+3. Upload the script, enter its `https://` address and press **Test connection**.
+
+Database drivers, transactions and database TLS work through it unchanged: the script only relays bytes. It needs PHP 7.4 or later (tested with 7.4 and 8.4 on Apache with mod_php or PHP-FPM, and nginx with PHP-FPM) and nothing else.
+
+- The script reaches that one host and port only, and answers only requests signed with its key (HMAC-SHA256, each accepted once, within five minutes of its clock). The key is never sent. A script that still has the placeholder key refuses everything.
+- Keep the script private: it holds the key. Delete it from the server when it is no longer used.
+- `https://` is required and the certificate is checked; `http://` is accepted for this computer only. `HTTPS_PROXY` and `NO_PROXY` are followed.
+- The key is stored like an SSH password (vault or credential store) and is left out of team files and exports.
+- **Each open database connection holds one PHP process** while it is open, and sending needs one more. SQLvanta keeps several connections; on a host that allows only a few PHP processes, close tabs you do not need. The script itself allows 16 (`MAX_SESSIONS`).
+- A server that limits how long a request may run (such as PHP-FPM's `request_terminate_timeout`) ends long-lived connections.
+- For a database that listens on a Unix socket only, set `DB_SOCKET` in the script. If PHP may not write to the system's temporary folder, set `STATE_DIR`.
+
+With the command line, give the address in the URL (percent-encoded if it holds `&`) and the key in `SQLVANTA_TUNNEL_KEY`, never in the URL:
+
+```sh
+SQLVANTA_TUNNEL_KEY=… sqlvanta-cli test "mysql://user@localhost:3306/shop?http_tunnel=https://example.com/sqlvanta_tunnel.php"
+```
+
+A saved connection uses its saved key, unless the variable is set; `sqlvanta-cli job set-password --ssh "<name>"` stores it for unattended runs.
+
 ## Command line
 
 ```bash
@@ -195,7 +226,7 @@ sqlvanta-cli query  "mongodb://app@db/shop" -e "db.orders.find({ total: { $gt: 1
 sqlvanta-cli query  "redis://db:6379/0" -e "hgetall user:1"
 sqlvanta-cli job list                                       # scheduled jobs of the app
 sqlvanta-cli job run "Nightly backup"
-sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret)
+sqlvanta-cli job set-password "Production"                  # for unattended runs (--ssh: the SSH secret or tunnel key)
 sqlvanta-cli job set-mail-password "Nightly backup"         # the SMTP password of the job's mail
 sqlvanta-cli job forget-password "Production"
 ```
@@ -309,6 +340,7 @@ docker build --target app -t sqlvanta .
 | `SQLVANTA_PASSWORD` | Password for CLI targets. |
 | `SQLVANTA_MASTER_PASSWORD` | Vault master password for the CLI (otherwise prompted). |
 | `SQLVANTA_ORACLE_CLIENT` | Folder of the Oracle Instant Client. |
+| `SQLVANTA_TUNNEL_KEY` | Key of the [HTTP tunnel](#http-tunnel): for the command line, and for connections that have none saved. |
 | `RUST_LOG` | Log level (`info`, `debug`, …). The app also writes `sqlvanta.log` in the data folder. |
 | `SQLVANTA_SCREENSHOT` | Save one rendered frame as PNG and exit (startup checks and documentation). |
 
@@ -383,13 +415,23 @@ Features an engine doesn't support are hidden or show a short note, rather than 
 - Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.
 - Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.
 - SQL Server results are paged for a single SELECT with its own ORDER BY.
-- Copying tables or a database is not available for Oracle.
+- Copying on Oracle: the target schema (a user) has to exist. Oracle commits each definition, so a copy that stops
+  leaves what it created, and says what. Grants are not copied. Code that names the source schema in its text keeps
+  using it, and is listed. Into another user's schema the `CREATE ANY` and `INSERT ANY TABLE` privileges are needed, and
+  reading another user's schema needs `SELECT_CATALOG_ROLE`; connecting as the schema's own user needs neither. Rows go
+  in one `INSERT` at a time, roughly 1,000 a second on a local server. "Drop if exists" also removes foreign keys of
+  other tables that point to a dropped table. Values of object types, collections and `BFILE`
+  cannot be copied: with "Abort on error" such a table stops the copy before anything is written.
 - Oracle: tested with 21c and 23ai from Linux. Query results can be edited only for a single table with a primary key.
 - MongoDB: query tabs have no JavaScript variables, functions or loops, and databases cannot be renamed. CSV files keep no
   types; use JSON to keep them.
-- Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH tunnel.
+- AI assistant: MongoDB field names that look like data are sent as `*`, and Redis key patterns keep only common words and first parts shared by several keys. Both rules are guesses; read **Context** before sending if names are sensitive. Smaller local models often get MongoDB joins or Redis syntax wrong, and only the form of a Redis command is checked, not its arguments.
+- Redis Cluster is not supported. MongoDB and Redis host names cannot be verified through an SSH or HTTP tunnel.
 - Kerberos and NTLM for SQL Server work on Windows only. Cloud sign-in has been tested against simulated services only.
-- HTTP proxies and SSH agent forwarding are not supported.
+- HTTP proxies for database connections and SSH agent forwarding are not supported.
+- The HTTP tunnel is slower to set up than a direct connection and depends on the web server's limits on PHP processes and request time.
+- Translations: error messages from SQLvanta's core and from servers are shown in English, text already on screen when the
+  language changes (notices, tab names) keeps the old language, and some counted texts have no separate singular form.
 - There is no web or mobile version (the old Flutter client had experimental ones).
 
 ## Contributing
@@ -406,7 +448,7 @@ cargo test --workspace
 Integration tests run against real servers when these variables are set (CI sets all of them with
 `docker compose`): `SQLVANTA_TEST_MYSQL_URL`, `SQLVANTA_TEST_MARIADB_URL`, `SQLVANTA_TEST_POSTGRES_URL` and
 `SQLVANTA_TEST_MSSQL_URL`. `SQLVANTA_TEST_ORACLE_URL`, `SQLVANTA_TEST_MONGODB_URL` and `SQLVANTA_TEST_REDIS_URL` add
-those engines; the SSH, LDAP and Kerberos variables are described at the top of the files in `crates/sqlvanta-core/tests`.
+those engines; the SSH, HTTP tunnel, LDAP and Kerberos variables are described at the top of the files in `crates/sqlvanta-core/tests`.
 The tests only create and drop their own objects, whose names start with `sqlvanta_` or `sv_`.
 
 ## Microsoft Store package

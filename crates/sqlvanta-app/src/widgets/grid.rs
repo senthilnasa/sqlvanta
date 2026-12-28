@@ -2,6 +2,7 @@
 //! paste, sorting, filtering, cell editors and find, with one context menu for
 //! table data and results (also used by the form and text views).
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -443,7 +444,7 @@ pub fn paste(rs: &ResultSet, state: &mut GridState, edits: &mut GridEdits, o: &G
                 continue;
             }
             let auto = o.column(c).map(|k| k.auto).unwrap_or(rs.columns[c].auto_increment);
-            if r >= rs.rows.len() && auto && (value.is_empty() || value == "(Auto)") {
+            if r >= rs.rows.len() && auto && (value.is_empty() || value == tr("(Auto)")) {
                 continue;
             }
             let not_null = o.column(c).map(|k| !k.nullable).unwrap_or(rs.columns[c].not_null);
@@ -489,7 +490,7 @@ fn quick_filters(col: &str, value: &Cell) -> Vec<Option<(String, Filter)>> {
 pub fn untouched_label(rs: &ResultSet, o: &GridOptions, c: usize) -> String {
     let col = o.column(c);
     if col.map(|k| k.auto).unwrap_or(rs.columns[c].auto_increment) {
-        return "(Auto)".into();
+        return tr("(Auto)").into();
     }
     match col {
         Some(k) if k.default.as_deref().is_some_and(|d| d != "NULL") => k.default.clone().unwrap_or_default(),
@@ -667,48 +668,48 @@ pub fn cell_menu(
     let deleted = !is_new && edits.deleted.contains(&r);
     let ed = o.can_edit(c) && !deleted;
     let value = value_at(rs, edits, r, c);
-    if menu_item(ui, editable, Some(Icon::RowAdd), "Insert new row", "") {
+    if menu_item(ui, editable, Some(Icon::RowAdd), tr("Insert new row"), "") {
         action = Some(GridAction::InsertRow);
     }
-    if menu_item(ui, dirty, Some(Icon::Save), "Save changes", "Ctrl+S") {
+    if menu_item(ui, dirty, Some(Icon::Save), tr("Save changes"), "Ctrl+S") {
         action = Some(GridAction::Save);
     }
-    let del = if deleted { "Undelete selected row(s)" } else { "Delete selected row(s)" };
+    let del = if deleted { tr("Undelete selected row(s)") } else { tr("Delete selected row(s)") };
     if menu_item(ui, editable, Some(Icon::Trash), del, "Del") {
         local = Some(Local::Delete);
     }
-    if menu_item(ui, dirty, Some(Icon::Undo), "Cancel changes", "") {
+    if menu_item(ui, dirty, Some(Icon::Undo), tr("Cancel changes"), "") {
         action = Some(GridAction::Discard);
     }
     ui.separator();
-    if menu_item(ui, ed, None, "Edit cell", "F2") {
+    if menu_item(ui, ed, None, tr("Edit cell"), "F2") {
         local = Some(Local::Edit);
     }
     let long = o.kind(rs, c).is_long() || matches!(value, Some(Cell::Bytes(_)));
-    if menu_item(ui, true, None, if long { "Open in value viewer…" } else { "View value…" }, "") {
+    if menu_item(ui, true, None, if long { tr("Open in value viewer…") } else { tr("View value…") }, "") {
         local = Some(Local::View);
     }
-    if o.foreign_key(c).is_some() && menu_item(ui, ed, None, "Foreign key lookup…", "Ctrl+Space") {
+    if o.foreign_key(c).is_some() && menu_item(ui, ed, None, tr("Foreign key lookup…"), "Ctrl+Space") {
         local = Some(Local::Lookup);
     }
-    if menu_item(ui, ed, None, "Set to empty string", "") {
+    if menu_item(ui, ed, None, tr("Set to empty string"), "") {
         local = Some(Local::Set(Some(Cell::Text(String::new()))));
     }
     let nullable = o.column(c).map(|k| k.nullable).unwrap_or(!rs.columns[c].not_null);
-    if menu_item(ui, ed && nullable, None, "Set to NULL", "") {
+    if menu_item(ui, ed && nullable, None, tr("Set to NULL"), "") {
         local = Some(Local::Set(Some(Cell::Null)));
     }
-    if menu_item(ui, ed, None, "Set to default", "") {
+    if menu_item(ui, ed, None, tr("Set to default"), "") {
         local = Some(Local::Set((!is_new).then(|| Cell::Expr(Expr::default_value()))));
     }
     ui.separator();
     let sorted = o.server_sort.map(|s| !s.is_empty()).unwrap_or(!state.client_sort.is_empty());
-    if menu_item(ui, sorted, None, "Unsort", "") {
+    if menu_item(ui, sorted, None, tr("Unsort"), "") {
         action = Some(GridAction::Unsort);
     }
     ui.separator();
     let col = &rs.columns[c].name;
-    ui.menu_button(crate::icons::indented("Filter"), |ui| {
+    ui.menu_button(crate::icons::indented(tr("Filter")), |ui| {
         for f in quick_filters(col, value.as_ref().unwrap_or(&Cell::Null)) {
             match f {
                 None => {
@@ -722,60 +723,60 @@ pub fn cell_menu(
             }
         }
         ui.separator();
-        if menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
+        if menu_item(ui, true, Some(Icon::Filter), tr("Custom filter…"), "") {
             let value = value.as_ref().and_then(Cell::as_text).unwrap_or_default();
             action = Some(GridAction::CustomFilter(Filter { column: col.clone(), op: FilterOp::Equals, value }));
         }
-        if menu_item(ui, o.filtered, None, "Reset filter", "") {
+        if menu_item(ui, o.filtered, None, tr("Reset filter"), "") {
             action = Some(GridAction::ResetFilter);
         }
-        if menu_item(ui, o.filtered, None, "Show the SQL of the filter", "") {
+        if menu_item(ui, o.filtered, None, tr("Show the SQL of the filter"), "") {
             action = Some(GridAction::ShowSql);
         }
     });
     ui.separator();
-    if menu_item(ui, true, Some(Icon::Export), "Export all rows as…", "Ctrl+Shift+E") {
+    if menu_item(ui, true, Some(Icon::Export), tr("Export all rows as…"), "Ctrl+Shift+E") {
         action = Some(GridAction::Export);
     }
-    ui.menu_button(crate::icons::indented("Copy"), |ui| {
-        if menu_item(ui, true, Some(Icon::Copy), "Copy cell data", "Ctrl+C") {
+    ui.menu_button(crate::icons::indented(tr("Copy")), |ui| {
+        if menu_item(ui, true, Some(Icon::Copy), tr("Copy cell data"), "Ctrl+C") {
             local = Some(Local::CopyCell);
         }
-        if menu_item(ui, true, None, "Copy all rows…", "") {
+        if menu_item(ui, true, None, tr("Copy all rows…"), "") {
             action = Some(GridAction::CopyDialog { selected: false });
         }
-        if menu_item(ui, true, None, "Copy selected row(s)…", "") {
+        if menu_item(ui, true, None, tr("Copy selected row(s)…"), "") {
             action = Some(GridAction::CopyDialog { selected: true });
         }
         ui.separator();
-        if menu_item(ui, true, None, "Copy selected row(s) (tabs)", "") {
+        if menu_item(ui, true, None, tr("Copy selected row(s) (tabs)"), "") {
             local = Some(Local::CopyRows(false));
         }
-        if menu_item(ui, true, None, "Copy selected row(s) with header (tabs)", "") {
+        if menu_item(ui, true, None, tr("Copy selected row(s) with header (tabs)"), "") {
             local = Some(Local::CopyRows(true));
         }
     });
-    ui.menu_button(crate::icons::indented("Paste"), |ui| {
-        for (label, new) in [("Paste into cells", false), ("Paste as new rows", true)] {
+    ui.menu_button(crate::icons::indented(tr("Paste")), |ui| {
+        for (label, new) in [(tr("Paste into cells"), false), (tr("Paste as new rows"), true)] {
             if menu_item(ui, editable, None, label, if new { "" } else { "Ctrl+V" }) {
                 state.paste_new = new;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
         }
     });
-    if menu_item(ui, editable, Some(Icon::RowCopy), "Duplicate current row", "") {
+    if menu_item(ui, editable, Some(Icon::RowCopy), tr("Duplicate current row"), "") {
         local = Some(Local::Duplicate);
     }
     ui.separator();
-    if menu_item(ui, true, None, "Select all rows", "Ctrl+A") {
+    if menu_item(ui, true, None, tr("Select all rows"), "Ctrl+A") {
         state.selected_rows = state.order.iter().copied().collect();
     }
-    if menu_item(ui, true, None, "Find…", "Ctrl+F") {
+    if menu_item(ui, true, None, tr("Find…"), "Ctrl+F") {
         action = Some(GridAction::Find);
     }
-    ui.menu_button(crate::icons::indented("Columns"), |ui| columns_menu(ui, rs, state));
+    ui.menu_button(crate::icons::indented(tr("Columns")), |ui| columns_menu(ui, rs, state));
     let mut auto = prefs::get(|p| p.auto_save);
-    if editable && ui.checkbox(&mut auto, "Save when moving to another row").changed() {
+    if editable && ui.checkbox(&mut auto, tr("Save when moving to another row")).changed() {
         prefs::update(|p| p.auto_save = auto);
     }
     (action, local)
@@ -793,15 +794,15 @@ fn document_menu(
     local: &mut Option<Local>,
 ) {
     let value = value_at(rs, edits, r, c);
-    if menu_item(ui, true, None, "View value…", "") {
+    if menu_item(ui, true, None, tr("View value…"), "") {
         *local = Some(Local::View);
     }
     ui.separator();
-    if menu_item(ui, !state.client_sort.is_empty(), None, "Unsort", "") {
+    if menu_item(ui, !state.client_sort.is_empty(), None, tr("Unsort"), "") {
         *action = Some(GridAction::Unsort);
     }
     let col = &rs.columns[c].name;
-    ui.menu_button(crate::icons::indented("Filter these rows"), |ui| {
+    ui.menu_button(crate::icons::indented(tr("Filter these rows")), |ui| {
         for f in quick_filters(col, value.as_ref().unwrap_or(&Cell::Null)) {
             match f {
                 None => {
@@ -815,34 +816,34 @@ fn document_menu(
             }
         }
         ui.separator();
-        if menu_item(ui, o.filtered, None, "Reset filter", "") {
+        if menu_item(ui, o.filtered, None, tr("Reset filter"), "") {
             *action = Some(GridAction::ResetFilter);
         }
     });
     ui.separator();
-    ui.menu_button(crate::icons::indented("Copy"), |ui| {
-        if menu_item(ui, true, Some(Icon::Copy), "Copy cell data", "Ctrl+C") {
+    ui.menu_button(crate::icons::indented(tr("Copy")), |ui| {
+        if menu_item(ui, true, Some(Icon::Copy), tr("Copy cell data"), "Ctrl+C") {
             *local = Some(Local::CopyCell);
         }
-        if menu_item(ui, true, None, "Copy selected row(s) (tabs)", "") {
+        if menu_item(ui, true, None, tr("Copy selected row(s) (tabs)"), "") {
             *local = Some(Local::CopyRows(false));
         }
-        if menu_item(ui, true, None, "Copy selected row(s) with header (tabs)", "") {
+        if menu_item(ui, true, None, tr("Copy selected row(s) with header (tabs)"), "") {
             *local = Some(Local::CopyRows(true));
         }
     });
-    if menu_item(ui, true, None, "Select all rows", "Ctrl+A") {
+    if menu_item(ui, true, None, tr("Select all rows"), "Ctrl+A") {
         state.selected_rows = state.order.iter().copied().collect();
     }
-    ui.menu_button(crate::icons::indented("Columns"), |ui| columns_menu(ui, rs, state));
+    ui.menu_button(crate::icons::indented(tr("Columns")), |ui| columns_menu(ui, rs, state));
 }
 
 /// Show and hide columns, and size them to the data.
 fn columns_menu(ui: &mut egui::Ui, rs: &ResultSet, state: &mut GridState) {
-    if menu_item(ui, true, None, "Fit columns to data", "") {
+    if menu_item(ui, true, None, tr("Fit columns to data"), "") {
         state.fit = true;
     }
-    if menu_item(ui, !state.hidden.is_empty(), None, "Show all columns", "") {
+    if menu_item(ui, !state.hidden.is_empty(), None, tr("Show all columns"), "") {
         state.hidden.clear();
     }
     ui.separator();
@@ -872,7 +873,7 @@ pub fn result_grid(
     let mut resp = GridResponse::default();
     let ncols = rs.columns.len();
     if ncols == 0 {
-        ui.label(RichText::new("The statement returned no columns.").color(theme::muted(ui)));
+        ui.label(RichText::new(tr("The statement returned no columns.")).color(theme::muted(ui)));
         return resp;
     }
     let editable = opts.editable_any();
@@ -966,7 +967,7 @@ pub fn result_grid(
                 header.col(|ui| {
                     head(ui);
                     let mut all = !state.order.is_empty() && state.order.iter().all(|r| state.checked.contains(r));
-                    if ui.add(egui::Checkbox::without_text(&mut all)).on_hover_text("Select all rows").changed() {
+                    if ui.add(egui::Checkbox::without_text(&mut all)).on_hover_text(tr("Select all rows")).changed() {
                         state.checked = if all { state.order.iter().copied().collect() } else { BTreeSet::new() };
                     }
                 });
@@ -1011,38 +1012,43 @@ pub fn result_grid(
                             tip.push_str(&format!("\n{}.{}", c.org_table, c.org_name));
                         }
                         if let Some(f) = fk {
-                            tip.push_str(&format!("\nForeign key to {}.{} ({})", f.ref_schema, f.ref_table, f.ref_columns.join(", ")));
+                            tip.push_str(&tr!(
+                                "\nForeign key to {ref_schema}.{ref_table} ({ref_columns})",
+                                ref_schema = f.ref_schema,
+                                ref_table = f.ref_table,
+                                ref_columns = f.ref_columns.join(", ")
+                            ));
                         }
-                        tip.push_str(&crate::icons::keys("\nClick to sort, Ctrl+click to sort by several columns"));
+                        tip.push_str(&crate::icons::keys(tr("\nClick to sort, Ctrl+click to sort by several columns")));
                         ui.label(tip);
                     });
                     if r.clicked() {
                         resp.sort_clicked = Some((ci, r.ctx.input(|i| i.modifiers.shift || i.modifiers.command)));
                     }
                     r.context_menu(|ui| {
-                        if menu_item(ui, true, None, "Sort by this column", "") {
+                        if menu_item(ui, true, None, tr("Sort by this column"), "") {
                             resp.sort_clicked = Some((ci, false));
                         }
-                        if menu_item(ui, true, None, "Unsort", "") {
+                        if menu_item(ui, true, None, tr("Unsort"), "") {
                             resp.action = Some(GridAction::Unsort);
                         }
                         ui.separator();
                         // Documents are filtered in MongoDB's own syntax.
-                        if !state.document_mode && menu_item(ui, true, Some(Icon::Filter), "Custom filter…", "") {
+                        if !state.document_mode && menu_item(ui, true, Some(Icon::Filter), tr("Custom filter…"), "") {
                             let f = Filter { column: c.name.clone(), ..Default::default() };
                             resp.action = Some(GridAction::CustomFilter(f));
                         }
-                        if menu_item(ui, opts.filtered, None, "Reset filter", "") {
+                        if menu_item(ui, opts.filtered, None, tr("Reset filter"), "") {
                             resp.action = Some(GridAction::ResetFilter);
                         }
                         ui.separator();
-                        if menu_item(ui, true, Some(Icon::Copy), "Copy column name", "") {
+                        if menu_item(ui, true, Some(Icon::Copy), tr("Copy column name"), "") {
                             ui.ctx().copy_text(c.name.clone());
                         }
-                        if menu_item(ui, cols.len() > 1, None, "Hide column", "") {
+                        if menu_item(ui, cols.len() > 1, None, tr("Hide column"), "") {
                             state.hidden.insert(ci);
                         }
-                        ui.menu_button(crate::icons::indented("Columns"), |ui| columns_menu(ui, rs, state));
+                        ui.menu_button(crate::icons::indented(tr("Columns")), |ui| columns_menu(ui, rs, state));
                     });
                 }
             })
@@ -1064,7 +1070,7 @@ pub fn result_grid(
                                         .selectable(false),
                                 );
                             });
-                            if cell.on_hover_text("Click to add a row").clicked() {
+                            if cell.on_hover_text(tr("Click to add a row")).clicked() {
                                 star = Some(c);
                             }
                         }
@@ -1154,7 +1160,7 @@ pub fn result_grid(
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if lookup {
                                     let b = egui::Button::new("…").small().min_size(egui::vec2(16.0, row_h - 4.0));
-                                    if ui.add(b).on_hover_text(crate::icons::keys("Foreign key lookup (Ctrl+Space)")).clicked() {
+                                    if ui.add(b).on_hover_text(crate::icons::keys(tr("Foreign key lookup (Ctrl+Space)"))).clicked() {
                                         state.selected = Some((r, c));
                                         state.cell_rect = Some(ui.max_rect());
                                         local = Some((r, c, Local::Lookup));
@@ -1290,7 +1296,7 @@ fn open_viewer(rs: &ResultSet, state: &mut GridState, edits: &GridEdits, o: &Gri
     let kind = o.kind(rs, c);
     let value = value_at(rs, edits, r, c);
     let setup = Setup {
-        title: format!("Value: {}", rs.columns[c].name),
+        title: tr!("Value: {name}", name = rs.columns[c].name),
         editable: o.can_edit(c) && !edits.deleted.contains(&r),
         nullable: o.column(c).map(|k| k.nullable).unwrap_or(!rs.columns[c].not_null),
         binary: matches!(kind, EditKind::Blob | EditKind::Binary | EditKind::Bit(_))

@@ -1,6 +1,7 @@
 //! Schema synchronisation: colour-coded side-by-side trees of both databases,
 //! the two definitions of the selected object and the script.
 
+use crate::i18n::tr;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -160,7 +161,7 @@ impl SchemaPane {
 
     fn compare(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx, ends: &Ends) {
         let Some((s, t)) = ends.sessions(ctx) else {
-            self.error = Some("Both servers must be connected".into());
+            self.error = Some(tr("Both servers must be connected").into());
             return;
         };
         let (sdb, tdb, opts) = (ends.source.db.clone(), ends.target.db.clone(), self.opts);
@@ -190,13 +191,13 @@ impl SchemaPane {
         }
         let Some(dialect) = ctx.server(ends.source.server).map(|s| s.session.dialect()) else {
             ui.add_space(12.0);
-            ui.label(RichText::new("Choose a source connection.").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Choose a source connection.")).color(theme::muted(ui)));
             return;
         };
         self.options_ui(ui, dialect);
         ui.horizontal(|ui| {
             let ok = ends.ready() && !self.task.is_running() && !self.apply.is_running();
-            if ui.add_enabled(ok, egui::Button::new("⬌ Compare")).clicked() || (autorun && ends.ready()) {
+            if ui.add_enabled(ok, egui::Button::new(tr("⬌ Compare"))).clicked() || (autorun && ends.ready()) {
                 self.compare(&egui_ctx, ctx, ends);
             }
             if self.task.is_running() {
@@ -211,10 +212,10 @@ impl SchemaPane {
         let c = diff.counts();
         ui.horizontal_wrapped(|ui| {
             for (status, label) in [
-                (DiffStatus::Different, format!("{} different", c.different)),
-                (DiffStatus::OnlyInSource, format!("{} only in source (to be created)", c.only_in_source)),
-                (DiffStatus::OnlyInTarget, format!("{} only in target (to be dropped)", c.only_in_target)),
-                (DiffStatus::Same, format!("{} identical", c.same)),
+                (DiffStatus::Different, tr!("{different} different", different = c.different)),
+                (DiffStatus::OnlyInSource, tr!("{only_in_source} only in source (to be created)", only_in_source = c.only_in_source)),
+                (DiffStatus::OnlyInTarget, tr!("{only_in_target} only in target (to be dropped)", only_in_target = c.only_in_target)),
+                (DiffStatus::Same, tr!("{same} identical", same = c.same)),
             ] {
                 let fg = colour(status, dark).unwrap_or_else(|| ui.visuals().text_color());
                 ui.label(RichText::new(label).color(fg));
@@ -229,7 +230,7 @@ impl SchemaPane {
             });
         }
         if diff.is_identical() {
-            ui.label(RichText::new("The schemas are identical.").color(theme::success()));
+            ui.label(RichText::new(tr("The schemas are identical.")).color(theme::success()));
         }
 
         // The splitter: the definitions and script below, the trees above.
@@ -241,21 +242,15 @@ impl SchemaPane {
         if self.ask {
             let sel = chosen(&diff, &self.unchecked, &self.hidden, &self.filter, self.include_drops);
             let lossy = sel.iter().filter(|&&i| !diff.data_loss(i, self.include_drops).is_empty()).count();
-            let mut text = format!(
-                "{} object change(s) will be executed on database '{}' of {}.{} This cannot be undone.",
-                sel.len(),
-                ends.target.db,
-                ends.name(ctx, &ends.target),
-                if self.include_drops { " DROP statements are included." } else { "" }
-            );
+            let mut text = trn!("{count} object change will be executed on database '{db}' of {name}.{else} This cannot be undone.", "{count} object changes will be executed on database '{db}' of {name}.{else} This cannot be undone.", sel.len(), count = sel.len(), db = ends.target.db, name = ends.name(ctx, &ends.target), else = if self.include_drops { tr(" DROP statements are included.") } else { "" });
             if lossy > 0 {
-                text.push_str(&format!(" {lossy} of them can lose data (marked ⚠)."));
+                text.push_str(&tr!(" {lossy} of them can lose data (marked ⚠).", lossy = lossy));
             }
             let commits = commits_each(ctx, ends);
             if commits {
-                text.push_str(" Oracle commits each statement: if one fails, the ones before it are not rolled back.");
+                text.push_str(tr(" Oracle commits each statement: if one fails, the ones before it are not rolled back."));
             }
-            match confirm(&egui_ctx, "schema_apply", "Apply schema changes?", &text, "Apply") {
+            match confirm(&egui_ctx, "schema_apply", tr("Apply schema changes?"), &text, tr("Apply")) {
                 Some(true) => {
                     self.ask = false;
                     if let Some((_, t)) = ends.sessions(ctx) {
@@ -278,76 +273,75 @@ impl SchemaPane {
         let o = &mut self.opts;
         let mysql = dialect == Dialect::MySql;
         ui.horizontal_wrapped(|ui| {
-            ui.label("Compare:");
+            ui.label(tr("Compare:"));
             let tables = match dialect {
-                Dialect::Postgres => "Tables, types, sequences",
-                Dialect::Oracle => "Tables, types, sequences, synonyms",
-                Dialect::SqlServer => "Tables, sequences",
-                _ => "Tables",
+                Dialect::Postgres => tr("Tables, types, sequences"),
+                Dialect::Oracle => tr("Tables, types, sequences, synonyms"),
+                Dialect::SqlServer => tr("Tables, sequences"),
+                _ => tr("Tables"),
             };
             ui.checkbox(&mut o.tables, tables);
-            ui.checkbox(&mut o.views, "Views");
+            ui.checkbox(&mut o.views, tr("Views"));
             if dialect != Dialect::Sqlite {
-                ui.checkbox(&mut o.routines, "Routines");
+                ui.checkbox(&mut o.routines, tr("Routines"));
             }
-            ui.checkbox(&mut o.triggers, "Triggers");
+            ui.checkbox(&mut o.triggers, tr("Triggers"));
             if mysql {
-                ui.checkbox(&mut o.events, "Events");
+                ui.checkbox(&mut o.events, tr("Events"));
             }
-            if ui.small_button("Only tables").clicked() {
+            if ui.small_button(tr("Only tables")).clicked() {
                 (o.tables, o.views, o.routines, o.triggers, o.events) = (true, false, false, false, false);
             }
-            if ui.small_button("All objects").clicked() {
+            if ui.small_button(tr("All objects")).clicked() {
                 (o.tables, o.views, o.routines, o.triggers, o.events) = (true, true, true, true, true);
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("Hide and ignore:");
+            ui.label(tr("Hide and ignore:"));
             let h = &mut self.hidden;
-            ui.checkbox(&mut h.identical, "Identical");
-            ui.checkbox(&mut h.different, "Different");
-            ui.checkbox(&mut h.only_source, "To be created in target");
-            ui.checkbox(&mut h.only_target, "To be dropped in target");
+            ui.checkbox(&mut h.identical, tr("Identical"));
+            ui.checkbox(&mut h.different, tr("Different"));
+            ui.checkbox(&mut h.only_source, tr("To be created in target"));
+            ui.checkbox(&mut h.only_target, tr("To be dropped in target"));
             ui.end_row();
-            ui.label("Filter");
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("name, % and _; \\ escapes").desired_width(170.0));
+            ui.label(tr("Filter"));
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("name, % and _; \\ escapes")).desired_width(170.0));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("Ignore:");
+            ui.label(tr("Ignore:"));
             if mysql {
                 ui.checkbox(&mut o.ignore_definer, "DEFINER");
-                ui.checkbox(&mut o.ignore_charset, "Charset / collation");
+                ui.checkbox(&mut o.ignore_charset, tr("Charset / collation"));
             } else if dialect != Dialect::Sqlite {
-                ui.checkbox(&mut o.ignore_charset, "Collation");
+                ui.checkbox(&mut o.ignore_charset, tr("Collation"));
             }
-            ui.checkbox(&mut o.ignore_comments, "Comments");
+            ui.checkbox(&mut o.ignore_comments, tr("Comments"));
             if mysql {
                 ui.checkbox(&mut o.ignore_auto_increment, "AUTO_INCREMENT");
                 ui.checkbox(&mut o.ignore_row_format, "ROW_FORMAT");
             }
             ui.separator();
             if mysql {
-                ui.checkbox(&mut self.disable_fk, "Set FOREIGN_KEY_CHECKS=0 for target");
+                ui.checkbox(&mut self.disable_fk, tr("Set FOREIGN_KEY_CHECKS=0 for target"));
             }
-            ui.checkbox(&mut self.include_drops, "Include DROPs").on_hover_text(
-                "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. \
-                 Off: nothing is ever removed.",
-            );
+            ui.checkbox(&mut self.include_drops, tr("Include DROPs"))
+                .on_hover_text(tr("Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. \
+                 Off: nothing is ever removed."));
         });
     }
 
     fn tree_ui(&mut self, ui: &mut egui::Ui, ends: &Ends, diff: &SchemaDiff, dark: bool) {
         let shown: Vec<usize> = (0..diff.items.len()).filter(|&i| visible(&diff.items[i], &self.hidden, &self.filter)).collect();
         ui.horizontal(|ui| {
-            if ui.small_button("Select all").clicked() {
+            if ui.small_button(tr("Select all")).clicked() {
                 for &i in &shown {
                     self.unchecked.remove(&key(&diff.items[i]));
                 }
             }
-            if ui.small_button("Deselect all").clicked() {
+            if ui.small_button(tr("Deselect all")).clicked() {
                 self.unchecked.extend(shown.iter().map(|&i| key(&diff.items[i])));
             }
-            if ui.small_button("Invert selection").clicked() {
+            if ui.small_button(tr("Invert selection")).clicked() {
                 for &i in &shown {
                     let k = key(&diff.items[i]);
                     if !self.unchecked.remove(&k) {
@@ -356,14 +350,14 @@ impl SchemaPane {
                 }
             }
             if shown.is_empty() {
-                ui.label(RichText::new("Nothing to show.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Nothing to show.")).color(theme::muted(ui)));
             }
         });
         const LEAD: f32 = 52.0;
         let width = ((ui.available_width() - LEAD - 24.0) / 2.0).max(120.0);
         ui.horizontal(|ui| {
             ui.add_space(LEAD);
-            for (label, db) in [("Source", &ends.source.db), ("Target", &ends.target.db)] {
+            for (label, db) in [(tr("Source"), &ends.source.db), (tr("Target"), &ends.target.db)] {
                 cell(ui, width, 0.0, Some(&format!("{label}: {db}")), DiffStatus::Same, false, dark);
             }
         });
@@ -377,7 +371,7 @@ impl SchemaPane {
                 let it = &diff.items[i];
                 if kind != Some(it.kind) {
                     kind = Some(it.kind);
-                    ui.label(RichText::new(it.kind.plural()).strong());
+                    ui.label(RichText::new(crate::i18n::tr_or(it.kind.plural())).strong());
                 }
                 let open = self.open.contains(&i);
                 ui.horizontal(|ui| {
@@ -413,7 +407,7 @@ impl SchemaPane {
                     let in_target = (it.status != DiffStatus::OnlyInSource).then_some(it.name.as_str());
                     ui.add_space((LEAD - 4.0 - ui.min_rect().width()).max(0.0));
                     let a = cell(ui, width, 8.0, in_source, it.status, selected, dark);
-                    let flagged = (!loss.is_empty()).then(|| format!("{}  ⚠ data loss", it.name));
+                    let flagged = (!loss.is_empty()).then(|| tr!("{name}  ⚠ data loss", name = it.name));
                     let b = cell(ui, width, 8.0, flagged.as_deref().or(in_target), it.status, selected, dark);
                     if a || b {
                         self.selected = Some(i);
@@ -449,26 +443,26 @@ impl SchemaPane {
         let sel = chosen(diff, &self.unchecked, &self.hidden, &self.filter, self.include_drops);
         let script = diff.sync_script_for(Some(&sel), self.include_drops);
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.bottom, Bottom::Definitions, "Definitions");
-            ui.selectable_value(&mut self.bottom, Bottom::Script, "Sync script");
+            ui.selectable_value(&mut self.bottom, Bottom::Definitions, tr("Definitions"));
+            ui.selectable_value(&mut self.bottom, Bottom::Script, tr("Sync script"));
             ui.separator();
-            if ui.button("Copy script").clicked() {
+            if ui.button(tr("Copy script")).clicked() {
                 ui.ctx().copy_text(script.clone());
             }
-            if ui.button("Save script…").clicked() {
+            if ui.button(tr("Save script…")).clicked() {
                 save_text(ctx, "schema_sync.sql", &script);
             }
-            if ui.button("Open in query tab").clicked() {
+            if ui.button(tr("Open in query tab")).clicked() {
                 ctx.push(Action::OpenQuery { server: ends.target.server, database: Some(ends.target.db.clone()), sql: script.clone() });
             }
             let ro = ends.read_only(ctx, &ends.target);
             let busy = self.apply.is_running();
-            let button = egui::Button::new(RichText::new(format!("Execute {} selected…", sel.len())).color(theme::danger()));
+            let button = egui::Button::new(RichText::new(tr!("Execute {count} selected…", count = sel.len())).color(theme::danger()));
             if ui.add_enabled(!sel.is_empty() && !ro && !busy, button).clicked() {
                 self.ask = true;
             }
             if ro {
-                ui.label(RichText::new("The target connection is read-only").color(theme::warning()));
+                ui.label(RichText::new(tr("The target connection is read-only")).color(theme::warning()));
             }
             if busy {
                 ui.spinner();
@@ -478,13 +472,13 @@ impl SchemaPane {
             Some(Ok(r)) => {
                 let colour = if r.failures.is_empty() { theme::success() } else { theme::warning() };
                 let text = if r.rolled_back {
-                    "A statement failed, so the whole transaction was rolled back: the target is unchanged.".to_string()
+                    tr("A statement failed, so the whole transaction was rolled back: the target is unchanged.").to_string()
                 } else {
-                    format!(
-                        "Applied {} objects, {} statements, {} failed. Compare again to see the result.",
-                        r.items_applied,
-                        r.statements_executed,
-                        r.failures.len()
+                    tr!(
+                        "Applied {objects} objects, {statements} statements, {failed} failed. Compare again to see the result.",
+                        objects = r.items_applied,
+                        statements = r.statements_executed,
+                        failed = r.failures.len()
                     )
                 };
                 ui.colored_label(colour, text);
@@ -492,7 +486,7 @@ impl SchemaPane {
                     ui.colored_label(theme::danger(), format!("{} — {}", f.sql, f.error));
                 }
                 if !r.failures.is_empty() && commits_each(ctx, ends) {
-                    let note = "Nothing was rolled back: Oracle commits each statement, so what ran before stays applied.";
+                    let note = tr("Nothing was rolled back: Oracle commits each statement, so what ran before stays applied.");
                     ui.colored_label(theme::warning(), note);
                 }
             }
@@ -510,16 +504,17 @@ impl SchemaPane {
             Bottom::Script => code(ui, "schema_script", &script),
             Bottom::Definitions => match self.selected.and_then(|i| diff.items.get(i)) {
                 None => {
-                    ui.label(RichText::new("Click an object to see both definitions side by side.").color(theme::muted(ui)));
+                    ui.label(RichText::new(tr("Click an object to see both definitions side by side.")).color(theme::muted(ui)));
                 }
                 Some(it) => {
                     ui.columns(2, |cols| {
-                        for (n, (title, sql)) in [("Source (new definition)", &it.source_sql), ("Target (old definition)", &it.target_sql)]
-                            .into_iter()
-                            .enumerate()
+                        for (n, (title, sql)) in
+                            [(tr("Source (new definition)"), &it.source_sql), (tr("Target (old definition)"), &it.target_sql)]
+                                .into_iter()
+                                .enumerate()
                         {
                             cols[n].label(RichText::new(format!("{title}: {} {}", it.kind.keyword(), it.name)).strong());
-                            code(&mut cols[n], title, sql.as_deref().unwrap_or("(does not exist)"));
+                            code(&mut cols[n], title, sql.as_deref().unwrap_or(tr("(does not exist)")));
                         }
                     });
                 }

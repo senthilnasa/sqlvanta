@@ -297,7 +297,7 @@ impl Dialect {
     }
 }
 
-/// An open session to one server, with its SSH tunnel if one is used.
+/// An open session to one server, with its tunnel if one is used.
 pub struct Session {
     pub(crate) backend: Backend,
     /// Kept alive for the lifetime of the session.
@@ -358,6 +358,15 @@ impl std::ops::DerefMut for MyConn {
     }
 }
 
+/// A driver only sees its connection close: the tunnel may know why.
+fn tunnel_error(tunnel: &Option<crate::tunnel::Tunnel>, e: Error) -> Error {
+    match tunnel.as_ref().and_then(|t| t.problem()) {
+        // An answer of the database itself says more.
+        Some(why) if !matches!(e, Error::Server { .. }) => Error::Invalid(why),
+        _ => e,
+    }
+}
+
 fn time_limit(secs: u64) -> Option<std::time::Duration> {
     (secs > 0).then(|| std::time::Duration::from_secs(secs))
 }
@@ -376,12 +385,13 @@ impl Session {
         }
     }
 
-    /// Connect, opening an SSH tunnel first when the profile asks for one.
-    /// `ssh_secret` is the SSH password or key passphrase.
+    /// Connect, opening a tunnel first when the profile asks for one.
+    /// `ssh_secret` is the SSH password or key passphrase, or the HTTP
+    /// tunnel's key.
     pub async fn connect_with_ssh(profile: ConnectionProfile, password: Option<&str>, ssh_secret: Option<&str>) -> Result<Session> {
         let display = profile.clone();
         let (effective, tunnel) = crate::tunnel::apply_tunnel(&profile, ssh_secret).await?;
-        let mut backend = Self::connect_backend(effective, password).await?;
+        let mut backend = Self::connect_backend(effective, password).await.map_err(|e| tunnel_error(&tunnel, e))?;
         // Keep the user's profile (real host) for display.
         match &mut backend {
             Backend::MySql(s) => s.profile = display,
@@ -402,8 +412,8 @@ impl Session {
 
     /// Test a profile, through its SSH tunnel when enabled.
     pub async fn test_with_ssh(profile: &ConnectionProfile, password: Option<&str>, ssh_secret: Option<&str>) -> Result<TestReport> {
-        let (effective, _tunnel) = crate::tunnel::apply_tunnel(profile, ssh_secret).await?;
-        Self::test(&effective, password).await
+        let (effective, tunnel) = crate::tunnel::apply_tunnel(profile, ssh_secret).await?;
+        Self::test(&effective, password).await.map_err(|e| tunnel_error(&tunnel, e))
     }
 
     async fn connect_backend(profile: ConnectionProfile, password: Option<&str>) -> Result<Backend> {
@@ -525,6 +535,10 @@ impl Session {
     /// A dedicated connection for a query tab (own transaction and session
     /// state). `timeout_secs` > 0 sets a statement timeout where supported.
     pub async fn dedicated(&self, timeout_secs: u64) -> Result<Connection> {
+        self.new_dedicated(timeout_secs).await.map_err(|e| tunnel_error(&self._tunnel, e))
+    }
+
+    async fn new_dedicated(&self, timeout_secs: u64) -> Result<Connection> {
         Ok(match &self.backend {
             Backend::MySql(s) => {
                 let mut c = s.dedicated().await?;

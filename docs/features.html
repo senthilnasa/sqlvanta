@@ -40,7 +40,7 @@
       "Visual query builder",
       "Visual table designer with SQL preview",
       "Inline data editing, import and export",
-      "TLS and SSH tunnels",
+      "TLS, SSH and HTTP tunnels",
       "Encrypted password vault",
       "Backup, restore and scheduled backups (all SQL databases)",
       "Command-line tool"
@@ -158,8 +158,8 @@
         </article>
         <article class="feat-card">
           <div class="icon">🔒</div>
-          <h3>TLS &amp; SSH Tunnels</h3>
-          <p>TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file. SSH tunnels with a password, private key or SSH agent, jump hosts, and host keys you confirm on first use.</p>
+          <h3>TLS, SSH &amp; HTTP Tunnels</h3>
+          <p>TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file. SSH tunnels with a password, private key or SSH agent, jump hosts, and host keys you confirm on first use. On shared web hosting with a closed database port, an HTTP tunnel through a PHP script you upload.</p>
         </article>
         <article class="feat-card">
           <div class="icon">🏷️</div>
@@ -212,7 +212,7 @@
         <article class="feat-card">
           <div class="icon">💬</div>
           <h3>AI Assistant (Optional)</h3>
-          <p>Off by default. With your own key or a local model it writes, explains and fixes SQL. It never runs SQL by itself, and sends rows only if you allow it.</p>
+          <p>Off by default. With your own key or a local model it writes, explains and fixes SQL, MongoDB statements and Redis commands. It never runs anything by itself, and sends data only if you allow it.</p>
         </article>
         <article class="feat-card">
           <div class="icon">🔌</div>
@@ -355,7 +355,7 @@
         <article class="feat-card">
           <div class="icon">📈</div>
           <h3>Server Dashboard</h3>
-          <p>Live queries/s, connections and buffer-pool hit-ratio charts (network traffic on MySQL, MariaDB and Oracle), plus status and variables. Works on all engines, with fewer metrics on SQLite.</p>
+          <p>Live connections, queries or transactions per second and buffer-pool hit-ratio charts, plus status and variables. Traffic: bytes on MySQL, MariaDB and Oracle, network packets on SQL Server; PostgreSQL counts no network traffic, so it charts rows and data read, found in buffers and written to temporary files (for the current database). Works on all engines, with fewer metrics on SQLite.</p>
         </article>
         <article class="feat-card">
           <div class="icon">💾</div>
@@ -414,12 +414,12 @@
         <article class="feat-card">
           <div class="icon">🌗</div>
           <h3>Familiar Layout</h3>
-          <p>The classic three-pane layout and function keys of SQLyog. Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts).</p>
+          <p>The classic three-pane layout and function keys of SQLyog. Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts). The interface is in English, Spanish, French, German, Portuguese (Brazil), Hindi or Tamil, following the system or your choice; the translations are not yet reviewed by native speakers.</p>
         </article>
         <article class="feat-card">
           <div class="icon">🔔</div>
           <h3>Status Bar &amp; Toasts</h3>
-          <p>Toasts, and a status bar showing the engine, TLS, SSH and read-only state.</p>
+          <p>Toasts, and a status bar showing the engine, TLS, tunnel and read-only state.</p>
         </article>
         <article class="feat-card">
           <div class="icon">⚡</div>

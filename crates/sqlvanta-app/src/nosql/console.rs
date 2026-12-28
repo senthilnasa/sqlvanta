@@ -1,6 +1,7 @@
 //! The Redis console: one command per line, replies shown as `redis-cli`
 //! does, history and completion of command names.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use sqlvanta_core::store::SavedTab;
 use super::{confirm, redis_task, Ask};
 use crate::icons::Icon;
 use crate::runtime::{self, Task};
+use crate::tabs::assist::{Host, Panel};
 use crate::tabs::{self, AppCtx, Cmd, ServerHandle, TabStatus, TabView};
 use crate::theme;
 
@@ -34,6 +36,10 @@ struct Done {
     lines: Vec<(LineKind, String)>,
     db: u32,
     took: Duration,
+    /// The line that failed, and why.
+    failed: Option<(String, String)>,
+    /// A command that changes something was run.
+    wrote: bool,
 }
 
 pub struct ConsoleTab {
@@ -51,13 +57,17 @@ pub struct ConsoleTab {
     back: usize,
     focus: bool,
     ask: Option<Ask<Vec<String>>>,
+    assist: Panel,
+    /// The commands of the last run.
+    last: String,
+    failed: Option<(String, String)>,
 }
 
 impl ConsoleTab {
     pub fn new(server: ServerHandle, database: Option<String>, text: String, number: usize) -> Self {
         Self {
             server,
-            title: format!("Console {number}"),
+            title: tr!("Console {number}", number = number),
             db: database.and_then(|d| d.parse().ok()).unwrap_or(0),
             input: text,
             output: Vec::new(),
@@ -69,12 +79,16 @@ impl ConsoleTab {
             back: 0,
             focus: true,
             ask: None,
+            assist: Panel::default(),
+            last: String::new(),
+            failed: None,
         }
     }
 
     pub fn restore(server: ServerHandle, saved: SavedTab, number: usize) -> Self {
         let mut tab = Self::new(server, saved.database, saved.sql, number);
         tab.title = saved.title;
+        tab.assist.restore(saved.talk);
         tab
     }
 
@@ -97,13 +111,15 @@ impl ConsoleTab {
         if dangers.is_empty() || self.server.session.profile().read_only {
             self.start(egui, lines);
         } else {
-            self.ask = Some(Ask::new("Dangerous command", dangers.join("\n"), "Run anyway", lines));
+            self.ask = Some(Ask::new(tr("Dangerous command"), dangers.join("\n"), tr("Run anyway"), lines));
         }
     }
 
     fn start(&mut self, egui: &egui::Context, lines: Vec<String>) {
         self.input.clear();
         self.back = 0;
+        self.assist.fix = None;
+        self.last = lines.join("\n");
         self.started = Some(Instant::now());
         for l in &lines {
             self.say(LineKind::Command, format!("db{}> {l}", self.db));
@@ -117,6 +133,10 @@ impl ConsoleTab {
             self.started = None;
             self.took = Some(d.took);
             self.db = d.db;
+            self.failed = d.failed;
+            if d.wrote {
+                self.assist.forget_schema();
+            }
             for (kind, text) in d.lines {
                 self.say(kind, text);
             }
@@ -190,7 +210,7 @@ impl ConsoleTab {
                 .font(font)
                 .desired_rows(1)
                 .desired_width(f32::INFINITY)
-                .hint_text("A command, for example: scan 0 match user:*  (Enter runs, Up and Down walk the history)");
+                .hint_text(tr("A command, for example: scan 0 match user:*  (Enter runs, Up and Down walk the history)"));
             let r = ui.add(edit);
             // Also when the tab is shown again and nothing else has the keys.
             // Never from behind a dialog, where typing would end up here.
@@ -212,12 +232,14 @@ impl ConsoleTab {
 async fn execute(session: Arc<Session>, mut db: u32, name: String, lines: Vec<String>) -> Done {
     let started = Instant::now();
     let mut out = Vec::new();
-    let Some(r) = session.as_redis() else { return Done { lines: out, db, took: started.elapsed() } };
+    let (mut failed, mut wrote) = (None, false);
+    let Some(r) = session.as_redis() else { return Done { lines: out, db, took: started.elapsed(), failed, wrote } };
     let mut conn = None;
     for line in lines {
         let one = Instant::now();
         let result = async {
             let args = commands::split(&line)?;
+            wrote |= commands::is_write(&args) && !args.is_empty();
             if conn.is_none() {
                 conn = Some(r.dedicated(db).await?);
             }
@@ -239,14 +261,62 @@ async fn execute(session: Arc<Session>, mut db: u32, name: String, lines: Vec<St
             }
             Err(e) => {
                 out.push((LineKind::Error, e.to_string()));
+                failed = Some((line, e.to_string()));
                 break;
             }
         }
     }
-    Done { lines: out, db, took: started.elapsed() }
+    Done { lines: out, db, took: started.elapsed(), failed, wrote }
+}
+
+impl Host for ConsoleTab {
+    fn id(&self) -> egui::Id {
+        egui::Id::unique(("console-assist", self.server.id, &self.title))
+    }
+
+    fn session(&self) -> Arc<Session> {
+        self.server.session.clone()
+    }
+
+    fn database(&self) -> Option<String> {
+        Some(self.db.to_string())
+    }
+
+    /// The typed commands, else the ones run last.
+    fn statement(&self) -> String {
+        match self.input.trim() {
+            "" => self.last.clone(),
+            typed => typed.to_string(),
+        }
+    }
+
+    fn last_error(&self) -> (String, String) {
+        self.failed.clone().unwrap_or_default()
+    }
+
+    fn selection(&self) -> Option<bool> {
+        None
+    }
+
+    /// On lines of its own behind what is typed; it runs only when the user
+    /// presses Enter or Run.
+    fn insert(&mut self, code: &str) {
+        if !self.input.is_empty() && !self.input.ends_with('\n') {
+            self.input.push('\n');
+        }
+        self.input.push_str(code);
+    }
+
+    fn busy(&self) -> bool {
+        self.run.is_running()
+    }
 }
 
 impl TabView for ConsoleTab {
+    fn running(&self) -> bool {
+        self.started.is_some()
+    }
+
     fn title(&self) -> String {
         self.title.clone()
     }
@@ -266,7 +336,8 @@ impl TabView for ConsoleTab {
     fn snapshot(&self) -> Option<SavedTab> {
         // Only the line being typed: it may be a command not run yet.
         let sql = if self.input.to_ascii_lowercase().starts_with("auth") { String::new() } else { self.input.clone() };
-        Some(SavedTab { title: self.title.clone(), sql, file: None, database: Some(self.db.to_string()), ..Default::default() })
+        let talk = self.assist.saved();
+        Some(SavedTab { title: self.title.clone(), sql, file: None, database: Some(self.db.to_string()), talk })
     }
 
     fn busy(&mut self) -> bool {
@@ -275,7 +346,9 @@ impl TabView for ConsoleTab {
 
     fn status(&self) -> TabStatus {
         TabStatus {
-            message: if self.started.is_some() { "Running…".into() } else { String::new() }, exec: self.took, ..Default::default()
+            message: if self.started.is_some() { tr("Running…").into() } else { String::new() },
+            exec: self.took,
+            ..Default::default()
         }
     }
 
@@ -286,6 +359,7 @@ impl TabView for ConsoleTab {
             Cmd::SetDatabase(d) => self.db = d.parse().unwrap_or(self.db),
             Cmd::Insert(s) => self.input.push_str(s),
             Cmd::FocusEditor => self.focus = true,
+            Cmd::ToggleAssistant => self.assist.toggle(),
             _ => return false,
         }
         true
@@ -294,13 +368,24 @@ impl TabView for ConsoleTab {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let egui = ui.ctx().clone();
         self.poll(&egui);
-        egui::Frame::new().inner_margin(6.0).show(ui, |ui| {
+        let whole = ui.available_rect_before_wrap();
+        let mut panel = std::mem::take(&mut self.assist);
+        let left = panel.split(self, ui, whole, ctx);
+        self.assist = panel;
+        let mut console = ui.new_child(egui::UiBuilder::new().max_rect(left));
+        console.set_clip_rect(left.intersect(ui.clip_rect()));
+        let mut fix = false;
+        egui::Frame::new().inner_margin(6.0).show(&mut console, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Clear").clicked() {
+                if ui.button(tr("Clear")).clicked() {
                     self.output.clear();
                 }
                 if self.run.is_running() {
                     ui.spinner();
+                }
+                if self.failed.is_some() {
+                    let tip = tr("Opens the assistant on the failed command and its error. Nothing is sent until you press Send.");
+                    fix = ui.button(tr("Fix with AI")).on_hover_text(tip).clicked();
                 }
             });
             let font = theme::font(theme::Area::Editor, ctx.settings.font_size);
@@ -320,6 +405,10 @@ impl TabView for ConsoleTab {
             });
             self.input_ui(ui, ctx);
         });
+        ui.advance_cursor_after_rect(whole);
+        if let (true, Some((line, error))) = (fix, self.failed.clone()) {
+            self.assist.fix_error(line, error);
+        }
         let id = egui::Id::unique(("console-ask", self.server.id, &self.title));
         if let Some(lines) = confirm(&egui, id, &mut self.ask) {
             self.start(&egui, lines);

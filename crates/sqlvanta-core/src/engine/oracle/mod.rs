@@ -36,7 +36,7 @@ pub(crate) use data::select_expr;
 pub use data::ROWID;
 pub(crate) use exec::for_each_row;
 pub use meta::MAINTAINED;
-pub(crate) use meta::{get_ddl, is_not_null_check};
+pub(crate) use meta::{get_ddl, is_not_null_check, not_null_column, set_not_null};
 pub use split::{split, statement_at};
 
 /// Whether only a `/` line ends the statement that starts `sql`.

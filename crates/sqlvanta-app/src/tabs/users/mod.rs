@@ -5,6 +5,7 @@ mod common;
 mod mysql;
 mod server;
 
+use crate::i18n::tr;
 use sqlvanta_core::engine::Dialect;
 use uuid::Uuid;
 
@@ -51,7 +52,7 @@ impl UsersTab {
 
 impl TabView for UsersTab {
     fn title(&self) -> String {
-        format!("Users · {}", self.handle.name)
+        tr!("Users · {name}", name = self.handle.name)
     }
     fn icon(&self) -> Icon {
         Icon::User
@@ -82,7 +83,7 @@ impl TabView for UsersTab {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         if !self.handle.session.capabilities().users {
             ui.add_space(20.0);
-            ui.label("SQLite has no user accounts.");
+            ui.label(tr("SQLite has no user accounts."));
             return;
         }
         match &mut self.screen {

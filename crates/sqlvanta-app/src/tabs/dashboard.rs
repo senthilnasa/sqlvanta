@@ -1,10 +1,11 @@
 //! Live server dashboard: KPI tiles, time-series charts and the raw status /
 //! variable listings.
 
+use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
-use sqlvanta_core::dashboard::{names, Metric, Sampler, Snapshot, Unit};
+use sqlvanta_core::dashboard::{names, Metric, Sampler, Snapshot, Unit, NOTE};
 use sqlvanta_core::profile::EngineKind;
 use sqlvanta_core::Error;
 use uuid::Uuid;
@@ -17,10 +18,11 @@ const HISTORY_POINTS: usize = 150;
 const INTERVALS: [u32; 4] = [1, 2, 5, 10];
 
 /// Tiles in display order; metrics not listed here are appended.
-const TILE_ORDER: [&str; 13] = [
+const TILE_ORDER: [&str; 14] = [
     names::CONNECTIONS,
     names::RUNNING_THREADS,
     names::QUERIES_PER_SEC,
+    names::TRANSACTIONS_PER_SEC,
     names::UPTIME,
     names::BUFFER_HIT_RATIO,
     names::SLOW_QUERIES,
@@ -34,17 +36,28 @@ const TILE_ORDER: [&str; 13] = [
 ];
 
 /// Charts in display order (only those with data are drawn).
-const CHARTS: [&str; 12] = [
+const CHARTS: [&str; 23] = [
     names::QUERIES_PER_SEC,
+    names::TRANSACTIONS_PER_SEC,
     names::CONNECTIONS,
     names::RUNNING_THREADS,
     names::BYTES_IN_PER_SEC,
     names::BYTES_OUT_PER_SEC,
+    names::PACKETS_IN_PER_SEC,
+    names::PACKETS_OUT_PER_SEC,
+    names::ROWS_RETURNED_PER_SEC,
+    names::ROWS_FETCHED_PER_SEC,
+    names::DISK_READ_PER_SEC,
+    names::CACHE_READ_PER_SEC,
     names::BUFFER_HIT_RATIO,
     names::SELECTS_PER_SEC,
     names::INSERTS_PER_SEC,
     names::UPDATES_PER_SEC,
     names::DELETES_PER_SEC,
+    names::ROWS_INSERTED_PER_SEC,
+    names::ROWS_UPDATED_PER_SEC,
+    names::ROWS_DELETED_PER_SEC,
+    names::TEMP_WRITTEN_PER_SEC,
     names::COMMITS_PER_SEC,
     names::SLOW_QUERIES_PER_MIN,
 ];
@@ -66,7 +79,9 @@ enum PollError {
 
 fn poll_error(e: Error) -> PollError {
     match e {
-        Error::Unsupported { server, what } => PollError::Unsupported(format!("{what} is not supported on {server}")),
+        Error::Unsupported { server, what } => {
+            PollError::Unsupported(tr!("{what} is not supported on {server}", what = what, server = server))
+        }
         other => PollError::Failed(other.to_string()),
     }
 }
@@ -158,19 +173,19 @@ impl DashboardTab {
             ui.label(if info.tls {
                 RichText::new("🔒 TLS").color(theme::success())
             } else {
-                RichText::new("no TLS").color(theme::muted(ui))
+                RichText::new(tr("no TLS")).color(theme::muted(ui))
             });
-            ui.label(RichText::new(format!("user {}", info.current_user)).color(theme::muted(ui)));
+            ui.label(RichText::new(tr!("user {current_user}", current_user = info.current_user)).color(theme::muted(ui)));
         });
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, egui_ctx: &egui::Context) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.view, View::Overview, "Overview");
-            ui.selectable_value(&mut self.view, View::Status, format!("Status ({})", self.raw.len()));
-            ui.selectable_value(&mut self.view, View::Variables, "Server variables");
+            ui.selectable_value(&mut self.view, View::Overview, tr("Overview"));
+            ui.selectable_value(&mut self.view, View::Status, tr!("Status ({count})", count = self.raw.len()));
+            ui.selectable_value(&mut self.view, View::Variables, tr("Server variables"));
             ui.separator();
-            ui.label("Refresh every");
+            ui.label(tr("Refresh every"));
             egui::ComboBox::from_id_salt(("dash-interval", self.id)).selected_text(format!("{} s", self.interval)).width(60.0).show_ui(
                 ui,
                 |ui| {
@@ -179,14 +194,14 @@ impl DashboardTab {
                     }
                 },
             );
-            let label = if self.paused { "▶ Resume" } else { "⏸ Pause" };
+            let label = if self.paused { tr("▶ Resume") } else { tr("⏸ Pause") };
             if ui.add_enabled(self.unsupported.is_none(), egui::Button::new(label)).clicked() {
                 self.paused = !self.paused;
             }
-            if ui.add_enabled(!self.poll.is_running() && self.unsupported.is_none(), egui::Button::new("↻ Now")).clicked() {
+            if ui.add_enabled(!self.poll.is_running() && self.unsupported.is_none(), egui::Button::new(tr("↻ Now"))).clicked() {
                 self.start_poll(egui_ctx);
             }
-            if ui.button("Clear history").clicked() {
+            if ui.button(tr("Clear history")).clicked() {
                 self.sampler.reset();
             }
             if self.poll.is_running() {
@@ -199,8 +214,11 @@ impl DashboardTab {
         let latest = &self.sampler.latest;
         if latest.is_empty() {
             ui.add_space(12.0);
-            ui.label(RichText::new("Waiting for the first sample…").color(theme::muted(ui)));
+            ui.label(RichText::new(tr("Waiting for the first sample…")).color(theme::muted(ui)));
             return;
+        }
+        if let Some((_, note)) = self.raw.iter().find(|(k, _)| k == NOTE) {
+            ui.label(RichText::new(crate::i18n::tr_or(note)).color(theme::warning()));
         }
         // Measure before drawing: anything that overflows widens the Ui.
         let full_width = ui.available_width();
@@ -272,12 +290,12 @@ impl DashboardTab {
         ui.horizontal(|ui| {
             // Only MySQL and MariaDB keep the two apart.
             if self.server.session.kind() == EngineKind::MySql {
-                ui.selectable_value(&mut self.var_global, true, "Global");
-                ui.selectable_value(&mut self.var_global, false, "Session");
+                ui.selectable_value(&mut self.var_global, true, tr("Global"));
+                ui.selectable_value(&mut self.var_global, false, tr("Session"));
             } else {
-                ui.label(RichText::new("Read only").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Read only")).color(theme::muted(ui)));
             }
-            if ui.button("↻ Reload").clicked() || self.var_global != self.vars_for_global {
+            if ui.button(tr("↻ Reload")).clicked() || self.var_global != self.vars_for_global {
                 self.start_vars(egui_ctx);
             }
             if self.vars_task.is_running() {
@@ -300,17 +318,17 @@ impl DashboardTab {
 fn pairs_grid(ui: &mut egui::Ui, salt: &str, pairs: &[(String, String)], filter: &mut String) {
     ui.horizontal(|ui| {
         ui.label("🔍");
-        ui.add(egui::TextEdit::singleline(filter).hint_text("Filter by name or value").desired_width(260.0));
+        ui.add(egui::TextEdit::singleline(filter).hint_text(tr("Filter by name or value")).desired_width(260.0));
         if ui.button("✖").clicked() {
             filter.clear();
         }
     });
     let shown = filter_pairs(pairs, filter);
-    ui.label(RichText::new(format!("{} of {}", shown.len(), pairs.len())).small().color(theme::muted(ui)));
+    ui.label(RichText::new(tr!("{count} of {count2}", count = shown.len(), count2 = pairs.len())).small().color(theme::muted(ui)));
     egui::ScrollArea::both().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new(("pairs", salt)).striped(true).num_columns(2).min_col_width(240.0).show(ui, |ui| {
-            ui.strong("Name");
-            ui.strong("Value");
+            ui.strong(tr("Name"));
+            ui.strong(tr("Value"));
             ui.end_row();
             for (k, v) in shown {
                 ui.label(RichText::new(k).monospace());
@@ -340,8 +358,12 @@ fn tile(ui: &mut egui::Ui, m: &Metric, width: f32) {
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(inner);
-            ui.label(RichText::new(&m.name).small().color(theme::muted(ui)));
-            ui.label(RichText::new(m.display()).size(20.0).strong());
+            // Name above value, so that all tiles have one height.
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Label::new(RichText::new(crate::i18n::tr_or(&m.name)).small().color(theme::muted(ui))).truncate());
+                ui.add(egui::Label::new(RichText::new(m.display()).size(20.0).strong()).extend());
+            });
         });
 }
 
@@ -407,10 +429,12 @@ fn fmt_axis(v: f64, unit: Unit) -> String {
 
 fn series_color(name: &str) -> Color32 {
     match name {
-        names::QUERIES_PER_SEC | names::SELECTS_PER_SEC => theme::ACCENT,
-        names::BYTES_IN_PER_SEC | names::INSERTS_PER_SEC | names::COMMITS_PER_SEC => theme::success(),
-        names::BYTES_OUT_PER_SEC | names::UPDATES_PER_SEC | names::CONNECTIONS => theme::warning(),
-        names::DELETES_PER_SEC | names::SLOW_QUERIES_PER_MIN => theme::danger(),
+        names::QUERIES_PER_SEC | names::SELECTS_PER_SEC | names::TRANSACTIONS_PER_SEC | names::ROWS_RETURNED_PER_SEC => theme::ACCENT,
+        names::BYTES_IN_PER_SEC | names::PACKETS_IN_PER_SEC | names::INSERTS_PER_SEC | names::ROWS_INSERTED_PER_SEC => theme::success(),
+        names::COMMITS_PER_SEC | names::DISK_READ_PER_SEC => theme::success(),
+        names::BYTES_OUT_PER_SEC | names::PACKETS_OUT_PER_SEC | names::UPDATES_PER_SEC | names::ROWS_UPDATED_PER_SEC => theme::warning(),
+        names::CONNECTIONS | names::TEMP_WRITTEN_PER_SEC => theme::warning(),
+        names::DELETES_PER_SEC | names::ROWS_DELETED_PER_SEC | names::SLOW_QUERIES_PER_MIN => theme::danger(),
         _ => Color32::from_rgb(0x8b, 0x5c, 0xf6),
     }
 }
@@ -424,7 +448,7 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
     painter.text(
         rect.left_top() + egui::vec2(8.0, 6.0),
         egui::Align2::LEFT_TOP,
-        name,
+        crate::i18n::tr_or(name),
         egui::FontId::proportional(12.0),
         ui.visuals().text_color(),
     );
@@ -439,13 +463,16 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
     }
 
     let (lo, hi) = axis_range(values, unit);
-    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(52.0, 26.0), rect.max - egui::vec2(8.0, 8.0));
+    let small = egui::FontId::proportional(10.0);
+    // As wide as the longer axis label needs.
+    let labels = [hi, lo].map(|v| painter.layout_no_wrap(fmt_axis(v, unit), small.clone(), muted).size().x);
+    let left = (labels[0].max(labels[1]) + 16.0).max(52.0);
+    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(left, 26.0), rect.max - egui::vec2(8.0, 8.0));
     let grid = ui.visuals().widgets.noninteractive.bg_stroke;
     for t in [0.0f32, 0.5, 1.0] {
         let y = plot.bottom() - plot.height() * t;
         painter.hline(plot.x_range(), y, egui::Stroke::new(0.5, grid.color));
     }
-    let small = egui::FontId::proportional(10.0);
     painter.text(egui::pos2(plot.left() - 4.0, plot.top()), egui::Align2::RIGHT_CENTER, fmt_axis(hi, unit), small.clone(), muted);
     painter.text(egui::pos2(plot.left() - 4.0, plot.bottom()), egui::Align2::RIGHT_CENTER, fmt_axis(lo, unit), small, muted);
 
@@ -474,7 +501,7 @@ fn chart(ui: &mut egui::Ui, name: &str, values: &[f64], times: &[String], unit: 
 
 impl TabView for DashboardTab {
     fn title(&self) -> String {
-        "Dashboard".into()
+        tr("Dashboard").into()
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::Chart
@@ -502,12 +529,12 @@ impl TabView for DashboardTab {
         ui.separator();
         if let Some(m) = &self.unsupported {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("The dashboard is not available: {m}.")).color(theme::warning()));
+            ui.label(RichText::new(tr!("The dashboard is not available: {m}.", m = m)).color(theme::warning()));
             return;
         }
         self.controls(ui, &egui_ctx);
         if let Some(e) = &self.error {
-            ui.colored_label(theme::danger(), format!("Last poll failed: {e}"));
+            ui.colored_label(theme::danger(), tr!("Last poll failed: {e}", e = e));
         }
         ui.separator();
         match self.view {

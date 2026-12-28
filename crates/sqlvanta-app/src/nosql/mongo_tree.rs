@@ -1,6 +1,7 @@
 //! The object browser of a MongoDB connection: databases, collections, views
 //! and their indexes.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -185,7 +186,7 @@ impl MongoTree {
         match m {
             Refresh | Users | Status | Operations => true,
             CopyName => self.selected != Node::None,
-            Open | Export => collection.is_some(),
+            Open | Export | ExplainAi => collection.is_some(),
             Indexes | Schema => table,
             Validation => table,
             NewDatabase => write,
@@ -223,6 +224,7 @@ impl MongoTree {
             Menu::Indexes => self.open(Page::Indexes, actions),
             Menu::Schema => self.open(Page::Schema, actions),
             Menu::Validation => self.open(Page::Validation, actions),
+            Menu::ExplainAi => actions.push(Action::ExplainTable { server: self.server.id, database, table: collection }),
             Menu::Users => actions.push(Action::OpenTab(Box::new(AdminTab::new(self.server.clone(), AdminPage::Users)))),
             Menu::Status => actions.push(Action::OpenTab(Box::new(AdminTab::new(self.server.clone(), AdminPage::Status)))),
             Menu::Operations => actions.push(Action::OpenTab(Box::new(AdminTab::new(self.server.clone(), AdminPage::Operations)))),
@@ -232,15 +234,20 @@ impl MongoTree {
                 self.dialog = Some(Dialog::Rename { database, from: collection.clone(), to: collection });
             }
             Menu::DropDatabase => {
-                let message = format!("Drop the database “{database}” with all its collections and users? This cannot be undone.");
-                self.ask = Some(Ask::new("Drop database", message, "Drop database", Op::DropDatabase(database)));
+                let message =
+                    tr!("Drop the database “{database}” with all its collections and users? This cannot be undone.", database = database);
+                self.ask = Some(Ask::new(tr("Drop database"), message, tr("Drop database"), Op::DropDatabase(database)));
             }
             Menu::DropCollection => {
-                let message = format!("Drop “{database}.{collection}” with all its documents and indexes? This cannot be undone.");
-                self.ask = Some(Ask::new("Drop collection", message, "Drop", Op::DropCollection(database, collection)));
+                let message = tr!(
+                    "Drop “{database}.{collection}” with all its documents and indexes? This cannot be undone.",
+                    database = database,
+                    collection = collection
+                );
+                self.ask = Some(Ask::new(tr("Drop collection"), message, tr("Drop"), Op::DropCollection(database, collection)));
             }
             Menu::Import => {
-                let dialog = rfd::FileDialog::new().add_filter("JSON, JSON Lines, CSV", &["json", "jsonl", "ndjson", "csv"]);
+                let dialog = rfd::FileDialog::new().add_filter(tr("JSON, JSON Lines, CSV"), &["json", "jsonl", "ndjson", "csv"]);
                 if let Some(path) = open_dialog(dialog) {
                     let format = FileFormat::of(&path);
                     let duplicates = OnDuplicate::Stop;
@@ -250,7 +257,7 @@ impl MongoTree {
             Menu::Export => self.export(ctx, database, collection),
             Menu::Backup => self.backup(ctx, database, Vec::new()),
             Menu::Restore => {
-                let Some(path) = open_dialog(rfd::FileDialog::new().add_filter("Backup", &["zip"])) else { return };
+                let Some(path) = open_dialog(rfd::FileDialog::new().add_filter(tr("Backup"), &["zip"])) else { return };
                 match files::read_manifest(&path) {
                     Ok(m) => {
                         let target = if database.is_empty() { m.database.clone() } else { database };
@@ -264,38 +271,39 @@ impl MongoTree {
         }
     }
 
-    fn job(&mut self, title: String) -> (Arc<AtomicU64>, CancelToken) {
+    fn job(&mut self, title: String, changes: bool) -> (Arc<AtomicU64>, CancelToken) {
         let (count, cancel) = (Arc::new(AtomicU64::new(0)), CancelToken::new());
-        self.jobs.push(Job { title, count: count.clone(), cancel: cancel.clone(), task: Task::idle() });
+        self.jobs.push(Job { title, count: count.clone(), cancel: cancel.clone(), task: Task::idle(), changes });
         (count, cancel)
     }
 
     fn export(&mut self, ctx: &egui::Context, database: String, collection: String) {
-        let dialog = rfd::FileDialog::new().add_filter("JSON Lines", &["jsonl"]).add_filter("JSON", &["json"]).add_filter("CSV", &["csv"]);
+        let dialog =
+            rfd::FileDialog::new().add_filter(tr("JSON Lines"), &["jsonl"]).add_filter("JSON", &["json"]).add_filter("CSV", &["csv"]);
         let Some(path) = save_dialog(dialog, &format!("{collection}.jsonl")) else { return };
         let format = FileFormat::of(&path);
-        let (count, cancel) = self.job(format!("Exporting {collection}"));
+        let (count, cancel) = self.job(tr!("Exporting {collection}", collection = collection), false);
         let session = self.server.session.clone();
         let task = runtime::spawn(ctx, async move {
-            let Some(m) = session.as_mongo() else { return Err("Not a MongoDB connection".to_string()) };
+            let Some(m) = session.as_mongo() else { return Err(tr("Not a MongoDB connection").to_string()) };
             let progress = |n| count.store(n, Ordering::Relaxed);
             let n = m.export(&database, &collection, doc! {}, format, &path, &cancel, progress).await.map_err(|e| e.to_string())?;
-            Ok(format!("Exported {n} documents to {}", path.display()))
+            Ok(tr!("Exported {n} documents to {path}", n = n, path = path.display()))
         });
         self.jobs.last_mut().expect("just added").task = task;
     }
 
     fn backup(&mut self, ctx: &egui::Context, database: String, only: Vec<String>) {
         let name = only.first().map_or_else(|| database.clone(), |c| format!("{database}.{c}"));
-        let dialog = rfd::FileDialog::new().add_filter("Backup", &["zip"]);
+        let dialog = rfd::FileDialog::new().add_filter(tr("Backup"), &["zip"]);
         let Some(path) = save_dialog(dialog, &format!("{name}.mongo.zip")) else { return };
-        let (count, cancel) = self.job(format!("Backing up {name}"));
+        let (count, cancel) = self.job(tr!("Backing up {name}", name = name), false);
         let session = self.server.session.clone();
         let task = runtime::spawn(ctx, async move {
-            let Some(m) = session.as_mongo() else { return Err("Not a MongoDB connection".to_string()) };
+            let Some(m) = session.as_mongo() else { return Err(tr("Not a MongoDB connection").to_string()) };
             let progress = |_: &str, n| count.store(n, Ordering::Relaxed);
             let n = m.backup(&database, &only, &path, &cancel, progress).await.map_err(|e| e.to_string())?;
-            Ok(format!("Backed up {n} documents to {}", path.display()))
+            Ok(tr!("Backed up {n} documents to {path}", n = n, path = path.display()))
         });
         self.jobs.last_mut().expect("just added").task = task;
     }
@@ -305,20 +313,20 @@ impl MongoTree {
         match op {
             Op::DropDatabase(d) => {
                 self.selected = Node::None;
-                self.change = Some(mongo_task!(ctx, s, |m| async { m.drop_database(&d).await.map(|()| format!("Dropped {d}")) }));
+                self.change = Some(mongo_task!(ctx, s, |m| async { m.drop_database(&d).await.map(|()| tr!("Dropped {d}", d = d)) }));
             }
             Op::DropCollection(d, c) => {
                 self.selected = Node::Database(d.clone());
-                self.change = Some(mongo_task!(ctx, s, |m| async { m.drop_collection(&d, &c).await.map(|()| format!("Dropped {c}")) }));
+                self.change = Some(mongo_task!(ctx, s, |m| async { m.drop_collection(&d, &c).await.map(|()| tr!("Dropped {c}", c = c)) }));
             }
             Op::Restore { database, path, collections, replace } => {
-                let (count, cancel) = self.job(format!("Restoring into {database}"));
+                let (count, cancel) = self.job(tr!("Restoring into {database}", database = database), true);
                 let task = runtime::spawn(ctx, async move {
-                    let Some(m) = s.as_mongo() else { return Err("Not a MongoDB connection".to_string()) };
+                    let Some(m) = s.as_mongo() else { return Err(tr("Not a MongoDB connection").to_string()) };
                     let progress = |_: &str, n| count.store(n, Ordering::Relaxed);
                     let r = m.restore(&database, &path, &collections, replace, &cancel, progress).await;
                     let n = r.map_err(|e| e.to_string())?;
-                    Ok(format!("Restored {n} documents into {database}"))
+                    Ok(tr!("Restored {n} documents into {database}", n = n, database = database))
                 });
                 self.jobs.last_mut().expect("just added").task = task;
             }
@@ -370,12 +378,12 @@ impl MongoTree {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
         self.load_open(&ctx);
-        super::filter_box(ui, &mut self.filter, &crate::icons::keys("Filter collections (Ctrl+Shift+B)"), &mut self.focus_filter);
+        super::filter_box(ui, &mut self.filter, &crate::icons::keys(tr("Filter collections (Ctrl+Shift+B)")), &mut self.focus_filter);
         // A finished restore or import changes what there is.
         let mut changed = false;
         self.jobs.retain_mut(|j| {
             let running = j.ui(ui, toasts);
-            changed |= !running && j.title.starts_with(['R', 'I']);
+            changed |= !running && j.changes;
             running
         });
         if changed {
@@ -387,7 +395,7 @@ impl MongoTree {
         let needle = self.filter.to_lowercase();
         let note = |depth, text: String| (depth, Node::None, None, None, text, String::new());
         match &self.databases {
-            None => rows.push(note(0, "Loading…".into())),
+            None => rows.push(note(0, tr("Loading…").into())),
             Some(Err(e)) => rows.push(note(0, e.clone())),
             Some(Ok(databases)) => {
                 for d in databases {
@@ -399,11 +407,11 @@ impl MongoTree {
                         continue;
                     }
                     match self.collections.get(&d.name) {
-                        None => rows.push(note(1, "Loading…".into())),
+                        None => rows.push(note(1, tr("Loading…").into())),
                         Some(Err(e)) => rows.push(note(1, e.clone())),
                         Some(Ok(list)) => {
                             if list.is_empty() {
-                                rows.push(note(1, "No collections".into()));
+                                rows.push(note(1, tr("No collections").into()));
                             }
                             for c in list.iter().filter(|c| c.name.to_lowercase().contains(&needle)) {
                                 let node = Node::Collection(d.name.clone(), c.name.clone());
@@ -415,7 +423,7 @@ impl MongoTree {
                                     continue;
                                 }
                                 match self.indexes.get(&(d.name.clone(), c.name.clone())) {
-                                    None => rows.push(note(2, "Loading…".into())),
+                                    None => rows.push(note(2, tr("Loading…").into())),
                                     Some(Err(e)) => rows.push(note(2, e.clone())),
                                     Some(Ok(list)) => {
                                         for i in list {
@@ -471,6 +479,7 @@ impl MongoTree {
                             Menu::Indexes,
                             Menu::Schema,
                             Menu::Validation,
+                            Menu::ExplainAi,
                             Menu::Import,
                             Menu::Export,
                             Menu::RenameCollection,
@@ -537,29 +546,34 @@ impl MongoTree {
                 self.selected = Node::Database(name.clone());
                 self.expanded.insert(self.selected.clone());
                 self.change = Some(mongo_task!(ctx, s, |m| async {
-                    m.create_database(&name, &collection).await.map(|()| format!("Created {name}"))
+                    m.create_database(&name, &collection).await.map(|()| tr!("Created {name}", name = name))
                 }));
             }
             Dialog::NewCollection { database, name } => {
                 self.expanded.insert(Node::Database(database.clone()));
                 self.change = Some(mongo_task!(ctx, s, |m| async {
-                    m.create_collection(&database, &name, Document::new()).await.map(|()| format!("Created {name}"))
+                    m.create_collection(&database, &name, Document::new()).await.map(|()| tr!("Created {name}", name = name))
                 }));
             }
             Dialog::Rename { database, from, to } => {
                 self.selected = Node::Collection(database.clone(), to.clone());
                 self.change = Some(mongo_task!(ctx, s, |m| async {
-                    m.rename_collection(&database, &from, &to).await.map(|()| format!("Renamed to {to}"))
+                    m.rename_collection(&database, &from, &to).await.map(|()| tr!("Renamed to {to}", to = to))
                 }));
             }
             Dialog::Import { database, collection, path, format, detect, duplicates } => {
-                let (count, cancel) = self.job(format!("Importing into {collection}"));
+                let (count, cancel) = self.job(tr!("Importing into {collection}", collection = collection), true);
                 let task = runtime::spawn(ctx, async move {
-                    let Some(m) = s.as_mongo() else { return Err("Not a MongoDB connection".to_string()) };
+                    let Some(m) = s.as_mongo() else { return Err(tr("Not a MongoDB connection").to_string()) };
                     let progress = |n| count.store(n, Ordering::Relaxed);
                     let r = m.import(&database, &collection, &path, format, detect, duplicates, &cancel, progress).await;
                     let r = r.map_err(|e| e.to_string())?;
-                    Ok(format!("Imported {} documents, {} replaced, {} skipped", r.inserted, r.replaced, r.skipped))
+                    Ok(tr!(
+                        "Imported {inserted} documents, {replaced} replaced, {skipped} skipped",
+                        inserted = r.inserted,
+                        replaced = r.replaced,
+                        skipped = r.skipped
+                    ))
                 });
                 self.jobs.last_mut().expect("just added").task = task;
             }
@@ -567,9 +581,12 @@ impl MongoTree {
                 let collections: Vec<String> = collections.into_iter().filter(|c| c.1).map(|c| c.0).collect();
                 let op = Op::Restore { database: database.clone(), path, collections: collections.clone(), replace };
                 if replace {
-                    let message =
-                        format!("Replace {} in “{database}” with the backup? Their current documents are dropped.", collections.join(", "));
-                    self.ask = Some(Ask::new("Restore over existing data", message, "Replace", op));
+                    let message = tr!(
+                        "Replace {collections} in “{database}” with the backup? Their current documents are dropped.",
+                        collections = collections.join(", "),
+                        database = database
+                    );
+                    self.ask = Some(Ask::new(tr("Restore over existing data"), message, tr("Replace"), op));
                 } else {
                     self.start(ctx, op);
                 }
@@ -590,51 +607,51 @@ fn dialog_ui(ui: &mut egui::Ui, dialog: &mut Dialog) -> Option<bool> {
     };
     match dialog {
         Dialog::NewDatabase { name, collection } => {
-            ui.heading("New database");
-            field(ui, "Name", name);
-            field(ui, "First collection", collection);
-            ui.label(egui::RichText::new("MongoDB keeps a database only while it has a collection.").small().color(theme::muted(ui)));
-            buttons(ui, "Create", !name.trim().is_empty() && !collection.trim().is_empty())
+            ui.heading(tr("New database"));
+            field(ui, tr("Name"), name);
+            field(ui, tr("First collection"), collection);
+            ui.label(egui::RichText::new(tr("MongoDB keeps a database only while it has a collection.")).small().color(theme::muted(ui)));
+            buttons(ui, tr("Create"), !name.trim().is_empty() && !collection.trim().is_empty())
         }
         Dialog::NewCollection { database, name } => {
-            ui.heading(format!("New collection in {database}"));
-            field(ui, "Name", name);
-            buttons(ui, "Create", !name.trim().is_empty())
+            ui.heading(tr!("New collection in {database}", database = database));
+            field(ui, tr("Name"), name);
+            buttons(ui, tr("Create"), !name.trim().is_empty())
         }
         Dialog::Rename { from, to, .. } => {
-            ui.heading(format!("Rename {from}"));
-            field(ui, "New name", to);
-            buttons(ui, "Rename", !to.trim().is_empty() && to != from)
+            ui.heading(tr!("Rename {from}", from = from));
+            field(ui, tr("New name"), to);
+            buttons(ui, tr("Rename"), !to.trim().is_empty() && to != from)
         }
         Dialog::Import { collection, path, format, detect, duplicates, .. } => {
-            ui.heading(format!("Import into {collection}"));
+            ui.heading(tr!("Import into {collection}", collection = collection));
             ui.label(path.display().to_string());
             ui.horizontal(|ui| {
-                ui.label("Format");
+                ui.label(tr("Format"));
                 for f in FileFormat::ALL {
-                    ui.selectable_value(format, f, f.label());
+                    ui.selectable_value(format, f, crate::i18n::tr_or(f.label()));
                 }
             });
             if *format == FileFormat::Csv {
-                ui.checkbox(detect, "Recognise numbers, true/false and Extended JSON in the fields");
+                ui.checkbox(detect, tr("Recognise numbers, true/false and Extended JSON in the fields"));
             }
-            ui.label("When a document with the same _id exists");
-            ui.radio_value(duplicates, OnDuplicate::Stop, "Stop");
-            ui.radio_value(duplicates, OnDuplicate::Skip, "Keep the existing one");
-            ui.radio_value(duplicates, OnDuplicate::Replace, "Replace it");
-            buttons(ui, "Import", true)
+            ui.label(tr("When a document with the same _id exists"));
+            ui.radio_value(duplicates, OnDuplicate::Stop, tr("Stop"));
+            ui.radio_value(duplicates, OnDuplicate::Skip, tr("Keep the existing one"));
+            ui.radio_value(duplicates, OnDuplicate::Replace, tr("Replace it"));
+            buttons(ui, tr("Import"), true)
         }
         Dialog::Restore { database, path, collections, replace } => {
-            ui.heading("Restore from a backup");
+            ui.heading(tr("Restore from a backup"));
             ui.label(path.display().to_string());
-            field(ui, "Into database", database);
+            field(ui, tr("Into database"), database);
             egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                 for (name, on) in collections.iter_mut() {
                     ui.checkbox(on, name.as_str());
                 }
             });
-            ui.checkbox(replace, "Drop collections that exist and restore them");
-            buttons(ui, "Restore", !database.trim().is_empty() && collections.iter().any(|c| c.1))
+            ui.checkbox(replace, tr("Drop collections that exist and restore them"));
+            buttons(ui, tr("Restore"), !database.trim().is_empty() && collections.iter().any(|c| c.1))
         }
     }
 }

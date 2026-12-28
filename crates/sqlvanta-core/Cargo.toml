@@ -69,7 +69,10 @@ libloading = "0.8"
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
+# Not through keyring 3: it brings zbus 4 (RUSTSEC-2026-0724) into Cargo.lock.
+dbus-secret-service = { version = "4.2", default-features = false, features = ["crypto-rust"] }
+# libdbus is built in, so that no package has to be installed.
+dbus = { version = "0.9.12", features = ["vendored"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -2,6 +2,7 @@
 //! editing, plus structure and DDL pages. Used as its own tab and as the
 //! "Table Data" pane under the editor.
 
+use crate::i18n::tr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -162,7 +163,7 @@ impl TableTab {
         }
         self.page_task = Task::idle();
         if self.page.is_none() {
-            self.error = Some("Loading was stopped.".into());
+            self.error = Some(tr("Loading was stopped.").into());
         }
     }
 
@@ -210,7 +211,12 @@ impl TableTab {
             let r = c.apply_changes(&db, &t, &changes, whole_row).await;
             crate::tabs::log_sql(&server, &db, &sql, r.is_ok(), started.elapsed());
             let r = r.map_err(|e| e.to_string())?;
-            Ok(format!("Saved: {} inserted, {} updated, {} deleted", r.inserted, r.updated, r.deleted))
+            Ok(tr!(
+                "Saved: {inserted} inserted, {updated} updated, {deleted} deleted",
+                inserted = r.inserted,
+                updated = r.updated,
+                deleted = r.deleted
+            ))
         });
     }
 
@@ -277,7 +283,7 @@ impl TableTab {
         // Loading new rows would throw away pending edits.
         let reload = matches!(a, DataAct::Refresh | DataAct::Page(_) | DataAct::Filters(_) | DataAct::Sort(_));
         if reload && self.data.dirty() {
-            ctx.toasts.warn("Save or cancel your changes first.");
+            ctx.toasts.warn(tr("Save or cancel your changes first."));
             return;
         }
         match a {
@@ -321,12 +327,12 @@ impl TableTab {
             if self.page_task.is_running() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Loading…");
-                    if ui.button("Stop").clicked() {
+                    ui.label(tr("Loading…"));
+                    if ui.button(tr("Stop")).clicked() {
                         self.stop();
                     }
                 });
-            } else if ui.button("Load again").clicked() {
+            } else if ui.button(tr("Load again")).clicked() {
                 self.error = None;
             }
             return;
@@ -358,21 +364,22 @@ impl TableTab {
             self.act(a, ctx, &egui);
         }
         let total = self.page.as_ref().map(|p| p.total).unwrap_or(0);
-        let mut text = format!("Database: {}    Table: {}    Rows: {total}", self.database, self.table);
+        let mut text =
+            tr!("Database: {database}    Table: {table}    Rows: {total}", database = self.database, table = self.table, total = total);
         if nokey {
-            text.push_str("    No primary key: rows are matched by all their values");
+            text.push_str(tr("    No primary key: rows are matched by all their values"));
         }
         footer_strip(ui, rect.with_min_y(rect.bottom() - footer), &text);
         ui.advance_cursor_after_rect(rect);
 
         if let Some(text) = self.preview.clone() {
             let mut open = true;
-            egui::Window::new("Pending changes (SQL)")
+            egui::Window::new(tr("Pending changes (SQL)"))
                 .id(egui::Id::unique(self.id).with("preview"))
                 .open(&mut open)
                 .default_size([600.0, 300.0])
                 .show(ui.ctx(), |ui| {
-                    if ui.button("Copy").clicked() {
+                    if ui.button(tr("Copy")).clicked() {
                         ui.ctx().copy_text(text.clone());
                     }
                     egui::ScrollArea::both().show(ui, |ui| {
@@ -395,9 +402,9 @@ impl TableTab {
             }
             Some(Ok(s)) => {
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.heading("Columns");
+                    ui.heading(tr("Columns"));
                     egui::Grid::new((self.id, "cols")).striped(true).num_columns(7).show(ui, |ui| {
-                        for h in ["Name", "Type", "Null", "Key", "Default", "Extra", "Comment"] {
+                        for h in [tr("Name"), tr("Type"), tr("Null"), tr("Key"), tr("Default"), tr("Extra"), tr("Comment")] {
                             ui.label(RichText::new(h).strong());
                         }
                         ui.end_row();
@@ -413,9 +420,9 @@ impl TableTab {
                         }
                     });
                     ui.add_space(8.0);
-                    ui.heading("Indexes");
+                    ui.heading(tr("Indexes"));
                     if s.indexes.is_empty() {
-                        ui.label(RichText::new("No indexes").color(theme::muted(ui)));
+                        ui.label(RichText::new(tr("No indexes")).color(theme::muted(ui)));
                     }
                     for i in &s.indexes {
                         let cols: Vec<String> = i
@@ -441,29 +448,29 @@ impl TableTab {
                         ));
                     }
                     ui.add_space(8.0);
-                    ui.heading("Foreign keys");
+                    ui.heading(tr("Foreign keys"));
                     if s.fks.is_empty() {
-                        ui.label(RichText::new("None").color(theme::muted(ui)));
+                        ui.label(RichText::new(tr("None")).color(theme::muted(ui)));
                     }
                     for f in &s.fks {
-                        ui.label(format!(
-                            "{}: ({}) ➡ {}.{} ({})  ON DELETE {} ON UPDATE {}",
-                            f.name,
-                            f.columns.join(", "),
-                            f.ref_schema,
-                            f.ref_table,
-                            f.ref_columns.join(", "),
-                            f.on_delete,
-                            f.on_update
+                        ui.label(tr!(
+                            "{name}: ({columns}) ➡ {ref_schema}.{ref_table} ({ref_columns})  ON DELETE {on_delete} ON UPDATE {on_update}",
+                            name = f.name,
+                            columns = f.columns.join(", "),
+                            ref_schema = f.ref_schema,
+                            ref_table = f.ref_table,
+                            ref_columns = f.ref_columns.join(", "),
+                            on_delete = f.on_delete,
+                            on_update = f.on_update
                         ));
                     }
                     ui.add_space(8.0);
-                    ui.heading("Referenced by");
+                    ui.heading(tr("Referenced by"));
                     if s.referenced_by.is_empty() {
-                        ui.label(RichText::new("No other table references this one").color(theme::muted(ui)));
+                        ui.label(RichText::new(tr("No other table references this one")).color(theme::muted(ui)));
                     }
                     for f in &s.referenced_by {
-                        ui.label(format!("{}.({}) via {}", f.table, f.columns.join(", "), f.name));
+                        ui.label(tr!("{table}.({columns}) via {name}", table = f.table, columns = f.columns.join(", "), name = f.name));
                     }
                 });
             }
@@ -496,7 +503,7 @@ pub fn copy_menu(ui: &mut egui::Ui, rs: &ResultSet, g: &grid::GridState, dialect
     use crate::export::{render, Format};
     let selected = g.targets();
     let picked: Vec<usize> = g.order().iter().copied().filter(|r| selected.contains(r)).collect();
-    for (label, rows) in [("All rows", g.order().to_vec()), ("Selected rows", picked)] {
+    for (label, rows) in [(tr("All rows"), g.order().to_vec()), (tr("Selected rows"), picked)] {
         ui.add_enabled_ui(!rows.is_empty(), |ui| {
             ui.menu_button(label, |ui| {
                 for f in Format::ALL {
@@ -549,7 +556,7 @@ impl TabView for TableTab {
     }
     fn status(&self) -> TabStatus {
         TabStatus {
-            message: if self.page_task.is_running() { "Loading…".into() } else { String::new() },
+            message: if self.page_task.is_running() { tr("Loading…").into() } else { String::new() },
             total: self.elapsed,
             rows: self.page.as_ref().map(|p| p.rs.rows.len() as u64),
             ..Default::default()
@@ -579,8 +586,8 @@ impl TabView for TableTab {
             return;
         }
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.view, View::Data, "Data");
-            if ui.selectable_value(&mut self.view, View::Structure, "Structure").clicked() && self.structure.is_none() {
+            ui.selectable_value(&mut self.view, View::Data, tr("Data"));
+            if ui.selectable_value(&mut self.view, View::Structure, tr("Structure")).clicked() && self.structure.is_none() {
                 self.load_structure(&egui);
             }
             if ui.selectable_value(&mut self.view, View::Ddl, "DDL").clicked() && self.ddl.is_none() {
@@ -600,10 +607,10 @@ impl TabView for TableTab {
                 Some(Ok(d)) => {
                     let d = d.clone();
                     ui.horizontal(|ui| {
-                        if ui.button("Copy").clicked() {
+                        if ui.button(tr("Copy")).clicked() {
                             ui.ctx().copy_text(d.clone());
                         }
-                        if ui.button("Open in editor").clicked() {
+                        if ui.button(tr("Open in editor")).clicked() {
                             ctx.push(Action::OpenQuery { server: self.server.id, database: Some(self.database.clone()), sql: d.clone() });
                         }
                     });

@@ -1,5 +1,6 @@
 //! Visual table designer: columns, indexes, foreign keys, checks and options.
 
+use crate::i18n::{mark, tr};
 use std::collections::{HashMap, HashSet};
 
 use egui::RichText;
@@ -137,11 +138,11 @@ pub fn set_pk(d: &mut TableDesign, col: &str, on: bool) {
 fn fk_problem(f: &ForeignKeyDef) -> Option<&'static str> {
     let twice = |l: &[String]| l.iter().enumerate().any(|(i, c)| !c.is_empty() && l[..i].contains(c));
     if f.ref_table.is_empty() {
-        Some("Choose the referenced table.")
+        Some(tr("Choose the referenced table."))
     } else if f.columns.is_empty() || f.columns.iter().chain(&f.ref_columns).any(String::is_empty) {
-        Some("Choose both columns of every pair, or remove the pair.")
+        Some(tr("Choose both columns of every pair, or remove the pair."))
     } else if twice(&f.columns) || twice(&f.ref_columns) {
-        Some("Each column can be in the key only once.")
+        Some(tr("Each column can be in the key only once."))
     } else {
         None
     }
@@ -393,9 +394,15 @@ fn is_textual(base: &str) -> bool {
 
 /// Indexes and foreign keys that use any of `columns`.
 pub fn column_users(d: &TableDesign, columns: &[String]) -> Vec<String> {
-    let mut out: Vec<String> =
-        d.indexes.iter().filter(|i| i.parts.iter().any(|p| columns.contains(&p.column))).map(|i| format!("index {}", i.name)).collect();
-    out.extend(d.foreign_keys.iter().filter(|f| f.columns.iter().any(|c| columns.contains(c))).map(|f| format!("foreign key {}", f.name)));
+    let mut out: Vec<String> = d
+        .indexes
+        .iter()
+        .filter(|i| i.parts.iter().any(|p| columns.contains(&p.column)))
+        .map(|i| tr!("index {name}", name = i.name))
+        .collect();
+    out.extend(
+        d.foreign_keys.iter().filter(|f| f.columns.iter().any(|c| columns.contains(c))).map(|f| tr!("foreign key {name}", name = f.name)),
+    );
     out
 }
 
@@ -448,12 +455,12 @@ enum Page {
 }
 
 const PAGES: [(Page, &str); 6] = [
-    (Page::Columns, "Columns"),
-    (Page::Indexes, "Indexes"),
-    (Page::ForeignKeys, "Foreign Keys"),
-    (Page::Checks, "Check Constraint"),
-    (Page::Advanced, "Advanced"),
-    (Page::Preview, "SQL Preview"),
+    (Page::Columns, mark("Columns")),
+    (Page::Indexes, mark("Indexes")),
+    (Page::ForeignKeys, mark("Foreign Keys")),
+    (Page::Checks, mark("Check Constraint")),
+    (Page::Advanced, mark("Advanced")),
+    (Page::Preview, mark("SQL Preview")),
 ];
 
 /// Selection and dialogs of the column grid.
@@ -700,9 +707,9 @@ impl DesignerTab {
             match r {
                 Ok(n) => {
                     app.toasts.success(if n == 0 {
-                        "No changes to apply".to_string()
+                        tr("No changes to apply").to_string()
                     } else {
-                        format!("Table “{}” saved", self.save_name)
+                        tr!("Table “{save_name}” saved", save_name = self.save_name)
                     });
                     self.save_error = None;
                     self.table = Some(self.save_name.clone());
@@ -818,21 +825,21 @@ impl DesignerTab {
         let mut answer = None;
         egui::Modal::new(egui::Id::unique((self.uid, "dropcols"))).show(ctx, |ui| {
             ui.set_max_width(440.0);
-            ui.heading("Drop column");
-            ui.label(format!("Do you want to drop the selected column(s)?\n\n{}", names.join(", ")));
+            ui.heading(tr("Drop column"));
+            ui.label(tr!("Do you want to drop the selected column(s)?\n\n{names}", names = names.join(", ")));
             if !users.is_empty() {
                 ui.add_space(6.0);
                 ui.colored_label(
                     theme::warning(),
-                    format!("Used by {}. They will be changed, or removed when no column is left.", users.join(", ")),
+                    tr!("Used by {users}. They will be changed, or removed when no column is left.", users = users.join(", ")),
                 );
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Yes").clicked() {
+                if ui.button(tr("Yes")).clicked() {
                     answer = Some(true);
                 }
-                if ui.button("No").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr("No")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     answer = Some(false);
                 }
             });
@@ -852,13 +859,13 @@ impl DesignerTab {
         let mut open = true;
         egui::Modal::new(egui::Id::unique((self.uid, "values"))).show(ctx, |ui| {
             ui.set_min_width(340.0);
-            ui.heading(format!("Values of {}", column.name));
+            ui.heading(tr!("Values of {name}", name = column.name));
             let mut action = None;
             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 for (i, v) in values.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(v).desired_width(220.0).id(egui::Id::unique((self.uid, "value", i))));
-                        for (label, tip, op) in [("⏶", "Move up", 0), ("⏷", "Move down", 1), ("✖", "Remove", 2)] {
+                        for (label, tip, op) in [("⏶", tr("Move up"), 0), ("⏷", tr("Move down"), 1), ("✖", tr("Remove"), 2)] {
                             if ui.small_button(label).on_hover_text(tip).clicked() {
                                 action = Some((i, op));
                             }
@@ -874,7 +881,7 @@ impl DesignerTab {
                 }
                 _ => {}
             }
-            if ui.button("➕ Add value").clicked() {
+            if ui.button(tr("➕ Add value")).clicked() {
                 values.push(String::new());
             }
             ui.add_space(8.0);
@@ -885,7 +892,7 @@ impl DesignerTab {
                     column.data_type = compose_type(&p);
                     open = false;
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     open = false;
                 }
             });
@@ -903,48 +910,51 @@ impl DesignerTab {
         let n = d.columns.len();
 
         ui.horizontal(|ui| {
-            if ui.button("➕").on_hover_text(crate::icons::keys("Add column (Alt+Ins inserts above the current one)")).clicked() {
+            if ui.button("➕").on_hover_text(crate::icons::keys(tr("Add column (Alt+Ins inserts above the current one)"))).clicked() {
                 self.add_column(d, n);
             }
             let any = !d.columns.is_empty();
-            if ui.add_enabled(any, egui::Button::new("➖")).on_hover_text(crate::icons::keys("Drop selected column(s) (Alt+Del)")).clicked()
+            if ui
+                .add_enabled(any, egui::Button::new("➖"))
+                .on_hover_text(crate::icons::keys(tr("Drop selected column(s) (Alt+Del)")))
+                .clicked()
             {
                 self.delete_columns(d);
             }
-            if ui.add_enabled(any, egui::Button::new("⏶")).on_hover_text(crate::icons::keys("Move up (Alt+Up)")).clicked() {
+            if ui.add_enabled(any, egui::Button::new("⏶")).on_hover_text(crate::icons::keys(tr("Move up (Alt+Up)"))).clicked() {
                 self.move_column(d, false);
             }
-            if ui.add_enabled(any, egui::Button::new("⏷")).on_hover_text(crate::icons::keys("Move down (Alt+Down)")).clicked() {
+            if ui.add_enabled(any, egui::Button::new("⏷")).on_hover_text(crate::icons::keys(tr("Move down (Alt+Down)"))).clicked() {
                 self.move_column(d, true);
             }
             if mysql {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.checkbox(&mut self.grid.hide_language, "Hide language options");
+                    ui.checkbox(&mut self.grid.hide_language, tr("Hide language options"));
                 });
             }
         });
 
         // (heading, width, minimum width)
         let mut heads: Vec<(&str, f32, f32)> =
-            vec![("", 24.0, 24.0), ("Column Name", 210.0, 90.0), ("Data Type", 140.0, 90.0), ("Length", 70.0, 40.0)];
-        heads.extend([("Default", 130.0, 60.0), ("PK?", 36.0, 30.0), ("Not Null?", 74.0, 40.0)]);
+            vec![("", 24.0, 24.0), (tr("Column Name"), 210.0, 90.0), (tr("Data Type"), 140.0, 90.0), (tr("Length"), 70.0, 40.0)];
+        heads.extend([(tr("Default"), 130.0, 60.0), (tr("PK?"), 36.0, 30.0), (tr("Not Null?"), 74.0, 40.0)]);
         if mysql {
-            heads.push(("Unsigned?", 72.0, 40.0));
+            heads.push((tr("Unsigned?"), 72.0, 40.0));
         }
-        heads.push(("Auto Incr?", 72.0, 40.0));
+        heads.push((tr("Auto Incr?"), 72.0, 40.0));
         if mysql {
-            heads.push(("Zerofill?", 62.0, 40.0));
+            heads.push((tr("Zerofill?"), 62.0, 40.0));
         }
         if language {
-            heads.extend([("Charset", 100.0, 60.0), ("Collation", 160.0, 60.0)]);
+            heads.extend([(tr("Charset"), 100.0, 60.0), (tr("Collation"), 160.0, 60.0)]);
         }
         if mysql {
-            heads.push(("On Update", 76.0, 40.0));
+            heads.push((tr("On Update"), 76.0, 40.0));
         }
         if has_comment {
-            heads.push(("Comment", 180.0, 60.0));
+            heads.push((tr("Comment"), 180.0, 60.0));
         }
-        heads.extend([("Virtuality", 96.0, 70.0), ("Expression", 200.0, 80.0)]);
+        heads.extend([(tr("Virtuality"), 96.0, 70.0), (tr("Expression"), 200.0, 80.0)]);
 
         // The widths are for the default text size.
         let k = (egui::TextStyle::Body.resolve(ui.style()).size / 13.0).max(1.0);
@@ -1049,8 +1059,8 @@ impl DesignerTab {
                     });
                     row.col(|ui| {
                         if parts.base.eq_ignore_ascii_case("enum") || parts.base.eq_ignore_ascii_case("set") {
-                            let label = if parts.args.is_empty() { "values…" } else { &parts.args };
-                            if ui.add(egui::Button::new(label).frame(false).truncate()).on_hover_text("Edit the values").clicked() {
+                            let label = if parts.args.is_empty() { tr("values…") } else { &parts.args };
+                            if ui.add(egui::Button::new(label).frame(false).truncate()).on_hover_text(tr("Edit the values")).clicked() {
                                 values_for = Some(i);
                             }
                         } else {
@@ -1063,7 +1073,7 @@ impl DesignerTab {
                             let mut v = default_text(&c.default);
                             let r = text(ui, &mut v, "default");
                             see(&r);
-                            if r.on_hover_text("Empty: no default. NULL, CURRENT_TIMESTAMP, (expression) or a value; '' for empty text")
+                            if r.on_hover_text(tr("Empty: no default. NULL, CURRENT_TIMESTAMP, (expression) or a value; '' for empty text"))
                                 .changed()
                             {
                                 c.default = parse_default_text(&v);
@@ -1110,7 +1120,7 @@ impl DesignerTab {
                                     .width(ui.available_width() - 8.0)
                                     .selected_text(&charset)
                                     .show_ui(ui, |ui| {
-                                        if ui.selectable_label(c.collation.is_empty(), "(table default)").clicked() {
+                                        if ui.selectable_label(c.collation.is_empty(), tr("(table default)")).clicked() {
                                             c.collation.clear();
                                         }
                                         for (cs, default) in &self.mysql_meta.charsets {
@@ -1128,7 +1138,7 @@ impl DesignerTab {
                                     .truncate()
                                     .selected_text(&c.collation)
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut c.collation, String::new(), "(table default)");
+                                        ui.selectable_value(&mut c.collation, String::new(), tr("(table default)"));
                                         let of = if charset.is_empty() {
                                             self.mysql_meta.collations.iter().find(|(n, _)| *n == table_collation).map(|x| x.1.clone())
                                         } else {
@@ -1181,7 +1191,7 @@ impl DesignerTab {
                             );
                         })
                         .response
-                        .on_disabled_hover_text("Type an expression first");
+                        .on_disabled_hover_text(tr("Type an expression first"));
                     });
                     row.col(|ui| {
                         see(&text(ui, &mut c.generated, "expression"));
@@ -1235,7 +1245,7 @@ impl DesignerTab {
         let mut sel = self.sel_index;
 
         egui::Panel::left(self.uid.to_string() + "ixlist").resizable(true).default_size(220.0).show(ui, |ui| {
-            if ui.button("➕ Add index").clicked() {
+            if ui.button(tr("➕ Add index")).clicked() {
                 self.add_index(d);
                 sel = self.sel_index;
             }
@@ -1249,36 +1259,36 @@ impl DesignerTab {
         self.sel_index = sel;
         egui::CentralPanel::default().show(ui, |ui| {
             let Some(ix) = d.indexes.get_mut(sel) else {
-                ui.label(RichText::new("No indexes. Add one on the left.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("No indexes. Add one on the left.")).color(theme::muted(ui)));
                 return;
             };
             let mut remove = false;
             ui.horizontal(|ui| {
-                ui.label("Name");
+                ui.label(tr("Name"));
                 let before = ix.name.clone();
                 ui.add(egui::TextEdit::singleline(&mut ix.name).desired_width(160.0));
                 if before != ix.name && d.options.invisible.remove(&before) {
                     d.options.invisible.insert(ix.name.clone());
                 }
-                ui.label("Kind");
+                ui.label(tr("Kind"));
                 egui::ComboBox::from_id_salt((self.uid, "ixkind")).selected_text(ix.kind.label()).show_ui(ui, |ui| {
                     for k in &kinds {
                         ui.selectable_value(&mut ix.kind, *k, k.label());
                     }
                 });
-                if ui.add(egui::Button::new(RichText::new("🗑 Remove index").color(theme::danger()))).clicked() {
+                if ui.add(egui::Button::new(RichText::new(tr("🗑 Remove index")).color(theme::danger()))).clicked() {
                     remove = true;
                 }
             });
             if mysql {
                 ui.horizontal(|ui| {
-                    ui.label("Comment");
+                    ui.label(tr("Comment"));
                     ui.add(egui::TextEdit::singleline(&mut ix.comment).desired_width(300.0));
                 });
                 let server = self.server.session.info();
                 let supported = if server.flavor == Flavor::MariaDb { server.at_least(10, 6, 0) } else { server.at_least(8, 0, 11) };
                 ui.horizontal(|ui| {
-                    ui.label("Visibility");
+                    ui.label(tr("Visibility"));
                     let mut hidden = d.options.invisible.contains(&ix.name);
                     let off = if d.options.mariadb { "IGNORED" } else { "INVISIBLE" };
                     ui.add_enabled_ui(supported && ix.kind != IndexKind::Primary, |ui| {
@@ -1291,7 +1301,7 @@ impl DesignerTab {
                         );
                     })
                     .response
-                    .on_disabled_hover_text("Needs MySQL 8.0.11 or MariaDB 10.6; primary keys are always visible");
+                    .on_disabled_hover_text(tr("Needs MySQL 8.0.11 or MariaDB 10.6; primary keys are always visible"));
                     if hidden {
                         d.options.invisible.insert(ix.name.clone());
                     } else {
@@ -1300,24 +1310,24 @@ impl DesignerTab {
                 });
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("Columns").strong());
+            ui.label(RichText::new(tr("Columns")).strong());
             let mut rm_part: Option<usize> = None;
             let mut up: Option<usize> = None;
             let mut down: Option<usize> = None;
             let np = ix.parts.len();
             egui::Grid::new(self.uid.to_string() + "ixparts").striped(true).show(ui, |ui| {
                 ui.label("");
-                ui.label("Column");
+                ui.label(tr("Column"));
                 if mysql {
-                    ui.label("Prefix length");
+                    ui.label(tr("Prefix length"));
                 }
-                ui.label("Descending");
+                ui.label(tr("Descending"));
                 ui.label("");
                 ui.end_row();
                 for (pi, p) in ix.parts.iter_mut().enumerate() {
                     ui.label(RichText::new((pi + 1).to_string()).color(theme::muted(ui)));
                     egui::ComboBox::from_id_salt((self.uid, "ixcol", pi))
-                        .selected_text(if p.column.is_empty() { "choose…" } else { &p.column })
+                        .selected_text(if p.column.is_empty() { tr("choose…") } else { &p.column })
                         .show_ui(ui, |ui| {
                             for c in &col_names {
                                 ui.selectable_value(&mut p.column, c.clone(), c);
@@ -1344,7 +1354,7 @@ impl DesignerTab {
                     ui.end_row();
                 }
             });
-            if ui.button("➕ Add column").clicked() {
+            if ui.button(tr("➕ Add column")).clicked() {
                 let used: HashSet<&str> = ix.parts.iter().map(|p| p.column.as_str()).collect();
                 let next = col_names.iter().find(|c| !used.contains(c.as_str())).cloned().unwrap_or_default();
                 ix.parts.push(IndexPart { column: next, ..Default::default() });
@@ -1377,11 +1387,14 @@ impl DesignerTab {
         if self.is_mysql() && !engine_has_foreign_keys(&d.engine) {
             ui.colored_label(
                 theme::warning(),
-                format!("The {} engine does not enforce foreign keys: the server ignores them. Change the engine to InnoDB.", d.engine),
+                tr!(
+                    "The {engine} engine does not enforce foreign keys: the server ignores them. Change the engine to InnoDB.",
+                    engine = d.engine
+                ),
             );
         }
         egui::Panel::left(self.uid.to_string() + "fklist").resizable(true).default_size(220.0).show(ui, |ui| {
-            if ui.button("➕ Add foreign key").clicked() {
+            if ui.button(tr("➕ Add foreign key")).clicked() {
                 self.add_foreign_key(d);
                 sel = self.sel_fk;
             }
@@ -1395,7 +1408,7 @@ impl DesignerTab {
         self.sel_fk = sel;
         egui::CentralPanel::default().show(ui, |ui| {
             let Some(f) = d.foreign_keys.get_mut(sel) else {
-                ui.label(RichText::new("No foreign keys. Add one on the left.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("No foreign keys. Add one on the left.")).color(theme::muted(ui)));
                 return;
             };
             let mut remove = false;
@@ -1404,14 +1417,14 @@ impl DesignerTab {
             let mut tables = Vec::new();
             let width = 260.0;
             egui::Grid::new((self.uid, "fkhead")).num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
-                ui.label("Name");
+                ui.label(tr("Name"));
                 ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(width));
-                if ui.add(egui::Button::new(RichText::new("🗑 Remove key").color(theme::danger()))).clicked() {
+                if ui.add(egui::Button::new(RichText::new(tr("🗑 Remove key")).color(theme::danger()))).clicked() {
                     remove = true;
                 }
                 ui.end_row();
 
-                ui.label("Referenced database");
+                ui.label(tr("Referenced database"));
                 let mut chosen = schema.clone();
                 egui::ComboBox::from_id_salt((self.uid, "fkschema")).width(width).selected_text(&chosen).truncate().show_ui(ui, |ui| {
                     let mut dbs = self.databases.clone();
@@ -1434,11 +1447,11 @@ impl DesignerTab {
                 if schema == current_db && !own_name.is_empty() && !tables.contains(&own_name) {
                     tables.push(own_name.clone());
                 }
-                ui.label("Referenced table");
+                ui.label(tr("Referenced table"));
                 egui::ComboBox::from_id_salt((self.uid, "fktable"))
                     .width(width)
                     .truncate()
-                    .selected_text(if f.ref_table.is_empty() { "choose…" } else { &f.ref_table })
+                    .selected_text(if f.ref_table.is_empty() { tr("choose…") } else { &f.ref_table })
                     .show_ui(ui, |ui| {
                         for t in &tables {
                             ui.selectable_value(&mut f.ref_table, t.clone(), t);
@@ -1461,13 +1474,13 @@ impl DesignerTab {
             };
 
             ui.add_space(6.0);
-            ui.label(RichText::new("Column mapping").strong());
+            ui.label(RichText::new(tr("Column mapping")).strong());
             let n = f.columns.len().max(f.ref_columns.len());
             f.columns.resize(n, String::new());
             f.ref_columns.resize(n, String::new());
             let mut rm: Option<usize> = None;
             let pick = |ui: &mut egui::Ui, id: (Uuid, &str, usize), value: &mut String, all: &[String], used: &[String]| {
-                let shown = if value.is_empty() { "choose…" } else { value.as_str() }.to_string();
+                let shown = if value.is_empty() { tr("choose…") } else { value.as_str() }.to_string();
                 egui::ComboBox::from_id_salt(id).width(190.0).truncate().selected_text(shown).show_ui(ui, |ui| {
                     // A column can take part once.
                     for c in all.iter().filter(|c| *c == value || !used.contains(c)).cloned().collect::<Vec<_>>() {
@@ -1476,8 +1489,12 @@ impl DesignerTab {
                 });
             };
             egui::Grid::new(self.uid.to_string() + "fkcols").spacing([12.0, 6.0]).show(ui, |ui| {
-                ui.label(format!("Column of {own_name}"));
-                ui.label(if f.ref_table.is_empty() { "Referenced column".to_string() } else { format!("Column of {}", f.ref_table) });
+                ui.label(tr!("Column of {own_name}", own_name = own_name));
+                ui.label(if f.ref_table.is_empty() {
+                    tr("Referenced column").to_string()
+                } else {
+                    tr!("Column of {ref_table}", ref_table = f.ref_table)
+                });
                 ui.label("");
                 ui.end_row();
                 for i in 0..n {
@@ -1490,7 +1507,7 @@ impl DesignerTab {
                     ui.end_row();
                 }
             });
-            if ui.button("➕ Add column pair").clicked() {
+            if ui.button(tr("➕ Add column pair")).clicked() {
                 f.columns.push(String::new());
                 f.ref_columns.push(String::new());
             }
@@ -1501,8 +1518,8 @@ impl DesignerTab {
             ui.add_space(6.0);
             egui::Grid::new((self.uid, "fkacts")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 for (label, val, salt) in [
-                    ("When a referenced row is deleted", &mut f.on_delete, "ondel"),
-                    ("When its key is changed", &mut f.on_update, "onupd"),
+                    (tr("When a referenced row is deleted"), &mut f.on_delete, "ondel"),
+                    (tr("When its key is changed"), &mut f.on_update, "onupd"),
                 ] {
                     ui.label(label).on_hover_text(if salt == "ondel" { "ON DELETE" } else { "ON UPDATE" });
                     egui::ComboBox::from_id_salt((self.uid, salt))
@@ -1531,20 +1548,20 @@ impl DesignerTab {
     // -- Checks ------------------------------------------------------------
 
     fn checks_ui(&mut self, ui: &mut egui::Ui, d: &mut TableDesign) {
-        if ui.button("➕ Add check").clicked() {
+        if ui.button(tr("➕ Add check")).clicked() {
             add_check(d);
         }
         ui.add_space(4.0);
         let mut rm: Option<usize> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new(self.uid.to_string() + "checks").striped(true).show(ui, |ui| {
-                ui.label(RichText::new("Name").strong());
-                ui.label(RichText::new("Expression").strong());
+                ui.label(RichText::new(tr("Name")).strong());
+                ui.label(RichText::new(tr("Expression")).strong());
                 ui.label("");
                 ui.end_row();
                 for (i, c) in d.checks.iter_mut().enumerate() {
                     ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(160.0));
-                    ui.add(egui::TextEdit::singleline(&mut c.clause).desired_width(420.0).hint_text("e.g. price > 0"));
+                    ui.add(egui::TextEdit::singleline(&mut c.clause).desired_width(420.0).hint_text(tr("e.g. price > 0")));
                     if ui.add(egui::Button::new(RichText::new("🗑").color(theme::danger())).small()).clicked() {
                         rm = Some(i);
                     }
@@ -1564,13 +1581,13 @@ impl DesignerTab {
         let mysql = self.is_mysql();
         let width = 240.0;
         egui::Grid::new((self.uid, "head")).num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
-            ui.label("Table Name");
+            ui.label(tr("Table Name"));
             ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(width));
             if mysql {
-                ui.label("Engine");
+                ui.label(tr("Engine"));
                 egui::ComboBox::from_id_salt((self.uid, "engine"))
                     .width(width)
-                    .selected_text(if d.engine.is_empty() { "(server default)" } else { &d.engine })
+                    .selected_text(if d.engine.is_empty() { tr("(server default)") } else { &d.engine })
                     .show_ui(ui, |ui| {
                         for e in &self.mysql_meta.engines {
                             ui.selectable_value(&mut d.engine, e.clone(), e);
@@ -1580,7 +1597,7 @@ impl DesignerTab {
             ui.end_row();
 
             let charset = self.mysql_meta.collations.iter().find(|(c, _)| *c == d.collation).map(|(_, cs)| cs.clone()).unwrap_or_default();
-            ui.label("Database");
+            ui.label(tr("Database"));
             // An existing table stays in its database.
             ui.add_enabled_ui(self.table.is_none(), |ui| {
                 egui::ComboBox::from_id_salt((self.uid, "database")).width(width).selected_text(&self.database).show_ui(ui, |ui| {
@@ -1590,10 +1607,10 @@ impl DesignerTab {
                 });
             });
             if mysql {
-                ui.label("Character Set");
+                ui.label(tr("Character Set"));
                 egui::ComboBox::from_id_salt((self.uid, "charset"))
                     .width(width)
-                    .selected_text(if charset.is_empty() { "(database default)" } else { &charset })
+                    .selected_text(if charset.is_empty() { tr("(database default)") } else { &charset })
                     .show_ui(ui, |ui| {
                         for (cs, default) in &self.mysql_meta.charsets {
                             if ui.selectable_label(*cs == charset, cs).clicked() {
@@ -1604,13 +1621,13 @@ impl DesignerTab {
                 ui.end_row();
                 ui.label("");
                 ui.label("");
-                ui.label("Collation");
+                ui.label(tr("Collation"));
                 egui::ComboBox::from_id_salt((self.uid, "collation"))
                     .width(width)
-                    .selected_text(if d.collation.is_empty() { "(database default)" } else { &d.collation })
+                    .selected_text(if d.collation.is_empty() { tr("(database default)") } else { &d.collation })
                     .show_ui(ui, |ui| {
                         if self.original.is_none() {
-                            ui.selectable_value(&mut d.collation, String::new(), "(database default)");
+                            ui.selectable_value(&mut d.collation, String::new(), tr("(database default)"));
                         }
                         for (coll, cs) in &self.mysql_meta.collations {
                             if charset.is_empty() || *cs == charset {
@@ -1629,7 +1646,7 @@ impl DesignerTab {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new((self.uid, "advanced")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 if has_comment {
-                    ui.label("Comment");
+                    ui.label(tr("Comment"));
                     ui.add(egui::TextEdit::multiline(&mut d.comment).desired_rows(2).desired_width(360.0));
                     ui.end_row();
                 }
@@ -1638,10 +1655,10 @@ impl DesignerTab {
                 }
                 let o = &mut d.options;
                 for (label, value) in [
-                    ("Auto increment", &mut o.auto_increment),
-                    ("Average row length", &mut o.avg_row_length),
-                    ("Maximum rows", &mut o.max_rows),
-                    ("Minimum rows", &mut o.min_rows),
+                    (tr("Auto increment"), &mut o.auto_increment),
+                    (tr("Average row length"), &mut o.avg_row_length),
+                    (tr("Maximum rows"), &mut o.max_rows),
+                    (tr("Minimum rows"), &mut o.min_rows),
                 ] {
                     ui.label(label);
                     if ui.add(egui::TextEdit::singleline(value).desired_width(160.0)).changed() {
@@ -1649,7 +1666,7 @@ impl DesignerTab {
                     }
                     ui.end_row();
                 }
-                ui.label("Row format");
+                ui.label(tr("Row format"));
                 egui::ComboBox::from_id_salt((self.uid, "rowformat"))
                     .width(160.0)
                     .selected_text(if o.row_format.is_empty() { "DEFAULT" } else { &o.row_format })
@@ -1661,18 +1678,21 @@ impl DesignerTab {
                         }
                     });
                 ui.end_row();
-                ui.label("Checksum");
-                ui.checkbox(&mut o.checksum, "Maintain a live checksum");
+                ui.label(tr("Checksum"));
+                ui.checkbox(&mut o.checksum, tr("Maintain a live checksum"));
                 ui.end_row();
-                ui.label("Delay key write");
-                ui.checkbox(&mut o.delay_key_write, "Write keys when the table is closed (MyISAM, Aria)");
+                ui.label(tr("Delay key write"));
+                ui.checkbox(&mut o.delay_key_write, tr("Write keys when the table is closed (MyISAM, Aria)"));
                 ui.end_row();
             });
             if !mysql {
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(format!("The advanced table options are specific to MySQL and MariaDB; {} has none.", self.kind.label()))
-                        .color(theme::muted(ui)),
+                    RichText::new(tr!(
+                        "The advanced table options are specific to MySQL and MariaDB; {kind} has none.",
+                        kind = self.kind.label()
+                    ))
+                    .color(theme::muted(ui)),
                 );
             }
         });
@@ -1684,7 +1704,7 @@ impl DesignerTab {
             _ => String::new(),
         };
         ui.horizontal(|ui| {
-            if ui.add_enabled(!text.is_empty(), egui::Button::new("Copy")).clicked() {
+            if ui.add_enabled(!text.is_empty(), egui::Button::new(tr("Copy"))).clicked() {
                 ui.ctx().copy_text(text.clone());
             }
             if self.preview_task.is_running() {
@@ -1693,13 +1713,13 @@ impl DesignerTab {
         });
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match &self.preview {
             None => {
-                ui.label(RichText::new("Calculating…").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("Calculating…")).color(theme::muted(ui)));
             }
             Some(Err(e)) => {
                 ui.colored_label(theme::danger(), e);
             }
             Some(Ok(_)) if text.is_empty() => {
-                ui.label(RichText::new("No changes").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("No changes")).color(theme::muted(ui)));
             }
             Some(Ok(_)) => {
                 let font = egui::FontId::monospace(app.settings.font_size);
@@ -1811,11 +1831,11 @@ impl TabView for DesignerTab {
         let star = if self.dirty() { "*" } else { "" };
         match &self.table {
             Some(t) => format!("{t}{star}"),
-            None => format!("New table{star}"),
+            None => tr!("New table{star}", star = star),
         }
     }
     fn tip(&self) -> String {
-        format!("Table designer: {}.{}", self.database, self.table.as_deref().unwrap_or("(new)"))
+        tr!("Table designer: {database}.{unwrap_or}", database = self.database, unwrap_or = self.table.as_deref().unwrap_or("(new)"))
     }
     fn icon(&self) -> crate::icons::Icon {
         crate::icons::Icon::TableEdit
@@ -1864,7 +1884,7 @@ impl TabView for DesignerTab {
         let ectx = ui.ctx().clone();
         if !self.server.session.capabilities().table_designer {
             ui.add_space(20.0);
-            ui.label(format!("The table designer is not supported on {}.", self.kind.label()));
+            ui.label(tr!("The table designer is not supported on {kind}.", kind = self.kind.label()));
             return;
         }
         if self.design.is_none() && !self.load_task.is_running() && self.load_error.is_none() && !self.save_task.is_running() {
@@ -1875,7 +1895,7 @@ impl TabView for DesignerTab {
 
         if let Some(e) = self.load_error.clone() {
             ui.colored_label(theme::danger(), e);
-            if ui.button("Retry").clicked() {
+            if ui.button(tr("Retry")).clicked() {
                 self.load_error = None;
             }
             return;
@@ -1887,7 +1907,7 @@ impl TabView for DesignerTab {
         let Some(mut d) = self.design.take() else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Loading design…");
+                ui.label(tr("Loading design…"));
             });
             return;
         };
@@ -1908,7 +1928,7 @@ impl TabView for DesignerTab {
                     _ => None,
                 };
                 let count = count.map(|c| format!(" ({c})")).unwrap_or_default();
-                StripTab { icon: None, label: format!("{} {name}{count}", i + 1), tip: String::new(), closable: false, color: None }
+                StripTab { icon: None, label: format!("{} {}{count}", i + 1, tr(name)), tip: String::new(), closable: false, color: None }
             })
             .collect();
         let active = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
@@ -1924,16 +1944,16 @@ impl TabView for DesignerTab {
             .foreign_keys
             .iter()
             .filter(|f| !self.baseline.foreign_keys.contains(f))
-            .find_map(|f| fk_problem(f).map(|p| format!("Foreign key {}: {p}", f.name)));
+            .find_map(|f| fk_problem(f).map(|p| tr!("Foreign key {name}: {p}", name = f.name, p = p)));
         egui::Panel::bottom((self.uid, "buttons")).show(ui, |ui| {
             if let Some(e) = &self.save_error {
                 ui.colored_label(theme::danger(), e);
             }
             ui.horizontal(|ui| {
                 if read_only {
-                    ui.label(RichText::new("Read-only connection: saving is disabled").color(theme::warning()));
+                    ui.label(RichText::new(tr("Read-only connection: saving is disabled")).color(theme::warning()));
                 } else if dirty {
-                    ui.label(RichText::new("⏺ Unsaved changes").color(theme::warning()));
+                    ui.label(RichText::new(tr("⏺ Unsaved changes")).color(theme::warning()));
                 }
                 if let Some(p) = &problem {
                     ui.add(egui::Label::new(RichText::new(p).color(theme::danger())).truncate());
@@ -1942,14 +1962,14 @@ impl TabView for DesignerTab {
                     let size = egui::vec2(80.0, 24.0);
                     let saving = self.save_task.is_running();
                     revert = ui
-                        .add_enabled(dirty && !saving, egui::Button::new("Revert").min_size(size))
+                        .add_enabled(dirty && !saving, egui::Button::new(tr("Revert")).min_size(size))
                         .on_hover_text(crate::icons::keys("Alt+R"))
                         .clicked();
                     let can = dirty && !read_only && !saving && problem.is_none();
                     save = ui
-                        .add_enabled(can, egui::Button::new("Save").min_size(size))
+                        .add_enabled(can, egui::Button::new(tr("Save")).min_size(size))
                         .on_hover_text(crate::icons::keys("Alt+S"))
-                        .on_disabled_hover_text(problem.as_deref().unwrap_or("Nothing to save"))
+                        .on_disabled_hover_text(problem.as_deref().unwrap_or(tr("Nothing to save")))
                         .clicked();
                     if saving {
                         ui.spinner();

@@ -1,6 +1,7 @@
 //! Server information, slow log, clients, publish / subscribe and the access
 //! control list of Redis / Valkey.
 
+use crate::i18n::tr;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -153,7 +154,7 @@ impl ServerTab {
     }
 
     fn info_ui(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Refresh").clicked() {
+        if ui.button(tr("Refresh")).clicked() {
             self.info_data = None;
         }
         let sections = match &self.info_data {
@@ -168,15 +169,15 @@ impl ServerTab {
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (label, field) in [
-                    ("Version", "redis_version"),
-                    ("Uptime (days)", "uptime_in_days"),
-                    ("Clients", "connected_clients"),
-                    ("Memory", "used_memory_human"),
-                    ("Peak memory", "used_memory_peak_human"),
-                    ("Commands per second", "instantaneous_ops_per_sec"),
-                    ("Keyspace hits", "keyspace_hits"),
-                    ("Misses", "keyspace_misses"),
-                    ("Role", "role"),
+                    (tr("Version"), "redis_version"),
+                    (tr("Uptime (days)"), "uptime_in_days"),
+                    (tr("Clients"), "connected_clients"),
+                    (tr("Memory"), "used_memory_human"),
+                    (tr("Peak memory"), "used_memory_peak_human"),
+                    (tr("Commands per second"), "instantaneous_ops_per_sec"),
+                    (tr("Keyspace hits"), "keyspace_hits"),
+                    (tr("Misses"), "keyspace_misses"),
+                    (tr("Role"), "role"),
                 ] {
                     if let Some(v) = value(field) {
                         ui.allocate_ui(egui::vec2(132.0, 54.0), |ui| {
@@ -209,11 +210,12 @@ impl ServerTab {
     fn slow_ui(&mut self, ui: &mut egui::Ui) {
         let writable = self.writable();
         ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+            if ui.button(tr("Refresh")).clicked() {
                 self.slow_data = None;
             }
-            if ui.add_enabled(writable, egui::Button::new("Clear…")).clicked() {
-                self.ask = Some(Ask::new("Clear the slow log", "Remove all entries of the slow log?", "Clear", Op::ResetSlowLog));
+            if ui.add_enabled(writable, egui::Button::new(tr("Clear…"))).clicked() {
+                self.ask =
+                    Some(Ask::new(tr("Clear the slow log"), tr("Remove all entries of the slow log?"), tr("Clear"), Op::ResetSlowLog));
             }
         });
         let list = match &self.slow_data {
@@ -226,7 +228,7 @@ impl ServerTab {
         };
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("slow").striped(true).num_columns(4).spacing([18.0, 3.0]).show(ui, |ui| {
-                for h in ["When", "Duration (ms)", "Client", "Command"] {
+                for h in [tr("When"), tr("Duration (ms)"), tr("Client"), tr("Command")] {
                     ui.strong(h);
                 }
                 ui.end_row();
@@ -241,14 +243,14 @@ impl ServerTab {
                 }
             });
             if list.is_empty() {
-                ui.label(RichText::new("The slow log is empty.").color(theme::muted(ui)));
+                ui.label(RichText::new(tr("The slow log is empty.")).color(theme::muted(ui)));
             }
         });
     }
 
     fn clients_ui(&mut self, ui: &mut egui::Ui) {
         let writable = self.writable();
-        if ui.button("Refresh").clicked() {
+        if ui.button(tr("Refresh")).clicked() {
             self.client_data = None;
         }
         let list = match &self.client_data {
@@ -261,13 +263,13 @@ impl ServerTab {
         };
         let columns = [
             ("id", "ID"),
-            ("addr", "Address"),
-            ("name", "Name"),
-            ("user", "User"),
+            ("addr", tr("Address")),
+            ("name", tr("Name")),
+            ("user", tr("User")),
             ("db", "DB"),
-            ("cmd", "Last command"),
-            ("age", "Age (s)"),
-            ("idle", "Idle (s)"),
+            ("cmd", tr("Last command")),
+            ("age", tr("Age (s)")),
+            ("idle", tr("Idle (s)")),
         ];
         let mut kill = None;
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
@@ -279,7 +281,7 @@ impl ServerTab {
                 ui.end_row();
                 for client in list {
                     let get = |k: &str| client.iter().find(|f| f.0 == k).map_or("", |f| f.1.as_str());
-                    if ui.add_enabled(writable, egui::Button::new("Kill").small()).clicked() {
+                    if ui.add_enabled(writable, egui::Button::new(tr("Kill")).small()).clicked() {
                         kill = get("id").parse().ok().map(|id: u64| (id, get("addr").to_string()));
                     }
                     for c in columns {
@@ -290,8 +292,8 @@ impl ServerTab {
             });
         });
         if let Some((id, addr)) = kill {
-            let message = format!("Close the connection of client {id} at {addr}?");
-            self.ask = Some(Ask::new("Kill client", message, "Kill", Op::Kill(id)));
+            let message = tr!("Close the connection of client {id} at {addr}?", id = id, addr = addr);
+            self.ask = Some(Ask::new(tr("Kill client"), message, tr("Kill"), Op::Kill(id)));
         }
     }
 
@@ -312,7 +314,7 @@ impl ServerTab {
                 go
             };
             let out = r.subscribe(&patterns, each).await;
-            let _ = end.send(out.err().map_or_else(|| "The subscription ended.".to_string(), |e| e.to_string()));
+            let _ = end.send(out.err().map_or_else(|| tr("The subscription ended.").to_string(), |e| e.to_string()));
             egui.request_repaint();
         });
         self.ended.clear();
@@ -335,34 +337,36 @@ impl ServerTab {
             }
         }
         ui.horizontal(|ui| {
-            ui.label("Channel patterns");
+            ui.label(tr("Channel patterns"));
             let on = self.listening.is_some();
             ui.add_enabled(!on, egui::TextEdit::singleline(&mut self.patterns).desired_width(220.0));
-            if ui.button(if on { "Unsubscribe" } else { "Subscribe" }).clicked() {
+            if ui.button(if on { tr("Unsubscribe") } else { tr("Subscribe") }).clicked() {
                 if on {
                     self.listening = None;
                 } else {
                     self.listen(&egui);
                 }
             }
-            if ui.button("Clear").clicked() {
+            if ui.button(tr("Clear")).clicked() {
                 self.received.clear();
             }
             if on {
                 ui.spinner();
-                ui.label("Listening");
+                ui.label(tr("Listening"));
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
             }
         });
         let writable = self.writable();
         ui.horizontal_wrapped(|ui| {
-            ui.label("Publish to");
-            ui.add(egui::TextEdit::singleline(&mut self.channel).hint_text("channel").desired_width(160.0));
-            ui.add(egui::TextEdit::singleline(&mut self.payload).hint_text("message").desired_width(240.0));
-            if ui.add_enabled(writable && !self.channel.is_empty(), egui::Button::new("Publish")).clicked() {
+            ui.label(tr("Publish to"));
+            ui.add(egui::TextEdit::singleline(&mut self.channel).hint_text(tr("channel")).desired_width(160.0));
+            ui.add(egui::TextEdit::singleline(&mut self.payload).hint_text(tr("message")).desired_width(240.0));
+            if ui.add_enabled(writable && !self.channel.is_empty(), egui::Button::new(tr("Publish"))).clicked() {
                 let (channel, payload) = (self.channel.clone(), self.payload.clone());
                 self.change = redis_task!(&egui, self.server.session, |r| async {
-                    r.publish(channel.as_bytes(), payload.as_bytes()).await.map(|n| format!("Delivered to {n} subscriber(s)"))
+                    r.publish(channel.as_bytes(), payload.as_bytes())
+                        .await
+                        .map(|n| trn!("Delivered to {n} subscriber", "Delivered to {n} subscribers", n, n = n))
                 });
             }
         });
@@ -380,10 +384,10 @@ impl ServerTab {
     fn acl_ui(&mut self, ui: &mut egui::Ui) {
         let writable = self.writable();
         ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+            if ui.button(tr("Refresh")).clicked() {
                 self.user_data = None;
             }
-            if ui.add_enabled(writable, egui::Button::new("New user…")).clicked() {
+            if ui.add_enabled(writable, egui::Button::new(tr("New user…"))).clicked() {
                 self.form = Some(UserForm { existing: false, name: String::new(), rules: "on ~* +@read".into(), password: String::new() });
             }
         });
@@ -398,18 +402,18 @@ impl ServerTab {
         let (mut edit, mut delete) = (None, None);
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("acl").striped(true).num_columns(3).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["User", "", "Rules"] {
+                for h in [tr("User"), "", tr("Rules")] {
                     ui.strong(h);
                 }
                 ui.end_row();
                 for u in users {
                     ui.label(&u.name);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(writable, egui::Button::new("Edit…").small()).clicked() {
+                        if ui.add_enabled(writable, egui::Button::new(tr("Edit…")).small()).clicked() {
                             edit = Some(u.name.clone());
                         }
                         let others = writable && u.name != "default";
-                        if ui.add_enabled(others, egui::Button::new("Delete").small()).clicked() {
+                        if ui.add_enabled(others, egui::Button::new(tr("Delete")).small()).clicked() {
                             delete = Some(u.name.clone());
                         }
                     });
@@ -424,8 +428,8 @@ impl ServerTab {
             self.form = Some(UserForm { existing: true, name, rules: String::new(), password: String::new() });
         }
         if let Some(name) = delete {
-            let message = format!("Delete the user “{name}”? Their connections are closed.");
-            self.ask = Some(Ask::new("Delete user", message, "Delete", Op::DeleteUser(name)));
+            let message = tr!("Delete the user “{name}”? Their connections are closed.", name = name);
+            self.ask = Some(Ask::new(tr("Delete user"), message, tr("Delete"), Op::DeleteUser(name)));
         }
     }
 
@@ -434,21 +438,21 @@ impl ServerTab {
         let mut answer = None;
         egui::Modal::new(egui::Id::unique(("redis-user", self.server.id))).show(egui, |ui| {
             ui.set_min_width(420.0);
-            ui.heading(if f.existing { format!("User {}", f.name) } else { "New user".to_string() });
-            ui.label("Name");
+            ui.heading(if f.existing { tr!("User {name}", name = f.name) } else { tr("New user").to_string() });
+            ui.label(tr("Name"));
             ui.add_enabled(!f.existing, egui::TextEdit::singleline(&mut f.name));
-            ui.label("Rules (ACL SETUSER)");
+            ui.label(tr("Rules (ACL SETUSER)"));
             ui.add(egui::TextEdit::multiline(&mut f.rules).desired_rows(3).desired_width(f32::INFINITY).code_editor());
             let hint = if f.existing {
-                "Rules are added to the present ones; write reset first to start over."
+                tr("Rules are added to the present ones; write reset first to start over.")
             } else {
-                "For example: on ~cache:* +@read +set"
+                tr("For example: on ~cache:* +@read +set")
             };
             ui.label(RichText::new(hint).small().color(theme::muted(ui)));
-            ui.label("Password to add");
+            ui.label(tr("Password to add"));
             ui.add(egui::TextEdit::singleline(&mut f.password).password(true));
             let ready = !f.name.is_empty() && !f.name.contains(' ') && (!f.rules.trim().is_empty() || !f.password.is_empty());
-            answer = buttons(ui, "Save", ready);
+            answer = buttons(ui, tr("Save"), ready);
         });
         match answer {
             None => self.form = Some(f),
@@ -456,7 +460,7 @@ impl ServerTab {
             Some(true) => {
                 let UserForm { name, rules, password, .. } = f;
                 self.change = redis_task!(egui, self.server.session, |r| async {
-                    r.set_acl_user(&name, &rules, Some(&password)).await.map(|()| format!("Saved the user {name}"))
+                    r.set_acl_user(&name, &rules, Some(&password)).await.map(|()| tr!("Saved the user {name}", name = name))
                 });
             }
         }
@@ -466,11 +470,11 @@ impl ServerTab {
 impl TabView for ServerTab {
     fn title(&self) -> String {
         match self.page {
-            ServerPage::Info => "Server".into(),
-            ServerPage::SlowLog => "Slow log".into(),
-            ServerPage::Clients => "Clients".into(),
+            ServerPage::Info => tr("Server").into(),
+            ServerPage::SlowLog => tr("Slow log").into(),
+            ServerPage::Clients => tr("Clients").into(),
             ServerPage::PubSub => "Pub/Sub".into(),
-            ServerPage::Acl => "Users".into(),
+            ServerPage::Acl => tr("Users").into(),
         }
     }
 
@@ -515,13 +519,17 @@ impl TabView for ServerTab {
         if let Some(op) = confirm(&egui, id, &mut self.ask) {
             self.change = match op {
                 Op::Kill(client) => {
-                    redis_task!(&egui, self.server.session, |r| async { r.kill_client(client).await.map(|()| "Client closed".to_string()) })
+                    redis_task!(&egui, self.server.session, |r| async {
+                        r.kill_client(client).await.map(|()| tr("Client closed").to_string())
+                    })
                 }
                 Op::ResetSlowLog => {
-                    redis_task!(&egui, self.server.session, |r| async { r.reset_slow_log().await.map(|()| "Slow log cleared".to_string()) })
+                    redis_task!(&egui, self.server.session, |r| async {
+                        r.reset_slow_log().await.map(|()| tr("Slow log cleared").to_string())
+                    })
                 }
                 Op::DeleteUser(name) => redis_task!(&egui, self.server.session, |r| async {
-                    r.delete_acl_user(&name).await.map(|()| format!("Deleted the user {name}"))
+                    r.delete_acl_user(&name).await.map(|()| tr!("Deleted the user {name}", name = name))
                 }),
             };
         }

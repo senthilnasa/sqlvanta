@@ -4,6 +4,7 @@
 //! All functions are deterministic and work on plain numbers so they can be
 //! unit tested without a UI.
 
+use crate::i18n::tr;
 use std::collections::{BTreeSet, HashMap};
 
 /// Gap between layers (horizontal) and between nodes of one layer.
@@ -40,9 +41,9 @@ impl Algo {
     pub const ALL: [Algo; 3] = [Algo::Layered, Algo::Force, Algo::Grid];
     pub fn label(self) -> &'static str {
         match self {
-            Algo::Layered => "Layered",
-            Algo::Force => "Force-directed",
-            Algo::Grid => "Grid",
+            Algo::Layered => tr("Layered"),
+            Algo::Force => tr("Force-directed"),
+            Algo::Grid => tr("Grid"),
         }
     }
 }

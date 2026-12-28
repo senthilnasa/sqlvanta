@@ -79,6 +79,8 @@ pub enum StartTab {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Interface language (`en`, `es`, `de`, ...); empty = the system's.
+    pub language: String,
     /// Editor and grid font size in points.
     pub font_size: f32,
     /// Maximum rows fetched for an ad-hoc query result. 0 = unlimited.
@@ -160,6 +162,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Light,
+            language: String::new(),
             font_size: 13.0,
             result_row_limit: 5000,
             page_size: 200,

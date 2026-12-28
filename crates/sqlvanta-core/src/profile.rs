@@ -191,6 +191,16 @@ impl Default for SshConfig {
     }
 }
 
+/// HTTP tunnel settings. Its key is stored in the vault under
+/// `<profile-id>:http`, never in the profile. See [`crate::http_tunnel`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HttpConfig {
+    pub enabled: bool,
+    /// Address of the tunnel script.
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SslMode {
@@ -333,6 +343,7 @@ pub struct ConnectionProfile {
     pub auth: AuthKind,
     pub auth_options: AuthOptions,
     pub ssh: SshConfig,
+    pub http_tunnel: HttpConfig,
     pub mongo: MongoOptions,
     /// The server's own address while `host` and `port` point at a tunnel.
     #[serde(skip)]
@@ -375,6 +386,7 @@ impl Default for ConnectionProfile {
             auth: AuthKind::Password,
             auth_options: AuthOptions::default(),
             ssh: SshConfig::default(),
+            http_tunnel: HttpConfig::default(),
             mongo: MongoOptions::default(),
             via_tunnel: None,
             ephemeral: false,
@@ -437,17 +449,36 @@ impl ConnectionProfile {
         self.ssl_mode == SslMode::VerifyIdentity || (self.ssl_mode == SslMode::VerifyCa && self.ssl_ca_path.trim().is_empty())
     }
 
-    /// Whether the server is this computer itself. A host behind an SSH tunnel
-    /// is not: "localhost" there names the SSH server's side.
+    /// Whether the server is reached through an SSH or an HTTP tunnel.
+    pub fn tunnelled(&self) -> bool {
+        self.ssh.enabled || self.http_tunnel.enabled
+    }
+
+    /// The vault-key suffix of the secret the tunnel in use needs.
+    pub fn tunnel_suffix(&self) -> &'static str {
+        if self.http_tunnel.enabled {
+            ":http"
+        } else {
+            ":ssh"
+        }
+    }
+
+    /// The same secret's key in the operating system's credential store.
+    pub fn tunnel_store_key(&self) -> String {
+        format!("{}:{}", &self.tunnel_suffix()[1..], self.id)
+    }
+
+    /// Whether the server is this computer itself. A host behind a tunnel is
+    /// not: "localhost" there names the far side.
     pub fn on_this_computer(&self) -> bool {
-        !self.ssh.enabled && self.endpoint().0.split(',').all(is_loopback)
+        !self.tunnelled() && self.endpoint().0.split(',').all(is_loopback)
     }
 
     /// Whether an open connection sends data unprotected over a network.
     /// `tls` is what the server reported.
     pub fn exposed(&self, tls: bool) -> bool {
         let local_socket = cfg!(unix) && !self.socket.trim().is_empty();
-        self.engine.is_networked() && !tls && !self.ssh.enabled && !local_socket && !self.on_this_computer()
+        self.engine.is_networked() && !tls && !self.tunnelled() && !local_socket && !self.on_this_computer()
     }
 
     /// The keys this connection may have in the operating system's credential
@@ -456,10 +487,14 @@ impl ConnectionProfile {
         let id = self.id;
         let mut v = vec![format!("db:{id}"), format!("ssh:{id}")];
         v.extend(self.ssh.jumps.iter().map(|j| format!("ssh:{id}:ssh:{}", j.id)));
+        if !self.http_tunnel.url.is_empty() {
+            v.push(format!("http:{id}"));
+        }
         v
     }
 
-    /// The vault keys a connection may have, as suffixes of its id.
+    /// The vault keys a connection may have, as suffixes of its id, that may be
+    /// shared or exported. The HTTP tunnel's key (`:http`) is not one of them.
     pub fn secret_suffixes(&self) -> Vec<String> {
         let mut v = vec![String::new(), ":ssh".to_string()];
         v.extend(self.ssh.jumps.iter().map(|j| format!(":ssh:{}", j.id)));
@@ -534,6 +569,18 @@ impl ConnectionProfile {
         if self.ssh.enabled && self.ssh.jumps.iter().any(|j| j.host.trim().is_empty() || j.username.trim().is_empty() || j.port == 0) {
             return Err(Error::invalid("Every SSH jump host needs a host, a port and a user name"));
         }
+        if self.http_tunnel.enabled {
+            if self.ssh.enabled {
+                return Err(Error::invalid("Use either the SSH tunnel or the HTTP tunnel, not both"));
+            }
+            crate::http_tunnel::address(&self.http_tunnel.url)?;
+            if !self.socket.trim().is_empty() {
+                return Err(Error::invalid("A local socket cannot be used through an HTTP tunnel"));
+            }
+            if self.engine == EngineKind::MongoDb && (self.mongo.srv || self.host.contains(',')) {
+                return Err(Error::invalid("An HTTP tunnel needs one MongoDB host, not an SRV name or a list"));
+            }
+        }
         if self.engine == EngineKind::Oracle && self.database.trim().is_empty() {
             return Err(Error::invalid("The service name (or SID) is required"));
         }
@@ -572,7 +619,7 @@ impl ConnectionProfile {
         }
         // Through a tunnel the server is reached as 127.0.0.1, which its
         // certificate does not name.
-        if self.ssh.enabled && self.ssl_mode == SslMode::VerifyIdentity {
+        if self.tunnelled() && self.ssl_mode == SslMode::VerifyIdentity {
             return Err(Error::invalid(
                 "Through an SSH tunnel the MongoDB and Redis drivers cannot check the server's host name: use \"Required (no \
                  verification)\" encryption",
@@ -707,6 +754,10 @@ impl ConnectionProfile {
                         }
                         ("ssl-ca" | "ssl_ca", v) => p.ssl_ca_path = percent_decode(v),
                         ("read-only" | "read_only", v) => p.read_only = v == "1" || v == "true",
+                        ("http-tunnel" | "http_tunnel", v) => {
+                            p.http_tunnel = HttpConfig { enabled: true, url: percent_decode(v) };
+                            crate::http_tunnel::address(&p.http_tunnel.url)?;
+                        }
                         ("auth", v) => {
                             let kind = AuthKind::from_key(v).ok_or_else(|| Error::invalid(format!("Unknown sign-in method '{v}'")))?;
                             p.set_auth(kind);

@@ -2,12 +2,18 @@
 
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
+
 mod app;
 mod assets;
 mod assistant_prefs;
 mod conn_auth;
+mod conn_http;
 mod conn_ssh;
 mod connections;
+#[allow(dead_code)]
+mod core_texts;
 mod devscript;
 mod devshot;
 mod explorer;
@@ -70,6 +76,7 @@ fn set_data_dir(dir: PathBuf) {
 }
 
 fn main() -> eframe::Result {
+    sqlvanta_core::jobs::secret::find_session_bus();
     let args = parse_args(std::env::args().skip(1));
     if let Some(dir) = args.dir {
         set_data_dir(dir);

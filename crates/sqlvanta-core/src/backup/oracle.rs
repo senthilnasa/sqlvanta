@@ -125,7 +125,13 @@ async fn names(conn: &OraConn, sql: &str, owner: &str) -> Result<Vec<String>> {
 async fn ddl(conn: &OraConn, dump: &mut Dump<'_, '_>, kind: &'static str, owner: &str, name: &str) -> Result<Option<String>> {
     let (o, n) = (owner.to_string(), name.to_string());
     match conn.call(move |c| ora::get_ddl(c, kind, &o, &n)).await {
-        Ok(text) => Ok(Some(unqualify(&text, owner))),
+        Ok(text) => {
+            let text = unqualify(&text, owner);
+            Ok(Some(match text.strip_prefix("CREATE OR REPLACE ") {
+                Some(rest) if dump.opts.no_replace => format!("CREATE {rest}"),
+                _ => text,
+            }))
+        }
         Err(e) => {
             let what = format!("{} {owner}.{name} ({e})", kind.to_ascii_lowercase().replace('_', " "));
             dump.skip(what)?;
@@ -216,7 +222,8 @@ async fn schema(conn: &mut OraConn, dump: &mut Dump<'_, '_>, owner: &str, foreig
     let mut tables = Vec::new();
     for r in rows.iter().filter(|r| chosen(ObjectKind::Table, &name_of(r, 0), None)) {
         let name = name_of(r, 0);
-        let columns = conn.columns(owner, &name).await?;
+        let mut columns = conn.columns(owner, &name).await?;
+        columns.extend(conn.invisible_columns(owner, &name).await?);
         let lost: Vec<&str> =
             columns.iter().filter(|c| c.generation_expression.is_empty() && !writable(&c.data_type)).map(|c| c.name.as_str()).collect();
         if !lost.is_empty() && opts.data {
@@ -356,6 +363,29 @@ async fn schema(conn: &mut OraConn, dump: &mut Dump<'_, '_>, owner: &str, foreig
                 ))?;
             }
         }
+        // The definitions come without `NOT NULL`; identity columns have it
+        // by themselves.
+        let mut mandatory = BTreeSet::new();
+        for t in &tables {
+            let found = conn
+                .rows(
+                    "SELECT constraint_name, search_condition_vc, generated, validated FROM all_constraints WHERE owner = :1 \
+                     AND table_name = :2 AND constraint_type = 'C' AND status = 'ENABLED' ORDER BY generated DESC, constraint_name",
+                    vec![ora::text(owner), ora::text(&t.name)],
+                )
+                .await?;
+            for r in found {
+                let (name, condition) = (name_of(&r, 0), name_of(&r, 1));
+                let Some(column) = ora::not_null_column(&condition) else { continue };
+                let Some(c) = t.columns.iter().find(|c| c.name == column && !c.nullable) else { continue };
+                if c.extra.contains("identity") || !mandatory.insert((t.name.clone(), column.to_string())) {
+                    continue;
+                }
+                let name = if name_of(&r, 2) == "USER NAME" { name } else { String::new() };
+                let sql = ora::set_not_null(&t.name, column, &name, name_of(&r, 3) == "VALIDATED");
+                statement(dump, &sql)?;
+            }
+        }
         // Keys first, so that their indexes are not created twice.
         for t in &tables {
             let constraints = conn
@@ -368,8 +398,14 @@ async fn schema(conn: &mut OraConn, dump: &mut Dump<'_, '_>, owner: &str, foreig
                 .await?;
             for r in constraints {
                 let (name, kind, condition) = (name_of(&r, 0), name_of(&r, 1), name_of(&r, 2));
-                // `NOT NULL` is part of the column's definition.
-                if kind == "C" && ora::is_not_null_check(&condition) {
+                // `NOT NULL` is written above; a disabled one, or a second
+                // check of the same kind, is a constraint like any other.
+                if kind == "C"
+                    && ora::not_null_column(&condition).is_some_and(|column| {
+                        let identity = t.columns.iter().any(|c| c.name == column && c.extra.contains("identity"));
+                        identity || mandatory.remove(&(t.name.clone(), column.to_string()))
+                    })
+                {
                     continue;
                 }
                 let ddl_kind = if kind == "R" { "REF_CONSTRAINT" } else { "CONSTRAINT" };

@@ -127,7 +127,7 @@ impl AuthKind {
 
 /// Whether the connection must not fall back to plain TCP.
 pub fn tls_required(profile: &ConnectionProfile) -> bool {
-    profile.auth.is_token() || (profile.auth == AuthKind::Ldap && !profile.ssh.enabled)
+    profile.auth.is_token() || (profile.auth == AuthKind::Ldap && !profile.tunnelled())
 }
 
 /// Check the sign-in method of a networked profile.
@@ -144,9 +144,9 @@ pub fn validate(profile: &ConnectionProfile) -> Result<()> {
         return Err(Error::invalid(format!("{} does not offer {label} sign-in", profile.engine.label())));
     }
     // Whoever answers gets the token or the password, so who answers must be
-    // checked. On this computer there is no one in between, and an SSH tunnel
+    // checked. On this computer there is no one in between, and a tunnel
     // protects a password (a token always needs TLS).
-    let reaches_server = auth.is_token() || (auth == AuthKind::Ldap && !profile.ssh.enabled);
+    let reaches_server = auth.is_token() || (auth == AuthKind::Ldap && !profile.tunnelled());
     if reaches_server && !profile.on_this_computer() && !profile.ssl_mode.verifies() {
         let what = if auth.is_token() { "a token" } else { "your password" };
         return Err(Error::invalid(format!(

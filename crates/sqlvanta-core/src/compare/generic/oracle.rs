@@ -275,7 +275,10 @@ async fn load_tables(c: &mut OraConn, owner: &str, side: &mut Side) -> Result<()
     )
     .await?;
     let mut columns: BTreeMap<String, Vec<ColumnInfo>> = BTreeMap::new();
-    for (table, column) in c.bare_columns(owner, None).await? {
+    for (table, mut column) in c.bare_columns(owner, None).await? {
+        // A default such as `"A"."IDS"."NEXTVAL"` means this schema's sequence.
+        column.default = column.default.map(|d| unqualify(&d, owner));
+        column.generation_expression = unqualify(&column.generation_expression, owner);
         columns.entry(table).or_default().push(column);
     }
     c.run(
@@ -521,8 +524,14 @@ fn names<'a, K: Ord, V>(a: &'a BTreeMap<K, V>, b: &'a BTreeMap<K, V>) -> BTreeSe
     a.keys().chain(b.keys()).collect()
 }
 
+/// The `NOT NULL` of a table's columns, which its `ddl` comes without.
+fn mandatory<'a>(name: &'a str, t: &'a Table) -> impl Iterator<Item = String> + 'a {
+    t.columns.iter().filter(|c| !c.nullable && identity(c).is_none()).map(move |c| ora::set_not_null(name, &c.name, "", true))
+}
+
 fn table_text(name: &str, t: &Table) -> String {
     let mut s = format!("{};\n", t.ddl);
+    mandatory(name, t).for_each(|m| s.push_str(&format!("{m};\n")));
     for c in &t.constraints {
         s.push_str(&format!("ALTER TABLE {} ADD {};\n", q(name), c.clause()));
     }
@@ -565,6 +574,7 @@ fn tables(b: &mut Builder, a: &Side, z: &Side, opts: &SchemaCompareOptions) {
         match (a.tables.get(name), z.tables.get(name)) {
             (Some(s), None) => {
                 b.step(Mode::Both, (TABLE, 0), item, &s.ddl);
+                mandatory(name, s).for_each(|m| b.step(Mode::Both, (TABLE, 0), item, m));
                 s.constraints.iter().for_each(|c| add_constraint(b, item, name, c));
                 for i in s.indexes.values() {
                     b.step(Mode::Both, (INDEX, 0), item, i);
