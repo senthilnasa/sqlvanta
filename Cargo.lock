@@ -5938,7 +5938,7 @@ dependencies = [
 
 [[package]]
 name = "sqlvanta"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "chrono",
  "csv",
@@ -5964,7 +5964,7 @@ dependencies = [
 
 [[package]]
 name = "sqlvanta-cli"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5981,7 +5981,7 @@ dependencies = [
 
 [[package]]
 name = "sqlvanta-core"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
