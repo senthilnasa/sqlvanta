@@ -76,6 +76,7 @@ fn set_data_dir(dir: PathBuf) {
 }
 
 fn main() -> eframe::Result {
+    sqlvanta_core::jobs::secret::find_session_bus();
     let args = parse_args(std::env::args().skip(1));
     if let Some(dir) = args.dir {
         set_data_dir(dir);

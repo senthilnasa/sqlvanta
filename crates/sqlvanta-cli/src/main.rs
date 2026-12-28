@@ -289,6 +289,7 @@ enum JobCommand {
 }
 
 fn main() -> ExitCode {
+    sqlvanta_core::jobs::secret::find_session_bus();
     // Windows gives the main thread 1 MB, too little for the futures of connections, dumps and jobs.
     match std::thread::Builder::new().stack_size(8 << 20).spawn(start) {
         Ok(t) => t.join().unwrap_or(ExitCode::FAILURE),
