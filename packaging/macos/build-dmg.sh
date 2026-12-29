@@ -16,12 +16,15 @@ plutil -lint "$app/Contents/Info.plist"
 
 icons="$work/sqlvanta.iconset"
 mkdir -p "$icons"
-for size in 16 32 128 256; do
-  double=$((size * 2))
-  sips -z $size $size "$root/packaging/icon.png" --out "$icons/icon_${size}x${size}.png" >/dev/null
-  sips -z $double $double "$root/packaging/icon.png" --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+draw() { # pixels, name: up to 32 pixels a simpler drawing
+  local from="$root/packaging/macos/icon.png"
+  [ "$1" -gt 32 ] || from="$root/packaging/icon-small.png"
+  sips -z "$1" "$1" "$from" --out "$icons/icon_$2.png" >/dev/null
+}
+for size in 16 32 128 256 512; do
+  draw $size "${size}x${size}"
+  draw $((size * 2)) "${size}x${size}@2x"
 done
-sips -z 512 512 "$root/packaging/icon.png" --out "$icons/icon_512x512.png" >/dev/null
 iconutil -c icns "$icons" -o "$app/Contents/Resources/sqlvanta.icns"
 
 # An ad-hoc signature: without any, Apple silicon refuses to start the app.
