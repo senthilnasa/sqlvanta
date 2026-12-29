@@ -1,5 +1,6 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../../mysql/ffi/mysql_ffi_driver.dart';
 import '../../../../mysql/mysql_query_executor.dart';
 import '../../../connections/presentation/providers/connection_providers.dart';
 import '../../../workspace/presentation/providers/workspace_provider.dart';
@@ -7,12 +8,16 @@ import '../../data/datasources/query_history_datasource.dart';
 
 part 'query_editor_providers.g.dart';
 
+/// Whether libmysqlclient is available on this machine.
 @riverpod
-MysqlQueryExecutor queryExecutor(QueryExecutorRef ref) =>
+bool ffiAvailable(Ref ref) => isFfiAvailable;
+
+@riverpod
+MysqlQueryExecutor queryExecutor(Ref ref) =>
     const MysqlQueryExecutor();
 
 @riverpod
-QueryHistoryDatasource queryHistoryDatasource(QueryHistoryDatasourceRef ref) =>
+QueryHistoryDatasource queryHistoryDatasource(Ref ref) =>
     QueryHistoryDatasource(ref.watch(appDatabaseProvider).queryHistoryDao);
 
 // Per-tab SQL content

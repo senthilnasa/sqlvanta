@@ -33,6 +33,9 @@ class QueryHistoryDao extends DatabaseAccessor<AppDatabase>
   Future<void> insertEntry(QueryHistoryCompanion companion) =>
       into(queryHistory).insert(companion);
 
+  Future<int> deleteEntry(String id) =>
+      (delete(queryHistory)..where((t) => t.id.equals(id))).go();
+
   Future<int> deleteForConnection(String connectionId) =>
       (delete(queryHistory)
         ..where((t) => t.connectionId.equals(connectionId))).go();

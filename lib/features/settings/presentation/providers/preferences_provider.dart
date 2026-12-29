@@ -7,7 +7,7 @@ import '../../domain/entities/app_preferences.dart';
 part 'preferences_provider.g.dart';
 
 @riverpod
-PreferencesDao preferencesDao(PreferencesDaoRef ref) =>
+PreferencesDao preferencesDao(Ref ref) =>
     ref.watch(appDatabaseProvider).preferencesDao;
 
 @riverpod
@@ -20,6 +20,10 @@ class Preferences extends _$Preferences {
     resultMaxRows: 'result_max_rows',
     nullDisplayText: 'null_display_text',
     sidebarWidth: 'sidebar_width',
+    // Phase 2
+    useMonacoEditor: 'use_monaco_editor',
+    useFfiDriver: 'use_ffi_driver',
+    // Window state
     windowWidth: 'window_width',
     windowHeight: 'window_height',
     windowX: 'window_x',
@@ -40,6 +44,8 @@ class Preferences extends _$Preferences {
       resultMaxRows: int.tryParse(map[_keys.resultMaxRows] ?? '') ?? 1000,
       nullDisplayText: map[_keys.nullDisplayText] ?? 'NULL',
       sidebarWidth: double.tryParse(map[_keys.sidebarWidth] ?? '') ?? 260,
+      useMonacoEditor: map[_keys.useMonacoEditor] == 'true',
+      useFfiDriver: map[_keys.useFfiDriver] == 'true',
       windowWidth: double.tryParse(map[_keys.windowWidth] ?? ''),
       windowHeight: double.tryParse(map[_keys.windowHeight] ?? ''),
       windowX: double.tryParse(map[_keys.windowX] ?? ''),
@@ -49,7 +55,7 @@ class Preferences extends _$Preferences {
 
   Future<void> save(AppPreferences prefs) async {
     final dao = ref.read(preferencesDaoProvider);
-    final saves = [
+    await Future.wait([
       dao.setValue(_keys.themeMode, prefs.themeMode),
       dao.setValue(_keys.editorFontSize, prefs.editorFontSize.toString()),
       dao.setValue(_keys.editorTabSize, prefs.editorTabSize.toString()),
@@ -57,22 +63,17 @@ class Preferences extends _$Preferences {
       dao.setValue(_keys.resultMaxRows, prefs.resultMaxRows.toString()),
       dao.setValue(_keys.nullDisplayText, prefs.nullDisplayText),
       dao.setValue(_keys.sidebarWidth, prefs.sidebarWidth.toString()),
-    ];
-    if (prefs.windowWidth != null) {
-      saves.add(dao.setValue(_keys.windowWidth, prefs.windowWidth.toString()));
-    }
-    if (prefs.windowHeight != null) {
-      saves.add(
+      dao.setValue(_keys.useMonacoEditor, prefs.useMonacoEditor.toString()),
+      dao.setValue(_keys.useFfiDriver, prefs.useFfiDriver.toString()),
+      if (prefs.windowWidth != null)
+        dao.setValue(_keys.windowWidth, prefs.windowWidth.toString()),
+      if (prefs.windowHeight != null)
         dao.setValue(_keys.windowHeight, prefs.windowHeight.toString()),
-      );
-    }
-    if (prefs.windowX != null) {
-      saves.add(dao.setValue(_keys.windowX, prefs.windowX.toString()));
-    }
-    if (prefs.windowY != null) {
-      saves.add(dao.setValue(_keys.windowY, prefs.windowY.toString()));
-    }
-    await Future.wait(saves);
+      if (prefs.windowX != null)
+        dao.setValue(_keys.windowX, prefs.windowX.toString()),
+      if (prefs.windowY != null)
+        dao.setValue(_keys.windowY, prefs.windowY.toString()),
+    ]);
     ref.invalidateSelf();
   }
 
@@ -90,6 +91,6 @@ class Preferences extends _$Preferences {
       dao.setValue(_keys.windowX, x.toString()),
       dao.setValue(_keys.windowY, y.toString()),
     ]);
-    // Don't invalidateSelf here — avoid re-building the whole UI on every resize
+    // Don't invalidateSelf here — avoids rebuilding the whole UI on every resize
   }
 }

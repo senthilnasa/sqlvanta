@@ -14,30 +14,30 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   # State Management
-  flutter_riverpod: ^2.6.1
-  riverpod_annotation: ^2.6.1
+  flutter_riverpod: ^3.3.1
+  riverpod_annotation: ^4.0.2
 
   # Navigation
-  go_router: ^14.6.3
+  go_router: ^17.2.0
 
   # Local Database (connections, history, preferences)
   drift: ^2.20.3
-  sqlite3_flutter_libs: ^0.5.26
+  sqlite3_flutter_libs: ^0.6.0+eol
   path_provider: ^2.1.4
   path: ^1.9.0
 
   # Secure password storage (OS keychain / DPAPI)
-  flutter_secure_storage: ^9.2.2
+  flutter_secure_storage: ^10.0.0
 
   # MySQL Connectivity (pure-Dart; FFI C API is Phase 2)
   mysql_client: ^0.0.27
 
   # Desktop Window Management
-  window_manager: ^0.4.3
+  window_manager: ^0.5.1
 
   # UI / Theming
   flex_color_scheme: ^8.0.2
-  google_fonts: ^6.2.1
+  google_fonts: ^8.0.2
   flutter_svg: ^2.0.10+1
 
   # SQL Syntax Editor (native Flutter widget, no WebView)
@@ -51,7 +51,7 @@ dependencies:
   split_view: ^3.2.1
 
   # Utilities
-  freezed_annotation: ^2.4.4
+  freezed_annotation: ^3.1.0
   json_annotation: ^4.9.0
   equatable: ^2.0.7
   uuid: ^4.4.2
@@ -62,22 +62,30 @@ dependencies:
   http: ^1.2.0
 
   # App version / build number from pubspec.yaml at runtime
-  package_info_plus: ^8.1.3
+  package_info_plus: ^9.0.1
 
   # Open URLs in the default browser
   url_launcher: ^6.3.1
+
+  # ── Phase 2 ───────────────────────────────────────────────────────────────
+
+  # Monaco editor via WebView (WebView2 on Windows, WKWebView on macOS)
+  webview_flutter: ^4.10.0
+
+  # FFI helpers (malloc, Utf8, etc.) for native MySQL C API driver
+  ffi: ^2.1.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
-  flutter_lints: ^5.0.0
+  flutter_lints: ^6.0.0
 
   # Code Generation
-  riverpod_generator: ^2.6.3
+  riverpod_generator: ^4.0.3
   build_runner: ^2.4.12
   drift_dev: ^2.20.3
-  freezed: ^2.5.7
+  freezed: ^3.2.5
   json_serializable: ^6.8.0
 
   # App icon generator
@@ -92,6 +100,7 @@ flutter:
   assets:
     - res/logo.png
     - res/logo_head.png
+    - assets/monaco/
 
 flutter_launcher_icons:
   # Shared source image

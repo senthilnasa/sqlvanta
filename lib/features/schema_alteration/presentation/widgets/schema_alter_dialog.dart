@@ -370,7 +370,7 @@ class _ColumnsTab extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return ListView.separated(
       itemCount: columns.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (_, i) {
         final col = columns[i];
         return ListTile(

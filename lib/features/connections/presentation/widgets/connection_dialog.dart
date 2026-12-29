@@ -222,7 +222,7 @@ class _ConnectionDialogState extends ConsumerState<ConnectionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final connections = ref.watch(connectionListProvider).valueOrNull ?? [];
+    final connections = ref.watch(connectionListProvider).value ?? [];
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

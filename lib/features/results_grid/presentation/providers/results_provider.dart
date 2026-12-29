@@ -8,6 +8,6 @@ part 'results_provider.g.dart';
 /// Watches the query execution state for a given tab and maps it to a
 /// nullable [QueryResult]. Consumers show loading / error / data accordingly.
 @riverpod
-AsyncValue<QueryResult?> tabResults(TabResultsRef ref, String tabId) {
+AsyncValue<QueryResult?> tabResults(Ref ref, String tabId) {
   return ref.watch(queryExecutionProvider(tabId));
 }

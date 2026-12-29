@@ -65,7 +65,7 @@ class _SQLvantaAppState extends ConsumerState<SQLvantaApp> with WindowListener {
             'dark' => ThemeMode.dark,
             _ => ThemeMode.system,
           };
-        }).valueOrNull ??
+        }).value ??
         ThemeMode.system;
 
     // Show a toast when update check completes and an update is found.

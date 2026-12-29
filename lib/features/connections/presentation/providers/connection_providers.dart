@@ -21,34 +21,34 @@ part 'connection_providers.g.dart';
 // ── Infrastructure ────────────────────────────────────────────────────────────
 
 @riverpod
-AppDatabase appDatabase(AppDatabaseRef ref) => AppDatabase();
+AppDatabase appDatabase(Ref ref) => AppDatabase();
 
 @riverpod
-FlutterSecureStorage secureStorage(SecureStorageRef ref) =>
+FlutterSecureStorage secureStorage(Ref ref) =>
     const FlutterSecureStorage();
 
 // ── Data layer ────────────────────────────────────────────────────────────────
 
 @riverpod
 ConnectionLocalDatasource connectionLocalDatasource(
-  ConnectionLocalDatasourceRef ref,
+  Ref ref,
 ) => ConnectionLocalDatasource(ref.watch(appDatabaseProvider).connectionsDao);
 
 @riverpod
 ConnectionSecureStorage connectionSecureStorage(
-  ConnectionSecureStorageRef ref,
+  Ref ref,
 ) => ConnectionSecureStorage(ref.watch(secureStorageProvider));
 
 @riverpod
-MysqlClientFactory mysqlClientFactory(MysqlClientFactoryRef ref) =>
+MysqlClientFactory mysqlClientFactory(Ref ref) =>
     const MysqlClientFactory();
 
 @riverpod
-MysqlConnectionTester mysqlConnectionTester(MysqlConnectionTesterRef ref) =>
+MysqlConnectionTester mysqlConnectionTester(Ref ref) =>
     MysqlConnectionTester(ref.watch(mysqlClientFactoryProvider));
 
 @riverpod
-ConnectionRepository connectionRepository(ConnectionRepositoryRef ref) =>
+ConnectionRepository connectionRepository(Ref ref) =>
     ConnectionRepositoryImpl(
       ref.watch(connectionLocalDatasourceProvider),
       ref.watch(connectionSecureStorageProvider),
@@ -58,19 +58,19 @@ ConnectionRepository connectionRepository(ConnectionRepositoryRef ref) =>
 // ── Use cases ─────────────────────────────────────────────────────────────────
 
 @riverpod
-GetAllConnections getAllConnections(GetAllConnectionsRef ref) =>
+GetAllConnections getAllConnections(Ref ref) =>
     GetAllConnections(ref.watch(connectionRepositoryProvider));
 
 @riverpod
-SaveConnection saveConnection(SaveConnectionRef ref) =>
+SaveConnection saveConnection(Ref ref) =>
     SaveConnection(ref.watch(connectionRepositoryProvider));
 
 @riverpod
-DeleteConnection deleteConnection(DeleteConnectionRef ref) =>
+DeleteConnection deleteConnection(Ref ref) =>
     DeleteConnection(ref.watch(connectionRepositoryProvider));
 
 @riverpod
-TestConnection testConnection(TestConnectionRef ref) =>
+TestConnection testConnection(Ref ref) =>
     TestConnection(ref.watch(connectionRepositoryProvider));
 
 // ── Connection list notifier ──────────────────────────────────────────────────

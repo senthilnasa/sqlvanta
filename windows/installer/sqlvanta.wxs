@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SQLvanta Windows Installer — WiX v3 source
+  ─────────────────────────────────────────────────────────────────────────
+  candle.exe + light.exe are run from the windows\installer\ directory so
+  all relative file paths here are relative to that folder.
+
+  Preprocessor variables injected at build time:
+    -dVersion=1.2.3.0   (four-part MSI version)
+    -dSourceDir=<abs>   (absolute path to build\windows\x64\runner\Release)
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <!-- Product                                                              -->
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <Product
+    Id="*"
+    Name="SQLvanta"
+    Language="1033"
+    Version="$(var.Version)"
+    Manufacturer="SQLvanta"
+    UpgradeCode="7A4B2C1D-8E3F-4A5B-9C0D-1E2F3A4B5C6D">
+
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perMachine"
+      Platform="x64"
+      Description="SQLvanta — Free Open-Source MySQL Desktop Client"
+      Manufacturer="SQLvanta"
+      Comments="https://sqlvanta.senthilnasa.me" />
+
+    <!-- Block downgrades with a friendly message -->
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of SQLvanta is already installed. Please uninstall it first." />
+
+    <!-- Embed all files into a single CAB inside the MSI -->
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- ── Feature tree ──────────────────────────────────────────────── -->
+    <Feature Id="ProductFeature" Title="SQLvanta" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="UninstallShortcut" />
+    </Feature>
+
+    <!-- ── Installer UI (license → install dir → progress → finish) ─── -->
+    <UIRef Id="WixUI_InstallDir" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <!-- License.rtf lives next to sqlvanta.wxs in windows\installer\ -->
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+
+    <!-- Add / Remove Programs metadata -->
+    <Property Id="ARPCOMMENTS">Free open-source MySQL desktop client</Property>
+    <Property Id="ARPHELPLINK">https://sqlvanta.senthilnasa.me</Property>
+    <Property Id="ARPURLINFOABOUT">https://sqlvanta.senthilnasa.me</Property>
+    <Property Id="ARPURLUPDATEINFO">https://github.com/senthilnasa/sqlvanta/releases</Property>
+    <Property Id="ARPNOMODIFY">1</Property>
+
+  </Product>
+
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <!-- Directory layout                                                     -->
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <Fragment>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+
+      <!-- C:\Program Files\SQLvanta -->
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="SQLvanta" />
+      </Directory>
+
+      <!-- Start Menu → SQLvanta -->
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppStartMenuFolder" Name="SQLvanta" />
+      </Directory>
+
+      <!-- Desktop -->
+      <Directory Id="DesktopFolder" Name="Desktop" />
+
+    </Directory>
+  </Fragment>
+
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <!-- Shortcuts                                                            -->
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <Fragment>
+
+    <!-- Desktop shortcut -->
+    <Component Id="DesktopShortcut"
+               Directory="DesktopFolder"
+               Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567890">
+      <Shortcut
+        Id="DesktopShortcutLink"
+        Name="SQLvanta"
+        Description="Free Open-Source MySQL Desktop Client"
+        Target="[INSTALLFOLDER]sqlvanta.exe"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="AppIcon" />
+      <RemoveFolder Id="CleanDesktopFolder" Directory="DesktopFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\SQLvanta"
+        Name="DesktopShortcut"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <!-- Start Menu shortcut -->
+    <Component Id="StartMenuShortcut"
+               Directory="AppStartMenuFolder"
+               Guid="B2C3D4E5-F6A7-8901-BCDE-F12345678901">
+      <Shortcut
+        Id="StartMenuShortcutLink"
+        Name="SQLvanta"
+        Description="Free Open-Source MySQL Desktop Client"
+        Target="[INSTALLFOLDER]sqlvanta.exe"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="AppIcon" />
+      <RemoveFolder Id="CleanStartMenuFolder" Directory="AppStartMenuFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\SQLvanta"
+        Name="StartMenuShortcut"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <!-- Start Menu → Uninstall shortcut -->
+    <Component Id="UninstallShortcut"
+               Directory="AppStartMenuFolder"
+               Guid="C3D4E5F6-A7B8-9012-CDEF-123456789012">
+      <Shortcut
+        Id="UninstallShortcutLink"
+        Name="Uninstall SQLvanta"
+        Description="Uninstall SQLvanta"
+        Target="[SystemFolder]msiexec.exe"
+        Arguments="/x [ProductCode]" />
+      <RemoveFolder Id="CleanStartMenuFolder2" Directory="AppStartMenuFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\SQLvanta"
+        Name="UninstallShortcut"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+  </Fragment>
+
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <!-- App icon — extracted from the exe for Add/Remove Programs           -->
+  <!-- ════════════════════════════════════════════════════════════════════ -->
+  <Fragment>
+    <Icon Id="AppIcon" SourceFile="$(var.SourceDir)\sqlvanta.exe" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+  </Fragment>
+
+</Wix>

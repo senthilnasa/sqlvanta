@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../settings/presentation/providers/preferences_provider.dart';
 import '../../../workspace/domain/entities/workspace_session.dart';
 import '../../../workspace/presentation/providers/workspace_provider.dart';
 import '../../domain/entities/query_tab.dart';
@@ -9,6 +10,7 @@ import '../providers/query_editor_providers.dart';
 import '../../../results_grid/presentation/providers/explain_provider.dart';
 import 'code_editor_widget.dart';
 import 'editor_toolbar.dart';
+import 'monaco_editor_widget.dart';
 import 'query_history_drawer.dart';
 
 class QueryEditorPanel extends ConsumerWidget {
@@ -84,10 +86,9 @@ class QueryEditorPanel extends ConsumerWidget {
         child: Scaffold(
           endDrawer: QueryHistoryDrawer(
             connectionId: session.connection.id,
-            onSelectQuery:
-                (sql) => ref
-                    .read(editorContentProvider(tab.id).notifier)
-                    .update(sql),
+            tabId: tab.id,
+            onSelectQuery: (sql) =>
+                ref.read(editorContentProvider(tab.id).notifier).update(sql),
           ),
           body: Column(
             children: [
@@ -107,12 +108,32 @@ class QueryEditorPanel extends ConsumerWidget {
                               .updateTabDatabase(session.sessionId, tab.id, db),
                     ),
               ),
-              // SQLyog-style autocomplete hint bar
+                  // SQLyog-style autocomplete hint bar
               _HintBar(),
               Expanded(
-                child: CodeEditorWidget(
-                  tabId: tab.id,
-                  sessionId: session.sessionId,
+                child: Builder(
+                  builder: (ctx) {
+                    final useMonaco = ref
+                            .watch(preferencesProvider)
+                            .value
+                            ?.useMonacoEditor ==
+                        true;
+                    if (useMonaco) {
+                      return MonacoEditorWidget(
+                        tabId: tab.id,
+                        sessionId: session.sessionId,
+                        onExecute: () => _runQuery(ref, tab),
+                        onExplain: () => _explainQuery(ref, tab),
+                        onFormat: () => _formatSql(ref, tab.id),
+                        onOpenHistory:
+                            () => Scaffold.of(ctx).openEndDrawer(),
+                      );
+                    }
+                    return CodeEditorWidget(
+                      tabId: tab.id,
+                      sessionId: session.sessionId,
+                    );
+                  },
                 ),
               ),
             ],

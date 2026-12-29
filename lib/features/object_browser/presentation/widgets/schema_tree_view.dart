@@ -272,10 +272,10 @@ class _DbCategories extends ConsumerWidget {
                                         session.sessionId,
                                       ).notifier,
                                     )
-                                    .state = SelectedTable(
+                                    .select(SelectedTableData(
                                   database: database,
                                   table: t.name,
-                                );
+                                ));
                                 onTableDoubleClick?.call();
                               },
                               contextMenuItems: [
@@ -304,10 +304,10 @@ class _DbCategories extends ConsumerWidget {
                                           session.sessionId,
                                         ).notifier,
                                       )
-                                      .state = SelectedTable(
+                                      .select(SelectedTableData(
                                     database: database,
                                     table: t.name,
-                                  );
+                                  ));
                                   onTableDoubleClick?.call();
                                 } else {
                                   onTableAction(action, database, t.name);

@@ -6,338 +6,332 @@ part of 'query_editor_providers.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$queryExecutorHash() => r'65c1e863323c4c4d56ebdfeef5bafcc8900f3953';
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// ignore_for_file: type=lint, type=warning
+/// Whether libmysqlclient is available on this machine.
 
-/// See also [queryExecutor].
-@ProviderFor(queryExecutor)
-final queryExecutorProvider = AutoDisposeProvider<MysqlQueryExecutor>.internal(
-  queryExecutor,
-  name: r'queryExecutorProvider',
-  debugGetCreateSourceHash:
-      const bool.fromEnvironment('dart.vm.product')
-          ? null
-          : _$queryExecutorHash,
-  dependencies: null,
-  allTransitiveDependencies: null,
-);
+@ProviderFor(ffiAvailable)
+final ffiAvailableProvider = FfiAvailableProvider._();
 
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-typedef QueryExecutorRef = AutoDisposeProviderRef<MysqlQueryExecutor>;
-String _$queryHistoryDatasourceHash() =>
-    r'd30ac2970ddacb1a9551937db0385b72eaa49a02';
+/// Whether libmysqlclient is available on this machine.
 
-/// See also [queryHistoryDatasource].
-@ProviderFor(queryHistoryDatasource)
-final queryHistoryDatasourceProvider =
-    AutoDisposeProvider<QueryHistoryDatasource>.internal(
-      queryHistoryDatasource,
-      name: r'queryHistoryDatasourceProvider',
-      debugGetCreateSourceHash:
-          const bool.fromEnvironment('dart.vm.product')
-              ? null
-              : _$queryHistoryDatasourceHash,
-      dependencies: null,
-      allTransitiveDependencies: null,
-    );
-
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-typedef QueryHistoryDatasourceRef =
-    AutoDisposeProviderRef<QueryHistoryDatasource>;
-String _$editorContentHash() => r'5380fb29e11e1a37e06cf078014876bc93e3f2b6';
-
-/// Copied from Dart SDK
-class _SystemHash {
-  _SystemHash._();
-
-  static int combine(int hash, int value) {
-    // ignore: parameter_assignments
-    hash = 0x1fffffff & (hash + value);
-    // ignore: parameter_assignments
-    hash = 0x1fffffff & (hash + ((0x0007ffff & hash) << 10));
-    return hash ^ (hash >> 6);
-  }
-
-  static int finish(int hash) {
-    // ignore: parameter_assignments
-    hash = 0x1fffffff & (hash + ((0x03ffffff & hash) << 3));
-    // ignore: parameter_assignments
-    hash = hash ^ (hash >> 11);
-    return 0x1fffffff & (hash + ((0x00003fff & hash) << 15));
-  }
-}
-
-abstract class _$EditorContent extends BuildlessAutoDisposeNotifier<String> {
-  late final String tabId;
-
-  String build(String tabId);
-}
-
-/// See also [EditorContent].
-@ProviderFor(EditorContent)
-const editorContentProvider = EditorContentFamily();
-
-/// See also [EditorContent].
-class EditorContentFamily extends Family<String> {
-  /// See also [EditorContent].
-  const EditorContentFamily();
-
-  /// See also [EditorContent].
-  EditorContentProvider call(String tabId) {
-    return EditorContentProvider(tabId);
-  }
-
-  @override
-  EditorContentProvider getProviderOverride(
-    covariant EditorContentProvider provider,
-  ) {
-    return call(provider.tabId);
-  }
-
-  static const Iterable<ProviderOrFamily>? _dependencies = null;
-
-  @override
-  Iterable<ProviderOrFamily>? get dependencies => _dependencies;
-
-  static const Iterable<ProviderOrFamily>? _allTransitiveDependencies = null;
-
-  @override
-  Iterable<ProviderOrFamily>? get allTransitiveDependencies =>
-      _allTransitiveDependencies;
-
-  @override
-  String? get name => r'editorContentProvider';
-}
-
-/// See also [EditorContent].
-class EditorContentProvider
-    extends AutoDisposeNotifierProviderImpl<EditorContent, String> {
-  /// See also [EditorContent].
-  EditorContentProvider(String tabId)
-    : this._internal(
-        () => EditorContent()..tabId = tabId,
-        from: editorContentProvider,
-        name: r'editorContentProvider',
-        debugGetCreateSourceHash:
-            const bool.fromEnvironment('dart.vm.product')
-                ? null
-                : _$editorContentHash,
-        dependencies: EditorContentFamily._dependencies,
-        allTransitiveDependencies:
-            EditorContentFamily._allTransitiveDependencies,
-        tabId: tabId,
+final class FfiAvailableProvider extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// Whether libmysqlclient is available on this machine.
+  FfiAvailableProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'ffiAvailableProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
       );
 
-  EditorContentProvider._internal(
-    super._createNotifier, {
-    required super.name,
-    required super.dependencies,
-    required super.allTransitiveDependencies,
-    required super.debugGetCreateSourceHash,
-    required super.from,
-    required this.tabId,
-  }) : super.internal();
+  @override
+  String debugGetCreateSourceHash() => _$ffiAvailableHash();
 
-  final String tabId;
+  @$internal
+  @override
+  $ProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
 
   @override
-  String runNotifierBuild(covariant EditorContent notifier) {
-    return notifier.build(tabId);
+  bool create(Ref ref) {
+    return ffiAvailable(ref);
   }
 
-  @override
-  Override overrideWith(EditorContent Function() create) {
-    return ProviderOverride(
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
       origin: this,
-      override: EditorContentProvider._internal(
-        () => create()..tabId = tabId,
-        from: from,
-        name: null,
-        dependencies: null,
-        allTransitiveDependencies: null,
-        debugGetCreateSourceHash: null,
-        tabId: tabId,
-      ),
+      providerOverride: $SyncValueProvider<bool>(value),
     );
   }
+}
+
+String _$ffiAvailableHash() => r'9f7430898e5b9a691e468ea36d618d97914e176f';
+
+@ProviderFor(queryExecutor)
+final queryExecutorProvider = QueryExecutorProvider._();
+
+final class QueryExecutorProvider
+    extends
+        $FunctionalProvider<
+          MysqlQueryExecutor,
+          MysqlQueryExecutor,
+          MysqlQueryExecutor
+        >
+    with $Provider<MysqlQueryExecutor> {
+  QueryExecutorProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'queryExecutorProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
 
   @override
-  AutoDisposeNotifierProviderElement<EditorContent, String> createElement() {
-    return _EditorContentProviderElement(this);
+  String debugGetCreateSourceHash() => _$queryExecutorHash();
+
+  @$internal
+  @override
+  $ProviderElement<MysqlQueryExecutor> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  MysqlQueryExecutor create(Ref ref) {
+    return queryExecutor(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(MysqlQueryExecutor value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<MysqlQueryExecutor>(value),
+    );
+  }
+}
+
+String _$queryExecutorHash() => r'5d3234a622ab175c0f350836fd71f7176f66124c';
+
+@ProviderFor(queryHistoryDatasource)
+final queryHistoryDatasourceProvider = QueryHistoryDatasourceProvider._();
+
+final class QueryHistoryDatasourceProvider
+    extends
+        $FunctionalProvider<
+          QueryHistoryDatasource,
+          QueryHistoryDatasource,
+          QueryHistoryDatasource
+        >
+    with $Provider<QueryHistoryDatasource> {
+  QueryHistoryDatasourceProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'queryHistoryDatasourceProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$queryHistoryDatasourceHash();
+
+  @$internal
+  @override
+  $ProviderElement<QueryHistoryDatasource> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  QueryHistoryDatasource create(Ref ref) {
+    return queryHistoryDatasource(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(QueryHistoryDatasource value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<QueryHistoryDatasource>(value),
+    );
+  }
+}
+
+String _$queryHistoryDatasourceHash() =>
+    r'c2d7854a8596c28417469f18440f48fe6868ead6';
+
+@ProviderFor(EditorContent)
+final editorContentProvider = EditorContentFamily._();
+
+final class EditorContentProvider
+    extends $NotifierProvider<EditorContent, String> {
+  EditorContentProvider._({
+    required EditorContentFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'editorContentProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$editorContentHash();
+
+  @override
+  String toString() {
+    return r'editorContentProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  EditorContent create() => EditorContent();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(String value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<String>(value),
+    );
   }
 
   @override
   bool operator ==(Object other) {
-    return other is EditorContentProvider && other.tabId == tabId;
+    return other is EditorContentProvider && other.argument == argument;
   }
 
   @override
   int get hashCode {
-    var hash = _SystemHash.combine(0, runtimeType.hashCode);
-    hash = _SystemHash.combine(hash, tabId.hashCode);
-
-    return _SystemHash.finish(hash);
+    return argument.hashCode;
   }
 }
 
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-mixin EditorContentRef on AutoDisposeNotifierProviderRef<String> {
-  /// The parameter `tabId` of this provider.
-  String get tabId;
-}
+String _$editorContentHash() => r'5380fb29e11e1a37e06cf078014876bc93e3f2b6';
 
-class _EditorContentProviderElement
-    extends AutoDisposeNotifierProviderElement<EditorContent, String>
-    with EditorContentRef {
-  _EditorContentProviderElement(super.provider);
+final class EditorContentFamily extends $Family
+    with $ClassFamilyOverride<EditorContent, String, String, String, String> {
+  EditorContentFamily._()
+    : super(
+        retry: null,
+        name: r'editorContentProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  EditorContentProvider call(String tabId) =>
+      EditorContentProvider._(argument: tabId, from: this);
 
   @override
-  String get tabId => (origin as EditorContentProvider).tabId;
+  String toString() => r'editorContentProvider';
+}
+
+abstract class _$EditorContent extends $Notifier<String> {
+  late final _$args = ref.$arg as String;
+  String get tabId => _$args;
+
+  String build(String tabId);
+  @$mustCallSuper
+  @override
+  void runBuild() {
+    final ref = this.ref as $Ref<String, String>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<String, String>,
+              String,
+              Object?,
+              Object?
+            >;
+    element.handleCreate(ref, () => build(_$args));
+  }
+}
+
+@ProviderFor(QueryExecution)
+final queryExecutionProvider = QueryExecutionFamily._();
+
+final class QueryExecutionProvider
+    extends $NotifierProvider<QueryExecution, AsyncValue<QueryResult?>> {
+  QueryExecutionProvider._({
+    required QueryExecutionFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'queryExecutionProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$queryExecutionHash();
+
+  @override
+  String toString() {
+    return r'queryExecutionProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  QueryExecution create() => QueryExecution();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(AsyncValue<QueryResult?> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<AsyncValue<QueryResult?>>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is QueryExecutionProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
 }
 
 String _$queryExecutionHash() => r'42880c6a2ea02826d4e68d975280e4702248217c';
 
-abstract class _$QueryExecution
-    extends BuildlessAutoDisposeNotifier<AsyncValue<QueryResult?>> {
-  late final String tabId;
-
-  AsyncValue<QueryResult?> build(String tabId);
-}
-
-/// See also [QueryExecution].
-@ProviderFor(QueryExecution)
-const queryExecutionProvider = QueryExecutionFamily();
-
-/// See also [QueryExecution].
-class QueryExecutionFamily extends Family<AsyncValue<QueryResult?>> {
-  /// See also [QueryExecution].
-  const QueryExecutionFamily();
-
-  /// See also [QueryExecution].
-  QueryExecutionProvider call(String tabId) {
-    return QueryExecutionProvider(tabId);
-  }
-
-  @override
-  QueryExecutionProvider getProviderOverride(
-    covariant QueryExecutionProvider provider,
-  ) {
-    return call(provider.tabId);
-  }
-
-  static const Iterable<ProviderOrFamily>? _dependencies = null;
-
-  @override
-  Iterable<ProviderOrFamily>? get dependencies => _dependencies;
-
-  static const Iterable<ProviderOrFamily>? _allTransitiveDependencies = null;
-
-  @override
-  Iterable<ProviderOrFamily>? get allTransitiveDependencies =>
-      _allTransitiveDependencies;
-
-  @override
-  String? get name => r'queryExecutionProvider';
-}
-
-/// See also [QueryExecution].
-class QueryExecutionProvider
-    extends
-        AutoDisposeNotifierProviderImpl<
+final class QueryExecutionFamily extends $Family
+    with
+        $ClassFamilyOverride<
           QueryExecution,
-          AsyncValue<QueryResult?>
+          AsyncValue<QueryResult?>,
+          AsyncValue<QueryResult?>,
+          AsyncValue<QueryResult?>,
+          String
         > {
-  /// See also [QueryExecution].
-  QueryExecutionProvider(String tabId)
-    : this._internal(
-        () => QueryExecution()..tabId = tabId,
-        from: queryExecutionProvider,
+  QueryExecutionFamily._()
+    : super(
+        retry: null,
         name: r'queryExecutionProvider',
-        debugGetCreateSourceHash:
-            const bool.fromEnvironment('dart.vm.product')
-                ? null
-                : _$queryExecutionHash,
-        dependencies: QueryExecutionFamily._dependencies,
-        allTransitiveDependencies:
-            QueryExecutionFamily._allTransitiveDependencies,
-        tabId: tabId,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
       );
 
-  QueryExecutionProvider._internal(
-    super._createNotifier, {
-    required super.name,
-    required super.dependencies,
-    required super.allTransitiveDependencies,
-    required super.debugGetCreateSourceHash,
-    required super.from,
-    required this.tabId,
-  }) : super.internal();
-
-  final String tabId;
+  QueryExecutionProvider call(String tabId) =>
+      QueryExecutionProvider._(argument: tabId, from: this);
 
   @override
-  AsyncValue<QueryResult?> runNotifierBuild(covariant QueryExecution notifier) {
-    return notifier.build(tabId);
-  }
-
-  @override
-  Override overrideWith(QueryExecution Function() create) {
-    return ProviderOverride(
-      origin: this,
-      override: QueryExecutionProvider._internal(
-        () => create()..tabId = tabId,
-        from: from,
-        name: null,
-        dependencies: null,
-        allTransitiveDependencies: null,
-        debugGetCreateSourceHash: null,
-        tabId: tabId,
-      ),
-    );
-  }
-
-  @override
-  AutoDisposeNotifierProviderElement<QueryExecution, AsyncValue<QueryResult?>>
-  createElement() {
-    return _QueryExecutionProviderElement(this);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is QueryExecutionProvider && other.tabId == tabId;
-  }
-
-  @override
-  int get hashCode {
-    var hash = _SystemHash.combine(0, runtimeType.hashCode);
-    hash = _SystemHash.combine(hash, tabId.hashCode);
-
-    return _SystemHash.finish(hash);
-  }
+  String toString() => r'queryExecutionProvider';
 }
 
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-mixin QueryExecutionRef
-    on AutoDisposeNotifierProviderRef<AsyncValue<QueryResult?>> {
-  /// The parameter `tabId` of this provider.
-  String get tabId;
-}
+abstract class _$QueryExecution extends $Notifier<AsyncValue<QueryResult?>> {
+  late final _$args = ref.$arg as String;
+  String get tabId => _$args;
 
-class _QueryExecutionProviderElement
-    extends
-        AutoDisposeNotifierProviderElement<
-          QueryExecution,
-          AsyncValue<QueryResult?>
-        >
-    with QueryExecutionRef {
-  _QueryExecutionProviderElement(super.provider);
-
+  AsyncValue<QueryResult?> build(String tabId);
+  @$mustCallSuper
   @override
-  String get tabId => (origin as QueryExecutionProvider).tabId;
+  void runBuild() {
+    final ref =
+        this.ref as $Ref<AsyncValue<QueryResult?>, AsyncValue<QueryResult?>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<AsyncValue<QueryResult?>, AsyncValue<QueryResult?>>,
+              AsyncValue<QueryResult?>,
+              Object?,
+              Object?
+            >;
+    element.handleCreate(ref, () => build(_$args));
+  }
 }
-
-// ignore_for_file: type=lint
-// ignore_for_file: subtype_of_sealed_class, invalid_use_of_internal_member, invalid_use_of_visible_for_testing_member, deprecated_member_use_from_same_package

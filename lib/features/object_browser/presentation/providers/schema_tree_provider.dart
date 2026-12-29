@@ -8,12 +8,12 @@ import '../../domain/entities/table_node.dart';
 part 'schema_tree_provider.g.dart';
 
 @riverpod
-MysqlSchemaFetcher schemaFetcher(SchemaFetcherRef ref) =>
+MysqlSchemaFetcher schemaFetcher(Ref ref) =>
     const MysqlSchemaFetcher();
 
 @riverpod
 Future<List<DatabaseNode>> schemaDatabases(
-  SchemaDatabasesRef ref,
+  Ref ref,
   MySQLConnection conn,
 ) async {
   final fetcher = ref.watch(schemaFetcherProvider);
@@ -23,7 +23,7 @@ Future<List<DatabaseNode>> schemaDatabases(
 
 @riverpod
 Future<List<TableNode>> schemaTables(
-  SchemaTablesRef ref,
+  Ref ref,
   MySQLConnection conn,
   String database,
 ) async {

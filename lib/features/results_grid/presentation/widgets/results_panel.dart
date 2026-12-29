@@ -136,7 +136,7 @@ class _TabShellState extends ConsumerState<_TabShell>
                 hasData:
                     ref
                         .watch(explainExecutionProvider(widget.tabId))
-                        .valueOrNull !=
+                        .value !=
                     null,
               ),
             ],

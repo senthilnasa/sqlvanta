@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    #container { width: 100%; height: 100%; }
+    #loading {
+      position: absolute; inset: 0; display: flex; align-items: center;
+      justify-content: center; font-family: monospace; font-size: 13px;
+      color: #888; background: inherit;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading Monaco editor…</div>
+  <div id="container"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
+  <script>
+    let editor;
+    // Content/theme queued before Monaco is ready
+    let pendingContent = null;
+    let pendingTheme = null;
+    let pendingFontSize = 13;
+    let pendingWordWrap = false;
+    let pendingTabSize = 2;
+    // Guard — prevents echoing JS-initiated changes back to Flutter
+    let selfUpdating = false;
+
+    require.config({
+      paths: { 'vs': 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs' }
+    });
+
+    require(['vs/editor/editor.main'], function () {
+      document.getElementById('loading').style.display = 'none';
+
+      editor = monaco.editor.create(document.getElementById('container'), {
+        value: pendingContent || '',
+        language: 'sql',
+        theme: pendingTheme || 'vs',
+        fontSize: pendingFontSize,
+        lineNumbers: 'on',
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        automaticLayout: true,
+        wordWrap: pendingWordWrap ? 'on' : 'off',
+        suggest: { showKeywords: true, showSnippets: true },
+        quickSuggestions: { other: true, strings: false, comments: false },
+        tabSize: pendingTabSize,
+        insertSpaces: true,
+        renderWhitespace: 'selection',
+        folding: true,
+        smoothScrolling: true,
+        cursorBlinking: 'phase',
+        contextmenu: true,
+        renderLineHighlight: 'line',
+      });
+
+      pendingContent = null;
+
+      // ── Notify Flutter that editor is ready ──
+      postToFlutter({ type: 'ready' });
+
+      // ── Forward content changes to Flutter ──
+      editor.onDidChangeModelContent(function () {
+        if (selfUpdating) return;
+        postToFlutter({ type: 'content', value: editor.getValue() });
+      });
+
+      // ── Keyboard commands ──
+      // F9 / F5 / Ctrl+Enter → Execute
+      editor.addCommand(monaco.KeyCode.F9, function () {
+        postToFlutter({ type: 'execute' });
+      });
+      editor.addCommand(monaco.KeyCode.F5, function () {
+        postToFlutter({ type: 'execute' });
+      });
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, function () {
+        postToFlutter({ type: 'execute' });
+      });
+      // F12 → Format
+      editor.addCommand(monaco.KeyCode.F12, function () {
+        postToFlutter({ type: 'format' });
+      });
+      // Ctrl+Shift+E → Explain
+      editor.addCommand(
+        monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyE,
+        function () { postToFlutter({ type: 'explain' }); }
+      );
+      // Ctrl+H → History drawer
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyH, function () {
+        postToFlutter({ type: 'history' });
+      });
+    });
+
+    function postToFlutter(obj) {
+      if (window.MonacoChannel) {
+        window.MonacoChannel.postMessage(JSON.stringify(obj));
+      }
+    }
+
+    // ── API called by Flutter via runJavaScript / evaluateJavaScript ──
+
+    function setContent(value) {
+      if (!editor) { pendingContent = value; return; }
+      if (editor.getValue() === value) return;
+      selfUpdating = true;
+      editor.setValue(value);
+      selfUpdating = false;
+    }
+
+    function getContent() {
+      return editor ? editor.getValue() : (pendingContent || '');
+    }
+
+    function setTheme(theme) {
+      if (!editor) { pendingTheme = theme; return; }
+      monaco.editor.setTheme(
+        theme === 'dark' ? 'vs-dark' : theme === 'hc' ? 'hc-black' : 'vs'
+      );
+    }
+
+    function setFontSize(size) {
+      if (!editor) { pendingFontSize = size; return; }
+      editor.updateOptions({ fontSize: size });
+    }
+
+    function setWordWrap(enabled) {
+      if (!editor) { pendingWordWrap = enabled; return; }
+      editor.updateOptions({ wordWrap: enabled ? 'on' : 'off' });
+    }
+
+    function setTabSize(size) {
+      if (!editor) { pendingTabSize = size; return; }
+      editor.getModel()?.updateOptions({ tabSize: size, insertSpaces: true });
+    }
+
+    function focusEditor() {
+      if (editor) editor.focus();
+    }
+
+    function insertText(text) {
+      if (!editor) return;
+      const sel = editor.getSelection();
+      editor.executeEdits('flutter', [{ range: sel, text: text }]);
+      editor.focus();
+    }
+  </script>
+</body>
+</html>

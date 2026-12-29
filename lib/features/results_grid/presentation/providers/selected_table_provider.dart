@@ -1,13 +1,19 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+part 'selected_table_provider.g.dart';
 
 /// Carries the DB + table that the user clicked in the object browser.
-/// Keyed by sessionId so each connection has independent state.
-class SelectedTable {
+class SelectedTableData {
   final String database;
   final String table;
-  const SelectedTable({required this.database, required this.table});
+  const SelectedTableData({required this.database, required this.table});
 }
 
-final selectedTableProvider = StateProvider.family<SelectedTable?, String>(
-  (ref, sessionId) => null,
-);
+/// Keyed by sessionId so each connection has independent state.
+@riverpod
+class SelectedTable extends _$SelectedTable {
+  @override
+  SelectedTableData? build(String sessionId) => null;
+
+  void select(SelectedTableData? value) => state = value;
+}

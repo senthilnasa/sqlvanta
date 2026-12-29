@@ -6,299 +6,212 @@ part of 'schema_tree_provider.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$schemaFetcherHash() => r'96325683ce29d1c0ece58e173ee29e19525f8472';
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// ignore_for_file: type=lint, type=warning
 
-/// See also [schemaFetcher].
 @ProviderFor(schemaFetcher)
-final schemaFetcherProvider = AutoDisposeProvider<MysqlSchemaFetcher>.internal(
-  schemaFetcher,
-  name: r'schemaFetcherProvider',
-  debugGetCreateSourceHash:
-      const bool.fromEnvironment('dart.vm.product')
-          ? null
-          : _$schemaFetcherHash,
-  dependencies: null,
-  allTransitiveDependencies: null,
-);
+final schemaFetcherProvider = SchemaFetcherProvider._();
 
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-typedef SchemaFetcherRef = AutoDisposeProviderRef<MysqlSchemaFetcher>;
-String _$schemaDatabasesHash() => r'df09adb7b38a284481d86d407567966348e08281';
+final class SchemaFetcherProvider
+    extends
+        $FunctionalProvider<
+          MysqlSchemaFetcher,
+          MysqlSchemaFetcher,
+          MysqlSchemaFetcher
+        >
+    with $Provider<MysqlSchemaFetcher> {
+  SchemaFetcherProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'schemaFetcherProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
 
-/// Copied from Dart SDK
-class _SystemHash {
-  _SystemHash._();
+  @override
+  String debugGetCreateSourceHash() => _$schemaFetcherHash();
 
-  static int combine(int hash, int value) {
-    // ignore: parameter_assignments
-    hash = 0x1fffffff & (hash + value);
-    // ignore: parameter_assignments
-    hash = 0x1fffffff & (hash + ((0x0007ffff & hash) << 10));
-    return hash ^ (hash >> 6);
+  @$internal
+  @override
+  $ProviderElement<MysqlSchemaFetcher> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  MysqlSchemaFetcher create(Ref ref) {
+    return schemaFetcher(ref);
   }
 
-  static int finish(int hash) {
-    // ignore: parameter_assignments
-    hash = 0x1fffffff & (hash + ((0x03ffffff & hash) << 3));
-    // ignore: parameter_assignments
-    hash = hash ^ (hash >> 11);
-    return 0x1fffffff & (hash + ((0x00003fff & hash) << 15));
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(MysqlSchemaFetcher value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<MysqlSchemaFetcher>(value),
+    );
   }
 }
 
-/// See also [schemaDatabases].
+String _$schemaFetcherHash() => r'91c61f0615ab8c61cfd08dcc76d3950d274136d8';
+
 @ProviderFor(schemaDatabases)
-const schemaDatabasesProvider = SchemaDatabasesFamily();
+final schemaDatabasesProvider = SchemaDatabasesFamily._();
 
-/// See also [schemaDatabases].
-class SchemaDatabasesFamily extends Family<AsyncValue<List<DatabaseNode>>> {
-  /// See also [schemaDatabases].
-  const SchemaDatabasesFamily();
+final class SchemaDatabasesProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<DatabaseNode>>,
+          List<DatabaseNode>,
+          FutureOr<List<DatabaseNode>>
+        >
+    with
+        $FutureModifier<List<DatabaseNode>>,
+        $FutureProvider<List<DatabaseNode>> {
+  SchemaDatabasesProvider._({
+    required SchemaDatabasesFamily super.from,
+    required MySQLConnection super.argument,
+  }) : super(
+         retry: null,
+         name: r'schemaDatabasesProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
 
-  /// See also [schemaDatabases].
-  SchemaDatabasesProvider call(MySQLConnection conn) {
-    return SchemaDatabasesProvider(conn);
+  @override
+  String debugGetCreateSourceHash() => _$schemaDatabasesHash();
+
+  @override
+  String toString() {
+    return r'schemaDatabasesProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<DatabaseNode>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<DatabaseNode>> create(Ref ref) {
+    final argument = this.argument as MySQLConnection;
+    return schemaDatabases(ref, argument);
   }
 
   @override
-  SchemaDatabasesProvider getProviderOverride(
-    covariant SchemaDatabasesProvider provider,
-  ) {
-    return call(provider.conn);
+  bool operator ==(Object other) {
+    return other is SchemaDatabasesProvider && other.argument == argument;
   }
 
-  static const Iterable<ProviderOrFamily>? _dependencies = null;
-
   @override
-  Iterable<ProviderOrFamily>? get dependencies => _dependencies;
-
-  static const Iterable<ProviderOrFamily>? _allTransitiveDependencies = null;
-
-  @override
-  Iterable<ProviderOrFamily>? get allTransitiveDependencies =>
-      _allTransitiveDependencies;
-
-  @override
-  String? get name => r'schemaDatabasesProvider';
+  int get hashCode {
+    return argument.hashCode;
+  }
 }
 
-/// See also [schemaDatabases].
-class SchemaDatabasesProvider
-    extends AutoDisposeFutureProvider<List<DatabaseNode>> {
-  /// See also [schemaDatabases].
-  SchemaDatabasesProvider(MySQLConnection conn)
-    : this._internal(
-        (ref) => schemaDatabases(ref as SchemaDatabasesRef, conn),
-        from: schemaDatabasesProvider,
+String _$schemaDatabasesHash() => r'f56760f812a8dda2e2d8c80fef3a9b4406a187a3';
+
+final class SchemaDatabasesFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<List<DatabaseNode>>,
+          MySQLConnection
+        > {
+  SchemaDatabasesFamily._()
+    : super(
+        retry: null,
         name: r'schemaDatabasesProvider',
-        debugGetCreateSourceHash:
-            const bool.fromEnvironment('dart.vm.product')
-                ? null
-                : _$schemaDatabasesHash,
-        dependencies: SchemaDatabasesFamily._dependencies,
-        allTransitiveDependencies:
-            SchemaDatabasesFamily._allTransitiveDependencies,
-        conn: conn,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
       );
 
-  SchemaDatabasesProvider._internal(
-    super._createNotifier, {
-    required super.name,
-    required super.dependencies,
-    required super.allTransitiveDependencies,
-    required super.debugGetCreateSourceHash,
-    required super.from,
-    required this.conn,
-  }) : super.internal();
-
-  final MySQLConnection conn;
+  SchemaDatabasesProvider call(MySQLConnection conn) =>
+      SchemaDatabasesProvider._(argument: conn, from: this);
 
   @override
-  Override overrideWith(
-    FutureOr<List<DatabaseNode>> Function(SchemaDatabasesRef provider) create,
-  ) {
-    return ProviderOverride(
-      origin: this,
-      override: SchemaDatabasesProvider._internal(
-        (ref) => create(ref as SchemaDatabasesRef),
-        from: from,
-        name: null,
-        dependencies: null,
-        allTransitiveDependencies: null,
-        debugGetCreateSourceHash: null,
-        conn: conn,
-      ),
-    );
-  }
-
-  @override
-  AutoDisposeFutureProviderElement<List<DatabaseNode>> createElement() {
-    return _SchemaDatabasesProviderElement(this);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is SchemaDatabasesProvider && other.conn == conn;
-  }
-
-  @override
-  int get hashCode {
-    var hash = _SystemHash.combine(0, runtimeType.hashCode);
-    hash = _SystemHash.combine(hash, conn.hashCode);
-
-    return _SystemHash.finish(hash);
-  }
+  String toString() => r'schemaDatabasesProvider';
 }
 
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-mixin SchemaDatabasesRef on AutoDisposeFutureProviderRef<List<DatabaseNode>> {
-  /// The parameter `conn` of this provider.
-  MySQLConnection get conn;
-}
-
-class _SchemaDatabasesProviderElement
-    extends AutoDisposeFutureProviderElement<List<DatabaseNode>>
-    with SchemaDatabasesRef {
-  _SchemaDatabasesProviderElement(super.provider);
-
-  @override
-  MySQLConnection get conn => (origin as SchemaDatabasesProvider).conn;
-}
-
-String _$schemaTablesHash() => r'3f17cb50b8c3c7f5a752a08231f5fa76861af711';
-
-/// See also [schemaTables].
 @ProviderFor(schemaTables)
-const schemaTablesProvider = SchemaTablesFamily();
+final schemaTablesProvider = SchemaTablesFamily._();
 
-/// See also [schemaTables].
-class SchemaTablesFamily extends Family<AsyncValue<List<TableNode>>> {
-  /// See also [schemaTables].
-  const SchemaTablesFamily();
+final class SchemaTablesProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<TableNode>>,
+          List<TableNode>,
+          FutureOr<List<TableNode>>
+        >
+    with $FutureModifier<List<TableNode>>, $FutureProvider<List<TableNode>> {
+  SchemaTablesProvider._({
+    required SchemaTablesFamily super.from,
+    required (MySQLConnection, String) super.argument,
+  }) : super(
+         retry: null,
+         name: r'schemaTablesProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
 
-  /// See also [schemaTables].
-  SchemaTablesProvider call(MySQLConnection conn, String database) {
-    return SchemaTablesProvider(conn, database);
+  @override
+  String debugGetCreateSourceHash() => _$schemaTablesHash();
+
+  @override
+  String toString() {
+    return r'schemaTablesProvider'
+        ''
+        '$argument';
   }
 
+  @$internal
   @override
-  SchemaTablesProvider getProviderOverride(
-    covariant SchemaTablesProvider provider,
-  ) {
-    return call(provider.conn, provider.database);
-  }
-
-  static const Iterable<ProviderOrFamily>? _dependencies = null;
+  $FutureProviderElement<List<TableNode>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
 
   @override
-  Iterable<ProviderOrFamily>? get dependencies => _dependencies;
-
-  static const Iterable<ProviderOrFamily>? _allTransitiveDependencies = null;
-
-  @override
-  Iterable<ProviderOrFamily>? get allTransitiveDependencies =>
-      _allTransitiveDependencies;
-
-  @override
-  String? get name => r'schemaTablesProvider';
-}
-
-/// See also [schemaTables].
-class SchemaTablesProvider extends AutoDisposeFutureProvider<List<TableNode>> {
-  /// See also [schemaTables].
-  SchemaTablesProvider(MySQLConnection conn, String database)
-    : this._internal(
-        (ref) => schemaTables(ref as SchemaTablesRef, conn, database),
-        from: schemaTablesProvider,
-        name: r'schemaTablesProvider',
-        debugGetCreateSourceHash:
-            const bool.fromEnvironment('dart.vm.product')
-                ? null
-                : _$schemaTablesHash,
-        dependencies: SchemaTablesFamily._dependencies,
-        allTransitiveDependencies:
-            SchemaTablesFamily._allTransitiveDependencies,
-        conn: conn,
-        database: database,
-      );
-
-  SchemaTablesProvider._internal(
-    super._createNotifier, {
-    required super.name,
-    required super.dependencies,
-    required super.allTransitiveDependencies,
-    required super.debugGetCreateSourceHash,
-    required super.from,
-    required this.conn,
-    required this.database,
-  }) : super.internal();
-
-  final MySQLConnection conn;
-  final String database;
-
-  @override
-  Override overrideWith(
-    FutureOr<List<TableNode>> Function(SchemaTablesRef provider) create,
-  ) {
-    return ProviderOverride(
-      origin: this,
-      override: SchemaTablesProvider._internal(
-        (ref) => create(ref as SchemaTablesRef),
-        from: from,
-        name: null,
-        dependencies: null,
-        allTransitiveDependencies: null,
-        debugGetCreateSourceHash: null,
-        conn: conn,
-        database: database,
-      ),
-    );
-  }
-
-  @override
-  AutoDisposeFutureProviderElement<List<TableNode>> createElement() {
-    return _SchemaTablesProviderElement(this);
+  FutureOr<List<TableNode>> create(Ref ref) {
+    final argument = this.argument as (MySQLConnection, String);
+    return schemaTables(ref, argument.$1, argument.$2);
   }
 
   @override
   bool operator ==(Object other) {
-    return other is SchemaTablesProvider &&
-        other.conn == conn &&
-        other.database == database;
+    return other is SchemaTablesProvider && other.argument == argument;
   }
 
   @override
   int get hashCode {
-    var hash = _SystemHash.combine(0, runtimeType.hashCode);
-    hash = _SystemHash.combine(hash, conn.hashCode);
-    hash = _SystemHash.combine(hash, database.hashCode);
-
-    return _SystemHash.finish(hash);
+    return argument.hashCode;
   }
 }
 
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-mixin SchemaTablesRef on AutoDisposeFutureProviderRef<List<TableNode>> {
-  /// The parameter `conn` of this provider.
-  MySQLConnection get conn;
+String _$schemaTablesHash() => r'134f620d9b3afb72ebb9b5cb5a4c12e4ccd45a0a';
 
-  /// The parameter `database` of this provider.
-  String get database;
-}
+final class SchemaTablesFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<List<TableNode>>,
+          (MySQLConnection, String)
+        > {
+  SchemaTablesFamily._()
+    : super(
+        retry: null,
+        name: r'schemaTablesProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
 
-class _SchemaTablesProviderElement
-    extends AutoDisposeFutureProviderElement<List<TableNode>>
-    with SchemaTablesRef {
-  _SchemaTablesProviderElement(super.provider);
+  SchemaTablesProvider call(MySQLConnection conn, String database) =>
+      SchemaTablesProvider._(argument: (conn, database), from: this);
 
   @override
-  MySQLConnection get conn => (origin as SchemaTablesProvider).conn;
-  @override
-  String get database => (origin as SchemaTablesProvider).database;
+  String toString() => r'schemaTablesProvider';
 }
-
-// ignore_for_file: type=lint
-// ignore_for_file: subtype_of_sealed_class, invalid_use_of_internal_member, invalid_use_of_visible_for_testing_member, deprecated_member_use_from_same_package

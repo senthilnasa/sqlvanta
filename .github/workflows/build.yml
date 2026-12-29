@@ -108,18 +108,84 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
-      - name: Package as ZIP
+      # ── MSI installer via WiX Toolset v3 (pre-installed on windows-latest) ──
+      - name: Locate WiX Toolset
+        id: wix
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          $bin = Get-ChildItem 'C:\Program Files (x86)' -Filter 'bin' -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path "$($_.FullName)\candle.exe" } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $bin) {
+            Write-Host "WiX not found via scan — installing via Chocolatey..."
+            choco install wixtoolset -y --no-progress | Out-Null
+            $bin = 'C:\Program Files (x86)\WiX Toolset v3.14\bin'
+          }
+          Write-Host "WiX bin: $bin"
+          "path=$bin" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Parse version for MSI
+        id: ver
+        shell: pwsh
+        run: |
+          $raw = "${{ github.ref_name }}"
+          if ($raw -match 'v?(\d+\.\d+\.\d+)') { $semver = $Matches[1] } else { $semver = '0.0.1' }
+          $wixVer = "$semver.0"   # WiX requires four-part version
+          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "wixver=$wixVer"  | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Harvest app files with WiX Heat
+        shell: pwsh
+        run: |
+          $wix = "${{ steps.wix.outputs.path }}"
+          $srcDir = (Resolve-Path "build\windows\x64\runner\Release").Path
+          & "$wix\heat.exe" dir "$srcDir" `
+            -gg -gl -sfrag -sreg `
+            -dr INSTALLFOLDER `
+            -cg AppFiles `
+            -var var.SourceDir `
+            -out "windows\installer\harvested.wxs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile WiX sources (candle)
+        shell: pwsh
+        working-directory: windows\installer
+        run: |
+          $wix    = "${{ steps.wix.outputs.path }}"
+          $srcDir = (Resolve-Path "..\..\build\windows\x64\runner\Release").Path
+          & "$wix\candle.exe" -arch x64 `
+            "-dVersion=${{ steps.ver.outputs.wixver }}" `
+            "-dSourceDir=$srcDir" `
+            sqlvanta.wxs harvested.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Link MSI (light)
+        shell: pwsh
+        working-directory: windows\installer
+        run: |
+          $wix = "${{ steps.wix.outputs.path }}"
+          $out = "..\..\sqlvanta-windows-x64-${{ steps.ver.outputs.semver }}.msi"
+          & "$wix\light.exe" `
+            sqlvanta.wixobj harvested.wixobj `
+            -ext WixUIExtension `
+            -cultures:en-us `
+            -out "$out"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Keep a portable ZIP alongside the MSI
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
           Compress-Archive `
             -Path "build\windows\x64\runner\Release\*" `
-            -DestinationPath "sqlvanta-windows-x64-$version.zip"
+            -DestinationPath "sqlvanta-windows-x64-${{ steps.ver.outputs.semver }}-portable.zip"
 
       - uses: actions/upload-artifact@v4
         with:
           name: sqlvanta-windows-x64
-          path: sqlvanta-windows-x64-*.zip
+          path: |
+            sqlvanta-windows-x64-*.msi
+            sqlvanta-windows-x64-*-portable.zip
 
   # ── macOS ────────────────────────────────────────────────────────────────
   build-macos:
@@ -327,7 +393,8 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
-            dist/sqlvanta-windows-x64/sqlvanta-windows-x64-*.zip
+            dist/sqlvanta-windows-x64/sqlvanta-windows-x64-*.msi
+            dist/sqlvanta-windows-x64/sqlvanta-windows-x64-*-portable.zip
             dist/sqlvanta-macos/sqlvanta-macos-*.zip
             dist/sqlvanta-linux-x64/sqlvanta-linux-x64-*.tar.gz
             dist/sqlvanta-android/sqlvanta-android-*.apk

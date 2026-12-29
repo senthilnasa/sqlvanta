@@ -44,13 +44,19 @@
           "description": "Free, open-source MySQL desktop client with smart SQL editor, visual ER diagram designer, interactive schema explorer, and native performance on Windows, macOS, and Linux.",
           "featureList": [
             "SQL editor with keyword and column autocomplete",
+            "Monaco editor via WebView (Phase 2)",
+            "Native MySQL C API via dart:ffi for faster queries (Phase 2)",
             "Visual ER diagram designer with FK relationship lines",
             "Interactive schema explorer",
             "Query EXPLAIN visualizer",
             "Multi-tab workspace",
             "Secure OS-keychain password storage",
             "Visual query builder",
-            "Query history",
+            "Full-page query history browser with search and favourites",
+            "Inline table data editing with smart editors for DATE, DATETIME, TIME, ENUM, SET, JSON, BLOB, and spatial types",
+            "JSON column editor with syntax validation and pretty-print formatting",
+            "BLOB column hex viewer",
+            "Spatial geometry viewer (POINT, LINESTRING, POLYGON, GEOMETRYCOLLECTION)",
             "Dark and light themes"
           ]
         },
@@ -81,6 +87,11 @@
               "@type": "Question",
               "name": "Does SQLvanta support MySQL 8?",
               "acceptedAnswer": { "@type": "Answer", "text": "Yes. SQLvanta supports MySQL 5.7, 8.0, and 8.4, as well as MariaDB 10.4+. It uses the mysql_client Dart package which supports caching_sha2_password authentication used by MySQL 8." }
+            },
+            {
+              "@type": "Question",
+              "name": "What Phase 2 features does SQLvanta include?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Phase 2 adds Monaco Editor (the VS Code editor via WebView, switchable in Settings), a native MySQL C API driver via dart:ffi for faster query execution, a full-page query history browser with search and favourites, and inline table data editing directly in the results grid." }
             }
           ]
         }
@@ -431,14 +442,14 @@
         <!-- ── Hero ─────────────────────────────────────────────────── -->
         <section class="hero container">
             <div class="hero-content">
-                <div class="phase-badge badge-done" style="margin-bottom:1rem;">Phase 1 — Available Now</div>
+                <div class="phase-badge badge-done" style="margin-bottom:1rem;">Phase 2 — Now Available</div>
                 <h1 class="hero-title">
                     Free Open-Source<br><span class="gradient-text">MySQL Desktop Client</span>
                 </h1>
                 <p class="hero-subtitle">
                     The best free alternative to SQLyog, HeidiSQL &amp; DBeaver.
-                    Smart SQL editor with autocomplete, visual ER diagram designer,
-                    schema explorer, and query builder — native on Windows, macOS &amp; Linux.
+                    Monaco editor, native MySQL C API, visual ER diagram,
+                    smart autocomplete, and query builder — native on Windows, macOS &amp; Linux.
                 </p>
                 <div class="hero-cta">
                     <a href="download.html" class="btn btn-primary">Download Free</a>
@@ -496,7 +507,7 @@
                     <div class="feature-icon">📊</div>
                     <div>
                         <h3>Results Grid</h3>
-                        <p>High-performance data grid via <code>pluto_grid</code> with sortable columns, row cap indicator, and a live info bar showing row count, execution time, and affected rows.</p>
+                        <p>High-performance data grid via <code>pluto_grid</code> with sortable columns, row cap indicator, and a live info bar. Inline editing with smart type-aware editors for DATE, DATETIME, TIME, ENUM, SET, JSON, BLOB, and spatial columns.</p>
                     </div>
                 </div>
 
@@ -548,6 +559,128 @@
                     </div>
                 </div>
 
+                <!-- ── Phase 2 feature cards ── -->
+                <div class="glass-card feature-card-sm" style="border-color:rgba(96,165,250,0.3);">
+                    <div class="feature-icon">⚡</div>
+                    <div>
+                        <div style="font-size:0.65rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#60a5fa;margin-bottom:0.3rem;">Phase 2</div>
+                        <h3>Monaco Editor</h3>
+                        <p>Switch to the VS Code Monaco editor via WebView for richer IntelliSense, multi-cursor editing, and bracket matching. Toggle in Settings — no restart needed.</p>
+                    </div>
+                </div>
+
+                <div class="glass-card feature-card-sm" style="border-color:rgba(96,165,250,0.3);">
+                    <div class="feature-icon">🔧</div>
+                    <div>
+                        <div style="font-size:0.65rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#60a5fa;margin-bottom:0.3rem;">Phase 2</div>
+                        <h3>Native MySQL C API</h3>
+                        <p>Optional <code>dart:ffi</code> driver loads <code>libmysqlclient</code> directly — bypassing the pure-Dart layer for maximum throughput on large result sets. Auto-detected at startup.</p>
+                    </div>
+                </div>
+
+                <div class="glass-card feature-card-sm" style="border-color:rgba(96,165,250,0.3);">
+                    <div class="feature-icon">🕒</div>
+                    <div>
+                        <div style="font-size:0.65rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#60a5fa;margin-bottom:0.3rem;">Phase 2</div>
+                        <h3>History Browser</h3>
+                        <p>Full-page query history with search, error/favourite filters, star queries, copy SQL, delete entries, and one-click re-run directly into the editor.</p>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- ── Data Type Support ──────────────────────────────────────── -->
+        <section id="data-types" class="section container">
+            <div class="section-heading">
+                <h2>Smart Editors for Every <span class="gradient-text">Data Type</span></h2>
+                <p>Click Edit in the results grid and SQLvanta detects each column's MySQL type, replacing the default text input with the right editor automatically.</p>
+            </div>
+
+            <div style="overflow-x:auto;margin-top:1.5rem;">
+                <table style="width:100%;border-collapse:collapse;font-size:0.9rem;">
+                    <thead>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <th style="text-align:left;padding:0.75rem 1rem;color:var(--text-secondary);font-weight:600;">Type group</th>
+                            <th style="text-align:left;padding:0.75rem 1rem;color:var(--text-secondary);font-weight:600;">MySQL types</th>
+                            <th style="text-align:left;padding:0.75rem 1rem;color:var(--text-secondary);font-weight:600;">Smart editor</th>
+                            <th style="text-align:center;padding:0.75rem 1rem;color:var(--text-secondary);font-weight:600;">Editable</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">Date</td>
+                            <td style="padding:0.75rem 1rem;"><code>DATE</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Native date-picker — returns <code>YYYY-MM-DD</code></td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--green);">✓</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">Date &amp; Time</td>
+                            <td style="padding:0.75rem 1rem;"><code>DATETIME</code> · <code>TIMESTAMP</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Date-picker then time-picker — returns <code>YYYY-MM-DD HH:MM:SS</code></td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--green);">✓</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">Time</td>
+                            <td style="padding:0.75rem 1rem;"><code>TIME</code> · <code>TIME(n)</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Time-picker — returns <code>HH:MM:SS</code></td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--green);">✓</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">ENUM</td>
+                            <td style="padding:0.75rem 1rem;"><code>ENUM('a','b',…)</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Radio-list dialog showing all defined enum values plus a NULL option</td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--green);">✓</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">SET</td>
+                            <td style="padding:0.75rem 1rem;"><code>SET('a','b',…)</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Checkbox-list dialog — pick any combination of values; saved as comma-separated string</td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--green);">✓</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">JSON</td>
+                            <td style="padding:0.75rem 1rem;"><code>JSON</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Monospace editor dialog with live JSON validation, pretty-print button, and NULL option</td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--green);">✓</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid var(--glass-border);">
+                            <td style="padding:0.75rem 1rem;font-weight:600;">BLOB</td>
+                            <td style="padding:0.75rem 1rem;"><code>TINYBLOB</code> · <code>BLOB</code> · <code>MEDIUMBLOB</code> · <code>LONGBLOB</code> · <code>BINARY</code> · <code>VARBINARY</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">Hex-dump viewer showing byte count; editing binary inline is not supported</td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--text-secondary);">View only</td>
+                        </tr>
+                        <tr>
+                            <td style="padding:0.75rem 1rem;font-weight:600;">Spatial</td>
+                            <td style="padding:0.75rem 1rem;"><code>POINT</code> · <code>LINESTRING</code> · <code>POLYGON</code> · <code>GEOMETRY</code> · <code>GEOMETRYCOLLECTION</code> · <code>MULTIPOINT</code> · <code>MULTILINESTRING</code> · <code>MULTIPOLYGON</code></td>
+                            <td style="padding:0.75rem 1rem;color:var(--text-secondary);">WKT viewer when the value is text (e.g. from <code>ST_AsText()</code>); raw WKB shown with a hint to use <code>ST_AsText()</code></td>
+                            <td style="padding:0.75rem 1rem;text-align:center;color:var(--text-secondary);">View only</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="margin-top:1.5rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem;">
+                <div class="glass-card" style="padding:1.25rem;">
+                    <div style="font-size:1.25rem;margin-bottom:0.5rem;">🗓️</div>
+                    <h3 style="font-size:1rem;margin-bottom:0.4rem;">Date &amp; Time pickers</h3>
+                    <p style="color:var(--text-secondary);font-size:0.85rem;">Native Flutter date and time dialogs. <code>DATE</code> shows only the calendar; <code>DATETIME</code>/<code>TIMESTAMP</code> chains date then time; <code>TIME</code> shows only the clock picker.</p>
+                </div>
+                <div class="glass-card" style="padding:1.25rem;">
+                    <div style="font-size:1.25rem;margin-bottom:0.5rem;">☑️</div>
+                    <h3 style="font-size:1rem;margin-bottom:0.4rem;">ENUM &amp; SET pickers</h3>
+                    <p style="color:var(--text-secondary);font-size:0.85rem;"><code>ENUM</code> presents a radio-list with the parsed values; <code>SET</code> shows a checkbox list — select any combination and SQLvanta writes the comma-separated result.</p>
+                </div>
+                <div class="glass-card" style="padding:1.25rem;">
+                    <div style="font-size:1.25rem;margin-bottom:0.5rem;">{ }</div>
+                    <h3 style="font-size:1rem;margin-bottom:0.4rem;">JSON editor</h3>
+                    <p style="color:var(--text-secondary);font-size:0.85rem;">Full-screen monospace editor with live parse validation. The Format button re-indents the JSON with 2-space indent. Apply is disabled while the JSON is invalid.</p>
+                </div>
+                <div class="glass-card" style="padding:1.25rem;">
+                    <div style="font-size:1.25rem;margin-bottom:0.5rem;">📍</div>
+                    <h3 style="font-size:1rem;margin-bottom:0.4rem;">Spatial viewer</h3>
+                    <p style="color:var(--text-secondary);font-size:0.85rem;">Clicking a spatial cell opens a viewer that auto-detects the geometry type badge (<code>POINT</code>, <code>POLYGON</code>, etc.). WKT text is shown selectable; raw WKB shows a <code>ST_AsText()</code> hint.</p>
+                </div>
             </div>
         </section>
 
@@ -600,6 +733,7 @@
                 <div class="shortcut-row"><span>Select suggestion</span> <kbd>Tab</kbd> or <kbd>↵</kbd></div>
                 <div class="shortcut-row"><span>Navigate suggestions</span> <kbd>↑</kbd> <kbd>↓</kbd></div>
                 <div class="shortcut-row"><span>Close tab</span>         <kbd>Ctrl + W</kbd></div>
+                <div class="shortcut-row"><span>Query History drawer</span> <kbd>Ctrl + H</kbd></div>
                 <div class="shortcut-row"><span>Switch theme</span>      Settings → Theme</div>
                 <div class="shortcut-row"><span>Settings</span>          Menu → Settings</div>
             </div>
@@ -669,7 +803,8 @@
                 <div class="stack-chip"><span class="concern">Data Grid</span><span class="package">pluto_grid ^8.1</span></div>
                 <div class="stack-chip"><span class="concern">Split Panels</span><span class="package">split_view ^3.2</span></div>
                 <div class="stack-chip"><span class="concern">Fonts</span><span class="package">google_fonts ^6</span></div>
-                <div class="stack-chip"><span class="concern">Splash Shimmer</span><span class="package">shimmer ^3.0</span></div>
+                <div class="stack-chip" style="border-color:rgba(96,165,250,0.3);"><span class="concern" style="color:#60a5fa;">Monaco Editor ✦ P2</span><span class="package">webview_flutter ^4.10</span></div>
+                <div class="stack-chip" style="border-color:rgba(96,165,250,0.3);"><span class="concern" style="color:#60a5fa;">Native C API ✦ P2</span><span class="package">dart:ffi + ffi ^2.1</span></div>
             </div>
         </section>
 
@@ -703,8 +838,8 @@
                     </div>
 
                     <div class="timeline-item">
-                        <div class="timeline-dot next"></div>
-                        <span class="phase-badge badge-next">Phase 2 — Next</span>
+                        <div class="timeline-dot done"></div>
+                        <span class="phase-badge badge-done">Phase 2 — Complete</span>
                         <h3>Power Features</h3>
                         <ul>
                             <li>Native MySQL C API via FFI</li>
@@ -715,8 +850,8 @@
                     </div>
 
                     <div class="timeline-item">
-                        <div class="timeline-dot later"></div>
-                        <span class="phase-badge badge-later">Phase 3</span>
+                        <div class="timeline-dot next"></div>
+                        <span class="phase-badge badge-next">Phase 3 — Next</span>
                         <h3>Schema Tools</h3>
                         <ul>
                             <li>Schema alteration wizard</li>
@@ -1018,6 +1153,15 @@
                     </summary>
                     <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
                         Yes. SQLvanta supports MySQL 5.7, 8.0, and 8.4 including <code>caching_sha2_password</code> authentication used by MySQL 8+. MariaDB 10.4 and later is also fully supported.
+                    </p>
+                </details>
+
+                <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
+                    <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
+                        What are the Phase 2 power features? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
+                    </summary>
+                    <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
+                        Phase 2 ships four major upgrades: <strong style="color:var(--text-primary);">Monaco Editor</strong> — the same editor powering VS Code, switchable in Settings; <strong style="color:var(--text-primary);">Native MySQL C API</strong> — an optional <code>dart:ffi</code> driver that loads <code>libmysqlclient</code> directly for maximum throughput; <strong style="color:var(--text-primary);">Inline Table Editing</strong> — click Edit in the results grid, modify cells, and save — SQLvanta generates the UPDATE statements; and a <strong style="color:var(--text-primary);">Query History Browser</strong> — a full-page searchable history with star, delete, copy, and re-run.
                     </p>
                 </details>
 

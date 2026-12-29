@@ -7,7 +7,17 @@ class AppPreferences {
   final String nullDisplayText;
   final double sidebarWidth;
 
-  // Window state
+  // ── Phase 2 options ───────────────────────────────────────────────────────
+
+  /// Use Monaco editor (WebView) instead of flutter_code_editor.
+  final bool useMonacoEditor;
+
+  /// Use native MySQL C API via dart:ffi instead of the pure-Dart mysql_client.
+  /// Requires libmysql installed and detectable on the system.
+  final bool useFfiDriver;
+
+  // ── Window state ──────────────────────────────────────────────────────────
+
   final double? windowWidth;
   final double? windowHeight;
   final double? windowX;
@@ -21,6 +31,8 @@ class AppPreferences {
     this.resultMaxRows = 1000,
     this.nullDisplayText = 'NULL',
     this.sidebarWidth = 260,
+    this.useMonacoEditor = false,
+    this.useFfiDriver = false,
     this.windowWidth,
     this.windowHeight,
     this.windowX,
@@ -35,6 +47,8 @@ class AppPreferences {
     int? resultMaxRows,
     String? nullDisplayText,
     double? sidebarWidth,
+    bool? useMonacoEditor,
+    bool? useFfiDriver,
     double? windowWidth,
     double? windowHeight,
     double? windowX,
@@ -48,6 +62,8 @@ class AppPreferences {
       resultMaxRows: resultMaxRows ?? this.resultMaxRows,
       nullDisplayText: nullDisplayText ?? this.nullDisplayText,
       sidebarWidth: sidebarWidth ?? this.sidebarWidth,
+      useMonacoEditor: useMonacoEditor ?? this.useMonacoEditor,
+      useFfiDriver: useFfiDriver ?? this.useFfiDriver,
       windowWidth: windowWidth ?? this.windowWidth,
       windowHeight: windowHeight ?? this.windowHeight,
       windowX: windowX ?? this.windowX,

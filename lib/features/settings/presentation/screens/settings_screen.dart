@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/services/update_service.dart';
 import '../providers/preferences_provider.dart';
 import '../providers/update_provider.dart';
+import '../widgets/phase2_settings_section.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -145,6 +146,11 @@ class SettingsScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 24),
 
+                // ── Phase 2 ───────────────────────────────────────────────
+                _SectionHeader('Phase 2 — Power Features'),
+                const Phase2SettingsSection(),
+                const SizedBox(height: 24),
+
                 // ── Updates ───────────────────────────────────────────────
                 _SectionHeader('Updates'),
                 const _UpdateSection(),
@@ -173,7 +179,7 @@ class _UpdateSection extends ConsumerWidget {
         Row(
           children: [
             Text(
-              'Current version: v${ref.watch(appVersionProvider).valueOrNull ?? '…'}',
+              'Current version: v${ref.watch(appVersionProvider).value ?? '…'}',
               style: const TextStyle(fontSize: 13),
             ),
             const Spacer(),

@@ -1,14 +1,16 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../mysql/mysql_query_executor.dart';
 import '../../../query_editor/presentation/providers/query_editor_providers.dart';
 import '../../../workspace/presentation/providers/workspace_provider.dart';
 
+part 'explain_provider.g.dart';
+
 /// Per-tab EXPLAIN execution state.
-/// Uses StateNotifier (no code-gen needed — keep it out of the .g.dart pipeline).
-class ExplainNotifier extends StateNotifier<AsyncValue<QueryResult?>> {
-  final Ref _ref;
-  ExplainNotifier(this._ref) : super(const AsyncValue.data(null));
+@riverpod
+class ExplainExecution extends _$ExplainExecution {
+  @override
+  AsyncValue<QueryResult?> build(String tabId) => const AsyncValue.data(null);
 
   Future<void> execute({
     required String sql,
@@ -17,7 +19,7 @@ class ExplainNotifier extends StateNotifier<AsyncValue<QueryResult?>> {
   }) async {
     state = const AsyncValue.loading();
     try {
-      final session = _ref.read(workspaceProvider)[sessionId];
+      final session = ref.read(workspaceProvider)[sessionId];
       if (session == null) {
         state = AsyncValue.error('Session not found', StackTrace.current);
         return;
@@ -29,7 +31,7 @@ class ExplainNotifier extends StateNotifier<AsyncValue<QueryResult?>> {
               ? trimmed
               : 'EXPLAIN $trimmed';
 
-      final result = await _ref
+      final result = await ref
           .read(queryExecutorProvider)
           .execute(session.mysqlConnection, explainSql, database: database);
       state = AsyncValue.data(result);
@@ -40,8 +42,3 @@ class ExplainNotifier extends StateNotifier<AsyncValue<QueryResult?>> {
 
   void clear() => state = const AsyncValue.data(null);
 }
-
-final explainExecutionProvider = StateNotifierProvider.family
-    .autoDispose<ExplainNotifier, AsyncValue<QueryResult?>, String>(
-      (ref, tabId) => ExplainNotifier(ref),
-    );

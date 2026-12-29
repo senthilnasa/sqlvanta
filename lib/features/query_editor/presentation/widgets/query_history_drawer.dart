@@ -1,36 +1,70 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../domain/entities/query_history_entry.dart';
 import '../providers/query_editor_providers.dart';
 
 class QueryHistoryDrawer extends ConsumerWidget {
   final String connectionId;
+  final String tabId;
   final void Function(String sql) onSelectQuery;
 
   const QueryHistoryDrawer({
     super.key,
     required this.connectionId,
+    required this.tabId,
     required this.onSelectQuery,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ds = ref.watch(queryHistoryDatasourceProvider);
+    final cs = Theme.of(context).colorScheme;
 
     return Drawer(
       child: Column(
         children: [
+          // ── Header ──────────────────────────────────────────────────────
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+            color: cs.surfaceContainerHighest,
             width: double.infinity,
-            child: const Text(
-              'Query History',
-              style: TextStyle(fontWeight: FontWeight.w600),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Query History',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Tooltip(
+                  message: 'Open full history browser',
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.open_in_full, size: 14),
+                    label: const Text('All', style: TextStyle(fontSize: 12)),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).pop(); // close drawer
+                      context.push(
+                        '/history/$connectionId?tabId=$tabId',
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
           const Divider(height: 1),
+
+          // ── List ────────────────────────────────────────────────────────
           Expanded(
             child: FutureBuilder<List<QueryHistoryEntry>>(
               future: ds.getRecent(connectionId: connectionId),
@@ -49,8 +83,7 @@ class QueryHistoryDrawer extends ConsumerWidget {
                 }
                 return ListView.separated(
                   itemCount: entries.length,
-                  separatorBuilder:
-                      (context, index) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (ctx, i) {
                     final e = entries[i];
                     return ListTile(
@@ -60,10 +93,9 @@ class QueryHistoryDrawer extends ConsumerWidget {
                             ? Icons.error_outline
                             : Icons.check_circle_outline,
                         size: 16,
-                        color:
-                            e.hadError
-                                ? Colors.red.shade400
-                                : Colors.green.shade400,
+                        color: e.hadError
+                            ? Colors.red.shade400
+                            : Colors.green.shade400,
                       ),
                       title: Text(
                         e.sqlText.replaceAll('\n', ' '),
@@ -93,7 +125,6 @@ class QueryHistoryDrawer extends ConsumerWidget {
     );
   }
 
-  String _formatDate(DateTime dt) {
-    return '${dt.month}/${dt.day} ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}';
-  }
+  String _formatDate(DateTime dt) =>
+      '${dt.month}/${dt.day} ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}';
 }

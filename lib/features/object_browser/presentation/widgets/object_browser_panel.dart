@@ -68,7 +68,7 @@ class _ObjectBrowserPanelState extends ConsumerState<ObjectBrowserPanel> {
               final notifier = ref.read(
                 tableDataTabSignalProvider(widget.session.sessionId).notifier,
               );
-              notifier.state = notifier.state + 1;
+              notifier.increment();
             },
           ),
         ),
