@@ -41,6 +41,7 @@ foreach ($key in $values.Keys) {
 
 Add-Type -AssemblyName System.Drawing
 $icon = [Drawing.Image]::FromFile("$root\packaging\icon.png")
+$small = [Drawing.Image]::FromFile("$root\packaging\icon-small.png")
 $sizes = [ordered]@{ "StoreLogo" = 50; "Square44x44Logo" = 44; "Square150x150Logo" = 150 }
 foreach ($n in 16, 24, 32, 48, 256) {
   $sizes["Square44x44Logo.targetsize-$n"] = $n
@@ -52,12 +53,15 @@ foreach ($file in $sizes.Keys) {
   $canvas = [Drawing.Graphics]::FromImage($image)
   $canvas.InterpolationMode = "HighQualityBicubic"
   $canvas.PixelOffsetMode = "HighQuality"
-  $canvas.DrawImage($icon, 0, 0, $n, $n)
+  # Up to 32 pixels a simpler drawing.
+  $from = if ($n -le 32) { $small } else { $icon }
+  $canvas.DrawImage($from, 0, 0, $n, $n)
   $canvas.Dispose()
   $image.Save("$Layout\Assets\$file.png", [Drawing.Imaging.ImageFormat]::Png)
   $image.Dispose()
 }
 $icon.Dispose()
+$small.Dispose()
 
 $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
 $tools = Get-ChildItem "$kit\10.*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1

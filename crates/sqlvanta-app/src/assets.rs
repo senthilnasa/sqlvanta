@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn icon_decodes() {
         let (w, h, rgba) = super::decode_png(super::ICON_PNG).expect("decodes");
-        assert_eq!((w, h), (500, 500));
-        assert_eq!(rgba.len(), 500 * 500 * 4);
+        assert_eq!((w, h), (256, 256));
+        assert_eq!(rgba.len(), 256 * 256 * 4);
     }
 }
