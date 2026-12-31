@@ -3019,7 +3019,6 @@
  "{name} exists already": "{name} existe déjà",
  "{name} is a member of": "{name} est membre de",
  "{name} is a read-only connection": "{name} est une connexion en lecture seule",
- "{name} is already connected": "{name} est déjà connecté",
  "{name} is granted to": "{name} est accordé à",
  "{name} no longer exists in {db}": "{name} n'existe plus dans {db}",
  "{name} now belongs to {login}": "{name} appartient désormais à {login}",

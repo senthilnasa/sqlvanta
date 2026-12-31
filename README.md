@@ -39,7 +39,7 @@ starts in well under a second.
 ## Features
 
 **Connections**
-- MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Oracle needs the free [Oracle Instant Client](#oracle).
+- MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once, and the same server more than once, each time in a tab of its own. Oracle needs the free [Oracle Instant Client](#oracle).
 - TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file.
 - SSH tunnels with a password, a private key or an SSH agent, through any number of jump hosts, with host keys you confirm on first use. Servers can be imported from `~/.ssh/config`.
 - [HTTP tunnel](#http-tunnel) for a database whose port is closed, as on shared web hosting: a PHP script you upload to your web server passes the connection on.

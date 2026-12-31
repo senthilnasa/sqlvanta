@@ -387,7 +387,8 @@ pub struct SqlVantaApp {
     env_passwords: HashMap<Uuid, Zeroizing<String>>,
     history: History,
     servers: HashMap<Uuid, ServerHandle>,
-    connecting: Vec<(String, ConnectTask)>,
+    /// Name, task and connection id.
+    connecting: Vec<(String, ConnectTask, Uuid)>,
     spaces: Vec<Workspace>,
     cur: usize,
     manager: ConnectionManager,
@@ -502,6 +503,33 @@ impl SqlVantaApp {
         }
     }
 
+    fn vault_secret(&self, key: &str) -> Option<Zeroizing<String>> {
+        self.vault.as_ref().and_then(|v| v.get(key).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
+    }
+
+    /// The password known for a connection, or for the saved one it is a copy
+    /// of, from the environment or the vault.
+    fn stored_password(&self, id: Uuid) -> Option<Zeroizing<String>> {
+        let origin = self.session.origin(id);
+        let env = self.env_passwords.get(&id).or_else(|| self.env_passwords.get(&origin)).cloned();
+        env.or_else(|| self.vault_secret(&origin.to_string()))
+    }
+
+    fn stored_ssh_secret(&self, p: &ConnectionProfile) -> Option<Zeroizing<String>> {
+        self.vault_secret(&format!("{}{}", self.session.origin(p.id), p.tunnel_suffix()))
+    }
+
+    /// The settings of `p` for one more connection, named "name (2)" and so
+    /// on. It is not added to the saved connections.
+    fn copy_of(&mut self, p: ConnectionProfile) -> ConnectionProfile {
+        let taken: HashSet<&str> =
+            self.servers.values().map(|s| s.name.as_str()).chain(self.connecting.iter().map(|c| c.0.as_str())).collect();
+        let name = numbered_name(&p.name, &taken);
+        let copy = ConnectionProfile { id: Uuid::new_v4(), name, ephemeral: true, ..p };
+        self.session.clone_of.insert(copy.id, self.session.origin(p.id));
+        copy
+    }
+
     fn connect(
         &mut self,
         ctx: &egui::Context,
@@ -509,18 +537,15 @@ impl SqlVantaApp {
         password: Option<Zeroizing<String>>,
         ssh: Option<Zeroizing<String>>,
     ) {
-        if self.servers.contains_key(&profile.id) || self.connecting.iter().any(|c| c.0 == profile.name) {
-            self.toasts.info(tr!("{name} is already connected", name = profile.name));
+        // Also catches a double click on Connect.
+        if self.connecting.iter().any(|c| c.2 == profile.id) {
+            self.toasts.info(tr!("Connecting to {name}…", name = profile.name));
             return;
         }
-        // Resolve secrets from the vault or environment when not supplied.
-        let password = password.or_else(|| self.env_passwords.get(&profile.id).cloned()).or_else(|| {
-            self.vault.as_ref().and_then(|v| v.get(&profile.id.to_string()).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
-        });
-        let ssh = ssh.or_else(|| {
-            let key = format!("{}{}", profile.id, profile.tunnel_suffix());
-            self.vault.as_ref().and_then(|v| v.get(&key).ok().flatten()).map(|s| Zeroizing::new(s.to_string()))
-        });
+        let password = password.or_else(|| self.stored_password(profile.id));
+        let ssh = ssh.or_else(|| self.stored_ssh_secret(&profile));
+        // The same server once more: a connection of its own, in its own tab.
+        let profile = if self.servers.contains_key(&profile.id) { self.copy_of(profile) } else { profile };
         let mut profile = profile;
         let origin = self.session.origin(profile.id);
         profile.load_jump_secrets(origin, |k| self.vault.as_ref().and_then(|v| v.get(k).ok().flatten()));
@@ -528,7 +553,7 @@ impl SqlVantaApp {
             self.pw_prompt.profile = Some(profile);
             return;
         }
-        let name = profile.name.clone();
+        let (id, name) = (profile.id, profile.name.clone());
         self.connecting.push((
             name,
             runtime::spawn(ctx, async move {
@@ -538,6 +563,7 @@ impl SqlVantaApp {
                         .map_err(|e| e.to_string())?;
                 Ok((profile, s))
             }),
+            id,
         ));
     }
 
@@ -914,17 +940,11 @@ impl SqlVantaApp {
             return;
         };
         let old = s.session.profile().clone();
-        let secret = |k: String| self.vault.as_ref().and_then(|v| v.get(&k).ok().flatten()).map(|s| Zeroizing::new(s.to_string()));
-        let pw = self.env_passwords.get(&old.id).cloned().or_else(|| secret(old.id.to_string()));
-        let pw = pw.or_else(|| self.manager.team_password(self.session.origin(old.id)));
-        let ssh = secret(format!("{}{}", old.id, old.tunnel_suffix()));
-        let base = old.name.split(" (").next().unwrap_or(&old.name).to_string();
-        let name = (2..).map(|n| format!("{base} ({n})")).find(|n| !self.servers.values().any(|s| s.name == *n)).unwrap_or(base);
-        let p = ConnectionProfile { id: Uuid::new_v4(), name, ephemeral: true, save_password: pw.is_some() && old.save_password, ..old };
-        if let Some(pw) = &pw {
-            self.env_passwords.insert(p.id, pw.clone());
-        }
-        self.session.clone_of.insert(p.id, self.session.origin(old.id));
+        let pw = self.stored_password(old.id).or_else(|| self.manager.team_password(self.session.origin(old.id)));
+        let ssh = self.stored_ssh_secret(&old);
+        let mut p = self.copy_of(old);
+        // Asks for the password when it is not known.
+        p.save_password &= pw.is_some();
         self.connect(ctx, p, pw, ssh);
     }
 
@@ -2521,9 +2541,30 @@ impl eframe::App for SqlVantaApp {
     }
 }
 
+/// `name` with the first free number behind it: "shop (2)", then "shop (3)".
+fn numbered_name(name: &str, taken: &HashSet<&str>) -> String {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let base = match name.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+        Some((base, n)) if number(n) => base,
+        _ => name,
+    };
+    (2..).map(|n| format!("{base} ({n})")).find(|n| !taken.contains(n.as_str())).expect("some number is free")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn further_connections_to_a_server_are_numbered() {
+        let name = |name: &str, taken: &[&str]| numbered_name(name, &taken.iter().copied().collect());
+        assert_eq!(name("shop", &["shop"]), "shop (2)");
+        assert_eq!(name("shop", &["shop", "shop (2)"]), "shop (3)");
+        assert_eq!(name("shop (2)", &["shop", "shop (2)"]), "shop (3)");
+        // The first was closed.
+        assert_eq!(name("shop (3)", &["shop (3)"]), "shop (2)");
+        assert_eq!(name("shop (live)", &["shop (live)"]), "shop (live) (2)");
+    }
 
     #[test]
     fn shortcuts_are_unique_and_named() {
