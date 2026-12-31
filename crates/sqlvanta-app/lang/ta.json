@@ -3019,7 +3019,6 @@
  "{name} exists already": "{name} ஏற்கெனவே உள்ளது",
  "{name} is a member of": "{name} இவற்றின் உறுப்பினர்",
  "{name} is a read-only connection": "{name} படிக்க மட்டுமான இணைப்பு",
- "{name} is already connected": "{name} ஏற்கெனவே இணைந்துள்ளது",
  "{name} is granted to": "{name} இவர்களுக்கு வழங்கப்பட்டுள்ளது",
  "{name} no longer exists in {db}": "{db} இல் {name} இனி இல்லை",
  "{name} now belongs to {login}": "{name} இப்போது {login} க்குச் சொந்தம்",
