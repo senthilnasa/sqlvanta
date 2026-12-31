@@ -519,7 +519,13 @@ pub fn keyboard(
     o: &GridOptions,
 ) -> Option<(usize, usize, Local)> {
     // Not while typing elsewhere or under a dialog.
-    if ui.memory(|m| m.focused().is_some() || !m.allows_interaction(ui.layer_id())) || state.busy() || !ui.is_enabled() {
+    if ui.memory(|m| m.focused().is_some() || !m.allows_interaction(ui.layer_id())) || !ui.is_enabled() {
+        return None;
+    }
+    if state.selected.is_some() {
+        super::want_tab(ui.ctx());
+    }
+    if state.busy() {
         return None;
     }
     let rows = Rows::new(rs, state, edits);
@@ -572,6 +578,12 @@ pub fn keyboard(
                 nc = if end { cols.len() as isize - 1 } else { 0 };
             }
         }
+    }
+    // Tab walks on to the next row, as it does while editing.
+    if let Some(m) = pressed(Key::Tab).filter(|m| !m.command && !m.ctrl && !m.alt) {
+        let at = vis * cols.len() + col;
+        let to = if m.shift { at.saturating_sub(1) } else { (at + 1).min((rows.total * cols.len()).saturating_sub(1)) };
+        (nv, nc) = ((to / cols.len()) as isize, (to % cols.len()) as isize);
     }
     let (nv, nc) = (nv.clamp(0, last.max(0)) as usize, nc.clamp(0, cols.len() as isize - 1) as usize);
     if (nv, nc) != (vis, col) && rows.total > 0 {
@@ -1145,9 +1157,14 @@ pub fn result_grid(
                                     e.first = false;
                                 } else if ui.input(|i| i.key_pressed(Key::Escape)) {
                                     commit = Some((false, 0));
-                                } else if te.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                                } else {
                                     let tab = ui.input(|i| i.key_pressed(Key::Tab).then_some(if i.modifiers.shift { -1 } else { 1 }));
-                                    commit = Some((true, tab.unwrap_or(0)));
+                                    if tab.is_some() || te.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                                        te.surrender_focus();
+                                        commit = Some((true, tab.unwrap_or(0)));
+                                    } else {
+                                        super::want_tab(ui.ctx());
+                                    }
                                 }
                                 return;
                             }
@@ -1533,6 +1550,52 @@ mod tests {
             rows: vec![vec![Cell::Int(1), Cell::Text("a".into()), Cell::Null]],
             truncated: false,
             total_rows: 1,
+        }
+    }
+
+    fn options() -> GridOptions<'static> {
+        GridOptions { editable: &[], font_size: 14.0, server_sort: None, filtered: false, table: None, session: None, width_keys: &[] }
+    }
+
+    /// Tab and the arrow keys walk the cells and never end up in the menu.
+    #[test]
+    fn arrows_stay_in_the_grid() {
+        let ctx = egui::Context::default();
+        let mut rs = rs();
+        rs.rows = (1..=3).map(|n| vec![Cell::Int(n), Cell::Text("a".into()), Cell::Null]).collect();
+        let (mut state, mut edits, opts) = (GridState::default(), GridEdits::default(), options());
+        let mut frame = |state: &mut GridState, key: Option<Key>| {
+            let events =
+                key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+            let input = egui::RawInput { events: events.into_iter().collect(), screen_rect: Some(rect), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::widgets::keep_tab(ui.ctx());
+                let _ = ui.button("File");
+                result_grid(ui, egui::Id::unique("grid-under-test"), &rs, state, &mut edits, &opts);
+                let _ = ui.button("Below");
+            });
+            out.textures_delta.clear();
+            assert_eq!(ctx.memory(|m| m.focused()), None, "{key:?} moved the focus");
+        };
+        frame(&mut state, None);
+        state.select_cell(0, 0);
+        frame(&mut state, None);
+        for (key, cell) in [
+            (Key::ArrowDown, (1, 0)),
+            (Key::ArrowDown, (2, 0)),
+            (Key::ArrowRight, (2, 1)),
+            (Key::ArrowUp, (1, 1)),
+            (Key::ArrowUp, (0, 1)),
+            (Key::ArrowUp, (0, 1)),
+            (Key::ArrowLeft, (0, 0)),
+            (Key::Tab, (0, 1)),
+            (Key::Tab, (0, 2)),
+            (Key::Tab, (1, 0)),
+            (Key::ArrowDown, (2, 0)),
+        ] {
+            frame(&mut state, Some(key));
+            assert_eq!(state.selected, Some(cell), "after {key:?}");
         }
     }
 

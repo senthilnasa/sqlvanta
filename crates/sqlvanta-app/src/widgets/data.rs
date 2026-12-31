@@ -75,6 +75,15 @@ pub struct DataView {
     form_edit: Option<(usize, usize, String)>,
     form_focus: Option<usize>,
     last_row: Option<usize>,
+    /// A row with changes was left and waits to be saved.
+    due: bool,
+    /// What the running save writes.
+    sent: Option<GridEdits>,
+    /// No editing until the rows are fetched again: the running save moves
+    /// rows, or changes what identifies them.
+    frozen: bool,
+    /// Saved rows are shown as typed; the server's version is to be fetched.
+    pub stale: bool,
     /// Choices and picture of the chart view.
     chart: ChartView,
 }
@@ -131,6 +140,59 @@ pub struct DataOpts<'a> {
 impl DataView {
     pub fn dirty(&self) -> bool {
         !self.edits.is_empty()
+    }
+
+    /// Nothing is typed or pending that new rows would throw away.
+    pub fn idle(&self) -> bool {
+        !self.dirty() && !self.grid.busy() && self.form_edit.is_none()
+    }
+
+    /// The pending edits are being written. `keyed`: rows are found by key.
+    pub fn saving(&mut self, keyed: bool) {
+        let e = &self.edits;
+        let plain = e.deleted.is_empty() && e.new_rows.is_empty() && !e.changed.values().any(|v| matches!(v, Cell::Expr(_)));
+        self.frozen = !(keyed && plain);
+        self.sent = Some(e.clone());
+    }
+
+    /// The save went through: show it in the rows and keep what was typed
+    /// since. False when only fetching the rows again can show it.
+    pub fn saved(&mut self, rs: &mut ResultSet) -> bool {
+        let sent = self.sent.take().unwrap_or_default();
+        self.stale = true;
+        if self.frozen {
+            return false;
+        }
+        for (at, value) in sent.changed {
+            let Some(cell) = rs.rows.get_mut(at.0).and_then(|r| r.get_mut(at.1)) else { continue };
+            let before = std::mem::replace(cell, value);
+            match self.edits.changed.get(&at) {
+                Some(now) if now == cell => drop(self.edits.changed.remove(&at)),
+                Some(_) => {}
+                // Set back to the old value in the meantime.
+                None => drop(self.edits.changed.insert(at, before)),
+            }
+        }
+        true
+    }
+
+    /// Saving or fetching failed: the edits stay as they are.
+    pub fn save_failed(&mut self) {
+        (self.sent, self.frozen, self.stale) = (None, false, false);
+    }
+
+    /// Save after a row with changes was left, unless another one is being
+    /// filled in; then once that one is left too.
+    fn save_due(&mut self, row: Option<usize>, rows: usize, auto: bool, busy: bool) -> bool {
+        if self.last_row.is_some_and(|left| Some(left) != row && self.edits.touches(left, rows)) {
+            self.due = true;
+        }
+        self.last_row = row;
+        self.due &= auto && self.dirty();
+        let open = row.is_some_and(|r| r >= rows || self.edits.touches(r, rows));
+        let now = self.due && !open && !busy && !self.grid.busy() && self.form_edit.is_none();
+        self.due &= !now;
+        now
     }
 
     /// Forget edits after new data arrived; keep the cursor, mode and view.
@@ -202,7 +264,7 @@ impl DataView {
         let editable: Vec<bool> = (0..rs.columns.len())
             .map(|c| {
                 let generated = meta.as_ref().zip(names[c].as_deref()).and_then(|(m, n)| m.column(n)).is_some_and(|k| k.generated);
-                o.editable.get(c).copied().unwrap_or(false) && !generated
+                o.editable.get(c).copied().unwrap_or(false) && !generated && !self.frozen
             })
             .collect();
         let width_keys: Vec<String> = match (&self.session, &self.target) {
@@ -285,14 +347,9 @@ impl DataView {
 
         // Save on leaving a row that has changes.
         let row = self.grid.selected.map(|s| s.0);
-        // An untouched new row would be saved along with it, so wait.
-        let blank = row.is_some_and(|r| r >= rs.rows.len() && !self.edits.touches(r, rs.rows.len()));
-        if let Some(left) = self.last_row.filter(|l| Some(*l) != row) {
-            if prefs::get(|p| p.auto_save) && self.edits.touches(left, rs.rows.len()) && !blank && !o.busy && !self.grid.busy() {
-                acts.push(DataAct::Save);
-            }
+        if self.save_due(row, rs.rows.len(), prefs::get(|p| p.auto_save), o.busy) {
+            acts.push(DataAct::Save);
         }
-        self.last_row = row;
         acts
     }
 
@@ -750,9 +807,9 @@ impl DataView {
                     to = Some(vis.saturating_sub(1));
                 } else if k(Modifiers::NONE, Key::PageDown) || k(Modifiers::NONE, Key::ArrowRight) {
                     to = Some((vis + 1).min(rows.total - 1));
-                } else if k(Modifiers::NONE, Key::ArrowUp) {
+                } else if k(Modifiers::SHIFT, Key::Tab) || k(Modifiers::NONE, Key::ArrowUp) {
                     go = Some(field.saturating_sub(1));
-                } else if k(Modifiers::NONE, Key::ArrowDown) {
+                } else if k(Modifiers::NONE, Key::Tab) || k(Modifiers::NONE, Key::ArrowDown) {
                     go = Some((field + 1).min(shown.len() - 1));
                 } else if k(Modifiers::NONE, Key::Home) {
                     go = Some(0);
@@ -1156,6 +1213,57 @@ mod tests {
             truncated: false,
             total_rows: 2,
         }
+    }
+
+    /// Leaving a changed row saves it once, and never while the next row is
+    /// being filled in or another save runs.
+    #[test]
+    fn leaving_a_row_saves_it() {
+        let text = |s: &str| Cell::Text(s.into());
+        let mut v = DataView::default();
+        assert!(!v.save_due(Some(0), 2, true, false));
+        v.edits.changed.insert((0, 1), text("x"));
+        assert!(!v.save_due(Some(0), 2, true, false), "still in the row");
+        assert!(!v.save_due(Some(1), 2, true, true), "a save is running");
+        v.edits.changed.insert((1, 1), text("y"));
+        assert!(!v.save_due(Some(1), 2, true, false), "the next row is being changed");
+        assert!(v.save_due(None, 2, true, false), "both rows left");
+        assert!(!v.save_due(None, 2, true, false), "only once");
+
+        let mut off = DataView::default();
+        off.edits.changed.insert((0, 1), text("x"));
+        off.save_due(Some(0), 2, false, false);
+        assert!(!off.save_due(Some(1), 2, false, false), "switched off");
+    }
+
+    /// What is typed while a save runs is neither lost nor saved twice.
+    #[test]
+    fn typing_during_a_save_is_kept() {
+        let text = |s: &str| Cell::Text(s.into());
+        let (mut v, mut rs) = (DataView::default(), rs());
+        v.edits.changed.insert((0, 1), text("sent"));
+        v.saving(true);
+        v.edits.changed.insert((1, 1), text("later"));
+        assert!(v.saved(&mut rs));
+        assert_eq!(rs.rows[0][1], text("sent"));
+        assert_eq!(v.edits.changed, [((1, 1), text("later"))].into());
+        assert!(v.stale && !v.idle());
+
+        // Undone while it was being saved: the old value is an edit again.
+        let mut v = DataView::default();
+        v.edits.changed.insert((0, 1), text("other"));
+        v.saving(true);
+        v.edits.clear();
+        v.saved(&mut rs);
+        assert_eq!(v.edits.changed, [((0, 1), text("sent"))].into());
+
+        // Rows without a key or new rows: nothing may be typed until reloaded.
+        let mut v = DataView::default();
+        v.edits.new_rows.push(vec![None, Some(text("n"))]);
+        v.saving(true);
+        assert!(v.frozen && !v.saved(&mut rs));
+        v.reset();
+        assert!(!v.frozen && !v.stale);
     }
 
     #[test]

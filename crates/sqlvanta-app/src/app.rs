@@ -402,6 +402,7 @@ pub struct SqlVantaApp {
     panes: Panes,
     last_activity: Instant,
     applied_theme: Option<(Theme, u32)>,
+    app_icon: crate::app_icon::AppIcon,
     show_shortcuts: bool,
     show_about: bool,
     allow_quit: bool,
@@ -488,6 +489,7 @@ impl SqlVantaApp {
             panes: Panes::default(),
             last_activity: Instant::now(),
             applied_theme: None,
+            app_icon: Default::default(),
             show_shortcuts: false,
             show_about: false,
             allow_quit: false,
@@ -1881,7 +1883,7 @@ impl SqlVantaApp {
     fn start_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, out: &mut Vec<Do>) {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.14).max(12.0));
-            if let Some(logo) = crate::assets::logo_texture(ui.ctx()) {
+            if let Some(logo) = crate::assets::logo_texture(ui.ctx(), ui.visuals().dark_mode) {
                 ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(84.0, 84.0)));
             }
             ui.label(RichText::new("SQLvanta").size(28.0).strong().color(theme::ACCENT));
@@ -2304,6 +2306,8 @@ impl eframe::App for SqlVantaApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        crate::widgets::keep_tab(&ctx);
+        self.app_icon.update(&ctx);
         if let Some(d) = self.devshot.as_mut().filter(|_| self.script.is_none()) {
             d.frame(&ctx);
         }
