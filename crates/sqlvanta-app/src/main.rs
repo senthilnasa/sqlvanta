@@ -6,6 +6,7 @@
 mod i18n;
 
 mod app;
+mod app_icon;
 mod assets;
 mod assistant_prefs;
 mod conn_auth;
@@ -111,7 +112,9 @@ fn main() -> eframe::Result {
             .with_app_id("sqlvanta")
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([900.0, 560.0])
-            .with_icon(assets::window_icon().unwrap_or_default()),
+            // Changed with the mode of the system later. On macOS the icon of
+            // the app bundle does that, unless one is set here.
+            .with_icon(if cfg!(target_os = "macos") { None } else { assets::window_icon(false) }.unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native("SQLvanta", options, Box::new(move |cc| Ok(Box::new(app::SqlVantaApp::new(cc, data_dir, files)))))
