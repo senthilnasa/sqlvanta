@@ -138,13 +138,6 @@ jobs:
       # Releases are signed by SignPath once the project has an account there:
       # the variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN.
       SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
-      # Mac releases, and builds started by hand, are signed and
-      # notarized once these exist: the variables
-      # APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER, and the secrets
-      # APPLE_CERTIFICATE_P12, APPLE_CERTIFICATE_PASSWORD and APPLE_NOTARY_KEY.
-      SIGN_MAC: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && vars.APPLE_NOTARY_KEY_ID != '' }}
-      APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER }}
     strategy:
       fail-fast: false
       matrix:
@@ -205,17 +198,8 @@ jobs:
           $dir = "target/${{ matrix.target }}/release"
           Compress-Archive -Path "$dir/sqlvanta.exe","$dir/sqlvanta-cli.exe","README.md","LICENSE" `
             -DestinationPath "sqlvanta-${{ matrix.name }}.zip"
-      - name: Sign the programs (macOS)
-        if: runner.os == 'macOS' && env.SIGN_MAC == 'true'
-        shell: bash
-        env:
-          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-        run: bash packaging/macos/signing-key.sh "target/${{ matrix.target }}/release"
-      - name: Package (Linux / macOS)
-        if: runner.os != 'Windows'
-        shell: bash
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
         run: |
           dir="target/${{ matrix.target }}/release"
           tar -czf "sqlvanta-${{ matrix.name }}.tar.gz" \
@@ -236,7 +220,7 @@ jobs:
         run: |
           trap { Write-Output "::error title=Windows installer::$_"; exit 1 }
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress }
+          if (-not (Test-Path $makensis)) { choco install nsis --version 3.11.0 -y --no-progress }
           $setup = "$PWD\sqlvanta-${{ matrix.name }}-setup.exe"
           & $makensis "-DVERSION=${{ steps.version.outputs.version }}" "-DBIN=$PWD\target\${{ matrix.target }}\release" "-DOUT=$setup" packaging\windows\installer.nsi 2>&1 | Tee-Object -Variable log
           if ($LASTEXITCODE) {
@@ -328,11 +312,68 @@ jobs:
           sqlvanta-cli --version
           docker run --rm -v "$PWD:/pkg:ro" fedora:latest sh -c "dnf install -y /pkg/sqlvanta-${{ matrix.name }}.rpm && sqlvanta-cli --version"
 
-      - name: Disk image (macOS)
+      # In a tar file, which keeps them executable.
+      - name: Collect the programs (macOS)
         if: runner.os == 'macOS'
+        run: tar -cf programs.tar -C "target/${{ matrix.target }}/release" sqlvanta sqlvanta-cli
+      - name: Hand the programs to the packaging job (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-${{ matrix.name }}
+          path: programs.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os != 'macOS'
+        with:
+          name: sqlvanta-${{ matrix.name }}
+          path: |
+            sqlvanta-${{ matrix.name }}.*
+            sqlvanta-${{ matrix.name }}-setup.exe
+          if-no-files-found: error
+
+  # ── Mac packages ──────────────────────────────────────────────────────────
+  # A job of its own: the code of other libraries' build scripts never runs
+  # where the signing keys are.
+  package-mac:
+    name: Package ${{ matrix.name }}
+    runs-on: macos-latest
+    needs: build
+    env:
+      # Mac releases, and builds started by hand, are signed and
+      # notarized once these exist: the variables
+      # APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER, and the secrets
+      # APPLE_CERTIFICATE_P12, APPLE_CERTIFICATE_PASSWORD and APPLE_NOTARY_KEY.
+      SIGN_MAC: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && vars.APPLE_NOTARY_KEY_ID != '' }}
+      APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [macos-arm64, macos-x64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-${{ matrix.name }}
+      - name: Unpack the programs
+        run: mkdir programs && tar -xf programs.tar -C programs
+      - name: Sign the programs
+        if: env.SIGN_MAC == 'true'
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: bash packaging/macos/signing-key.sh programs
+      - name: Package
+        run: tar -czf "sqlvanta-${{ matrix.name }}.tar.gz" -C programs sqlvanta sqlvanta-cli -C "$GITHUB_WORKSPACE" README.md LICENSE
+      - name: Disk image
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           dmg="sqlvanta-${{ matrix.name }}.dmg"
-          bash packaging/macos/build-dmg.sh "target/${{ matrix.target }}/release" "${{ steps.version.outputs.version }}" "$dmg"
+          bash packaging/macos/build-dmg.sh programs "$version" "$dmg"
           hdiutil attach "$dmg" -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
           codesign --verify --strict "$RUNNER_TEMP/dmg/SQLvanta.app"
           lipo -info "$RUNNER_TEMP/dmg/SQLvanta.app/Contents/MacOS/sqlvanta"
@@ -340,13 +381,15 @@ jobs:
             "$RUNNER_TEMP/dmg/SQLvanta.app/Contents/MacOS/sqlvanta-cli" --version
           fi
           hdiutil detach "$RUNNER_TEMP/dmg"
-
+      - name: Remove the signing keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sqlvanta-${{ matrix.name }}
-          path: |
-            sqlvanta-${{ matrix.name }}.*
-            sqlvanta-${{ matrix.name }}-setup.exe
+          path: sqlvanta-${{ matrix.name }}.*
           if-no-files-found: error
 
   release:
@@ -355,7 +398,7 @@ jobs:
     # The only job that may write: it creates the release.
     permissions:
       contents: write
-    needs: [build, integration, docker]
+    needs: [build, package-mac, integration, docker]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
