@@ -138,6 +138,13 @@ jobs:
       # Releases are signed by SignPath once the project has an account there:
       # the variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN.
       SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      # Mac releases, and builds started by hand, are signed and
+      # notarized once these exist: the variables
+      # APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER, and the secrets
+      # APPLE_CERTIFICATE_P12, APPLE_CERTIFICATE_PASSWORD and APPLE_NOTARY_KEY.
+      SIGN_MAC: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && vars.APPLE_NOTARY_KEY_ID != '' }}
+      APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER }}
     strategy:
       fail-fast: false
       matrix:
@@ -198,6 +205,14 @@ jobs:
           $dir = "target/${{ matrix.target }}/release"
           Compress-Archive -Path "$dir/sqlvanta.exe","$dir/sqlvanta-cli.exe","README.md","LICENSE" `
             -DestinationPath "sqlvanta-${{ matrix.name }}.zip"
+      - name: Sign the programs (macOS)
+        if: runner.os == 'macOS' && env.SIGN_MAC == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: bash packaging/macos/signing-key.sh "target/${{ matrix.target }}/release"
       - name: Package (Linux / macOS)
         if: runner.os != 'Windows'
         shell: bash
