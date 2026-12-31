@@ -175,7 +175,7 @@
 
     <section class="policy">
       <h2>Signing</h2>
-      <p><strong>Releases are not signed yet.</strong> Windows shows "Unknown publisher" when you start the installer, and macOS may ask you to allow the app because Apple has not notarized it.</p>
+      <p><strong>macOS:</strong> from version 2.5.0 releases are signed with an Apple Developer ID certificate and notarized by Apple. Its keys are used only in the packaging step on GitHub, never where other code is built. <strong>Windows:</strong> the installer is not signed yet, so Windows shows "Unknown publisher" when you start it.</p>
       <p>To check a download, compare its SHA-256 checksum with the one shown next to the file on <a href="https://github.com/senthilnasa/sqlvanta/releases" target="_blank" rel="noopener">GitHub Releases</a>.</p>
 
       <h2>How a release is made</h2>
@@ -197,10 +197,11 @@
       <ul>
         <li><strong>Update check:</strong> versions after 2.0.0 ask GitHub for the latest release at start and once a day. The request contains nothing about you or your databases, but GitHub sees your IP address, as with any request. Turn it off in the update popup or under Tools &gt; Preferences &gt; Others. See <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement" target="_blank" rel="noopener">GitHub's privacy statement</a>.</li>
         <li><strong>Your servers:</strong> SQLvanta connects to the databases, SSH hosts and sign-in services that you set up.</li>
-        <li><strong>AI assistant:</strong> off by default. When you ask it something, your question, the statement concerned and the names involved (tables, columns, collections, fields, key name patterns) go to the service you chose; sample data only if you allow it.</li>
+        <li><strong>AI assistant:</strong> off by default. When you ask it something, your question, the statement concerned and the names involved (tables, columns, collections, fields, key name patterns) go to the service you chose; sample data only if you allow it. If you choose your ChatGPT plan, you sign in at OpenAI in your browser; SQLvanta keeps the sign-in, with the e-mail address of the account, encrypted on your computer. See <a href="https://openai.com/policies/privacy-policy/" target="_blank" rel="noopener">OpenAI's privacy policy</a>.</li>
+        <li><strong>AI apps:</strong> off by default. An app such as ChatGPT or Claude can use only the connections you allow, and what a query returns goes to that app and its AI model.</li>
         <li>There is no telemetry and no account. Saved passwords are encrypted on your computer.</li>
       </ul>
-      <p>This website, unlike the program, uses Microsoft Clarity to see how its pages are used. See <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener">Microsoft's privacy statement</a>.</p>
+      <p>This website, unlike the program, uses Microsoft Clarity and Google Analytics to see how its pages are used. See <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener">Microsoft's privacy statement</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's privacy policy</a>.</p>
 
       <h2>Report a problem</h2>
       <p>If a file that claims to be SQLvanta looks wrong, open an <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" rel="noopener">issue</a>.</p>
