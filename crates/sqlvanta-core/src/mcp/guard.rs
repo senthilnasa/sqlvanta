@@ -148,7 +148,18 @@ fn lex(sql: &str, r: Reading) -> Result<Vec<Token>> {
             while i < c.len() && word(c[i]) && !(number && c[i] == '$') {
                 i += 1;
             }
-            out.push(Token::Word(c[start..i].iter().collect::<String>().to_uppercase()));
+            let mut text = c[start..i].iter().collect::<String>().to_uppercase();
+            // `1.eEXEC` is the number `1.e` and a keyword on SQL Server; the digit
+            // marks it as such, see `keywords`.
+            if r.dialect == Dialect::SqlServer
+                && text.starts_with('E')
+                && start >= 2
+                && c[start - 1] == '.'
+                && c[start - 2].is_ascii_digit()
+            {
+                text.insert(0, '1');
+            }
+            out.push(Token::Word(text));
         } else {
             match x {
                 '(' => out.push(Token::Open),
@@ -402,16 +413,19 @@ fn read_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
     Ok(())
 }
 
-/// Users, rights and the server itself are not for AI apps to change: which of
-/// them `CREATE`, `ALTER`, `DROP` or `RENAME` is about.
-fn managed<'a>(first: &str, tokens: &'a [Token]) -> Option<&'a str> {
-    const WHAT: [&str; 17] = [
+/// What `CREATE`, `ALTER`, `DROP` or `RENAME` at the start of `tokens` must not
+/// be about: users, rights, the server itself, and routines, whose body can
+/// hide what this check looks for.
+fn managed(tokens: &[Token], dialect: Dialect) -> Option<&str> {
+    const OBJECTS: [&str; 10] = ["TABLE", "VIEW", "INDEX", "SCHEMA", "SEQUENCE", "TYPE", "DOMAIN", "SYNONYM", "STATISTICS", "COLUMN"];
+    const WHAT: [&str; 23] = [
         "USER",
         "ROLE",
         "LOGIN",
         "GROUP",
         "PROFILE",
         "SYSTEM",
+        "SESSION",
         "SERVER",
         "INSTANCE",
         "DEFAULT",
@@ -423,60 +437,103 @@ fn managed<'a>(first: &str, tokens: &'a [Token]) -> Option<&'a str> {
         "PUBLICATION",
         "LANGUAGE",
         "DIRECTORY",
+        "LIBRARY",
+        "JAVA",
+        "FOREIGN",
+        "TABLESPACE",
+        "DEFINER",
     ];
+    const ROUTINES: [&str; 5] = ["FUNCTION", "PROCEDURE", "PROC", "PACKAGE", "EVENT"];
+    let words = || {
+        tokens.iter().filter_map(|t| match t {
+            Token::Word(w) => Some(w.as_str()),
+            _ => None,
+        })
+    };
+    let first = words().next()?;
     if !matches!(first, "CREATE" | "ALTER" | "DROP" | "RENAME") {
         return None;
     }
-    let words = tokens.iter().filter_map(|t| match t {
-        Token::Word(w) => Some(w.as_str()),
-        _ => None,
-    });
-    let what = words.skip(1).find(|w| !matches!(*w, "OR" | "REPLACE" | "IF" | "NOT" | "EXISTS" | "TRUSTED" | "PROCEDURAL" | "APPLICATION"));
-    what.filter(|w| WHAT.contains(w))
+    // The first word that says what it is about.
+    for w in words().skip(1) {
+        if OBJECTS.contains(&w) {
+            return None;
+        }
+        // SQLite has no routines, and its triggers only change tables.
+        let routine = ROUTINES.contains(&w) || w == "TRIGGER" && dialect != Dialect::Sqlite;
+        if WHAT.contains(&w) || first == "ALTER" && w == "DATABASE" || first != "DROP" && routine {
+            return Some(w);
+        }
+    }
+    None
 }
+
+/// What a statement may start with. Everything else is about the session, a
+/// transaction or the server, or hides SQL in strings.
+const WRITES: [&str; 23] = [
+    "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "WITH", "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "COMMENT", "ANALYZE",
+    "OPTIMIZE", "REINDEX", "REFRESH", "CALL", "SELECT", "VALUES", "TABLE", "SHOW", "DESCRIBE", "EXPLAIN",
+];
+
+/// T-SQL needs no `;` between statements: words that would start another one.
+const TSQL_MORE: [&str; 26] = [
+    "RAISERROR",
+    "THROW",
+    "CHECKPOINT",
+    "WAITFOR",
+    "WHILE",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "REVERT",
+    "SETUSER",
+    "EXEC",
+    "EXECUTE",
+    "DENY",
+    "DBCC",
+    "KILL",
+    "RECONFIGURE",
+    "WRITETEXT",
+    "UPDATETEXT",
+    "DECLARE",
+    "USE",
+    "GO",
+    "SEND",
+    "RECEIVE",
+    "CREATE",
+    "PRINT",
+    "LOAD",
+];
 
 fn write_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
     let first = common(tokens, dialect)?;
-    // Session and transaction statements mean nothing here; the others hide
-    // SQL in strings or load and save files.
-    const FIRST: [&str; 22] = [
-        "BEGIN",
-        "START",
-        "COMMIT",
-        "ROLLBACK",
-        "SAVEPOINT",
-        "RELEASE",
-        "SET",
-        "USE",
-        "DELIMITER",
-        "DO",
-        "EXEC",
-        "EXECUTE",
-        "PREPARE",
-        "DECLARE",
-        "LOAD",
-        "PRAGMA",
-        "GRANT",
-        "REVOKE",
-        "DENY",
-        "SHUTDOWN",
-        "KILL",
-        "BULK",
-    ];
-    if FIRST.contains(&first) {
+    if !WRITES.contains(&first) {
         return Err(refused(format!("{first} is not available to AI apps")));
     }
-    if let Some(what) = managed(first, tokens) {
+    if let Some(what) = managed(tokens, dialect) {
         return Err(refused(format!("{first} {what} is not available to AI apps")));
     }
-    for t in tokens {
+    let tsql = dialect == Dialect::SqlServer;
+    for (i, t) in tokens.iter().enumerate() {
         let Token::Word(word) = t else { continue };
         for w in keywords(word, dialect) {
-            let out = matches!(w, "SHUTDOWN" | "ASSEMBLY" | "BACKUP" | "RESTORE" | "BULK")
-                || dialect == Dialect::SqlServer && matches!(w, "EXEC" | "EXECUTE" | "GRANT" | "REVOKE")
+            let out = matches!(w, "SHUTDOWN" | "ASSEMBLY" | "BACKUP" | "RESTORE" | "BULK" | "GRANT" | "REVOKE")
+                || tsql && i > 0 && TSQL_MORE.contains(&w)
                 || dialect == Dialect::Sqlite && matches!(w, "VACUUM" | "PRAGMA");
             if out {
-                return Err(refused(format!("{w} is not available to AI apps")));
+                return Err(refused(format!("{w} is not available to AI apps (quote it if it is a name)")));
+            }
+            // `alter table t drop column c` is one statement; `update t set a = 1
+            // alter server role …` is two.
+            if tsql && i > 0 && matches!(w, "ALTER" | "DROP") {
+                let mut rest = vec![Token::Word(w.to_string())];
+                rest.extend(tokens[i + 1..].iter().map(|t| match t {
+                    Token::Word(w) => Token::Word(w.clone()),
+                    _ => Token::Other,
+                }));
+                if first != "ALTER" || managed(&rest, dialect).is_some() {
+                    return Err(refused("send one statement at a time"));
+                }
             }
         }
     }
@@ -719,5 +776,108 @@ mod tests {
         assert!(check_write("vacuum into '/tmp/x'", Sqlite).is_err());
         assert!(check_write("update t set a = 1 exec xp_cmdshell 'x'", SqlServer).is_err());
         assert!(check_write("EXEC('xp_' + 'cmdshell')", SqlServer).is_err());
+    }
+
+    #[test]
+    fn procedures_need_no_exec_on_sql_server() {
+        for q in [
+            "sp_addsrvrolemember 'x', 'sysadmin'",
+            "sys.sp_addlogin 'x', 'y'",
+            "msdb.dbo.sp_start_job 'j'",
+            "[sys].[sp_addlogin] 'x'",
+            "sp_who",
+        ] {
+            assert!(check_write(q, SqlServer).is_err() && check_read(q, SqlServer).is_err(), "{q}");
+        }
+    }
+
+    #[test]
+    fn an_exponent_without_digits_ends_a_number() {
+        for more in
+            ["exec(N'x')", "EXECUTE('x')", "grant control to x", "drop table t", "shutdown", "raiserror('x',1,1)", "waitfor delay '1'"]
+        {
+            for number in ["1", "1.", "1.e", "1.E", "12.5e", "1e", "$", "0x"] {
+                let write = format!("update t set a={number}{more}");
+                assert!(check_write(&write, SqlServer).is_err(), "{write}");
+                let read = format!("select {number}{more}");
+                assert!(check_read(&read, SqlServer).is_err(), "{read}");
+            }
+        }
+        check_read("select t1.extra, t1.email from t1 where a > 1.5e3", SqlServer).unwrap();
+    }
+
+    #[test]
+    fn a_second_statement_without_a_semicolon_is_refused() {
+        for more in [
+            "alter server role sysadmin add member x",
+            "alter login sa enable",
+            "alter authorization on schema::x to y",
+            "create login x with password = 'y'",
+            "drop table u",
+            "deny select to x",
+            "kill 51",
+            "reconfigure",
+            "dbcc freeproccache",
+            "use master",
+        ] {
+            for start in ["update t set a = 1", "alter table t add b int", "delete from t"] {
+                let q = format!("{start} {more}");
+                // Dropping a table after changing one is no more than dropping it.
+                if start.starts_with("alter") && more == "drop table u" {
+                    continue;
+                }
+                assert!(check_write(&q, SqlServer).is_err(), "{q}");
+            }
+        }
+        for q in
+            ["alter table t drop column b", "alter table t alter column b bigint", "alter index i on t rebuild", "drop table if exists t"]
+        {
+            check_write(q, SqlServer).unwrap_or_else(|e| panic!("{q}: {e}"));
+        }
+    }
+
+    #[test]
+    fn the_server_and_routines_are_left_alone() {
+        for q in [
+            "reset persist",
+            "purge binary logs before now()",
+            "flush tables with read lock",
+            "install component 'file://x'",
+            "create server s foreign data wrapper mysql options (host 'x')",
+            "create procedure p() set global general_log = 1",
+            "create definer=root@localhost procedure p() select 1",
+            "create definer=view@localhost event e on schedule every 1 day do delete from t",
+            "create trigger a before insert on t for each row set global x = 1",
+        ] {
+            assert!(check_write(q, MySql).is_err(), "{q}");
+        }
+        for q in [
+            "create function f() returns void language plpgsql as $$ begin copy (select 1) to program 'id'; end $$",
+            "create or replace procedure p() language sql as 'select 1'",
+            "alter function f() security definer",
+            "create event trigger e on ddl_command_end execute function f()",
+            "alter database d set session_preload_libraries = 'x'",
+            "create schema s grant all on t to x",
+            "listen x",
+            "reset all",
+            "do $$ begin end $$",
+        ] {
+            assert!(check_write(q, Postgres).is_err(), "{q}");
+        }
+        assert!(check_write("alter session set events 'x'", Oracle).is_err());
+        assert!(check_write("create or replace editionable procedure p as begin null; end", Oracle).is_err());
+        for q in [
+            "create table event (id int)",
+            "create unique index i on trigger_log (a)",
+            "create or replace view v as select 1",
+            "drop function if exists f",
+            "comment on table t is 'x'",
+            "with a as (select 1) insert into t select * from a",
+        ] {
+            check_write(q, Postgres).unwrap_or_else(|e| panic!("{q}: {e}"));
+        }
+        for q in ["replace into t values (1)", "rename table a to b", "call p(1)", "optimize table t"] {
+            check_write(q, MySql).unwrap_or_else(|e| panic!("{q}: {e}"));
+        }
     }
 }

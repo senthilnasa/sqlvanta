@@ -316,26 +316,32 @@ async fn connect(url: &Url) -> Result<Box<dyn Stream>, AssistError> {
 
 /// Send `body` as JSON. `path` is appended to the address's own path.
 pub async fn post(url: &Url, path: &str, headers: &[(&str, &str)], body: &[u8], idle: Duration) -> Result<Response, AssistError> {
-    exchange("POST", url, path, headers, body, idle).await
+    exchange("POST", url, path, "application/json", headers, body, idle).await
+}
+
+/// Send a form to the address itself.
+pub(crate) async fn post_form(url: &Url, body: &[u8], idle: Duration) -> Result<Response, AssistError> {
+    exchange("POST", url, "", "application/x-www-form-urlencoded", &[], body, idle).await
 }
 
 /// Ask for `path`, below the address's own path.
 pub async fn get(url: &Url, path: &str, headers: &[(&str, &str)], idle: Duration) -> Result<Response, AssistError> {
-    exchange("GET", url, path, headers, &[], idle).await
+    exchange("GET", url, path, "application/json", headers, &[], idle).await
 }
 
 async fn exchange(
     method: &str,
     url: &Url,
     path: &str,
+    content_type: &str,
     headers: &[(&str, &str)],
     body: &[u8],
     idle: Duration,
 ) -> Result<Response, AssistError> {
     let host = url.authority();
     let mut head = Zeroizing::new(format!(
-        "{method} {}{path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SQLvanta\r\nContent-Type: application/json\r\n\
-         Accept: text/event-stream\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
+        "{method} {}{path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SQLvanta\r\nContent-Type: {content_type}\r\n\
+         Accept: text/event-stream, application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
         url.path,
         body.len()
     ));

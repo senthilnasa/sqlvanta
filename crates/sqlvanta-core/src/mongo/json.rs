@@ -198,16 +198,23 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn deeper(&mut self) -> Result<()> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
+    /// Every way back into [`value`](Self::value) goes through here, so that
+    /// no text can overflow the stack.
+    fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= MAX_DEPTH {
             return Err(self.error("nested too deeply"));
         }
-        Ok(())
+        self.depth += 1;
+        let out = read(self);
+        self.depth -= 1;
+        out
     }
 
     fn array(&mut self) -> Result<Bson> {
-        self.deeper()?;
+        self.nested(Self::array_body)
+    }
+
+    fn array_body(&mut self) -> Result<Bson> {
         self.expect('[')?;
         let mut out = Vec::new();
         while !self.eat(']') {
@@ -217,12 +224,15 @@ impl<'a> Reader<'a> {
                 break;
             }
         }
-        self.depth -= 1;
         Ok(Bson::Array(out))
     }
 
     fn document(&mut self) -> Result<Bson> {
-        self.deeper()?;
+        let out = self.nested(Self::fields)?;
+        self.wrapper(out)
+    }
+
+    fn fields(&mut self) -> Result<Document> {
         self.expect('{')?;
         let mut out = Document::new();
         while !self.eat('}') {
@@ -248,8 +258,7 @@ impl<'a> Reader<'a> {
                 break;
             }
         }
-        self.depth -= 1;
-        self.wrapper(out)
+        Ok(out)
     }
 
     /// `{"$oid": …}` and the other Extended JSON forms; any other document
@@ -349,6 +358,10 @@ impl<'a> Reader<'a> {
 
     /// The arguments of a call, after its name.
     pub fn arguments(&mut self) -> Result<Vec<Bson>> {
+        self.nested(Self::argument_list)
+    }
+
+    fn argument_list(&mut self) -> Result<Vec<Bson>> {
         self.expect('(')?;
         let mut out = Vec::new();
         while !self.eat(')') {
@@ -667,6 +680,12 @@ mod tests {
         }
         assert!(parse("{a:\n  oops}").unwrap_err().to_string().starts_with("Line 2, column 3"), "{:?}", parse("{a:\n  oops}"));
         assert!(parse(&"[".repeat(100_000)).is_err());
+        for open in ["ObjectId(", "new Date(", "MinKey(", "{a: Long([", "[UUID({a: "] {
+            let e = parse(&open.repeat(100_000)).unwrap_err().to_string();
+            assert!(e.contains("nested too deeply"), "{open}: {e}");
+        }
+        // The depth is given back after each value.
+        assert!(parse(&format!("[{}]", "[Long(1)], {a: 1}, ".repeat(MAX_DEPTH))).is_ok());
         assert_eq!(parse_document("  ").unwrap(), Document::new());
         assert_eq!(parse("\"\\ud83e\\udd80\"").unwrap(), Bson::String("🦀".into()));
     }

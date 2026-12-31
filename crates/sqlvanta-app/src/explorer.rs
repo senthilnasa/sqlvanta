@@ -374,16 +374,18 @@ pub fn paste_sql(kind: Paste, dialect: Dialect, db: &str, table: &str, cols: &[C
     let q: Vec<String> = cols.iter().map(|c| dialect.quote_ident(&c.name)).collect();
     let keys: Vec<&ColumnInfo> = cols.iter().filter(|c| c.key == "PRI").collect();
     let keys = if keys.is_empty() { cols.iter().collect() } else { keys };
-    let cond = keys.iter().map(|c| format!("{} = '{}'", dialect.quote_ident(&c.name), c.name)).collect::<Vec<_>>().join("\n  AND ");
+    // The column name stands in for the value. Quoted, as a name can hold a quote.
+    let value = |c: &ColumnInfo| dialect.quote_literal(&c.name);
+    let cond = keys.iter().map(|c| format!("{} = {}", dialect.quote_ident(&c.name), value(c))).collect::<Vec<_>>().join("\n  AND ");
     match kind {
         Paste::Insert => format!(
             "INSERT INTO {t}\n  ({})\nVALUES\n  ({});\n",
             q.join(",\n   "),
-            cols.iter().map(|c| format!("'{}'", c.name)).collect::<Vec<_>>().join(",\n   ")
+            cols.iter().map(value).collect::<Vec<_>>().join(",\n   ")
         ),
         Paste::Update => format!(
             "UPDATE {t}\nSET\n  {}\nWHERE {cond};\n",
-            cols.iter().map(|c| format!("{} = '{}'", dialect.quote_ident(&c.name), c.name)).collect::<Vec<_>>().join(",\n  ")
+            cols.iter().map(|c| format!("{} = {}", dialect.quote_ident(&c.name), value(c))).collect::<Vec<_>>().join(",\n  ")
         ),
         Paste::Delete => format!("DELETE FROM {t}\nWHERE {cond};\n"),
         Paste::Select => {
@@ -2129,6 +2131,15 @@ mod tests {
         assert!(u.contains("`na``me` = 'na`me'"), "{u}");
         assert!(paste_sql(Paste::Select, Dialect::MySql, "d", "t", &cols).ends_with("LIMIT 0, 1000;\n"));
         assert!(paste_sql(Paste::Select, Dialect::SqlServer, "d", "t", &cols).starts_with("SELECT TOP 1000"));
+    }
+
+    #[test]
+    fn paste_templates_quote_column_names_as_values() {
+        let cols = [col("a'); DROP TABLE t; --", "PRI")];
+        for kind in [Paste::Insert, Paste::Update, Paste::Delete] {
+            let sql = paste_sql(kind, Dialect::Postgres, "d", "t", &cols);
+            assert!(sql.contains("'a''); DROP TABLE t; --'"), "{sql}");
+        }
     }
 
     #[test]

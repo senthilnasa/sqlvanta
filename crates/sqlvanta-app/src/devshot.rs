@@ -1,12 +1,12 @@
 //! Headless-ish screenshots for development and startup tests.
 //!
 //! `SQLVANTA_SCREENSHOT=<file.png>` renders the UI, saves one frame as PNG
-//! after `SQLVANTA_SCREENSHOT_DELAY` seconds (default 3) and exits. In debug
-//! builds only, `SQLVANTA_DEV_UNLOCK` (master password for a throwaway data
+//! after `SQLVANTA_SCREENSHOT_DELAY` seconds (default 3) and exits. This and
+//! the dev variables work in debug builds only: `SQLVANTA_DEV_UNLOCK` (master password for a throwaway data
 //! directory), `SQLVANTA_DEV_CONNECT=1` (connect every environment profile)
 //! and `SQLVANTA_DEV_OPEN=db.table` drive the app to a screen worth looking
 //! at; `SQLVANTA_DEV_SCRIPT` (see `devscript`) then clicks through it. Release
-//! builds ignore the dev variables.
+//! builds ignore all of them.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -21,6 +21,10 @@ pub struct DevShot {
 
 impl DevShot {
     pub fn from_env() -> Option<Self> {
+        // A release must not be made to save what is on its screen.
+        if !cfg!(debug_assertions) {
+            return None;
+        }
         let path = std::env::var_os("SQLVANTA_SCREENSHOT")?;
         let delay = std::env::var("SQLVANTA_SCREENSHOT_DELAY").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(3.0);
         Some(Self { path: path.into(), start: Instant::now(), delay: Duration::from_secs_f32(delay.max(0.2)), requested: false })

@@ -568,6 +568,13 @@ fn xml(text: &str, opts: &FileOptions) -> Result<Records> {
     if rows.is_empty() {
         return Err(Error::invalid(format!("The file has no <{tag}> elements")));
     }
+    // Every row gets every column: a small file with many names can ask for billions of cells.
+    if rows.len() as u64 * columns.len() as u64 > MAX_SHEET_CELLS {
+        return Err(Error::invalid(format!(
+            "The XML file is too large to import: more than {} million cells (rows times columns). Split the file, or save it as CSV.",
+            MAX_SHEET_CELLS / 1_000_000
+        )));
+    }
     let rows = rows
         .into_iter()
         .map(|(line, set)| {
@@ -978,5 +985,17 @@ mod tests {
         ods(&p, &bomb);
         let e = excel_of(&p).map(drop).unwrap_err().to_string();
         assert!(e.contains("too large to import"), "{e}");
+    }
+
+    #[test]
+    fn xml_with_too_many_cells_is_refused() {
+        // 7000 rows, each with a column of its own.
+        let xml: String = (0..7000).map(|i| format!("<row a{i}=\"1\"/>")).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.xml");
+        std::fs::write(&p, format!("<data>{xml}</data>")).unwrap();
+        let opts = FileOptions { format: ImportFormat::Xml, row_tag: "row".into(), ..Default::default() };
+        let e = open(&p, &opts).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains("too large"), "{e}");
     }
 }

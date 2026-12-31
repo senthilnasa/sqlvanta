@@ -170,10 +170,13 @@ struct Side {
     sequences: BTreeMap<String, Sequence>,
     tables: BTreeMap<String, Table>,
     views: BTreeMap<String, View>,
-    /// By `name(argument types)`.
+    /// By `name(argument types)`: a label, never taken apart again.
     routines: BTreeMap<String, Routine>,
-    /// By `table.name`.
-    triggers: BTreeMap<String, Trigger>,
+    /// Name and identity arguments of each routine, by oid. A name may hold
+    /// any character, so statements quote it from here.
+    routine_names: BTreeMap<u64, (String, String)>,
+    /// By table and name, either of which may hold a dot.
+    triggers: BTreeMap<(String, String), Trigger>,
     /// `(dependent, dependency)`.
     edges: Vec<(Key, Key)>,
     warnings: Vec<String>,
@@ -457,6 +460,7 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
                 }
                 def = format!("{head}\n{rest}");
             }
+            side.routine_names.insert(n(r, 0), (s(r, 1), s(r, 3)));
             side.routines.insert(
                 format!("{}({})", s(r, 1), s(r, 3)),
                 Routine {
@@ -468,6 +472,14 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
                 },
             );
         }
+        let aggregates = conn
+            .rows(
+                "SELECT p.oid::text, p.proname::text, pg_get_function_identity_arguments(p.oid) FROM pg_proc p \
+                 JOIN pg_aggregate a ON a.aggfnoid = p.oid JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1",
+                &[&schema],
+            )
+            .await?;
+        side.routine_names.extend(aggregates.iter().map(|r| (n(r, 0), (s(r, 1), s(r, 2)))));
     }
 
     let triggers = conn
@@ -483,7 +495,7 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
         .await?;
     for r in &triggers {
         side.triggers.insert(
-            format!("{}.{}", s(r, 0), s(r, 1)),
+            (s(r, 0), s(r, 1)),
             Trigger { table: s(r, 0), name: s(r, 1), def: s(r, 2), disabled: s(r, 3) == "D", function: n(r, 4) },
         );
     }
@@ -522,7 +534,7 @@ async fn load(conn: &PgConn, schema: &str, opts: &SchemaCompareOptions, major: u
     Ok(side)
 }
 
-fn names<'a, V>(a: &'a BTreeMap<String, V>, b: &'a BTreeMap<String, V>) -> BTreeSet<&'a String> {
+fn names<'a, K: Ord, V>(a: &'a BTreeMap<K, V>, b: &'a BTreeMap<K, V>) -> BTreeSet<&'a K> {
     a.keys().chain(b.keys()).collect()
 }
 
@@ -616,12 +628,13 @@ fn routine_keyword(r: &Routine) -> &'static str {
     }
 }
 
-/// `"name"(types)` of a routine key `name(types)`.
-fn routine_ref(key: &str) -> String {
-    match key.split_once('(') {
-        Some((name, args)) => format!("{}({args}", q(name)),
-        None => q(key),
-    }
+/// `"name"(types)` of a routine of `side`. The key is only used, quoted as a
+/// whole, should the catalog have lost the routine while it was read.
+fn routine_ref(side: &Side, key: &str, r: &Routine) -> String {
+    let Some((name, args)) = side.routine_names.get(&r.oid) else { return q(key) };
+    // `count(*)` is how an aggregate without arguments is written.
+    let args = if args.is_empty() && r.kind == RoutineKind::Aggregate { "*" } else { args };
+    format!("{}({args})", q(name))
 }
 
 /// What changing a table requires elsewhere.
@@ -887,12 +900,12 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
                         out.step(Mode::Both, ctx.rank(OBJECTS, s.oid, 'p'), item, &s.def);
                     }
                     if comment.is_some_and(|c| *c != t.map(|t| t.comment.clone()).unwrap_or_default()) {
-                        let what = format!("{} {}", routine_keyword(s), routine_ref(key));
+                        let what = format!("{} {}", routine_keyword(s), routine_ref(ctx.a, key, s));
                         out.step(Mode::Both, (COMMENT, 0), item, comment_sql(&what, &s.comment));
                     }
                 }
                 (None, Some(t)) => {
-                    let sql = format!("DROP {} IF EXISTS {}", routine_keyword(t), routine_ref(key));
+                    let sql = format!("DROP {} IF EXISTS {}", routine_keyword(t), routine_ref(ctx.b, key, t));
                     out.step(Mode::Full, ctx.drop_rank(DROP_FUNCTION, t.oid, 'p'), item, sql);
                 }
                 (None, None) => {}
@@ -957,7 +970,7 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
     }
 
     // Triggers: the functions they call may be dropped under them.
-    let mut remake_triggers: BTreeMap<String, BTreeSet<(usize, bool)>> = BTreeMap::new();
+    let mut remake_triggers: BTreeMap<(String, String), BTreeSet<(usize, bool)>> = BTreeMap::new();
     for (key, t) in &ctx.b.triggers {
         for (routine, owners) in &remake.routines {
             if ctx.b.routines.get(routine).is_some_and(|r| r.oid == t.function) {
@@ -973,7 +986,7 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
     for (key, owners) in &remake.routines {
         let Some(t) = ctx.b.routines.get(key) else { continue };
         let source = ctx.a.routines.get(key);
-        let drop = format!("DROP {} IF EXISTS {}", routine_keyword(t), routine_ref(key));
+        let drop = format!("DROP {} IF EXISTS {}", routine_keyword(t), routine_ref(ctx.b, key, t));
         for &(o, full_only) in owners {
             out.step(Mode::when(full_only), ctx.drop_rank(DROP_ROUTINE, t.oid, 'p'), o, &drop);
             match source {
@@ -985,7 +998,8 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
             // Its comment went with it.
             let comment = source.map_or(&t.comment, |s| &s.comment);
             if !comment.is_empty() {
-                let what = format!("{} {}", routine_keyword(source.unwrap_or(t)), routine_ref(key));
+                let named = source.map_or_else(|| routine_ref(ctx.b, key, t), |s| routine_ref(ctx.a, key, s));
+                let what = format!("{} {named}", routine_keyword(source.unwrap_or(t)));
                 let mode = if source.is_some() { Mode::when(full_only) } else { Mode::Safe };
                 if source.is_some() || !full_only {
                     out.step(mode, (COMMENT, 0), o, comment_sql(&what, comment));
@@ -1022,7 +1036,7 @@ fn build(a: &Side, b: &Side, src_db: &str, dst_db: &str, opts: &SchemaCompareOpt
         for key in names(&ctx.a.triggers, &ctx.b.triggers) {
             let (s, t) = (ctx.a.triggers.get(key), ctx.b.triggers.get(key));
             let text = |x: &Trigger| format!("{};{}", x.def, if x.disabled { "\n-- disabled" } else { "" });
-            let item = out.item(DiffKind::Trigger, key, s.map(text), t.map(text));
+            let item = out.item(DiffKind::Trigger, &format!("{}.{}", key.0, key.1), s.map(text), t.map(text));
             let changed = match (s, t) {
                 (Some(s), Some(t)) => s.def != t.def || s.disabled != t.disabled,
                 _ => true,
@@ -1450,4 +1464,33 @@ pub(super) async fn apply(target: &Session, before: &[String], steps: &[&Step], 
         report.rolled_back = true;
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function name is free text: it is quoted whole, whatever it holds.
+    #[test]
+    fn routine_names_cannot_add_statements() {
+        let name = "x();DROP TABLE t;--";
+        let side = |oid: u64, kind: RoutineKind, comment: &str| {
+            let mut side = Side::default();
+            let def = format!("CREATE FUNCTION {}() ...", q(name));
+            let routine = Routine { oid, kind, def, signature: String::new(), comment: comment.into() };
+            side.routines.insert(format!("{name}()"), routine);
+            side.routine_names.insert(oid, (name.into(), String::new()));
+            side
+        };
+        let opts = SchemaCompareOptions::default();
+        for (kind, args, word) in
+            [(RoutineKind::Function, "", "FUNCTION"), (RoutineKind::Procedure, "", "PROCEDURE"), (RoutineKind::Aggregate, "*", "AGGREGATE")]
+        {
+            let quoted = format!("\"x();DROP TABLE t;--\"({args})");
+            let drop = build(&Side::default(), &side(1, kind, ""), "s", "t", &opts, 17).sync_script(true);
+            assert!(drop.contains(&format!("DROP {word} IF EXISTS {quoted};")), "{drop}");
+            let new = build(&side(1, kind, "c"), &Side::default(), "s", "t", &opts, 17).sync_script(true);
+            assert!(new.contains(&format!("COMMENT ON {word} {quoted} IS 'c';")), "{new}");
+        }
+    }
 }

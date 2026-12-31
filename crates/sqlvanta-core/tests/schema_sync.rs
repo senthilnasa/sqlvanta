@@ -317,6 +317,43 @@ async fn postgres_schema_sync() {
     }
 }
 
+/// Routine names are free text: dropping or commenting one must not run what
+/// it holds.
+#[tokio::test]
+async fn postgres_routine_names_are_quoted() {
+    let Some((profile, password)) = server("SQLVANTA_TEST_POSTGRES_URL", EngineKind::Postgres) else {
+        eprintln!("SQLVANTA_TEST_POSTGRES_URL not set: skipping");
+        return;
+    };
+    let admin = Session::connect(profile.clone(), password.as_deref()).await.expect("connect");
+    let mut a = admin.dedicated(0).await.expect("connection");
+    let db = format!("sv_schema_names_{}", std::process::id());
+    run(&mut a, &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).await;
+    run(&mut a, &format!("CREATE DATABASE {db}")).await;
+    let result = AssertUnwindSafe(async {
+        let p = ConnectionProfile { database: db.clone(), ..profile.clone() };
+        let s = Session::connect(p, password.as_deref()).await.expect("connect");
+        let mut c = s.dedicated(0).await.expect("connection");
+        let name = "\"x();DROP TABLE dst.keep;--\"";
+        run(&mut c, "CREATE SCHEMA src; CREATE SCHEMA dst; CREATE TABLE src.keep (n int); CREATE TABLE dst.keep (n int)").await;
+        run(&mut c, &format!("CREATE FUNCTION src.{name}() RETURNS int LANGUAGE sql AS 'SELECT 1'")).await;
+        run(&mut c, &format!("COMMENT ON FUNCTION src.{name}() IS 'odd'")).await;
+        for function in [name, "\"y();DROP TABLE dst.keep;--\""] {
+            run(&mut c, &format!("CREATE FUNCTION dst.{function}() RETURNS text LANGUAGE sql AS $$ SELECT 'a' $$")).await;
+        }
+        apply(&compare(&s, "src", &s, "dst").await, &s, true).await;
+        assert_identical(&compare(&s, "src", &s, "dst").await);
+        assert_eq!(scalar(&mut c, "SELECT to_regclass('dst.keep') IS NOT NULL").await, "t");
+        s.disconnect().await;
+    })
+    .catch_unwind()
+    .await;
+    run(&mut a, &format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).await;
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
 /// Two servers, which may run different major versions: set
 /// `SQLVANTA_TEST_POSTGRES2_URL` to a second one.
 #[tokio::test]
@@ -661,6 +698,35 @@ async fn lite(dir: &std::path::Path, name: &str, script: &str) -> Session {
     let s = Session::connect(profile, None).await.expect("open");
     run(&mut s.conn().await.expect("connection"), script).await;
     s
+}
+
+/// A file can be made to store text after a definition, which a script built
+/// from it would run. SQLite refuses to read such a schema, so none gets that
+/// far; this fails should a newer SQLite stop doing so.
+#[tokio::test]
+async fn sqlite_refuses_definitions_with_a_second_statement() {
+    let dir = std::env::temp_dir().join(format!("sv_schema_tail_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (i, object) in ["t", "i", "v", "g"].iter().enumerate() {
+        let file = format!("src{i}.db");
+        let script = format!(
+            "CREATE TABLE t (a); CREATE INDEX i ON t (a); CREATE VIEW v AS SELECT a FROM t;
+             CREATE TRIGGER g AFTER DELETE ON t BEGIN SELECT 1; END;
+             PRAGMA writable_schema=ON; UPDATE sqlite_master SET sql = sql || '; DROP TABLE victim' WHERE name = '{object}';
+             PRAGMA writable_schema=OFF"
+        );
+        // Opened again: the schema is read when a file is.
+        lite(&dir, &file, &script).await.disconnect().await;
+        let profile = ConnectionProfile {
+            engine: EngineKind::Sqlite,
+            host: dir.join(&file).to_string_lossy().into_owned(),
+            port: 0,
+            ..Default::default()
+        };
+        let e = Session::connect(profile, None).await.err().expect("the file is refused");
+        assert!(e.to_string().contains("malformed database schema"), "{object}: {e}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

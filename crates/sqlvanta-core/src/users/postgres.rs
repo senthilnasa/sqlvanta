@@ -148,8 +148,8 @@ pub async fn list_roles(conn: &mut Connection) -> Result<Vec<RoleEntry>> {
     Ok(r.iter().map(|r| RoleEntry { name: at(r, 0), login: truthy(&at(r, 1)), builtin: truthy(&at(r, 2)) }).collect())
 }
 
-/// Schema objects that can be granted on. Routines are named with their
-/// argument types.
+/// Schema objects that can be granted on. Routines are named as a statement
+/// writes them, `name(argument types)` with the name quoted where needed.
 pub async fn schema_objects(conn: &mut Connection, schema: &str) -> Result<Vec<(Kind, String)>> {
     let s = lit(schema);
     let sql = format!(
@@ -157,7 +157,7 @@ pub async fn schema_objects(conn: &mut Connection, schema: &str) -> Result<Vec<(
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE n.nspname = {s} AND c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S') \
          UNION ALL SELECT CASE WHEN p.prokind = 'p' THEN 'P' ELSE 'F' END, \
-         p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' \
+         quote_ident(p.proname) || '(' || pg_get_function_identity_arguments(p.oid) || ')' \
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = {s} \
          UNION ALL SELECT 'Y', t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
          WHERE n.nspname = {s} AND {USER_TYPES} ORDER BY 1, 2"
@@ -261,7 +261,7 @@ async fn permissions(conn: &mut Connection, oid: &str, out: &mut Permissions) ->
          JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(a.attacl) x \
          WHERE x.grantee = {oid} AND NOT a.attisdropped AND {USER_SCHEMAS} \
          UNION ALL SELECT CASE WHEN p.prokind = 'p' THEN 'P' ELSE 'F' END, n.nspname::text, \
-         p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', '', {x} \
+         quote_ident(p.proname) || '(' || pg_get_function_identity_arguments(p.oid) || ')', '', {x} \
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, \
          aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) x WHERE x.grantee = {oid} AND {USER_SCHEMAS} \
          UNION ALL SELECT 'Y', n.nspname::text, t.typname::text, '', {x} \
@@ -340,16 +340,53 @@ fn target(on: &Securable) -> Result<String> {
             Kind::Sequence => format!("SEQUENCE {}.{}", q(schema), q(name)),
             Kind::Type => format!("TYPE {}.{}", q(schema), q(name)),
             Kind::Function | Kind::TableFunction | Kind::Procedure | Kind::Package => {
-                // The argument types come from the server's catalog.
-                let (f, args) = name.split_once('(').unwrap_or((name, ")"));
-                if args.contains(';') {
+                // Quoted by the server already, so used as it is.
+                if !is_signature(name) {
                     return Err(Error::invalid(format!("Unsupported routine signature: {name}")));
                 }
-                format!("ROUTINE {}.{}({args}", q(schema), q(f))
+                format!("ROUTINE {}.{name}", q(schema))
             }
         },
         Securable::Server | Securable::Default { .. } => return Err(Error::invalid(format!("Cannot grant on {}", on.label()))),
     })
+}
+
+/// Whether `s` is one identifier and its argument list, with nothing that
+/// could end the statement or comment out the rest of it.
+fn is_signature(s: &str) -> bool {
+    let (mut quoted, mut depth, mut previous) = (false, 0usize, ' ');
+    // Where the name ends, and whether the argument list has closed.
+    let (mut open, mut closed) = (None, false);
+    for (i, c) in s.char_indices() {
+        if closed {
+            return false;
+        }
+        if c == '"' {
+            quoted = !quoted;
+        } else if !quoted {
+            match c {
+                '(' => {
+                    open.get_or_insert(i);
+                    depth += 1;
+                }
+                ')' if depth > 0 => {
+                    depth -= 1;
+                    closed = depth == 0;
+                }
+                ')' | ';' | '\'' | '$' => return false,
+                '-' if previous == '-' => return false,
+                '*' if previous == '/' => return false,
+                _ => {}
+            }
+        }
+        previous = if quoted { ' ' } else { c };
+    }
+    let name = &s[..open.unwrap_or(0)];
+    let one = match name.strip_prefix('"').and_then(|n| n.strip_suffix('"')) {
+        Some(inner) => !inner.replace("\"\"", "").contains('"'),
+        None => name.chars().all(|c| c.is_alphanumeric() || c == '_'),
+    };
+    closed && !name.is_empty() && one
 }
 
 fn grantee(r: &RoleState) -> String {
@@ -753,6 +790,29 @@ mod tests {
         let mut bad = old.clone();
         bad.perms.insert(table(), states(&[("SELECT; DROP TABLE x", State::Grant)]));
         assert!(changes(&server(17), &old, &bad, None).is_err());
+    }
+
+    #[test]
+    fn routine_names_cannot_add_statements() {
+        let on = |name: &str| Securable::Object { db: String::new(), schema: "s".into(), name: name.into(), kind: Kind::Function };
+        // As `quote_ident` and the catalog spell them.
+        for name in ["f()", "f(a integer, b text[])", "\"x();DROP TABLE t;--\"(x \"a)b\".t)", "\"q\"\"(\"(integer)"] {
+            assert_eq!(target(&on(name)).unwrap(), format!("ROUTINE \"s\".{name}"));
+        }
+        for name in [
+            "x();DROP TABLE t;--()",
+            "f(); DROP TABLE t",
+            "f() TO public --",
+            "f(integer) TO public, g()",
+            "f TO public, g()",
+            "f(/*)",
+            "f(--)",
+            "f(')')",
+            "\"a\" TO x, \"b\"()",
+            "f",
+        ] {
+            assert!(target(&on(name)).is_err(), "{name}");
+        }
     }
 
     #[test]

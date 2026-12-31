@@ -322,7 +322,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Assistant -->
       <section id="assistant">
         <h2>AI Assistant</h2>
-        <p>Optional and off by default. Turn it on in the preferences with your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes. It works in SQL and MongoDB query tabs and in the Redis console.</p>
+        <p>Optional and off by default. Turn it on in the preferences with your ChatGPT plan, your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes. It works in SQL and MongoDB query tabs and in the Redis console.</p>
         <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs anything by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
         <h3>MongoDB and Redis</h3>
         <ul>
@@ -333,6 +333,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         </ul>
         <h3>Provider and model</h3>
         <ul>
+          <li><strong>ChatGPT plan:</strong> choose it in the preferences and press <strong>Continue with ChatGPT</strong>. You sign in at OpenAI in your browser and allow SQLvanta to use your plan; no API key is needed. Requests count towards your own plan or credits, which you can see and limit under <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">ChatGPT settings, Usage</a>. SQLvanta never sees your password or your ChatGPT conversations. The sign-in is kept encrypted in the vault, and <strong>Sign out</strong> ends it at OpenAI too. Whether your plan or workspace allows this is decided by OpenAI.</li>
           <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer, and for a server on your own network after you tick <strong>Allow http:// for a server on your own network</strong>; that traffic is not encrypted. A key is sent only to the address it was saved for.</li>
           <li>The list beside <strong>Model</strong> is read from the server; you can also type a name.</li>
           <li>Ollama is used through its own API, with a context sized to the request and no larger than the model's. When a request does not fit, the schema is shortened and the panel says so. Other servers are asked how many tokens they read, and you are warned when that is far too few.</li>
@@ -371,14 +372,21 @@ sqlvanta-cli job forget-password "Production"</pre>
       <!-- AI apps -->
       <section id="mcp">
         <h2>AI Apps (MCP)</h2>
-        <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that Claude Desktop, Claude Code, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, in <strong>Preferences &gt; AI apps</strong> or on the command line:</p>
+        <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, in <strong>Preferences &gt; AI apps</strong> or on the command line:</p>
         <pre>sqlvanta-cli mcp allow "Production"            # read only
 sqlvanta-cli mcp allow "Scratch" --write       # read and write
 sqlvanta-cli mcp deny "Scratch"                # stops working at once
 sqlvanta-cli mcp list
 sqlvanta-cli job set-password "Production"     # the server never asks for a password</pre>
         <h3>Setting up an app</h3>
-        <p><code>sqlvanta-cli mcp config</code> and the preferences page give the text with the right path. Claude Code:</p>
+        <p><code>sqlvanta-cli mcp config</code> and the preferences page give the text with the right path.</p>
+        <p>The ChatGPT desktop app, the Codex CLI and its IDE extension share <code>~/.codex/config.toml</code>. Add this and restart the app, or enter the command in ChatGPT under <strong>Settings &gt; MCP servers &gt; Add server</strong> (STDIO). ChatGPT in the browser cannot reach programs on your computer.</p>
+        <pre>[mcp_servers.sqlvanta]
+command = "sqlvanta-cli"
+args = ["mcp"]</pre>
+        <p>Codex CLI, instead of editing the file:</p>
+        <pre>codex mcp add sqlvanta -- sqlvanta-cli mcp</pre>
+        <p>Claude Code:</p>
         <pre>claude mcp add sqlvanta -- sqlvanta-cli mcp</pre>
         <p>Claude Desktop (<code>claude_desktop_config.json</code>) and Cursor (<code>mcp.json</code>):</p>
         <pre>{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
@@ -390,7 +398,7 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
           <li>What a tool returns goes to the AI app and its model. Allow only connections whose data may go there.</li>
           <li>Text stored in a database can try to instruct the model. Results are marked as data, but keep your app's confirmation of tool calls on, above all for <code>execute</code>.</li>
           <li>Queries are one checked statement, run in a read-only transaction on the server (MySQL, MariaDB, PostgreSQL, Oracle) that is rolled back; SQLite files are opened read only. SQL Server has no read-only transaction, so everything is rolled back, which does not undo what leaves the transaction. A database user that may only read is the strongest protection.</li>
-          <li>A connection marked read-only is never writable. Write access is as wide as the database user's rights.</li>
+          <li>A connection marked read-only is never writable. Write access is as wide as the database user's rights, except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.</li>
           <li>Passwords, host names and connection strings are not put into results or errors, except where they are data in your tables. SSH servers with unknown keys are refused.</li>
           <li>An AI app that can also run commands or edit files on your computer could change the list of allowed connections (<code>mcp.json</code> in the data folder), as you could.</li>
           <li>What was run is kept in <code>mcp-activity.jsonl</code> in the data folder, without passwords. No network port is opened.</li>
@@ -447,7 +455,7 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
             <tr><td><code>SQLVANTA_MASTER_PASSWORD</code></td><td>Vault master password for the CLI (otherwise prompted).</td></tr>
             <tr><td><code>SQLVANTA_ORACLE_CLIENT</code></td><td>Folder of the Oracle Instant Client.</td></tr>
             <tr><td><code>RUST_LOG</code></td><td>Log level (<code>info</code>, <code>debug</code>, …). The app also writes <code>sqlvanta.log</code> in the data folder.</td></tr>
-            <tr><td><code>SQLVANTA_SCREENSHOT</code></td><td>Save one rendered frame as PNG and exit (startup checks and documentation).</td></tr>
+            <tr><td><code>SQLVANTA_SCREENSHOT</code></td><td>Debug builds only: save one rendered frame as PNG and exit.</td></tr>
           </tbody>
         </table>
         </div>
@@ -491,6 +499,9 @@ sqlvanta-cli job set-password "Production"     # the server never asks for a pas
           <li>SQL Server: cancelling a query kills its session, because the driver has no attention signal, and the tab then reconnects. Only estimated plans are shown.</li>
           <li>PostgreSQL: inserted rows don't report generated ids. Neither PostgreSQL nor SQL Server can reorder columns in the designer.</li>
           <li>SQLite uses one shared connection per database file, so a long query in one tab blocks the others until it finishes or is cancelled.</li>
+          <li>A job file is like a script: it can run SQL, read and write files and send mail with your rights. Run only job files you trust. Their log and script files may not start with a dot, need an extension, and may not have one that is run or read as settings (such as <code>.ps1</code> or <code>.json</code>).</li>
+          <li>The default TLS mode, preferred, encrypts when the server can, but does not protect against someone who can change the network traffic. Use verify CA or verify identity across networks you do not control.</li>
+          <li>A password in a URL on the command line can be seen by other programs of the same user while <code>sqlvanta-cli</code> runs. Use <code>SQLVANTA_PASSWORD</code> or the prompt instead.</li>
           <li>Scheduled jobs run while the app is open, or through Windows Task Scheduler; other systems can call <code>sqlvanta-cli job run</code> from cron.</li>
           <li>Autocomplete is heuristic. Columns of CTEs and derived tables are not resolved.</li>
           <li>Query results can be edited when each row can be found again for certain: the whole primary key is in the result and the table is used once. Otherwise they are read-only, with the reason in a tooltip.</li>

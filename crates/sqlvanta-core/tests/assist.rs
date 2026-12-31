@@ -213,6 +213,8 @@ async fn truncated_refused_and_cut_answers_are_told_apart() {
         let end = match kind {
             ProviderKind::Anthropic => "event: message_delta",
             ProviderKind::OpenAiCompatible => "data: {\"choices\":[{\"delta\":{},",
+            // Has its own tests, next to the code.
+            ProviderKind::ChatGpt => unreachable!(),
         };
         let half = &body[..body.find(end).unwrap()];
         let (url, _) = serve(streamed(half, 40)).await;
@@ -258,7 +260,9 @@ async fn errors_are_named_and_never_repeat_the_key() {
             let shown = error.to_string();
             assert!(!shown.contains("secret-key-123") && shown.contains("bad key ***"), "{shown}");
             match (&code[..3], error) {
-                ("401", AssistError::BadKey(_)) | ("404", AssistError::NotFound(_)) | ("529", AssistError::Overloaded(_)) => {}
+                ("401", AssistError::SignInEnded(_)) => assert_eq!(kind, ProviderKind::ChatGpt),
+                ("401", AssistError::BadKey(_)) => assert_ne!(kind, ProviderKind::ChatGpt),
+                ("404", AssistError::NotFound(_)) | ("529", AssistError::Overloaded(_)) => {}
                 ("429", AssistError::RateLimited { retry_after: Some(30), .. }) => assert!(shown.contains("30 s")),
                 ("500", AssistError::Server { status: 500, .. }) | ("400", AssistError::Server { status: 400, .. }) => {}
                 (_, e) => panic!("{code}: {e:?}"),

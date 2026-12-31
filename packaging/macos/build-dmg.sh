@@ -41,10 +41,15 @@ else
   echo "::warning::No icon for dark mode on macOS: the light one is used"
 fi
 
-# An ad-hoc signature: without any, Apple silicon refuses to start the app.
-# There is no Apple Developer certificate, so Gatekeeper still asks once.
-codesign --force --sign - "$app/Contents/MacOS/sqlvanta-cli"
-codesign --force --sign - "$app"
+# With a certificate (see signing-key.sh) macOS opens the app without a
+# warning. Else an ad-hoc signature: without any, Apple silicon refuses to
+# start the app, and Gatekeeper still asks once.
+sign=(--force --sign -)
+if [ -n "${MAC_IDENTITY:-}" ]; then
+  sign=(--force --timestamp --options runtime --entitlements "$root/packaging/macos/entitlements.plist" --sign "$MAC_IDENTITY")
+fi
+codesign "${sign[@]}" "$app/Contents/MacOS/sqlvanta-cli"
+codesign "${sign[@]}" "$app"
 codesign --verify --strict --verbose=2 "$app"
 
 ln -s /Applications "$work/dmg/Applications"
@@ -56,3 +61,19 @@ for try in 1 2 3; do
   sleep 5
 done
 hdiutil verify "$out"
+
+if [ -n "${MAC_IDENTITY:-}" ]; then
+  codesign --force --timestamp --sign "$MAC_IDENTITY" "$out"
+  # Apple checks the disk image; the ticket is then attached to it.
+  answer=$(xcrun notarytool submit "$out" --key "$NOTARY_KEY_FILE" --key-id "$APPLE_NOTARY_KEY_ID" \
+    --issuer "$APPLE_NOTARY_ISSUER" --wait --timeout 45m --output-format json) || true
+  echo "$answer"
+  if [ "$(plutil -extract status raw - <<< "$answer")" != Accepted ]; then
+    id=$(plutil -extract id raw - <<< "$answer") &&
+      xcrun notarytool log "$id" --key "$NOTARY_KEY_FILE" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER"
+    echo "::error::Apple did not accept the disk image"
+    exit 1
+  fi
+  xcrun stapler staple "$out"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$out"
+fi

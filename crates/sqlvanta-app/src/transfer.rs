@@ -211,21 +211,42 @@ fn import_details(p: &ConnectionProfile) -> Vec<String> {
             out.push(format!("{what}: {path}"));
         }
     };
+    // A file on another computer: opening it connects there, and on Windows signs in.
+    let file = |out: &mut Vec<String>, what: &str, path: &str| {
+        key(out, what, path);
+        if is_network_path(path) {
+            out.push(tr!("Warning: {what} is on another computer (network path)", what = what));
+        }
+    };
     if p.ssh.enabled {
         out.push(tr!("SSH tunnel: {username}@{host}:{port}", username = p.ssh.username, host = p.ssh.host, port = p.ssh.port));
-        key(&mut out, tr("SSH key file"), &p.ssh.key_path);
+        file(&mut out, tr("SSH key file"), &p.ssh.key_path);
         for j in &p.ssh.jumps {
             out.push(tr!("Jump host: {username}@{host}:{port}", username = j.username, host = j.host, port = j.port));
-            key(&mut out, tr("Jump host key file"), &j.key_path);
+            file(&mut out, tr("Jump host key file"), &j.key_path);
         }
     }
     if p.http_tunnel.enabled {
         out.push(tr!("HTTP tunnel: {url}", url = p.http_tunnel.url));
     }
-    key(&mut out, tr("Client key file"), &p.ssl_key_path);
-    key(&mut out, tr("Google key file"), &p.auth_options.google_key_file);
+    file(&mut out, tr("CA certificate"), &p.ssl_ca_path);
+    file(&mut out, tr("Client certificate"), &p.ssl_cert_path);
+    file(&mut out, tr("Client key file"), &p.ssl_key_path);
+    file(&mut out, tr("Socket file"), &p.socket);
+    file(&mut out, tr("Google key file"), &p.auth_options.google_key_file);
     key(&mut out, tr("Runs after connecting"), &p.init_sql);
     out
+}
+
+/// `\\server\share`, with either slash. `\\.\` and `\\?\` are this computer,
+/// unless they go on to `UNC`.
+fn is_network_path(path: &str) -> bool {
+    let p = path.trim().replace('/', "\\").to_ascii_lowercase();
+    let Some(rest) = p.strip_prefix("\\\\") else { return false };
+    match rest.strip_prefix(".\\").or_else(|| rest.strip_prefix("?\\")) {
+        Some(local) => local.starts_with("unc\\"),
+        None => true,
+    }
 }
 
 fn secrets_of(list: &[ConnectionProfile], vault: Option<&Vault>) -> Secrets {
@@ -272,6 +293,28 @@ mod tests {
         let text = import_details(&p).join("\n");
         for want in ["Sign-in: Password", "SSH key file: C:/keys/id", "Runs after connecting: DELETE FROM t"] {
             assert!(text.contains(want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn import_shows_every_file_and_marks_network_paths() {
+        let mut p = ConnectionProfile {
+            ssl_ca_path: r"\\evil\share\ca.pem".into(),
+            ssl_cert_path: "C:/c.pem".into(),
+            ssl_key_path: "C:/k.pem".into(),
+            ..Default::default()
+        };
+        p.socket = r"\\.\pipe\MySQL".into();
+        let text = import_details(&p).join("\n");
+        for want in [r"CA certificate: \\evil\share\ca.pem", "Client certificate: C:/c.pem", "Client key file: C:/k.pem", "Socket file: "] {
+            assert!(text.contains(want), "{want} in {text}");
+        }
+        assert_eq!(text.matches("network path").count(), 1, "{text}");
+        for network in [r"\\server\share", "//server/share", r"\\?\UNC\server\share"] {
+            assert!(is_network_path(network), "{network}");
+        }
+        for local in ["C:/keys/id", "/tmp/mysql.sock", r"\\.\pipe\x", r"\\?\C:\x"] {
+            assert!(!is_network_path(local), "{local}");
         }
     }
 }

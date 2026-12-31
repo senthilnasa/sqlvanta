@@ -99,7 +99,7 @@ starts in well under a second.
 - Server information, slow log, clients with kill, pub/sub, ACL users, and export/import of keys as JSON.
 
 **AI assistant** (optional, off by default)
-- Writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes (Ctrl+Shift+A), with your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement or command, and "Explain table" or "Explain collection" in the browser. It works in SQL and MongoDB query tabs and in the Redis console.
+- Writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes (Ctrl+Shift+A), with your ChatGPT plan ("Continue with ChatGPT", no key needed), your own Anthropic key or any OpenAI-compatible endpoint, including local ones (Ollama, LM Studio) and OpenAI, Gemini or Azure through their compatible addresses. "Fix with AI" sits beside a failed statement or command, and "Explain table" or "Explain collection" in the browser. It works in SQL and MongoDB query tabs and in the Redis console.
 - It sends your question, the SQL concerned and the names, types, keys, indexes and comments of the tables involved to the service you chose, only when you ask; sample rows only if you allow it. It never runs anything by itself.
 - For MongoDB it sends collection names, indexes, and field names and types from a few documents. For Redis it sends key name patterns (`user:123` as `user:*`) with types and counts. Document and key values go only if you allow sample data.
 - The model is picked from the server's own list or typed. Ollama is told how much to read, so a long request is never cut silently; you are told when something is shortened or left out.
@@ -146,9 +146,9 @@ Download a build from the [latest release](https://github.com/senthilnasa/sqlvan
 - **Fedora:** `sudo dnf install ./sqlvanta-linux-x64.rpm`
 
 Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`. Uninstalling keeps your saved connections and
-settings. Nothing is code-signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper ask for
-confirmation on first launch; on a Mac, follow
-[these steps](https://sqlvanta.senthilnasa.me/download.html#mac-warning).
+settings. From version 2.5.0 the Mac app is signed and notarized by Apple; for older versions follow
+[these steps](https://sqlvanta.senthilnasa.me/download.html#mac-warning). The Windows installer is not signed yet, so
+Windows SmartScreen asks for confirmation on first launch.
 
 The installers are built by the `Build & Release` workflow from the files in [packaging](packaging). Pushing a tag
 that matches the version in `Cargo.toml`, such as `v2.0.0`, publishes them as a release.
@@ -252,7 +252,7 @@ connection is refused unless you pass `--accept-new-host-key`.
 ## AI apps (MCP)
 
 `sqlvanta-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over standard input and output,
-so that Claude Desktop, Claude Code, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you
+so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you
 allow it, in **Preferences > AI apps** or on the command line:
 
 ```bash
@@ -261,6 +261,22 @@ sqlvanta-cli mcp allow "Scratch" --write       # read and write
 sqlvanta-cli mcp deny "Scratch"                # stops working at once
 sqlvanta-cli mcp list
 sqlvanta-cli job set-password "Production"     # the server never asks for a password
+```
+
+ChatGPT desktop app, Codex CLI and its IDE extension share `~/.codex/config.toml`; add this and restart the app, or enter
+the command in ChatGPT under **Settings > MCP servers > Add server** (STDIO). ChatGPT in the browser cannot reach programs
+on your computer.
+
+```toml
+[mcp_servers.sqlvanta]
+command = "sqlvanta-cli"
+args = ["mcp"]
+```
+
+Codex CLI, instead of editing the file:
+
+```bash
+codex mcp add sqlvanta -- sqlvanta-cli mcp
 ```
 
 Claude Code:
@@ -296,7 +312,8 @@ explain them, and (only for connections with write access) change data or schema
   so everything runs in a transaction that is rolled back; that does not undo what leaves the transaction, such as
   sequence values or what a linked server does. A function with side effects outside the database can get past any of
   this. The strongest protection is a database user that may only read.
-- A connection marked read-only in SQLvanta is never writable. Write access is as wide as the database user's rights.
+- A connection marked read-only in SQLvanta is never writable. Write access is as wide as the database user's rights,
+  except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.
 - Passwords come from the credential store (`job set-password`), the vault through `SQLVANTA_MASTER_PASSWORD`, or the
   environment. Passwords, host names and connection strings are not put into results or errors, except where they are
   data in your tables. SSH servers with unknown keys are refused.
@@ -346,7 +363,7 @@ docker build --target app -t sqlvanta .
 | `SQLVANTA_ORACLE_CLIENT` | Folder of the Oracle Instant Client. |
 | `SQLVANTA_TUNNEL_KEY` | Key of the [HTTP tunnel](#http-tunnel): for the command line, and for connections that have none saved. |
 | `RUST_LOG` | Log level (`info`, `debug`, …). The app also writes `sqlvanta.log` in the data folder. |
-| `SQLVANTA_SCREENSHOT` | Save one rendered frame as PNG and exit (startup checks and documentation). |
+| `SQLVANTA_SCREENSHOT` | Debug builds only: save one rendered frame as PNG and exit. |
 
 ## Architecture
 
@@ -469,8 +486,9 @@ that Partner Center shows under "Product identity"; without them the package is 
 
 ## Code signing policy
 
-Releases are not signed yet, so Windows shows "Unknown publisher". To check a download, compare its SHA-256 checksum with
-the one shown on [GitHub Releases](https://github.com/senthilnasa/sqlvanta/releases). See the full
+Mac releases are signed and notarized by Apple from version 2.5.0. The Windows installer is not signed yet, so Windows shows
+"Unknown publisher". To check a download, compare its SHA-256 checksum with the one shown on
+[GitHub Releases](https://github.com/senthilnasa/sqlvanta/releases). See the full
 [code signing and privacy policy](https://sqlvanta.senthilnasa.me/code-signing.html).
 
 - Committer, reviewer and approver: [senthilnasa](https://github.com/senthilnasa)

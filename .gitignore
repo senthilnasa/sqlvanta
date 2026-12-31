@@ -4,6 +4,15 @@
 
 # Local environment (passwords) and generated backups
 .env
+
+# Keys and certificates
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.certSigningRequest
 /backups/
 
 # Editors and OS

@@ -38,7 +38,9 @@ pub(super) fn auth(kind: ProviderKind, key: Option<&str>) -> Vec<(&'static str, 
             h.extend(key.map(|k| ("x-api-key", k.to_string())));
             h
         }
-        (ProviderKind::OpenAiCompatible, key) => key.map(|k| ("Authorization", format!("Bearer {k}"))).into_iter().collect(),
+        (ProviderKind::OpenAiCompatible | ProviderKind::ChatGpt, key) => {
+            key.map(|k| ("Authorization", format!("Bearer {k}"))).into_iter().collect()
+        }
     }
 }
 
@@ -90,6 +92,9 @@ pub async fn probe(endpoint: &Endpoint, key: Option<&str>) -> ServerInfo {
 pub async fn list_models(endpoint: &Endpoint, key: Option<&str>) -> Result<Vec<String>, AssistError> {
     let url = endpoint.address()?;
     let key = key.map(str::trim).filter(|k| !k.is_empty());
+    if endpoint.kind == ProviderKind::ChatGpt && key.is_none() {
+        return Err(AssistError::NoSignIn);
+    }
     if key.is_none() && endpoint.kind == ProviderKind::Anthropic && !url.is_local() {
         return Err(AssistError::NoKey);
     }
@@ -101,10 +106,12 @@ pub async fn list_models(endpoint: &Endpoint, key: Option<&str>) -> Result<Vec<S
     }
     let path = match endpoint.kind {
         ProviderKind::Anthropic => "/v1/models",
-        ProviderKind::OpenAiCompatible => "/models",
+        ProviderKind::OpenAiCompatible | ProviderKind::ChatGpt => "/models",
     };
     match ask(&url, path, &headers, None).await? {
+        (200, body) if endpoint.kind == ProviderKind::ChatGpt => Ok(plan_models(&body)),
         (200, body) => Ok(names(&body, "data", "id")),
+        (401, _) if endpoint.kind == ProviderKind::ChatGpt => Err(AssistError::SignInEnded("the list of models was refused".into())),
         (401 | 403, _) if key.is_none() => Err(AssistError::NoKey),
         (401 | 403, _) => Err(AssistError::BadKey("the list of models was refused".into())),
         (status, _) => Err(AssistError::Server { status, message: "the list of models could not be read".into() }),
@@ -116,6 +123,13 @@ fn names(body: &[u8], list: &str, field: &str) -> Vec<String> {
     let all = v[list].as_array().into_iter().flatten();
     // Gemini names them "models/…" and takes them without.
     all.filter_map(|m| m[field].as_str()).map(|n| n.strip_prefix("models/").unwrap_or(n).to_string()).collect()
+}
+
+/// The models of a ChatGPT plan that are meant to be chosen from.
+fn plan_models(body: &[u8]) -> Vec<String> {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let all = v["models"].as_array().into_iter().flatten();
+    all.filter(|m| m["visibility"] == "list").filter_map(|m| m["slug"].as_str()).map(String::from).collect()
 }
 
 /// The model to select when the chosen one is none of the server's: nothing
@@ -159,5 +173,7 @@ mod tests {
         assert_eq!(preselect(&list, "gemma3:4b"), None);
         assert_eq!(preselect(&list, "my-own-model"), None);
         assert_eq!(preselect(&[], ""), None);
+        let plan = br#"{"models":[{"slug":"a","visibility":"hide"},{"slug":"b","display_name":"B","visibility":"list"}]}"#;
+        assert_eq!(plan_models(plan), ["b"]);
     }
 }

@@ -175,7 +175,12 @@ pub fn client_configs(cli: &Path, data_dir_variable: Option<&str>) -> Vec<(&'sta
     };
     let pretty = |v: serde_json::Value| serde_json::to_string_pretty(&v).unwrap_or_default();
     let flag = data_dir_variable.map(|d| format!(" --env {}=\"{d}\"", crate::config::ENV_DATA_DIR)).unwrap_or_default();
+    // TOML takes the same escapes in strings as JSON.
+    let quoted = |s: &str| serde_json::Value::from(s).to_string();
+    let variables = data_dir_variable.map(|d| format!("env = {{ {} = {} }}\n", crate::config::ENV_DATA_DIR, quoted(d))).unwrap_or_default();
     vec![
+        ("ChatGPT, Codex (config.toml)", format!("[mcp_servers.sqlvanta]\ncommand = {}\nargs = [\"mcp\"]\n{variables}", quoted(&cli))),
+        ("Codex CLI", format!("codex mcp add sqlvanta{flag} -- \"{cli}\" mcp")),
         ("Claude Desktop, Cursor", pretty(serde_json::json!({ "mcpServers": { "sqlvanta": server(&[]) } }))),
         ("Claude Code", format!("claude mcp add{flag} sqlvanta -- \"{cli}\" mcp")),
         ("VS Code (mcp.json)", pretty(serde_json::json!({ "servers": { "sqlvanta": server(&[("type", "stdio")]) } }))),
@@ -219,8 +224,16 @@ mod tests {
     fn configurations_name_the_tool() {
         let configs = client_configs(Path::new("/opt/x/sqlvanta-cli"), None);
         assert!(configs.iter().all(|c| c.1.contains("sqlvanta-cli") && !c.1.contains("env")));
-        let json: serde_json::Value = serde_json::from_str(&configs[0].1).unwrap();
+        let of = |configs: &[(&str, String)], app: &str| configs.iter().find(|c| c.0.starts_with(app)).unwrap().1.clone();
+        let json: serde_json::Value = serde_json::from_str(&of(&configs, "Claude Desktop")).unwrap();
         assert_eq!(json["mcpServers"]["sqlvanta"]["args"][0], "mcp");
-        assert!(client_configs(Path::new("c"), Some("/d"))[1].1.contains("--env SQLVANTA_DATA_DIR=\"/d\""));
+        let configs = client_configs(Path::new(r"C:\new folder\sqlvanta-cli.exe"), Some(r"D:\data"));
+        for app in ["Claude Code", "Codex CLI"] {
+            assert!(of(&configs, app).contains(r#"--env SQLVANTA_DATA_DIR="D:\data""#), "{app}");
+        }
+        let toml: toml::Table = of(&configs, "ChatGPT").parse().unwrap();
+        let server = &toml["mcp_servers"]["sqlvanta"];
+        assert_eq!(server["command"].as_str(), Some(r"C:\new folder\sqlvanta-cli.exe"));
+        assert_eq!(server["env"]["SQLVANTA_DATA_DIR"].as_str(), Some(r"D:\data"));
     }
 }

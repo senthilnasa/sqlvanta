@@ -31,6 +31,37 @@ use crate::{Error, Result};
 
 pub const EXTENSION: &str = "sqljob";
 
+/// Extensions of files that something runs or reads as settings.
+const UNSAFE_EXTENSIONS: &[&str] = &[
+    "ps1", "psm1", "bat", "cmd", "sh", "bash", "zsh", "fish", "profile", "py", "vbs", "js", "jse", "wsf", "php", "rb", "pl", "lnk", "hta",
+    "exe", "dll", "scr", "com", "reg", "service", "plist", "desktop", "conf", "cfg", "ini", "toml", "yaml", "yml", "json", "xml",
+];
+
+/// A job file may come from someone else and names files that a run writes
+/// to, so it must not reach a shell profile or a settings file.
+fn check_output_file(what: &str, file: &str) -> Result<()> {
+    let file = file.trim();
+    if file.is_empty() {
+        return Ok(());
+    }
+    let name = Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    // Windows drops a trailing dot, and `:` there names a stream of the file before it.
+    let refused = file.chars().any(char::is_control)
+        || name.starts_with('.')
+        || name.ends_with(['.', ' '])
+        || ext.is_empty()
+        || ext.contains(':')
+        || UNSAFE_EXTENSIONS.contains(&ext.as_str());
+    if refused {
+        return Err(Error::invalid(format!(
+            "The {what} '{file}' is refused. Give it a name that does not start with a dot and ends in an extension such as .log or \
+             .sql, not one that is run or read as settings (.ps1, .sh, .bat, .ini, .json and the like)"
+        )));
+    }
+    Ok(())
+}
+
 /// A server (and database) a job works on.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -283,10 +314,15 @@ impl Job {
 
     pub fn log_path(&self, data_dir: &Path) -> PathBuf {
         if self.log_file.trim().is_empty() {
-            data_dir.join("logs").join("jobs").join(format!("{}.log", job_slug(&self.name)))
+            self.default_log_path(data_dir)
         } else {
             PathBuf::from(self.log_file.trim())
         }
+    }
+
+    /// The log in the data directory, whatever the job file says.
+    fn default_log_path(&self, data_dir: &Path) -> PathBuf {
+        data_dir.join("logs").join("jobs").join(format!("{}.log", job_slug(&self.name)))
     }
 
     /// When the application should start the job next.
@@ -300,6 +336,10 @@ impl Job {
         if self.name.trim().is_empty() {
             return err("A job needs a name");
         }
+        if self.name.chars().any(char::is_control) {
+            return err("A job name cannot hold line breaks or other control characters");
+        }
+        check_output_file("log file", &self.log_file)?;
         if let Some(s) = &self.schedule {
             s.validate()?;
         }
@@ -336,6 +376,7 @@ impl Job {
             Task::SchemaSync(t) => {
                 need_db(&t.source)?;
                 need_db(&t.target)?;
+                check_output_file("script file", &t.script_file)?;
             }
             Task::Import(t) => {
                 need_db(&t.target)?;
@@ -715,5 +756,37 @@ mod tests {
             let err = run::mail_password(&mail).unwrap_err().to_string();
             assert!(err.contains("cannot use SQLVANTA_MASTER_PASSWORD"), "{err}");
         }
+    }
+
+    #[test]
+    fn a_job_cannot_write_to_files_that_are_run() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in [
+            "C:/Users/me/Documents/profile.PS1",
+            "/home/me/.bashrc",
+            "/home/me/.hidden.log",
+            "/home/me/.ssh/authorized_keys",
+            "x.ps1.",
+            "x.ps1::$DATA",
+            "settings.json",
+            "a\nb.log",
+        ] {
+            let mut job = backup_job(dir.path());
+            job.log_file = bad.into();
+            let e = job.validate().unwrap_err().to_string();
+            assert!(e.contains("log file"), "{bad}: {e}");
+            let at = Endpoint::new("Local", "shop");
+            let task = SchemaSyncTask { source: at.clone(), target: at, script_file: bad.into(), ..Default::default() };
+            let e = Job::new("sync", Task::SchemaSync(Box::new(task))).validate().unwrap_err().to_string();
+            assert!(e.contains("script file"), "{bad}: {e}");
+        }
+        for good in ["", "nightly.log", "out/nightly.txt", "C:/logs/run.2024.LOG", "changes.sql"] {
+            let mut job = backup_job(dir.path());
+            job.log_file = good.into();
+            job.validate().unwrap_or_else(|e| panic!("{good}: {e}"));
+        }
+        let mut job = backup_job(dir.path());
+        job.name = "x\nrm -rf ~".into();
+        assert!(job.validate().is_err());
     }
 }

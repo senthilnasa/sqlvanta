@@ -24,6 +24,8 @@ use crate::{Error, Result};
 const FORMAT: &str = "sqlvanta-mongodb-backup";
 /// Documents sent in one insert.
 const BATCH: usize = 500;
+/// The most `manifest.json` of a backup may take, unpacked.
+const MAX_MANIFEST: u64 = 64 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileFormat {
@@ -467,28 +469,23 @@ impl MongoSession {
         if !replace && !taken.is_empty() {
             return Err(Error::invalid(format!("Already there: {}. Choose to replace them or another database.", taken.join(", "))));
         }
-        let zip_err = |e: zip::result::ZipError| Error::invalid(format!("Cannot read the backup: {e}"));
         let mut total = 0;
         // Views last: their source must exist.
         let (views, plain): (Vec<&Entry>, Vec<&Entry>) = chosen.into_iter().partition(|c| c.kind == "view");
-        for c in plain.iter().chain(&views) {
+        let ordered: Vec<&Entry> = plain.into_iter().chain(views).collect();
+        // All of it is read before anything is dropped, so that a broken backup changes nothing.
+        let unpacked = unpack(path, &ordered, cancel)?;
+        for (c, data) in ordered.iter().zip(&unpacked) {
             check(cancel)?;
             if existing.iter().any(|e| e.name == c.name) {
                 self.drop_collection(db, &c.name).await?;
             }
             self.create_collection(db, &c.name, c.options.clone()).await?;
-            if c.kind == "view" {
-                continue;
-            }
+            // A view has no data.
+            let Some(data) = data else { continue };
             // Indexes after the data, which is faster; time series keep the
             // index the server made.
-            let file = File::open(path)?;
-            let mut zip = zip::ZipArchive::new(file).map_err(zip_err)?;
-            // Unzipped to a temporary file, as the reader cannot cross awaits.
-            let temp = std::env::temp_dir().join(format!("sqlvanta-restore-{}.jsonl", uuid::Uuid::new_v4()));
-            let _remove = Output { part: temp.clone(), path: PathBuf::new() };
-            std::io::copy(&mut zip.by_name(&c.file).map_err(zip_err)?, &mut File::create(&temp)?)?;
-            let source = read_documents(&temp, FileFormat::JsonLines, false)?;
+            let source = read_documents(&data.part, FileFormat::JsonLines, false)?;
             // A validator would refuse documents it was added after.
             let source = self.insert_restored(db, &c.name, source, cancel, |n| progress(&c.name, n)).await?;
             total += source;
@@ -572,12 +569,57 @@ pub struct Manifest {
     pub collections: Vec<Entry>,
 }
 
+/// The most bytes to unpack from a data entry: what it declares, and never a
+/// size that only a zip bomb would reach.
+fn unpack_limit(declared: u64, compressed: u64) -> u64 {
+    declared.min(compressed.saturating_mul(200).saturating_add(100 << 20))
+}
+
+/// Copy at most `limit` bytes; more than that is an error.
+fn copy_capped(from: impl Read, to: &mut impl Write, limit: u64) -> Result<()> {
+    if std::io::copy(&mut from.take(limit.saturating_add(1)), to)? > limit {
+        return Err(Error::invalid("Cannot read the backup: a data entry unpacks to more than it should"));
+    }
+    Ok(())
+}
+
+/// Unpack the data of `entries` to temporary files (none for a view), as the
+/// reader cannot cross awaits, and read each through once. The files are
+/// removed when the result is dropped.
+fn unpack(path: &Path, entries: &[&Entry], cancel: &CancelToken) -> Result<Vec<Option<Output>>> {
+    let zip_err = |e: zip::result::ZipError| Error::invalid(format!("Cannot read the backup: {e}"));
+    let mut zip = zip::ZipArchive::new(File::open(path)?).map_err(zip_err)?;
+    let mut out = Vec::with_capacity(entries.len());
+    for c in entries {
+        check(cancel)?;
+        if c.kind == "view" {
+            out.push(None);
+            continue;
+        }
+        let temp = std::env::temp_dir().join(format!("sqlvanta-restore-{}.jsonl", uuid::Uuid::new_v4()));
+        let guard = Output { part: temp.clone(), path: PathBuf::new() };
+        let data = zip.by_name(&c.file).map_err(zip_err)?;
+        let limit = unpack_limit(data.size(), data.compressed_size());
+        copy_capped(data, &mut File::create(&temp)?, limit)?;
+        for d in read_documents(&temp, FileFormat::JsonLines, false)? {
+            check(cancel)?;
+            d?;
+        }
+        out.push(Some(guard));
+    }
+    Ok(out)
+}
+
 /// What a backup holds.
 pub fn read_manifest(path: &Path) -> Result<Manifest> {
     let bad = |what: String| Error::invalid(format!("Not a SQLvanta MongoDB backup: {what}"));
     let mut zip = zip::ZipArchive::new(File::open(path)?).map_err(|e| bad(e.to_string()))?;
-    let mut text = String::new();
-    zip.by_name("manifest.json").map_err(|e| bad(e.to_string()))?.read_to_string(&mut text)?;
+    let mut bytes = Vec::new();
+    zip.by_name("manifest.json").map_err(|e| bad(e.to_string()))?.take(MAX_MANIFEST + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_MANIFEST {
+        return Err(bad("manifest.json is larger than 64 MB".into()));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| bad(e.to_string()))?;
     let m = json::parse_document(&text)?;
     if m.get_str("format") != Ok(FORMAT) {
         return Err(bad("unknown format".into()));
@@ -622,5 +664,48 @@ mod tests {
         set_path(&mut d, "a.b", Bson::Int32(1));
         set_path(&mut d, "a.c", Bson::Int32(2));
         assert_eq!(d, doc! {"a": {"b": 1, "c": 2}});
+    }
+
+    fn zip_of(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+        for (name, data) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_backup_is_read_through_before_anything_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.zip");
+        zip_of(&path, &[("data/0.jsonl", b"{\"a\": 1}\n"), ("data/1.jsonl", b"{\"a\": 1}\n{broken\n")]);
+        let entry = |file: &str| Entry {
+            name: "c".into(),
+            kind: "collection".into(),
+            options: Document::new(),
+            indexes: Vec::new(),
+            documents: 1,
+            file: file.into(),
+        };
+        let (good, broken, missing) = (entry("data/0.jsonl"), entry("data/1.jsonl"), entry("data/2.jsonl"));
+        let cancel = CancelToken::default();
+        assert!(unpack(&path, &[&good], &cancel).unwrap()[0].is_some());
+        assert!(unpack(&path, &[&good, &broken], &cancel).is_err());
+        assert!(unpack(&path, &[&good, &missing], &cancel).is_err());
+    }
+
+    #[test]
+    fn unpacking_stops_at_the_limit() {
+        assert_eq!(unpack_limit(10, 1000), 10);
+        assert_eq!(unpack_limit(u64::MAX, 1), 200 + (100 << 20));
+        let mut out = Vec::new();
+        copy_capped(&b"12345"[..], &mut out, 5).unwrap();
+        assert!(copy_capped(&b"123456"[..], &mut Vec::new(), 5).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.zip");
+        zip_of(&path, &[("manifest.json", &vec![b' '; MAX_MANIFEST as usize + 1])]);
+        let e = read_manifest(&path).unwrap_err().to_string();
+        assert!(e.contains("larger than 64 MB"), "{e}");
     }
 }

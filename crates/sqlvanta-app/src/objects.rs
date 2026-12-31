@@ -3,7 +3,8 @@
 //! schema optimizer. Every server call runs in the background.
 
 use crate::i18n::tr;
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::RichText;
@@ -1113,6 +1114,24 @@ fn file_name(table: &str, format: ExportFormat) -> String {
     format!("{safe}.{}", format.extension())
 }
 
+/// A new file for `table`: one that is there already, or that another table
+/// got (ignoring case, for Windows), is kept and a number is added.
+fn create_table_file(folder: &Path, used: &mut BTreeSet<String>, table: &str, format: ExportFormat) -> std::io::Result<std::fs::File> {
+    let mut name = table.to_string();
+    let mut n = 2;
+    loop {
+        let file = file_name(&name, format);
+        if used.insert(file.to_lowercase()) {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&file)) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                done => return done,
+            }
+        }
+        name = format!("{table}_{n}");
+        n += 1;
+    }
+}
+
 impl Dialog for ExportTablesDialog {
     fn ui(&mut self, ctx: &egui::Context, out: &mut Out) -> bool {
         let mut done = false;
@@ -1142,6 +1161,7 @@ impl Dialog for ExportTablesDialog {
                 let (db, format, dialect) = (self.database.clone(), self.format, self.server.session.dialect());
                 let task = with_conn(ui.ctx(), &self.server, move |c| {
                     Box::pin(async move {
+                        let mut used = BTreeSet::new();
                         for t in &tables {
                             let sql = format!("SELECT * FROM {}", dialect.qualified(&db, t));
                             let mut o = c.execute_script(&sql, &Default::default(), &Default::default(), |_, _| {}).await;
@@ -1151,8 +1171,8 @@ impl Dialog for ExportTablesDialog {
                             }
                             let rs = o.result_sets.into_iter().next().ok_or(tr("The query returned no result"))?;
                             let options = ExportOptions { sql_table: t.clone(), title: t.clone(), ..ExportOptions::new(format) };
-                            let path = folder.join(file_name(t, format));
-                            let mut file = std::io::BufWriter::new(std::fs::File::create(&path).map_err(err)?);
+                            let file = create_table_file(&folder, &mut used, t, format).map_err(err)?;
+                            let mut file = std::io::BufWriter::new(file);
                             export_result(&rs, &options, &mut file).map_err(err)?;
                         }
                         Ok(trn!(
@@ -1371,5 +1391,22 @@ mod tests {
     #[test]
     fn table_names_make_safe_files() {
         assert_eq!(file_name("a/b:c", ExportFormat::Csv), "a_b_c.csv");
+    }
+
+    #[test]
+    fn exported_tables_replace_no_file() {
+        let dir = std::env::temp_dir().join(format!("sv_export_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("orders.csv"), "keep").unwrap();
+        let mut used = BTreeSet::new();
+        for t in ["Users", "users", "orders"] {
+            create_table_file(&dir, &mut used, t, ExportFormat::Csv).unwrap();
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        let kept = std::fs::read_to_string(dir.join("orders.csv")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["Users.csv", "orders.csv", "orders_2.csv", "users_2.csv"]);
+        assert_eq!(kept, "keep");
     }
 }

@@ -9,6 +9,7 @@ mod app;
 mod app_icon;
 mod assets;
 mod assistant_prefs;
+mod chatgpt;
 mod conn_auth;
 mod conn_http;
 mod conn_ssh;
@@ -76,6 +77,9 @@ fn set_data_dir(dir: PathBuf) {
     std::env::set_var(sqlvanta_core::config::ENV_DATA_DIR, dir);
 }
 
+/// Without `RUST_LOG`. `tiberius` logs the error text of SQL Server, which can quote data.
+const DEFAULT_LOG_FILTER: &str = "info,wgpu=warn,eframe=warn,egui_glow=warn,tiberius=off";
+
 fn main() -> eframe::Result {
     sqlvanta_core::jobs::secret::find_session_bus();
     let args = parse_args(std::env::args().skip(1));
@@ -95,7 +99,7 @@ fn main() -> eframe::Result {
     // Log to stderr and to <data dir>/sqlvanta.log. Passwords are never
     // logged: only `user@host:port` targets appear in messages.
     let log_file = sqlvanta_core::store::open_private_append(&data_dir.join("sqlvanta.log")).ok();
-    let filter = EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new("info,wgpu=warn,eframe=warn,egui_glow=warn"));
+    let filter = EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
     let builder = tracing_subscriber::fmt().with_env_filter(filter).with_target(false);
     match log_file {
         Some(f) => builder.with_writer(std::sync::Mutex::new(f)).with_ansi(false).init(),
@@ -129,5 +133,11 @@ mod tests {
         let a = parse_args(["-dir", "Files", "a.sql", "--unknown", "b.sql"].into_iter().map(String::from));
         assert_eq!(a, Args { dir: Some("Files".into()), files: vec!["a.sql".into(), "b.sql".into()] });
         assert_eq!(parse_args(["--data-dir=x".to_string()].into_iter()).dir, Some("x".into()));
+    }
+
+    #[test]
+    fn server_error_text_stays_out_of_the_log() {
+        let filter = EnvFilter::new(DEFAULT_LOG_FILTER).to_string();
+        assert!(filter.contains("tiberius=off"), "{filter}");
     }
 }
