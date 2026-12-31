@@ -154,6 +154,7 @@ trait Provider: Send + Sync {
 
 struct Anthropic;
 struct OpenAi;
+struct ChatGpt;
 struct Ollama {
     context: Option<u32>,
 }
@@ -255,6 +256,61 @@ impl Provider for OpenAi {
             None => {}
         }
         Ok(())
+    }
+}
+
+impl Provider for ChatGpt {
+    fn request(&self, endpoint: &Endpoint, key: Option<&str>, chat: &Chat) -> Request {
+        let input: Vec<Value> = chat.messages.iter().map(|m| json!({"role": m.role.name(), "content": m.text})).collect();
+        // Not kept by OpenAI, and no tools: the answer is text.
+        let body = json!({"model": endpoint.model, "instructions": chat.system, "input": input, "store": false, "stream": true});
+        Request { path: "/responses", headers: server::auth(ProviderKind::ChatGpt, key), body }
+    }
+
+    fn event(&self, data: &Value, state: &mut State, text: &mut String) -> Result<(), AssistError> {
+        let response = &data["response"];
+        match data["type"].as_str().unwrap_or_default() {
+            "response.output_text.delta" => text.push_str(data["delta"].as_str().unwrap_or_default()),
+            "response.refusal.delta" => {
+                text.push_str(data["delta"].as_str().unwrap_or_default());
+                state.refused = true;
+            }
+            "response.completed" => {
+                state.read = response["usage"]["input_tokens"].as_u64();
+                state.finish = Some(Finish::Complete);
+                state.done = true;
+            }
+            "response.incomplete" => {
+                let refused = response["incomplete_details"]["reason"] == "content_filter";
+                state.finish = Some(if refused { Finish::Refused } else { Finish::Truncated });
+                state.done = true;
+            }
+            "response.failed" => return Err(plan_error(200, &response["error"], message_of(response))),
+            // The code is beside the message, or in an error of its own.
+            "error" => {
+                let error = if data["error"].is_object() { &data["error"] } else { data };
+                return Err(plan_error(200, error, message_of(data)));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// What OpenAI's codes for the use of a ChatGPT plan mean to the user.
+fn plan_error(status: u16, error: &Value, message: String) -> AssistError {
+    match (error["code"].as_str().unwrap_or_default(), status) {
+        ("subscription_sharing_usage_limit_exceeded", _) => AssistError::PlanLimit(message),
+        ("subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable", _) | (_, 503 | 529) => {
+            AssistError::Overloaded(message)
+        }
+        ("subscription_sharing_invalid_user", _) | (_, 401) => AssistError::SignInEnded(message),
+        ("subscription_sharing_user_not_eligible", _) => {
+            AssistError::Invalid(format!("This ChatGPT account or workspace may not be used in other apps. ({message})"))
+        }
+        (_, 404) => AssistError::NotFound(message),
+        (_, 429) => AssistError::RateLimited { retry_after: None, message },
+        _ => AssistError::Server { status, message },
     }
 }
 
@@ -402,6 +458,8 @@ fn scrub(error: AssistError, key: Option<&str>) -> AssistError {
         Overloaded(m) => Overloaded(clean(m)),
         NotFound(m) => NotFound(clean(m)),
         Server { status, message } => Server { status, message: clean(message) },
+        SignInEnded(m) => SignInEnded(clean(m)),
+        PlanLimit(m) => PlanLimit(clean(m)),
         other => other,
     }
 }
@@ -420,6 +478,9 @@ async fn run(
     if key.is_none() && (endpoint.kind == ProviderKind::Anthropic && !url.is_local()) {
         return Err(AssistError::NoKey);
     }
+    if key.is_none() && endpoint.kind == ProviderKind::ChatGpt {
+        return Err(AssistError::NoSignIn);
+    }
     let info = match &endpoint.server {
         Some(info) => info.clone(),
         None => server::probe(endpoint, key).await,
@@ -428,6 +489,7 @@ async fn run(
     let provider: &dyn Provider = match endpoint.kind {
         ProviderKind::Anthropic => &Anthropic,
         ProviderKind::OpenAiCompatible => &OpenAi,
+        ProviderKind::ChatGpt => &ChatGpt,
     };
     let (url, mut request) = match info.ollama && endpoint.kind == ProviderKind::OpenAiCompatible {
         true => (server::ollama_root(&url), ollama.request(endpoint, key, chat)?),
@@ -439,7 +501,7 @@ async fn run(
         response = send(&url, &request, endpoint.idle_timeout).await?;
     }
     if response.status != 200 {
-        return Err(failure(&mut response, key.is_some()).await);
+        return Err(failure(&mut response, endpoint.kind, key.is_some()).await);
     }
     // A server that ignores `stream` sends the whole answer as one body.
     if response.content_type.starts_with("application/json") && request.path != "/api/chat" {
@@ -536,6 +598,8 @@ async fn whole(
             text = thinking.feed(text);
             text.push_str(&thinking.finish());
         }
+        // It is only ever asked to stream.
+        ProviderKind::ChatGpt => return Err(plan_error(200, &value["error"], message_of(&value))),
         ProviderKind::Anthropic => {
             if !value["error"].is_null() {
                 return Err(AssistError::Server { status: 200, message: message_of(&value) });
@@ -572,17 +636,24 @@ fn cut_short(chat: &Chat, read: u64) -> Option<String> {
 }
 
 /// What a status other than 200 means.
-async fn failure(response: &mut http::Response, had_key: bool) -> AssistError {
+async fn failure(response: &mut http::Response, kind: ProviderKind, had_key: bool) -> AssistError {
     if let (300..=399, Some(to)) = (response.status, &response.location) {
         // Not followed: the key belongs to the address it was saved for.
         let message = format!("the address moved to {to}. If that is right, put it in Preferences, Assistant.");
         return AssistError::Server { status: response.status, message };
     }
     let body = read_body(response, 64 * 1024).await;
-    let message = match serde_json::from_slice::<Value>(&body) {
-        Ok(v) => message_of(&v),
+    let value = serde_json::from_slice::<Value>(&body);
+    let message = match &value {
+        Ok(v) => message_of(v),
         Err(_) => String::from_utf8_lossy(&body).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(),
     };
+    if kind == ProviderKind::ChatGpt {
+        return match plan_error(response.status, &value.unwrap_or_default()["error"], message) {
+            AssistError::RateLimited { message, .. } => AssistError::RateLimited { retry_after: response.retry_after, message },
+            other => other,
+        };
+    }
     match response.status {
         401 | 403 if !had_key => AssistError::NoKey,
         401 | 403 => AssistError::BadKey(message),
@@ -605,5 +676,34 @@ mod tests {
         assert!(with.headers.iter().any(|h| h.0 == "anthropic-beta"));
         let without = Anthropic.request(&Endpoint::new(ProviderKind::Anthropic, "", "claude-haiku-4-5"), Some("k"), &chat);
         assert!(without.body.get("fallbacks").is_none() && !without.headers.iter().any(|h| h.0 == "anthropic-beta"));
+    }
+
+    #[test]
+    fn answers_and_errors_of_a_chatgpt_plan() {
+        let chat = Chat { system: "sys".into(), messages: vec![Message { role: Role::User, text: "hi".into() }] };
+        let r = ChatGpt.request(&Endpoint::new(ProviderKind::ChatGpt, "", "m"), Some("t"), &chat);
+        assert_eq!(
+            r.body,
+            json!({"model": "m", "instructions": "sys", "input": [{"role": "user", "content": "hi"}], "store": false, "stream": true})
+        );
+        assert_eq!((r.path, r.headers[0].1.as_str()), ("/responses", "Bearer t"));
+        let read = |events: &[Value]| {
+            let (mut state, mut text) = (State::default(), String::new());
+            events.iter().try_for_each(|e| ChatGpt.event(e, &mut state, &mut text)).map(|()| (text, state.finish, state.refused))
+        };
+        let delta = json!({"type": "response.output_text.delta", "delta": "SELECT 1"});
+        let done = json!({"type": "response.completed", "response": {"usage": {"input_tokens": 5}}});
+        assert_eq!(
+            read(&[json!({"type": "response.created"}), delta.clone(), done]).unwrap(),
+            ("SELECT 1".into(), Some(Finish::Complete), false)
+        );
+        let cut = json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}});
+        assert_eq!(read(&[delta, cut]).unwrap().1, Some(Finish::Truncated));
+        let limit = json!({"code": "subscription_sharing_usage_limit_exceeded", "message": "limit"});
+        for event in [json!({"type": "response.failed", "response": {"error": limit}}), json!({"type": "error", "error": limit})] {
+            assert_eq!(read(&[event]).unwrap_err(), AssistError::PlanLimit("limit".into()));
+        }
+        assert!(matches!(plan_error(401, &Value::Null, String::new()), AssistError::SignInEnded(_)));
+        assert!(matches!(plan_error(503, &Value::Null, String::new()), AssistError::Overloaded(_)));
     }
 }

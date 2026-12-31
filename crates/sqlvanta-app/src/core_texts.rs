@@ -77,6 +77,7 @@ pub const CORE_TEXTS: &[&str] = &[
     mark("Explain collection"),
     mark("Explain keys"),
     mark("OpenAI-compatible endpoint"),
+    mark("ChatGPT plan"),
     // Choices of the connection window and of imports.
     mark("SQL Server password"),
     mark("Password"),

@@ -4,6 +4,7 @@
 //! It is off until the user sets it up with their own key, and every request
 //! comes from a user action. Nothing here runs SQL: answers are text.
 
+pub mod chatgpt;
 mod context;
 mod gather;
 pub(crate) mod http;
@@ -50,15 +51,18 @@ pub enum ProviderKind {
     #[default]
     Anthropic,
     OpenAiCompatible,
+    /// The user's own ChatGPT plan, after "Continue with ChatGPT".
+    ChatGpt,
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 2] = [Self::Anthropic, Self::OpenAiCompatible];
+    pub const ALL: [Self; 3] = [Self::Anthropic, Self::ChatGpt, Self::OpenAiCompatible];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Anthropic => "Anthropic Claude",
             Self::OpenAiCompatible => "OpenAI-compatible endpoint",
+            Self::ChatGpt => "ChatGPT plan",
         }
     }
 }
@@ -71,6 +75,8 @@ pub struct AssistConfig {
     pub provider: ProviderKind,
     pub anthropic_model: String,
     pub openai_model: String,
+    /// Empty until the account's list of models was read.
+    pub chatgpt_model: String,
     /// Base URL of the OpenAI-compatible API, up to and including `/v1`.
     pub openai_url: String,
     /// Allow plain `http://` to a server on the own network.
@@ -90,6 +96,7 @@ impl Default for AssistConfig {
             provider: ProviderKind::default(),
             anthropic_model: ANTHROPIC_MODEL.into(),
             openai_model: OPENAI_MODEL.into(),
+            chatgpt_model: String::new(),
             openai_url: OPENAI_URL.into(),
             own_network_http: false,
             share_schema: true,
@@ -104,6 +111,7 @@ impl AssistConfig {
         let (url, model) = match self.provider {
             ProviderKind::Anthropic => (ANTHROPIC_URL, &self.anthropic_model),
             ProviderKind::OpenAiCompatible => (self.openai_url.as_str(), &self.openai_model),
+            ProviderKind::ChatGpt => (chatgpt::API_URL, &self.chatgpt_model),
         };
         Endpoint { own_network_http: self.own_network_http, ..Endpoint::new(self.provider, url.trim(), model.trim()) }
     }
@@ -117,13 +125,14 @@ impl AssistConfig {
         let kind = match self.provider {
             ProviderKind::Anthropic => "anthropic",
             ProviderKind::OpenAiCompatible => "openai",
+            ProviderKind::ChatGpt => return chatgpt::VAULT_ENTRY.into(),
         };
         format!("assistant:{kind}:{host}")
     }
 
     /// Whether a key is expected. Local servers usually want none.
     pub fn needs_key(&self) -> bool {
-        self.provider == ProviderKind::Anthropic || !self.endpoint().address().is_ok_and(|u| u.is_local() || !u.tls)
+        self.provider != ProviderKind::OpenAiCompatible || !self.endpoint().address().is_ok_and(|u| u.is_local() || !u.tls)
     }
 
     /// Requests leave this computer unencrypted.
@@ -158,6 +167,12 @@ pub enum AssistError {
     NoKey,
     #[error("The server did not accept the API key. Check it in Preferences, Assistant. ({0})")]
     BadKey(String),
+    #[error("You are not signed in to ChatGPT. Use “Continue with ChatGPT” in Preferences, Assistant.")]
+    NoSignIn,
+    #[error("The ChatGPT sign-in has ended. Use “Continue with ChatGPT” in Preferences, Assistant, again. ({0})")]
+    SignInEnded(String),
+    #[error("Usage limit reached: the limit of your ChatGPT plan, or the one set for SQLvanta. See chatgpt.com/settings/usage. ({0})")]
+    PlanLimit(String),
     #[error("The provider's rate limit or quota was reached. Wait{} and try again. ({message})", after(.retry_after))]
     RateLimited { retry_after: Option<u64>, message: String },
     #[error("The provider is overloaded at the moment. Try again shortly. ({0})")]

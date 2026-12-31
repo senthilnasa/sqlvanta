@@ -2362,6 +2362,9 @@ impl eframe::App for SqlVantaApp {
 
         self.start_up(&ctx);
         self.poll();
+        if let Some(e) = self.vault.as_mut().and_then(crate::chatgpt::keep_renewed) {
+            self.toasts.error(tr!("The ChatGPT sign-in could not be saved: {e}", e = e));
+        }
         crate::tabs::drain_log(&mut self.history);
         self.watch_tasks(&ctx);
         if self.session.due() {

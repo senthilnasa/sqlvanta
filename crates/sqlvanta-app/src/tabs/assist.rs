@@ -517,7 +517,7 @@ impl Panel {
         if !config.enabled {
             self.stop();
             ui.label(tr(
-                "The assistant is off. It works with your own API key or a model server of your own, and sends nothing until you ask.",
+                "The assistant is off. It works with your own API key, your ChatGPT plan or a model server of your own, and sends nothing until you ask.",
             ));
             if ui.button(tr("Set up the assistant…")).clicked() {
                 ctx.push(tabs::Action::AssistantSettings);
@@ -931,6 +931,15 @@ impl Panel {
                 }
             }
         });
+        if config.provider == assist::ProviderKind::ChatGpt {
+            ui.horizontal(|ui| {
+                hint(ui, tr("Using ChatGPT plan"));
+                let link = RichText::new(tr("Manage usage")).small();
+                if ui.link(link).on_hover_text(assist::chatgpt::USAGE_URL).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(assist::chatgpt::USAGE_URL));
+                }
+            });
+        }
         ui.add_space(2.0);
         if let (true, Ok(p)) = (send, prepared) {
             self.send(language, &egui, ctx, config, p);
@@ -962,7 +971,7 @@ impl Panel {
         typed: String,
         prepared: Prepared,
     ) -> bool {
-        let key = match ctx.vault.map(|v| v.get(&config.vault_entry())) {
+        let key = match ctx.vault.map(|v| crate::chatgpt::saved_key(v, config)) {
             Some(Err(e)) => {
                 ctx.toasts.error(tr!("The key cannot be read: {e}", e = e));
                 return false;
@@ -981,6 +990,10 @@ impl Panel {
         let cancel = assist::CancellationToken::new();
         let (sink, stop, repaint, chat) = (text.clone(), cancel.clone(), egui.clone(), prepared.chat);
         let task = runtime::spawn(egui, async move {
+            let key = tokio::select! {
+                _ = stop.cancelled() => return Err(AssistError::Cancelled),
+                key = crate::chatgpt::key(endpoint.kind, key) => key?,
+            };
             let key = key.as_ref().map(|k| k.as_str());
             let piece = |piece: &str| {
                 sink.lock().unwrap().push_str(piece);

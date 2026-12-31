@@ -6,7 +6,7 @@
 pub mod aws;
 pub mod azure;
 pub mod google;
-mod http;
+pub(crate) mod http;
 mod run;
 
 use std::collections::HashMap;

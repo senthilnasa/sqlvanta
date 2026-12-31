@@ -360,7 +360,16 @@ impl Vault {
     }
 
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>> {
-        match self.file.entries.get(name) {
+        self.read(&self.file, name)
+    }
+
+    /// [`Self::get`], as another window may have changed it in the meantime.
+    pub fn get_latest(&self, name: &str) -> Result<Option<Zeroizing<String>>> {
+        self.read(&self.current()?, name)
+    }
+
+    fn read(&self, file: &VaultFile, name: &str) -> Result<Option<Zeroizing<String>>> {
+        match file.entries.get(name) {
             None => Ok(None),
             Some(s) => {
                 let bytes = open(&self.key, name.as_bytes(), s).map_err(|_| Error::Vault(format!("entry '{name}' is corrupted")))?;

@@ -49,7 +49,7 @@ fn label(level: Level) -> &'static str {
 impl AiAppsPage {
     pub fn ui(&mut self, ui: &mut Ui, data_dir: &Path) {
         let loaded = self.loaded.get_or_insert_with(|| Loaded::read(data_dir));
-        note(ui, tr("Let AI apps such as Claude Desktop, Claude Code, Cursor or VS Code use your databases through sqlvanta-cli (Model Context Protocol). They see only the connections you turn on here. What a query returns goes to the app and to its AI model."));
+        note(ui, tr("Let AI apps such as ChatGPT, Claude, Codex, Cursor or VS Code use your databases through sqlvanta-cli (Model Context Protocol). They see only the connections you turn on here. What a query returns goes to the app and to its AI model."));
         note(ui, tr("Passwords are never given to them. They connect with passwords saved for unattended use: run sqlvanta-cli job set-password with the connection's name once."));
         ui.add_space(8.0);
         ui.label(RichText::new(tr("Connections")).strong());
@@ -96,6 +96,7 @@ impl AiAppsPage {
         ui.separator();
         ui.label(RichText::new(tr("Set up an AI app")).strong());
         note(ui, tr("Copy the text for your app and add it to the app's configuration. SQLvanta does not change other programs' files."));
+        note(ui, tr("ChatGPT desktop app: add the text to config.toml in the folder .codex of your home folder and restart ChatGPT, or enter the command under Settings, MCP servers, Add server. ChatGPT in the browser cannot reach programs on this computer."));
         let cli = std::env::current_exe().map(|e| access::cli_path(&e)).unwrap_or_else(|_| "sqlvanta-cli".into());
         let variable = std::env::var(config::ENV_DATA_DIR).ok().filter(|v| !v.trim().is_empty());
         ui.horizontal_wrapped(|ui| {

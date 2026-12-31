@@ -20,6 +20,7 @@ pub struct AssistantPage {
     models: Option<(String, Result<Vec<String>, String>)>,
     /// What the last test or save said; true = an error.
     said: Option<(String, bool)>,
+    chatgpt: crate::chatgpt::Page,
 }
 
 impl AssistantPage {
@@ -29,6 +30,7 @@ impl AssistantPage {
         self.test = Task::idle();
         self.models_task = Task::idle();
         self.models = None;
+        self.chatgpt.closed();
     }
 
     /// Ask for the models. `typed` also sends a key that is not saved yet,
@@ -39,11 +41,14 @@ impl AssistantPage {
         }
         let key = match self.key.trim() {
             t if typed && !t.is_empty() => Some(Zeroizing::new(t.to_string())),
-            _ => vault.and_then(|v| v.get(&config.vault_entry()).ok().flatten()),
+            _ => vault.and_then(|v| crate::chatgpt::saved_key(v, config).ok().flatten()),
         };
         let (endpoint, of) = (config.endpoint(), models_of(config));
         self.models_task = runtime::spawn(egui, async move {
-            let r = assist::list_models(&endpoint, key.as_ref().map(|k| k.as_str())).await;
+            let r = match crate::chatgpt::key(endpoint.kind, key).await {
+                Ok(key) => assist::list_models(&endpoint, key.as_ref().map(|k| k.as_str())).await,
+                Err(e) => Err(e),
+            };
             (of, r.map_err(|e| e.to_string()))
         });
     }
@@ -55,6 +60,7 @@ impl AssistantPage {
         let (model, default) = match config.provider {
             ProviderKind::Anthropic => (&mut config.anthropic_model, assist::ANTHROPIC_MODEL),
             ProviderKind::OpenAiCompatible => (&mut config.openai_model, assist::OPENAI_MODEL),
+            ProviderKind::ChatGpt => (&mut config.chatgpt_model, tr("choose from the list")),
         };
         let mut load = false;
         ui.horizontal(|ui| {
@@ -92,6 +98,12 @@ impl AssistantPage {
                     config.openai_model = name;
                 }
             }
+            if of == models_of(config) && config.provider == ProviderKind::ChatGpt {
+                // The plan answers only with its own models.
+                if let Some(first) = r.as_ref().ok().filter(|list| !list.contains(&config.chatgpt_model)).and_then(|list| list.first()) {
+                    config.chatgpt_model.clone_from(first);
+                }
+            }
             self.models = Some((of, r));
         }
         if let Some(r) = self.test.take() {
@@ -104,7 +116,7 @@ impl AssistantPage {
             ui.add(egui::Label::new(RichText::new(t).small().color(theme::muted(ui))).wrap());
         };
         ui.checkbox(&mut config.enabled, tr("Use an AI assistant in query tabs and the Redis console"));
-        note(ui, tr("Off until you turn it on. It uses your own API key or your own model server. SQLvanta sends a request only when you press Send or Test, or open the list of models (a server on this computer is also asked about itself), and never runs what comes back."));
+        note(ui, tr("Off until you turn it on. It uses your own API key, your ChatGPT plan or your own model server. SQLvanta sends a request only when you press Send or Test, or open the list of models (a server on this computer is also asked about itself), and never runs what comes back."));
         if !config.enabled {
             return;
         }
@@ -127,6 +139,13 @@ impl AssistantPage {
                 }
             });
             ui.end_row();
+        });
+        let plan = config.provider == ProviderKind::ChatGpt;
+        if plan && self.chatgpt.ui(ui, vault.as_deref_mut()) {
+            self.models = None;
+            self.load_models(ui.ctx(), config, vault.as_deref(), false);
+        }
+        egui::Grid::new("prefs-assistant-model").num_columns(2).spacing([16.0, 7.0]).show(ui, |ui| {
             if config.provider == ProviderKind::OpenAiCompatible {
                 ui.label(tr("Base URL"));
                 ui.horizontal(|ui| {
@@ -157,6 +176,9 @@ impl AssistantPage {
             ui.label(tr("Model"));
             self.model_ui(ui, config, vault.as_deref());
             ui.end_row();
+            if plan {
+                return;
+            }
             ui.label(tr("API key"));
             ui.add(egui::TextEdit::singleline(&mut self.key).password(true).desired_width(300.0).hint_text(if config.needs_key() {
                 tr("paste your key")
@@ -170,7 +192,7 @@ impl AssistantPage {
         let saved = vault.as_ref().is_some_and(|v| v.contains(&entry));
         ui.horizontal(|ui| {
             let can = vault.is_some() && host.is_ok();
-            if ui.add_enabled(can && !self.key.trim().is_empty(), egui::Button::new(tr("Save key"))).clicked() {
+            if !plan && ui.add_enabled(can && !self.key.trim().is_empty(), egui::Button::new(tr("Save key"))).clicked() {
                 if let Some(v) = vault.as_deref_mut() {
                     self.said = Some(match v.set(&entry, self.key.trim()) {
                         Ok(()) => (tr("The key is saved in the vault.").into(), false),
@@ -179,7 +201,7 @@ impl AssistantPage {
                     self.key.zeroize();
                 }
             }
-            if ui.add_enabled(can && saved, egui::Button::new(tr("Remove key"))).clicked() {
+            if !plan && ui.add_enabled(can && saved, egui::Button::new(tr("Remove key"))).clicked() {
                 if let Some(v) = vault.as_deref_mut() {
                     self.said = v.remove(&entry).err().map(|e| (e.to_string(), true));
                 }
@@ -189,7 +211,7 @@ impl AssistantPage {
             if ui.add_enabled(idle && host.is_ok(), egui::Button::new(tr("Test"))).on_hover_text(tip).clicked() {
                 let typed = self.key.trim();
                 let key = if typed.is_empty() {
-                    vault.as_deref().and_then(|v| v.get(&entry).ok().flatten())
+                    vault.as_deref().and_then(|v| crate::chatgpt::saved_key(v, config).ok().flatten())
                 } else {
                     Some(Zeroizing::new(typed.to_string()))
                 };
@@ -201,6 +223,7 @@ impl AssistantPage {
             }
         });
         match &host {
+            Ok(_) if plan => {}
             Ok(h) => note(
                 ui,
                 &if saved {
@@ -263,5 +286,6 @@ async fn test(endpoint: Endpoint, key: Option<Zeroizing<String>>) -> Result<(), 
     endpoint.idle_timeout = std::time::Duration::from_secs(60);
     let chat = Chat { system: "Reply with the single word OK.".into(), messages: vec![Message { role: Role::User, text: "OK?".into() }] };
     let cancel = assist::CancellationToken::new();
+    let key = crate::chatgpt::key(endpoint.kind, key).await.map_err(|e| e.to_string())?;
     assist::stream(&endpoint, key.as_ref().map(|k| k.as_str()), &chat, &cancel, |_| {}).await.map(drop).map_err(|e| e.to_string())
 }

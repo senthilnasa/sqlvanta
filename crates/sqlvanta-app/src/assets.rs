@@ -38,13 +38,18 @@ pub fn window_icon(dark: bool) -> Option<egui::IconData> {
 
 /// The logo for a light or dark background as a texture, loaded once per context.
 pub fn logo_texture(ctx: &egui::Context, dark: bool) -> Option<egui::TextureHandle> {
-    let id = egui::Id::unique(("sqlvanta-logo", dark));
+    texture(ctx, if dark { "sqlvanta-logo-dark" } else { "sqlvanta-logo" }, icon_png(dark))
+}
+
+/// A picture, uploaded once.
+pub fn texture(ctx: &egui::Context, name: &'static str, png: &[u8]) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(("picture", name));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
     }
-    let (w, h, rgba) = decode_png(icon_png(dark))?;
+    let (w, h, rgba) = decode_png(png)?;
     let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-    let tex = ctx.load_texture("sqlvanta-logo", image, egui::TextureOptions::LINEAR);
+    let tex = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
     Some(tex)
 }
