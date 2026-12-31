@@ -144,6 +144,15 @@ impl AssistantPage {
                     });
                 });
                 ui.end_row();
+                ui.label("");
+                ui.vertical(|ui| {
+                    ui.checkbox(&mut config.own_network_http, tr("Allow http:// for a server on your own network"));
+                    if config.own_network_http {
+                        let text = tr("⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.");
+                        ui.add(egui::Label::new(RichText::new(text).small().color(theme::warning())).wrap());
+                    }
+                });
+                ui.end_row();
             }
             ui.label(tr("Model"));
             self.model_ui(ui, config, vault.as_deref());

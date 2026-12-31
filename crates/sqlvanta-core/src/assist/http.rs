@@ -1,5 +1,6 @@
 //! The little of HTTP/1.1 the assistant needs: one `POST` whose answer is
-//! read as it arrives, over rustls. Plain HTTP goes to this computer only.
+//! read as it arrives, over rustls. Plain HTTP goes to this computer only, or
+//! to the own network when the user allowed it.
 //! Certificates are checked against the operating system's roots as well as
 //! the bundled ones, and `HTTPS_PROXY`/`NO_PROXY` are followed.
 
@@ -26,7 +27,31 @@ pub struct Url {
 }
 
 impl Url {
+    /// An address for `https://`, or for plain HTTP to this computer.
     pub fn parse(text: &str) -> Result<Self, AssistError> {
+        let url = Self::read(text)?;
+        if url.tls || url.is_local() {
+            return Ok(url);
+        }
+        Err(AssistError::Invalid(
+            "The address is not usable: plain http:// is only allowed for this computer (localhost); use https://".into(),
+        ))
+    }
+
+    /// Also plain HTTP to the own network. A name is looked up when
+    /// connecting, and refused then if it leads elsewhere.
+    pub fn parse_own_network(text: &str) -> Result<Self, AssistError> {
+        let url = Self::read(text)?;
+        let public = url.host.parse().is_ok_and(|a| !own_network(a));
+        if !url.tls && public {
+            return Err(AssistError::Invalid(
+                "The address is not usable: plain http:// is only allowed for this computer and your own network; use https://".into(),
+            ));
+        }
+        Ok(url)
+    }
+
+    fn read(text: &str) -> Result<Self, AssistError> {
         let bad = |why: &str| AssistError::Invalid(format!("The address is not usable: {why}"));
         let (tls, rest) = match text.split_once("://") {
             Some((s, rest)) if s.eq_ignore_ascii_case("https") => (true, rest),
@@ -61,11 +86,7 @@ impl Url {
             None if tls => 443,
             None => 80,
         };
-        let url = Url { tls, host: host.to_ascii_lowercase(), port, path: path.trim_end_matches('/').to_string() };
-        if !tls && !url.is_local() {
-            return Err(bad("plain http:// is only allowed for this computer (localhost); use https://"));
-        }
-        Ok(url)
+        Ok(Url { tls, host: host.to_ascii_lowercase(), port, path: path.trim_end_matches('/').to_string() })
     }
 
     pub fn is_local(&self) -> bool {
@@ -81,6 +102,14 @@ impl Url {
         } else {
             format!("{host}:{}", self.port)
         }
+    }
+}
+
+/// This computer, or an address that is not routed on the internet.
+fn own_network(a: std::net::IpAddr) -> bool {
+    match a.to_canonical() {
+        std::net::IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        std::net::IpAddr::V6(a) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
     }
 }
 
@@ -140,11 +169,11 @@ struct Proxy {
     auth: Option<Zeroizing<String>>,
 }
 
-/// The proxy for `url` as the environment names it. This computer is never
-/// reached through one.
+/// The proxy for `url` as the environment names it. This computer and plain
+/// HTTP on the own network are never reached through one.
 fn proxy_for(url: &Url, var: impl Fn(&str) -> Option<String>) -> Result<Option<Proxy>, AssistError> {
     let get = |names: [&str; 2]| names.iter().filter_map(|n| var(n)).map(|v| v.trim().to_string()).find(|v| !v.is_empty());
-    if url.is_local() || get(["NO_PROXY", "no_proxy"]).is_some_and(|list| excepted(url, &list)) {
+    if !url.tls || url.is_local() || get(["NO_PROXY", "no_proxy"]).is_some_and(|list| excepted(url, &list)) {
         return Ok(None);
     }
     let Some(text) = get(["HTTPS_PROXY", "https_proxy"]) else { return Ok(None) };
@@ -256,6 +285,13 @@ async fn connect(url: &Url) -> Result<Box<dyn Stream>, AssistError> {
         tunnel(&mut tcp, url, p).await?;
     }
     if !url.tls {
+        // Before anything is sent: a name may lead out of the own network.
+        if !tcp.peer_addr().is_ok_and(|a| own_network(a.ip())) {
+            return Err(AssistError::Invalid(format!(
+                "{} is not on your own network, so plain http:// is not used for it; use https://",
+                url.host
+            )));
+        }
         return Ok(Box::new(tcp));
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -265,7 +301,16 @@ async fn connect(url: &Url) -> Result<Box<dyn Stream>, AssistError> {
         .with_root_certificates(roots())
         .with_no_client_auth();
     let name = rustls_pki_types::ServerName::try_from(url.host.clone()).map_err(|e| offline(url, e))?;
-    let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.map_err(|e| offline(url, e))?;
+    let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.map_err(|e| {
+        // What a server that speaks plain HTTP looks like to TLS.
+        if e.to_string().contains("InvalidContentType") {
+            return AssistError::Invalid(format!(
+                "{} does not use https://. If it is this computer or on your own network, start the address with http://",
+                url.authority()
+            ));
+        }
+        offline(url, e)
+    })?;
     Ok(Box::new(tls))
 }
 
@@ -509,6 +554,34 @@ mod tests {
         ] {
             assert!(Url::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn plain_http_on_the_own_network() {
+        for good in ["http://10.0.0.20:11434/v1", "http://192.168.1.2", "http://172.16.0.1", "http://[fd00::1]:1", "http://gpu-box:8080"] {
+            assert!(Url::parse(good).is_err(), "{good} without asking");
+            let u = Url::parse_own_network(good).unwrap();
+            assert!(!u.is_local() && proxy_for(&u, env(&[("HTTPS_PROXY", "http://p:1")])).unwrap().is_none());
+        }
+        for bad in ["http://8.8.8.8/v1", "http://172.32.0.1", "http://[2001:4860:4860::8888]", "http://[::ffff:8.8.8.8]", "ftp://10.0.0.1"]
+        {
+            assert!(Url::parse_own_network(bad).is_err(), "{bad}");
+        }
+        assert!(Url::parse_own_network("https://api.example.com/v1").unwrap().tls);
+    }
+
+    #[tokio::test]
+    async fn a_plain_server_asked_for_https_is_explained() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("https://{}/v1", server.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (mut io, _) = server.accept().await.unwrap();
+            let _ = io.read(&mut [0u8; 1024]).await;
+            let _ = io.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+            let _ = io.read(&mut [0u8; 1024]).await;
+        });
+        let why = open(&url).await.err().unwrap().to_string();
+        assert!(why.contains("start the address with http://"), "{why}");
     }
 
     fn env(pairs: &'static [(&str, &str)]) -> impl Fn(&str) -> Option<String> {
