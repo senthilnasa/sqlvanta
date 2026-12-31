@@ -88,7 +88,7 @@ fn sign_in_rows(ui: &mut egui::Ui, use_agent: &mut bool, key_path: &mut String, 
     }
     ui.label(tr("Private key file"));
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(key_path).hint_text(tr("empty = use a password")));
+        ui.add(crate::connections::line(key_path).hint_text(tr("empty = use a password")));
         if ui.button("…").clicked() {
             if let Some(p) = rfd::FileDialog::new().pick_file() {
                 *key_path = p.display().to_string();
@@ -97,20 +97,20 @@ fn sign_in_rows(ui: &mut egui::Ui, use_agent: &mut bool, key_path: &mut String, 
     });
     ui.end_row();
     ui.label(if key_path.is_empty() { tr("SSH password") } else { tr("Key passphrase") });
-    let changed = ui.add(egui::TextEdit::singleline(secret).password(true)).changed();
+    let changed = ui.add(crate::connections::line(secret).password(true)).changed();
     ui.end_row();
     changed
 }
 
 fn server_rows(ui: &mut egui::Ui, host: &mut String, port: &mut u16, username: &mut String, locked: bool) {
     ui.label(tr("SSH host address"));
-    ui.add_enabled(!locked, egui::TextEdit::singleline(host));
+    ui.add_enabled(!locked, crate::connections::line(host));
     ui.end_row();
     ui.label(tr("SSH port"));
     ui.add_enabled(!locked, egui::DragValue::new(port).range(1..=65535));
     ui.end_row();
     ui.label(tr("SSH username"));
-    ui.text_edit_singleline(username);
+    ui.add(crate::connections::line(username));
     ui.end_row();
 }
 
@@ -186,7 +186,7 @@ fn import_ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, secret: &mut Zeroizin
     ui.group(|ui| {
         ui.horizontal(|ui| {
             ui.label(tr("File"));
-            ui.add(egui::TextEdit::singleline(&mut import.path).hint_text(&default).desired_width(250.0));
+            ui.add(crate::connections::line(&mut import.path).hint_text(&default).desired_width(250.0));
             if ui.button(tr("Read")).clicked() {
                 let path = if import.path.trim().is_empty() { PathBuf::from(&default) } else { PathBuf::from(import.path.trim()) };
                 // `~` in the file means the folder that holds `.ssh`.

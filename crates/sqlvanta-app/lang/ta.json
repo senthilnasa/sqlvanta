@@ -184,6 +184,7 @@
  "All tables are locked for reading until you unlock them or close this dialog.": "நீங்கள் திறக்கும் வரை அல்லது இந்த உரையாடலை மூடும் வரை அனைத்து அட்டவணைகளும் படிப்பதற்குப் பூட்டப்படும்.",
  "All types": "அனைத்து வகைகள்",
  "All user data (without mysql), including new databases": "அனைத்துப் பயனர் தரவு (mysql தவிர), புதிய தரவுத்தளங்கள் உட்பட",
+ "Allow http:// for a server on your own network": "உங்கள் சொந்த நெட்வொர்க்கில் உள்ள சேவையகத்திற்கு http:// ஐ அனுமதி",
  "Also delete its users in: {mapped}": "இவற்றில் உள்ள அதன் பயனர்களையும் நீக்கு: {mapped}",
  "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. Off: nothing is ever removed.": "இலக்கில் மட்டும் உள்ளவற்றையும் நீக்கு: பொருள்கள், நெடுவரிசைகள், குறியீடுகள், வெளி விசைகள், கட்டுப்பாடுகள். முடக்கம்: எதுவும் நீக்கப்படாது.",
  "Alter": "மாற்று",
@@ -1441,7 +1442,6 @@
  "New team passphrase": "புதிய குழுக் கடவுச்சொற்றொடர்",
  "New user": "புதிய பயனர்",
  "New user…": "புதிய பயனர்…",
- "New…": "புதியது…",
  "Next": "அடுத்து",
  "Next >": "அடுத்து >",
  "Next bookmark": "அடுத்த புத்தகக்குறி",
@@ -2951,7 +2951,6 @@
   "one": "{count} வரிசை{else}, {as_secs_f64} ms இல்",
   "other": "{count} வரிசைகள்{else}, {as_secs_f64} ms இல்"
  },
- "{count} saved": "{count} சேமிக்கப்பட்டவை",
  "{count} selected objects. Connect and pick one database to change them.": "{count} பொருள்கள் தேர்ந்தெடுக்கப்பட்டன. மாற்ற, இணைத்து ஒரு தரவுத்தளத்தைத் தேர்ந்தெடுக்கவும்.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "இலக்கு '{db}' இல் {count}, மூலம் '{db2}' இல் {count2} கூற்றுகள் ஒரு பரிவர்த்தனையில் இயங்கும். இதை மீட்டெடுக்க முடியாது.",
  "{count} table(s) failed": {
@@ -3114,6 +3113,7 @@
  "⚠ Confirm destructive statements": "⚠ அழிக்கும் கூற்றுகளை உறுதிசெய்",
  "⚠ Names and values of a few keys are sent.": "⚠ சில விசைகளின் பெயர்களும் மதிப்புகளும் அனுப்பப்படும்.",
  "⚠ Not encrypted": "⚠ குறியாக்கம் இல்லை",
+ "⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.": "⚠ குறியாக்கம் இல்லை: நெட்வொர்க்கில் உள்ள மற்றவர்கள் கோரிக்கைகள், பதில்கள் மற்றும் API விசையைப் படிக்க முடியும். இணைய முகவரிகளுக்கு இன்னும் https:// தேவை.",
  "⚠ Sample documents of your collections are sent.": "⚠ உங்கள் கலெக்ஷன்களின் மாதிரி ஆவணங்கள் அனுப்பப்படும்.",
  "⚠ Sample rows of your tables are sent.": "⚠ உங்கள் அட்டவணைகளின் மாதிரி வரிசைகள் அனுப்பப்படும்.",
  "⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.": "⚠ தரவை அனுப்பும்: கோரிக்கை தொடர்பான 5 அட்டவணைகள் வரையிலிருந்து 3 வரிசைகள் வரை, 5 கலெக்ஷன்களின் ஆவணங்கள், அல்லது 5 விசை வடிவங்களின் விசைகள் (பெயர், மதிப்பு).",

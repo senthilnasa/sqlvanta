@@ -87,7 +87,7 @@ pub fn method_row(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
     ui.label(tr("Sign-in method"));
     ui.add_enabled_ui(!locked, |ui| {
         let mut pick = current;
-        egui::ComboBox::from_id_salt("auth").selected_text(crate::i18n::tr_or(current.label(d.engine))).width(260.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("auth").selected_text(crate::i18n::tr_or(current.label(d.engine))).width(280.0).show_ui(ui, |ui| {
             for m in methods {
                 ui.selectable_value(&mut pick, m, crate::i18n::tr_or(m.label(d.engine)));
             }
@@ -101,7 +101,7 @@ pub fn method_row(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
 
 fn text_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, enabled: bool) {
     ui.label(label);
-    ui.add_enabled(enabled, egui::TextEdit::singleline(value).hint_text(hint).desired_width(260.0));
+    ui.add_enabled(enabled, crate::connections::line(value).hint_text(hint).desired_width(280.0));
     ui.end_row();
 }
 
@@ -126,7 +126,7 @@ pub fn option_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
         AuthKind::GoogleIam => {
             ui.label(tr("Service-account key"));
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut o.google_key_file).hint_text(tr("empty = use gcloud")).desired_width(230.0));
+                ui.add(crate::connections::line(&mut o.google_key_file).hint_text(tr("empty = use gcloud")).desired_width(230.0));
                 if ui.button("…").clicked() {
                     if let Some(p) = rfd::FileDialog::new().add_filter(tr("JSON key"), &["json"]).pick_file() {
                         o.google_key_file = p.display().to_string();

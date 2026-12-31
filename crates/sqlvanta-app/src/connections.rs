@@ -35,7 +35,8 @@ pub struct ConnectionManager {
     script_saved: conn_http::Saved,
     tab: usize,
     naming: bool,
-    naming_open: bool,
+    /// Connect to the connection just double-clicked.
+    connect_now: bool,
     multiline_focus: bool,
     test: Task<Result<String, String>>,
     test_result: Option<Result<String, String>>,
@@ -70,7 +71,7 @@ impl Default for ConnectionManager {
             script_saved: None,
             tab: 0,
             naming: false,
-            naming_open: false,
+            connect_now: false,
             multiline_focus: false,
             test: Task::idle(),
             test_result: None,
@@ -126,7 +127,6 @@ impl ConnectionManager {
         self.script_saved = None;
         self.confirm_delete = false;
         self.naming = false;
-        self.naming_open = false;
         self.test_result = None;
         self.error = None;
         self.team_ref = None;
@@ -152,7 +152,6 @@ impl ConnectionManager {
         self.draft.load_jump_secrets(p.id, |k| vault.and_then(|v| v.get(k).ok().flatten()));
         self.confirm_delete = false;
         self.naming = false;
-        self.naming_open = false;
         self.test_result = None;
         self.error = None;
     }
@@ -378,59 +377,71 @@ impl ConnectionManager {
         let mut cancel = false;
         let screen = ctx.content_rect();
         let mut window = egui::Window::new(tr("Connect to a server"));
-        let size = egui::vec2(700.0f32.min(screen.width() - 40.0), 550.0f32.min(screen.height() - 60.0));
+        let size = egui::vec2(860.0f32.min(screen.width() - 40.0), 600.0f32.min(screen.height() - 60.0));
         if self.center_pending && screen.width() > 300.0 {
             window = window.current_pos(screen.center() - size / 2.0);
             self.center_pending = false;
         }
         window.id(egui::Id::unique("conn_manager")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.set_width(size.x);
-            let body = size.y - 46.0;
+            roomy(ui);
+            let body = size.y - 56.0;
             ui.horizontal_top(|ui| {
-                self.artwork(ui, egui::vec2(150.0, body));
-                let width = size.x - 150.0 - ui.spacing().item_spacing.x;
+                ui.spacing_mut().item_spacing.x = 14.0;
+                let side = 236.0;
+                self.sidebar(ui, egui::vec2(side, body), store, vault.as_deref());
+                let width = size.x - side - ui.spacing().item_spacing.x;
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     ui.set_width(width);
                     ui.set_min_height(body);
+                    let bottom = ui.cursor().top() + body;
+                    self.heading(ui);
+                    ui.add_space(4.0);
                     self.buttons(ui, store, vault.as_deref_mut(), toasts);
+                    self.team_banner(ui, vault.as_deref());
                     ui.add_space(6.0);
-                    self.picker(ui, store, vault.as_deref());
-                    let banner = self.team_banner(ui, vault.as_deref());
-                    ui.add_space(8.0);
-                    self.tabs(ui, body - 112.0 - banner);
-                    match (&self.error, &self.test_result) {
-                        (Some(e), _) | (None, Some(Err(e))) => {
-                            ui.colored_label(theme::danger(), e);
-                        }
-                        (None, Some(Ok(m))) => {
-                            ui.colored_label(theme::success(), m);
-                        }
-                        _ => {}
+                    let message = match (&self.error, &self.test_result) {
+                        (Some(e), _) | (None, Some(Err(e))) => Some((theme::danger(), e.clone())),
+                        (None, Some(Ok(m))) => Some((theme::success(), m.clone())),
+                        _ => None,
+                    };
+                    let reserved = if message.is_some() { 96.0 } else { 56.0 };
+                    self.tabs(ui, bottom - ui.cursor().top() - reserved);
+                    if let Some((color, text)) = message {
+                        egui::Frame::new().fill(color.gamma_multiply(0.12)).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.colored_label(color, text);
+                        });
                     }
                 });
             });
             ui.separator();
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.multiline_focus;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let big = egui::vec2(130.0, 24.0);
-                let ready = !self.blocked();
+            let big = egui::vec2(120.0, 30.0);
+            let ready = !self.blocked();
+            ui.horizontal(|ui| {
                 if ui.add_enabled(ready && !self.test.is_running(), egui::Button::new(tr("Test connection")).min_size(big)).clicked() {
                     self.start_test(ctx);
                 }
                 if self.test.is_running() {
                     ui.spinner();
                 }
-                if ui.add(egui::Button::new(tr("Cancel")).min_size(big)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    cancel = true;
-                }
-                let connect =
-                    ui.add_enabled(ready, egui::Button::new(tr("Connect")).min_size(big).stroke(egui::Stroke::new(1.5, theme::ACCENT)));
-                if connect.clicked() || (enter && ready && !self.team.window) {
-                    match self.save(ctx, store, vault.as_deref_mut(), true) {
-                        Ok(()) => action = Some(self.connect_action()),
-                        Err(e) => self.error = Some(e),
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let text = RichText::new(tr("Connect")).strong().color(egui::Color32::WHITE);
+                    let fill = theme::strip(false);
+                    let connect = ui.add_enabled(ready, egui::Button::new(text).min_size(big).fill(fill));
+                    if ui.add(egui::Button::new(tr("Cancel")).min_size(big)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        cancel = true;
                     }
-                }
+                    let picked = std::mem::take(&mut self.connect_now);
+                    if connect.clicked() || ((enter || picked) && ready && !self.team.window) {
+                        match self.save(ctx, store, vault.as_deref_mut(), true) {
+                            Ok(()) => action = Some(self.connect_action()),
+                            Err(e) => self.error = Some(e),
+                        }
+                    }
+                });
             });
         });
         open &= !cancel;
@@ -476,24 +487,109 @@ impl ConnectionManager {
         });
     }
 
-    /// Brand panel on the left of the dialog.
-    fn artwork(&self, ui: &mut egui::Ui, size: egui::Vec2) {
+    /// The brand, the saved connections and the ways to add more.
+    fn sidebar(&mut self, ui: &mut egui::Ui, size: egui::Vec2, store: &ProfileStore, vault: Option<&Vault>) {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let dark = ui.visuals().dark_mode;
-        ui.painter().rect_filled(rect, 3.0, theme::strip(dark));
-        if let Some(logo) = crate::assets::logo_texture(ui.ctx()) {
-            let r = egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, 50.0), egui::vec2(92.0, 92.0));
-            egui::Image::new(&logo).paint_at(ui, r);
+        ui.painter().rect_filled(rect, 6.0, theme::tree_bg(dark));
+        let area = egui::UiBuilder::new().max_rect(rect.shrink(10.0)).layout(egui::Layout::top_down(egui::Align::Min));
+        let ui = &mut ui.new_child(area);
+        let bottom = ui.max_rect().bottom();
+        ui.horizontal(|ui| {
+            if let Some(logo) = crate::assets::logo_texture(ui.ctx(), dark) {
+                ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(32.0, 32.0)));
+            }
+            ui.label(RichText::new("SQLvanta").size(18.0).strong());
+        });
+        ui.add_space(4.0);
+        let wide = egui::vec2(ui.available_width(), 30.0);
+        let button = |ui: &mut egui::Ui, t: &str| ui.vertical_centered(|ui| ui.add(egui::Button::new(t).min_size(wide))).inner;
+        if button(ui, tr("New connection…")).clicked() {
+            self.new_profile();
+            self.naming = true;
         }
-        let text = |dy: f32, t: &str, s: f32| {
-            let font = egui::FontId::proportional(s);
-            ui.painter().text(rect.center() + egui::vec2(0.0, dy), egui::Align2::CENTER_CENTER, t, font, egui::Color32::WHITE);
-        };
-        text(22.0, "SQLvanta", 20.0);
-        text(64.0, "MySQL · MariaDB", 12.0);
-        text(82.0, "PostgreSQL · SQLite", 12.0);
-        text(100.0, "SQL Server · Oracle", 12.0);
-        text(118.0, "MongoDB · Redis", 12.0);
+        ui.add_space(6.0);
+        ui.label(RichText::new(tr("Saved connections")).strong());
+        if store.profiles.len() > 5 || !self.search.is_empty() {
+            ui.add(line(&mut self.search).hint_text(tr("Search")).desired_width(f32::INFINITY));
+        }
+        let mut pick = None;
+        let height = (bottom - ui.cursor().top() - 42.0).max(60.0);
+        egui::ScrollArea::vertical().id_salt("saved").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let q = self.search.trim().to_lowercase();
+            let wanted = |p: &ConnectionProfile| p.name.to_lowercase().contains(&q) || p.host.to_lowercase().contains(&q);
+            let mut row = |ui: &mut egui::Ui, r: Option<TeamRef>, p: &ConnectionProfile| {
+                let current = self.selected == Some(p.id);
+                let row = connection_row(ui, p, current);
+                // Clicking the one shown keeps what was typed.
+                if row.clicked() && !current {
+                    pick = Some((r, p.clone()));
+                }
+                self.connect_now |= row.double_clicked();
+            };
+            let mut groups: std::collections::BTreeMap<&str, Vec<&ConnectionProfile>> = Default::default();
+            for p in store.profiles.iter().filter(|p| wanted(p)) {
+                groups.entry(&p.group).or_default().push(p);
+            }
+            for (g, list) in groups {
+                if !g.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(g).small().strong().color(theme::muted(ui)));
+                }
+                for p in list {
+                    row(ui, None, p);
+                }
+            }
+            for a in &self.team.list.files {
+                ui.add_space(4.0);
+                let mode = if a.editable { "" } else { tr(" (read-only)") };
+                let title = tr!("👥 Team: {name}{mode}", name = a.name, mode = mode);
+                ui.label(RichText::new(title).small().strong().color(theme::muted(ui)));
+                if let Some(e) = self.team.error_of(a.id) {
+                    ui.colored_label(theme::danger(), e);
+                }
+                for (r, p) in self.team.connections(a).into_iter().filter(|(_, p)| wanted(p)) {
+                    row(ui, Some(r), &p);
+                }
+            }
+            if store.profiles.is_empty() && self.team.list.files.is_empty() {
+                ui.label(RichText::new(tr("No saved connections yet.")).color(theme::muted(ui)));
+            }
+        });
+        ui.add_space(4.0);
+        if button(ui, tr("Team…")).clicked() {
+            self.team.window = true;
+        }
+        if let Some((r, p)) = pick {
+            match r {
+                Some(r) => self.select_team(r, &p, vault),
+                None => self.select(&p, vault),
+            }
+            self.saved = Some(self.draft.clone());
+        }
+    }
+
+    /// The name of the connection shown and where it goes.
+    fn heading(&mut self, ui: &mut egui::Ui) {
+        let locked = self.locked();
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+            badge(ui, rect, self.draft.engine);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let name = line(&mut self.draft.name)
+                    .hint_text(tr("Connection name"))
+                    .font(egui::FontId::proportional(egui::TextStyle::Body.resolve(ui.style()).size + 2.0))
+                    .desired_width(f32::INFINITY);
+                let r = ui.add_enabled(!locked, name);
+                if std::mem::take(&mut self.naming) {
+                    r.request_focus();
+                }
+                let target = RichText::new(self.draft.display_target()).color(theme::muted(ui));
+                ui.add(egui::Label::new(target).truncate());
+            });
+        });
     }
 
     fn buttons(&mut self, ui: &mut egui::Ui, store: &mut ProfileStore, mut vault: Option<&mut Vault>, toasts: &mut crate::toast::Toasts) {
@@ -501,20 +597,8 @@ impl ConnectionManager {
         let locked = self.locked();
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            let mut b = |on: bool, t: &str| ui.add_enabled(on, egui::Button::new(t).min_size(egui::vec2(80.0, 22.0))).clicked();
-            if b(true, tr("New…")) {
-                self.new_profile();
-                self.naming = true;
-            }
-            if b(saved, tr("Clone…")) {
-                self.draft.id = Uuid::new_v4();
-                self.draft.ephemeral = false;
-                self.draft.name = tr!("{name} (copy)", name = self.draft.name);
-                self.selected = None;
-                self.team_ref = None;
-                self.naming = true;
-            }
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let mut b = |on: bool, t: &str| ui.add_enabled(on, egui::Button::new(t).min_size(egui::vec2(84.0, 26.0))).clicked();
             if b(true, tr("Save")) {
                 match self.save(&ctx, store, vault.as_deref_mut(), false) {
                     // A write to a team file reports for itself when it is done,
@@ -524,14 +608,21 @@ impl ConnectionManager {
                     Err(e) => self.error = Some(e),
                 }
             }
+            if b(saved, tr("Clone…")) {
+                self.draft.id = Uuid::new_v4();
+                self.error = None;
+                self.test_result = None;
+                self.draft.ephemeral = false;
+                self.draft.name = tr!("{name} (copy)", name = self.draft.name);
+                self.selected = None;
+                self.team_ref = None;
+                self.naming = true;
+            }
             if b(saved && !locked, tr("Rename…")) {
                 self.naming = true;
             }
             if b(saved && !locked, tr("Delete")) {
                 self.confirm_delete = true;
-            }
-            if b(true, tr("Team…")) {
-                self.team.window = true;
             }
         });
         if self.confirm_delete {
@@ -563,92 +654,6 @@ impl ConnectionManager {
                     self.confirm_delete = false;
                 }
             });
-        }
-    }
-
-    /// Saved connections list, or the name field while naming one.
-    fn picker(&mut self, ui: &mut egui::Ui, store: &ProfileStore, vault: Option<&Vault>) {
-        let mut pick = None;
-        let mut pick_team = None;
-        ui.horizontal(|ui| {
-            if self.naming || self.selected.is_none() {
-                ui.label(tr("Connection name"));
-                let r = ui.add(egui::TextEdit::singleline(&mut self.draft.name).desired_width(220.0));
-                if std::mem::take(&mut self.naming) && !r.has_focus() {
-                    r.request_focus();
-                    self.naming_open = true;
-                }
-                if self.naming_open && r.lost_focus() {
-                    self.naming_open = false;
-                }
-                self.naming = self.naming_open && self.selected.is_some();
-            } else {
-                ui.label(tr("Saved connections"));
-            }
-            swatch(ui, self.selected.and(self.draft.color));
-            let shown = match self.selected {
-                Some(_) => self.draft.name.clone(),
-                None => tr!("{count} saved", count = store.profiles.len()),
-            };
-            egui::ComboBox::from_id_salt("saved")
-                .selected_text(shown)
-                .width((ui.available_width() - 8.0).max(120.0))
-                .height(360.0)
-                .show_ui(ui, |ui| {
-                    if store.profiles.len() > 8 {
-                        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(tr("Search")));
-                    }
-                    let q = self.search.to_lowercase();
-                    let mut groups: std::collections::BTreeMap<&str, Vec<&ConnectionProfile>> = Default::default();
-                    for p in store.profiles.iter().filter(|p| p.name.to_lowercase().contains(&q) || p.host.contains(&self.search)) {
-                        groups.entry(&p.group).or_default().push(p);
-                    }
-                    for (g, list) in groups {
-                        if !g.is_empty() {
-                            ui.label(RichText::new(g).strong());
-                        }
-                        for p in list {
-                            ui.horizontal(|ui| {
-                                swatch(ui, p.color);
-                                let text = format!("{} {}", engine_icon(p.engine), p.name);
-                                if ui.selectable_label(self.selected == Some(p.id), text).on_hover_text(p.display_target()).clicked() {
-                                    pick = Some(p.clone());
-                                }
-                            });
-                        }
-                    }
-                    for a in &self.team.list.files {
-                        ui.separator();
-                        let mode = if a.editable { "" } else { tr(" (read-only)") };
-                        ui.label(RichText::new(tr!("👥 Team: {name}{mode}", name = a.name, mode = mode)).strong().color(theme::ACCENT));
-                        if let Some(e) = self.team.error_of(a.id) {
-                            ui.colored_label(theme::danger(), e);
-                        }
-                        for (r, p) in self.team.connections(a) {
-                            if !p.name.to_lowercase().contains(&q) && !p.host.contains(&self.search) {
-                                continue;
-                            }
-                            ui.horizontal(|ui| {
-                                swatch(ui, p.color);
-                                let text = format!("{} {}", engine_icon(p.engine), p.name);
-                                if ui.selectable_label(self.selected == Some(p.id), text).on_hover_text(p.display_target()).clicked() {
-                                    pick_team = Some((r, p.clone()));
-                                }
-                            });
-                        }
-                    }
-                    if store.profiles.is_empty() && self.team.list.files.is_empty() {
-                        ui.label(RichText::new(tr("No saved connections yet.")).color(theme::muted(ui)));
-                    }
-                });
-        });
-        if let Some(p) = pick {
-            self.select(&p, vault);
-            self.saved = Some(self.draft.clone());
-        }
-        if let Some((r, p)) = pick_team {
-            self.select_team(r, &p, vault);
-            self.saved = Some(self.draft.clone());
         }
     }
 
@@ -696,12 +701,11 @@ impl ConnectionManager {
         }
     }
 
-    /// What to know about a team connection. Returns the height used.
-    fn team_banner(&mut self, ui: &mut egui::Ui, vault: Option<&Vault>) -> f32 {
-        let Some(r) = self.team_ref else { return 0.0 };
-        let top = ui.cursor().top();
+    /// What to know about a team connection.
+    fn team_banner(&mut self, ui: &mut egui::Ui, vault: Option<&Vault>) {
+        let Some(r) = self.team_ref else { return };
         self.confirm_share_ui(ui);
-        let Some(a) = self.team.attachment(r.attachment) else { return 0.0 };
+        let Some(a) = self.team.attachment(r.attachment) else { return };
         let (name, editable) = (a.name.clone(), a.editable);
         let entry = self.team.entry(r).cloned();
         if !self.team.accepted(r) {
@@ -762,7 +766,6 @@ impl ConnectionManager {
                 }
             });
         }
-        ui.cursor().top() - top
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui, height: f32) {
@@ -801,13 +804,13 @@ impl ConnectionManager {
 
     fn server_tab(&mut self, ui: &mut egui::Ui, locked: bool) {
         let d = &mut self.draft;
-        egui::Grid::new("conn_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+        form_grid("conn_form").show(ui, |ui| {
             ui.label(tr("Database type"));
             let before = d.engine;
             ui.add_enabled_ui(!locked, |ui| {
-                egui::ComboBox::from_id_salt("engine").selected_text(d.engine.label()).width(220.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("engine").selected_text(d.engine.label()).width(280.0).show_ui(ui, |ui| {
                     for e in EngineKind::ALL {
-                        ui.selectable_value(&mut d.engine, e, format!("{} {}", engine_icon(e), e.label()));
+                        ui.selectable_value(&mut d.engine, e, e.label());
                     }
                 });
             });
@@ -843,7 +846,7 @@ impl ConnectionManager {
                 EngineKind::Redis => tr("name, address or a redis:// or rediss:// URL"),
                 _ => tr("name, address or a mysql:// style URL"),
             };
-            let r = ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.host).hint_text(hint));
+            let r = ui.add_enabled(!locked, line(&mut d.host).hint_text(hint));
             if r.lost_focus() && d.host.contains("://") {
                 if let Ok((p, pw)) = ConnectionProfile::from_url(&d.name, d.host.trim()) {
                     let (id, name, group) = (d.id, d.name.clone(), d.group.clone());
@@ -857,7 +860,7 @@ impl ConnectionManager {
             conn_auth::method_row(ui, d, locked);
             if d.auth_kind().needs_username() {
                 ui.label(tr("Username"));
-                ui.text_edit_singleline(&mut d.username);
+                ui.add(line(&mut d.username));
                 ui.end_row();
             }
             // MongoDB shows it before a user name is typed.
@@ -865,7 +868,7 @@ impl ConnectionManager {
             if d.needs_password() || mongo_password {
                 ui.label(tr("Password"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut *self.password).password(true).desired_width(180.0));
+                    ui.add(line(&mut *self.password).password(true).desired_width(200.0));
                     ui.checkbox(&mut d.save_password, tr("Save password")).on_hover_text(tr("Stored encrypted in the vault"));
                 });
                 ui.end_row();
@@ -893,7 +896,7 @@ impl ConnectionManager {
                 EngineKind::Oracle => tr("e.g. FREEPDB1"),
                 _ => "",
             };
-            ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
+            ui.add_enabled(!locked, line(&mut d.database).hint_text(hint));
             ui.end_row();
             if d.engine == EngineKind::Oracle {
                 ui.label("");
@@ -909,7 +912,8 @@ impl ConnectionManager {
             ui.label(tr("Write the user as \"sys as sysdba\" to sign in with SYSDBA."));
         }
         if matches!(d.engine, EngineKind::MySql | EngineKind::SqlServer) {
-            ui.label(tr("(Use ';' to separate multiple databases. Leave blank to display all)"));
+            let note = tr("(Use ';' to separate multiple databases. Leave blank to display all)");
+            ui.label(RichText::new(note).small().color(theme::muted(ui)));
         }
         conn_auth::footer(ui, d, &mut self.device);
         ui.add_space(6.0);
@@ -927,41 +931,35 @@ impl ConnectionManager {
             return;
         }
         ui.add_space(4.0);
-        ui.horizontal_top(|ui| {
+        form_grid("conn_times").show(ui, |ui| {
             if d.engine == EngineKind::MySql {
-                ui.group(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(tr("Session idle timeout"));
-                        ui.horizontal(|ui| {
-                            let mut default = d.idle_timeout_secs == 0;
-                            if ui.radio(default, tr("Default")).clicked() {
-                                default = true;
-                                d.idle_timeout_secs = 0;
-                            }
-                            if ui.radio(!default, "").on_hover_text(tr("Set wait_timeout for this connection")).clicked() && default {
-                                d.idle_timeout_secs = 28_800;
-                            }
-                            // A copy: the range would otherwise turn "default" (0) into 1.
-                            let mut secs = d.idle_timeout_secs.max(1);
-                            let field = egui::DragValue::new(&mut secs).range(1..=31_536_000);
-                            if ui.add_enabled(d.idle_timeout_secs > 0, field).changed() {
-                                d.idle_timeout_secs = secs;
-                            }
-                            ui.label(tr("(seconds)"));
-                        });
-                    });
+                ui.label(tr("Session idle timeout"));
+                ui.horizontal(|ui| {
+                    let mut default = d.idle_timeout_secs == 0;
+                    if ui.radio(default, tr("Default")).clicked() {
+                        default = true;
+                        d.idle_timeout_secs = 0;
+                    }
+                    if ui.radio(!default, "").on_hover_text(tr("Set wait_timeout for this connection")).clicked() && default {
+                        d.idle_timeout_secs = 28_800;
+                    }
+                    // A copy: the range would otherwise turn "default" (0) into 1.
+                    let mut secs = d.idle_timeout_secs.max(1);
+                    let field = egui::DragValue::new(&mut secs).range(1..=31_536_000);
+                    if ui.add_enabled(d.idle_timeout_secs > 0, field).changed() {
+                        d.idle_timeout_secs = secs;
+                    }
+                    ui.label(tr("(seconds)"));
                 });
+                ui.end_row();
             }
-            ui.group(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(tr("Keep-alive interval"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut d.keepalive_secs).range(0..=86_400))
-                            .on_hover_text(tr("Ping idle query tabs this often. 0 = never."));
-                        ui.label(tr("(seconds)"));
-                    });
-                });
+            ui.label(tr("Keep-alive interval"));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut d.keepalive_secs).range(0..=86_400))
+                    .on_hover_text(tr("Ping idle query tabs this often. 0 = never."));
+                ui.label(tr("(seconds)"));
             });
+            ui.end_row();
         });
     }
 
@@ -971,13 +969,13 @@ impl ConnectionManager {
         // Their TLS libraries cannot check the certificate but not the name.
         let modes: &[SslMode] =
             if d.engine.is_sql() { &SslMode::ALL } else { &[SslMode::Disabled, SslMode::Preferred, SslMode::VerifyIdentity] };
-        egui::Grid::new("ssl_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+        form_grid("ssl_form").show(ui, |ui| {
             ui.label(tr("Encryption"));
             ui.add_enabled_ui(!locked, |ui| {
                 let oracle = d.engine == EngineKind::Oracle;
                 let shown = if oracle && d.ssl_mode == SslMode::Preferred { SslMode::Disabled } else { d.ssl_mode };
                 let engine = d.engine;
-                egui::ComboBox::from_id_salt("ssl").selected_text(tr_or(shown.label_for(engine))).width(260.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("ssl").selected_text(tr_or(shown.label_for(engine))).width(280.0).show_ui(ui, |ui| {
                     // Oracle encrypts only with a checked certificate.
                     let unchecked = [SslMode::Preferred, SslMode::Required];
                     for m in modes.iter().copied().filter(|m| !oracle || !unchecked.contains(m)) {
@@ -989,7 +987,7 @@ impl ConnectionManager {
             if matches!(d.ssl_mode, SslMode::VerifyCa | SslMode::VerifyIdentity) {
                 if d.engine == EngineKind::Oracle {
                     ui.label(tr("Wallet folder"));
-                    ui.add(egui::TextEdit::singleline(&mut d.ssl_ca_path).hint_text(tr("holds cwallet.sso (empty = client default)")));
+                    ui.add(line(&mut d.ssl_ca_path).hint_text(tr("holds cwallet.sso (empty = client default)")));
                 } else {
                     ui.label(tr("CA certificate"));
                     file_row(ui, &mut d.ssl_ca_path, tr("PEM file (empty = system roots)"), &[]);
@@ -1026,14 +1024,14 @@ impl ConnectionManager {
     fn advanced_tab(&mut self, ui: &mut egui::Ui) {
         let d = &mut self.draft;
         let mysql = d.engine == EngineKind::MySql;
-        egui::Grid::new("adv_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+        form_grid("adv_form").show(ui, |ui| {
             ui.label(tr("Object browser colour"));
             if let Some(c) = theme::color_swatches(ui, d.color) {
                 d.color = c;
             }
             ui.end_row();
             ui.label(tr("Folder"));
-            ui.add(egui::TextEdit::singleline(&mut d.group).hint_text(tr("optional, e.g. Production")));
+            ui.add(line(&mut d.group).hint_text(tr("optional, e.g. Production")));
             ui.end_row();
             if d.engine.is_networked() {
                 ui.label(tr("Connect timeout"));
@@ -1064,7 +1062,7 @@ impl ConnectionManager {
                     d.sql_mode = (!global).then(String::new);
                 }
                 if let Some(m) = &mut d.sql_mode {
-                    ui.add(egui::TextEdit::singleline(m).hint_text(tr("empty, or e.g. ANSI,TRADITIONAL")));
+                    ui.add(line(m).hint_text(tr("empty, or e.g. ANSI,TRADITIONAL")));
                 }
             });
             ui.end_row();
@@ -1128,17 +1126,79 @@ fn bare(p: &ConnectionProfile) -> ConnectionProfile {
     p
 }
 
-/// The colour box beside a connection's name.
-fn swatch(ui: &mut egui::Ui, color: Option<[u8; 3]>) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 13.0), egui::Sense::hover());
-    let fill = color.map(theme::rgb).unwrap_or(ui.visuals().extreme_bg_color);
-    ui.painter().rect_filled(rect, 1.0, fill);
-    ui.painter().rect_stroke(rect, 1.0, egui::Stroke::new(1.0, theme::muted(ui)), egui::StrokeKind::Inside);
+/// Room to breathe for the controls of this window.
+fn roomy(ui: &mut egui::Ui) {
+    let s = ui.spacing_mut();
+    s.interact_size.y = 26.0;
+    s.button_padding = egui::vec2(10.0, 4.0);
+}
+
+/// A one-line text field as high as the buttons beside it.
+pub fn line(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(8, 5))
+}
+
+/// Labels on the left, fields on the right, in line on every page.
+fn form_grid(id: &str) -> egui::Grid {
+    egui::Grid::new(id).num_columns(2).min_col_width(130.0).spacing([14.0, 9.0])
+}
+
+/// A tile with the initials of the database type in its colour.
+fn badge(ui: &egui::Ui, rect: egui::Rect, e: EngineKind) {
+    let (text, color) = match e {
+        EngineKind::MySql => ("My", [0x0b, 0x6e, 0x99]),
+        EngineKind::Postgres => ("Pg", [0x33, 0x67, 0x91]),
+        EngineKind::SqlServer => ("MS", [0xb3, 0x2d, 0x2a]),
+        EngineKind::Sqlite => ("Li", [0x4a, 0x5a, 0x70]),
+        EngineKind::Oracle => ("Or", [0xb4, 0x4a, 0x12]),
+        EngineKind::MongoDb => ("Mo", [0x1a, 0x7a, 0x45]),
+        EngineKind::Redis => ("Re", [0xa8, 0x2a, 0x4a]),
+    };
+    ui.painter().rect_filled(rect, rect.width() * 0.22, theme::rgb(color));
+    let font = egui::FontId::proportional(rect.width() * 0.42);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
+}
+
+/// One saved connection in the list: type, name, server and colour.
+fn connection_row(ui: &mut egui::Ui, p: &ConnectionProfile, selected: bool) -> egui::Response {
+    let font = ui.text_style_height(&egui::TextStyle::Body).max(16.0);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), font * 2.0 + 8.0), egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &p.name));
+    if ui.is_rect_visible(rect) {
+        let v = ui.visuals();
+        if selected {
+            ui.painter().rect_filled(rect, 5.0, v.selection.bg_fill);
+        } else if r.hovered() {
+            ui.painter().rect_filled(rect, 5.0, v.selection.bg_fill.gamma_multiply(0.35));
+        }
+        if r.has_focus() {
+            ui.painter().rect_stroke(rect, 5.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+        }
+        if let Some(c) = p.color {
+            let bar = egui::Rect::from_min_size(rect.left_top() + egui::vec2(1.0, 8.0), egui::vec2(3.0, rect.height() - 16.0));
+            ui.painter().rect_filled(bar, 1.5, theme::rgb(c));
+        }
+        let tile = egui::Rect::from_min_size(rect.left_center() + egui::vec2(8.0, -14.0), egui::vec2(28.0, 28.0));
+        badge(ui, tile, p.engine);
+        let main = if selected { v.selection.stroke.color } else { v.strong_text_color() };
+        let small = if selected { main } else { theme::muted(ui) };
+        let body = egui::TextStyle::Body.resolve(ui.style()).size;
+        // The port is in the tip: there is little room.
+        let full = p.display_target();
+        let address = full.strip_suffix(&format!(":{}", p.port)).unwrap_or(&full).to_string();
+        for (dy, size, text, color) in [(4.0, body, p.name.clone(), main), (5.0 + font, body - 2.0, address, small)] {
+            let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(size), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 50.0);
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(egui::pos2(rect.left() + 44.0, rect.top() + dy), galley, color);
+        }
+    }
+    r.on_hover_text(format!("{} · {}", p.engine.label(), p.display_target()))
 }
 
 fn file_row(ui: &mut egui::Ui, value: &mut String, hint: &str, ext: &[&str]) {
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(value).hint_text(hint));
+        ui.add(line(value).hint_text(hint));
         if ui.button("…").clicked() {
             let mut d = rfd::FileDialog::new();
             if !ext.is_empty() {
@@ -1151,24 +1211,12 @@ fn file_row(ui: &mut egui::Ui, value: &mut String, hint: &str, ext: &[&str]) {
     });
 }
 
-pub fn engine_icon(e: EngineKind) -> &'static str {
-    match e {
-        EngineKind::MySql => "🐬",
-        EngineKind::Postgres => "🐘",
-        EngineKind::SqlServer => "🖥",
-        EngineKind::Sqlite => "🗄",
-        EngineKind::Oracle => "🔶",
-        EngineKind::MongoDb => "🍃",
-        EngineKind::Redis => "🔑",
-    }
-}
-
 /// The rows only MongoDB and Redis have.
 fn nosql_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
     let mongo = d.engine == EngineKind::MongoDb;
     ui.label(if mongo { tr("Database") } else { tr("Database number") });
     let hint = if mongo { tr("optional: opened first") } else { "0" };
-    ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.database).hint_text(hint));
+    ui.add_enabled(!locked, line(&mut d.database).hint_text(hint));
     ui.end_row();
     if !mongo {
         return;
@@ -1178,7 +1226,7 @@ fn nosql_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
     ui.end_row();
     ui.label(tr("Mechanism"));
     ui.add_enabled_ui(!locked, |ui| {
-        egui::ComboBox::from_id_salt("mechanism").selected_text(tr_or(d.mongo.mechanism.label())).width(220.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("mechanism").selected_text(tr_or(d.mongo.mechanism.label())).width(280.0).show_ui(ui, |ui| {
             for m in MongoMechanism::ALL {
                 ui.selectable_value(&mut d.mongo.mechanism, m, tr_or(m.label()));
             }
@@ -1187,11 +1235,11 @@ fn nosql_rows(ui: &mut egui::Ui, d: &mut ConnectionProfile, locked: bool) {
     ui.end_row();
     if d.mongo.mechanism != MongoMechanism::X509 {
         ui.label(tr("Authentication database"));
-        ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.auth_source).hint_text("admin"));
+        ui.add_enabled(!locked, line(&mut d.mongo.auth_source).hint_text("admin"));
         ui.end_row();
     }
     ui.label(tr("Replica set"));
-    ui.add_enabled(!locked, egui::TextEdit::singleline(&mut d.mongo.replica_set).hint_text(tr("optional")));
+    ui.add_enabled(!locked, line(&mut d.mongo.replica_set).hint_text(tr("optional")));
     ui.end_row();
     ui.label(tr("Topology"));
     ui.add_enabled(!locked, egui::Checkbox::new(&mut d.mongo.direct, tr("Talk to this server only (direct connection)")));
@@ -1218,15 +1266,15 @@ impl PasswordPrompt {
             ui.heading(tr!("Connect to {name}", name = p.name));
             ui.label(p.display_target());
             ui.label(tr("Password"));
-            let r = ui.add(egui::TextEdit::singleline(&mut *self.password).password(true));
+            let r = ui.add(line(&mut *self.password).password(true));
             r.request_focus();
             if p.http_tunnel.enabled {
                 ui.label(tr("HTTP tunnel key"));
-                ui.add(egui::TextEdit::singleline(&mut *self.ssh).password(true));
+                ui.add(line(&mut *self.ssh).password(true));
             }
             if p.ssh.enabled {
                 ui.label(if p.ssh.key_path.is_empty() { tr("SSH password") } else { tr("Key passphrase") });
-                ui.add(egui::TextEdit::singleline(&mut *self.ssh).password(true));
+                ui.add(line(&mut *self.ssh).password(true));
                 for (i, (j, secret)) in p.ssh.jumps.iter().zip(&mut self.hops).enumerate() {
                     if !j.use_agent && j.secret.is_empty() {
                         let (number, host) = (i + 1, &j.host);
@@ -1235,7 +1283,7 @@ impl PasswordPrompt {
                         } else {
                             tr!("Jump host {number} ({host}) key passphrase", number = number, host = host)
                         });
-                        ui.add(egui::TextEdit::singleline(&mut **secret).password(true));
+                        ui.add(line(&mut **secret).password(true));
                     }
                 }
             }

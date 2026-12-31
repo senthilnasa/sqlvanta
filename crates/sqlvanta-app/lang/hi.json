@@ -184,6 +184,7 @@
  "All tables are locked for reading until you unlock them or close this dialog.": "जब तक आप अनलॉक न करें या यह संवाद बंद न करें, सभी टेबल पढ़ने के लिए लॉक हैं।",
  "All types": "सभी प्रकार",
  "All user data (without mysql), including new databases": "सभी उपयोगकर्ता डेटा (mysql छोड़कर), नए डेटाबेस सहित",
+ "Allow http:// for a server on your own network": "अपने नेटवर्क के सर्वर के लिए http:// की अनुमति दें",
  "Also delete its users in: {mapped}": "इनमें इसके उपयोगकर्ता भी हटाएँ: {mapped}",
  "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. Off: nothing is ever removed.": "जो केवल लक्ष्य में है उसे भी हटाएँ: ऑब्जेक्ट, कॉलम, इंडेक्स, फ़ॉरेन की और चेक। बंद: कुछ भी कभी नहीं हटता।",
  "Alter": "बदलें",
@@ -1441,7 +1442,6 @@
  "New team passphrase": "नया टीम पासफ़्रेज़",
  "New user": "नया उपयोगकर्ता",
  "New user…": "नया उपयोगकर्ता…",
- "New…": "नया…",
  "Next": "अगला",
  "Next >": "आगे >",
  "Next bookmark": "अगला बुकमार्क",
@@ -2951,7 +2951,6 @@
   "one": "{count} पंक्ति{else}, {as_secs_f64} ms में",
   "other": "{count} पंक्तियाँ{else}, {as_secs_f64} ms में"
  },
- "{count} saved": "{count} सहेजे",
  "{count} selected objects. Connect and pick one database to change them.": "{count} चयनित ऑब्जेक्ट। बदलने के लिए कनेक्ट करें और एक डेटाबेस चुनें।",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "लक्ष्य '{db}' पर {count} और स्रोत '{db2}' पर {count2} स्टेटमेंट एक ट्रांज़ैक्शन में चलेंगे। यह पूर्ववत नहीं होगा।",
  "{count} table(s) failed": {
@@ -3114,6 +3113,7 @@
  "⚠ Confirm destructive statements": "⚠ विनाशकारी स्टेटमेंट की पुष्टि करें",
  "⚠ Names and values of a few keys are sent.": "⚠ कुछ की के नाम और मान भेजे जाते हैं।",
  "⚠ Not encrypted": "⚠ एन्क्रिप्टेड नहीं",
+ "⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.": "⚠ एन्क्रिप्टेड नहीं: नेटवर्क के अन्य लोग अनुरोध, उत्तर और API कुंजी पढ़ सकते हैं। इंटरनेट के पतों के लिए अब भी https:// ज़रूरी है।",
  "⚠ Sample documents of your collections are sent.": "⚠ आपके कलेक्शन के नमूना दस्तावेज़ भेजे जाते हैं।",
  "⚠ Sample rows of your tables are sent.": "⚠ आपकी टेबल की नमूना पंक्तियाँ भेजी जाती हैं।",
  "⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.": "⚠ डेटा भेजता है: अनुरोध से जुड़ी अधिकतम 5 टेबल की 3 तक पंक्तियाँ, 5 कलेक्शन के दस्तावेज़, या 5 की पैटर्न की की (नाम और मान)।",

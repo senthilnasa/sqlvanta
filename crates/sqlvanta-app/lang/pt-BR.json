@@ -184,6 +184,7 @@
  "All tables are locked for reading until you unlock them or close this dialog.": "Todas as tabelas ficam bloqueadas para leitura até você desbloquear ou fechar esta janela.",
  "All types": "Todos os tipos",
  "All user data (without mysql), including new databases": "Todos os dados de usuário (sem mysql), inclusive bancos novos",
+ "Allow http:// for a server on your own network": "Permitir http:// para um servidor da sua própria rede",
  "Also delete its users in: {mapped}": "Excluir também os usuários em: {mapped}",
  "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. Off: nothing is ever removed.": "Remover também o que só existe no destino: objetos, colunas, índices, chaves estrangeiras e restrições. Desligado: nada é removido.",
  "Alter": "Alterar",
@@ -1441,7 +1442,6 @@
  "New team passphrase": "Nova frase secreta da equipe",
  "New user": "Novo usuário",
  "New user…": "Novo usuário…",
- "New…": "Novo…",
  "Next": "Próximo",
  "Next >": "Próximo >",
  "Next bookmark": "Próximo marcador",
@@ -2951,7 +2951,6 @@
   "one": "{count} linha{else} em {as_secs_f64} ms",
   "other": "{count} linhas{else} em {as_secs_f64} ms"
  },
- "{count} saved": "Salvas: {count}",
  "{count} selected objects. Connect and pick one database to change them.": "{count} objetos selecionados. Conecte e escolha um banco para alterá-los.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "{count} instrução(ões) no destino '{db}' e {count2} na origem '{db2}' serão executadas numa transação. Isto não pode ser desfeito.",
  "{count} table(s) failed": {
@@ -3114,6 +3113,7 @@
  "⚠ Confirm destructive statements": "⚠ Confirmar instruções destrutivas",
  "⚠ Names and values of a few keys are sent.": "⚠ Nomes e valores de algumas chaves são enviados.",
  "⚠ Not encrypted": "⚠ Não criptografada",
+ "⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.": "⚠ Sem criptografia: outras pessoas na rede podem ler as solicitações, as respostas e a chave de API. Endereços na internet ainda precisam de https://.",
  "⚠ Sample documents of your collections are sent.": "⚠ Documentos de amostra das suas coleções são enviados.",
  "⚠ Sample rows of your tables are sent.": "⚠ Linhas de amostra das suas tabelas são enviadas.",
  "⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.": "⚠ Envia dados: até 3 linhas de até 5 tabelas, documentos de 5 coleções ou chaves (nomes e valores) de 5 padrões de chaves de que o pedido trata.",

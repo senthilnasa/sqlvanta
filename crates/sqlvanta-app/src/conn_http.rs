@@ -29,13 +29,13 @@ pub fn ui(ui: &mut egui::Ui, d: &mut ConnectionProfile, key: &mut Zeroizing<Stri
     ui.add_space(4.0);
     egui::Grid::new("http_form").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
         let label = ui.label(tr("Script address")).id;
-        let edit = egui::TextEdit::singleline(&mut d.http_tunnel.url)
+        let edit = crate::connections::line(&mut d.http_tunnel.url)
             .hint_text(format!("https://example.com/{}", http_tunnel::FILE_NAME))
             .desired_width(330.0);
         ui.add_enabled(!locked, edit).labelled_by(label);
         ui.end_row();
         let label = ui.label(tr("Tunnel key")).id;
-        ui.add(egui::TextEdit::singleline(&mut **key).password(true).hint_text(tr("made when the script is saved")).desired_width(330.0))
+        ui.add(crate::connections::line(&mut **key).password(true).hint_text(tr("made when the script is saved")).desired_width(330.0))
             .labelled_by(label);
         ui.end_row();
         ui.label("");
