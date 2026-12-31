@@ -162,6 +162,7 @@ impl TableTab {
             runtime::handle().spawn(async move { session.cancel(id).await });
         }
         self.page_task = Task::idle();
+        self.data.save_failed();
         if self.page.is_none() {
             self.error = Some(tr("Loading was stopped.").into());
         }
@@ -202,6 +203,7 @@ impl TableTab {
         if changes.is_empty() || self.save_task.is_running() {
             return;
         }
+        self.data.saving(!whole_row);
         let session = self.server.session.clone();
         let (db, t, server) = (self.database.clone(), self.table.clone(), self.server.name.clone());
         self.save_task = runtime::spawn(ctx, async move {
@@ -227,24 +229,36 @@ impl TableTab {
         if let Some(r) = self.page_task.take() {
             self.elapsed = Some(self.started.elapsed());
             match r {
+                // Typing went on after a save: fetched again when done.
+                Ok(_) if self.data.stale && !self.data.idle() => {}
                 Ok(p) => {
                     self.page = Some(Loaded { rs: Arc::new(p.result), total: p.total, keys: p.key_columns });
                     self.error = None;
                     self.data.reset();
                     self.apply_focus();
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    self.data.save_failed();
+                    self.error = Some(e);
+                }
             }
         }
         if let Some(r) = self.save_task.take() {
             match r {
                 Ok(msg) => {
                     ctx.toasts.success(msg);
-                    self.data.edits.clear();
-                    self.load(egui);
+                    if !self.page.as_mut().is_some_and(|p| self.data.saved(Arc::make_mut(&mut p.rs))) {
+                        self.data.edits.clear();
+                    }
                 }
-                Err(e) => ctx.toasts.error(e),
+                Err(e) => {
+                    self.data.save_failed();
+                    ctx.toasts.error(e);
+                }
             }
+        }
+        if self.data.stale && self.data.idle() && !self.page_task.is_running() && !self.save_task.is_running() {
+            self.load(egui);
         }
         if let Some(s) = self.structure_task.take() {
             self.structure = Some(s);

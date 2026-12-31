@@ -184,6 +184,7 @@
  "All tables are locked for reading until you unlock them or close this dialog.": "Alle Tabellen sind zum Lesen gesperrt, bis Sie sie entsperren oder den Dialog schließen.",
  "All types": "Alle Typen",
  "All user data (without mysql), including new databases": "Alle Benutzerdaten (ohne mysql), auch neue Datenbanken",
+ "Allow http:// for a server on your own network": "http:// für einen Server im eigenen Netzwerk erlauben",
  "Also delete its users in: {mapped}": "Auch seine Benutzer löschen in: {mapped}",
  "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. Off: nothing is ever removed.": "Auch entfernen, was nur im Ziel vorhanden ist: Objekte, Spalten, Indizes, Fremdschlüssel und Prüfungen. Aus: Es wird nie etwas entfernt.",
  "Alter": "Ändern",
@@ -1441,7 +1442,6 @@
  "New team passphrase": "Neue Team-Passphrase",
  "New user": "Neuer Benutzer",
  "New user…": "Neuer Benutzer…",
- "New…": "Neu…",
  "Next": "Weiter",
  "Next >": "Weiter >",
  "Next bookmark": "Nächstes Lesezeichen",
@@ -2951,7 +2951,6 @@
   "one": "{count} Zeile{else} in {as_secs_f64} ms",
   "other": "{count} Zeilen{else} in {as_secs_f64} ms"
  },
- "{count} saved": "{count} gespeichert",
  "{count} selected objects. Connect and pick one database to change them.": "{count} ausgewählte Objekte. Verbinden und eine Datenbank wählen, um sie zu ändern.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "{count} Anweisung(en) auf dem Ziel '{db}' und {count2} auf der Quelle '{db2}' werden in einer Transaktion ausgeführt. Dies kann nicht rückgängig gemacht werden.",
  "{count} table(s) failed": {
@@ -3114,6 +3113,7 @@
  "⚠ Confirm destructive statements": "⚠ Zerstörende Anweisungen bestätigen",
  "⚠ Names and values of a few keys are sent.": "⚠ Namen und Werte einiger Schlüssel werden gesendet.",
  "⚠ Not encrypted": "⚠ Nicht verschlüsselt",
+ "⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.": "⚠ Nicht verschlüsselt: Andere im Netzwerk können Anfragen, Antworten und den API-Schlüssel mitlesen. Adressen im Internet brauchen weiterhin https://.",
  "⚠ Sample documents of your collections are sent.": "⚠ Beispieldokumente Ihrer Collections werden gesendet.",
  "⚠ Sample rows of your tables are sent.": "⚠ Beispielzeilen Ihrer Tabellen werden gesendet.",
  "⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.": "⚠ Sendet Daten: bis zu 3 Zeilen aus bis zu 5 Tabellen, Dokumente aus 5 Collections oder Schlüssel (Namen und Werte) aus 5 Schlüsselmustern, um die es geht.",

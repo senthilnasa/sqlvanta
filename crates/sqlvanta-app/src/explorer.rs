@@ -751,6 +751,7 @@ impl Explorer {
             }
         }
         ui.spacing_mut().item_spacing.y = 0.0;
+        crate::widgets::scroll_straight(ui);
         area.show_rows(ui, row_h, rows.len(), |ui, range| {
             for r in &rows[range] {
                 self.row_ui(ui, tree_id, r, row_h, dark, current_db.as_deref(), s, &rows, actions);

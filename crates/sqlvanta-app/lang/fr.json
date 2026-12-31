@@ -184,6 +184,7 @@
  "All tables are locked for reading until you unlock them or close this dialog.": "Toutes les tables sont verrouillées en lecture jusqu'à leur déverrouillage ou la fermeture de cette boîte.",
  "All types": "Tous les types",
  "All user data (without mysql), including new databases": "Toutes les données utilisateur (sans mysql), y compris les nouvelles bases",
+ "Allow http:// for a server on your own network": "Autoriser http:// pour un serveur de votre propre réseau",
  "Also delete its users in: {mapped}": "Supprimer aussi ses utilisateurs dans : {mapped}",
  "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. Off: nothing is ever removed.": "Supprimer aussi ce qui n'existe que dans la cible : objets, colonnes, index, clés étrangères et contraintes. Désactivé : rien n'est jamais supprimé.",
  "Alter": "Modifier",
@@ -1441,7 +1442,6 @@
  "New team passphrase": "Nouvelle phrase secrète d'équipe",
  "New user": "Nouvel utilisateur",
  "New user…": "Nouvel utilisateur…",
- "New…": "Nouveau…",
  "Next": "Suivant",
  "Next >": "Suivant >",
  "Next bookmark": "Signet suivant",
@@ -2951,7 +2951,6 @@
   "one": "{count} ligne{else} en {as_secs_f64} ms",
   "other": "{count} lignes{else} en {as_secs_f64} ms"
  },
- "{count} saved": "Enregistrées : {count}",
  "{count} selected objects. Connect and pick one database to change them.": "{count} objets sélectionnés. Connectez-vous et choisissez une base pour les modifier.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "{count} instruction(s) sur la cible '{db}' et {count2} sur la source '{db2}' seront exécutées dans une transaction. Action irréversible.",
  "{count} table(s) failed": {
@@ -3114,6 +3113,7 @@
  "⚠ Confirm destructive statements": "⚠ Confirmer les instructions destructrices",
  "⚠ Names and values of a few keys are sent.": "⚠ Les noms et valeurs de quelques clés sont envoyés.",
  "⚠ Not encrypted": "⚠ Non chiffré",
+ "⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.": "⚠ Non chiffré : d’autres personnes du réseau peuvent lire les requêtes, les réponses et la clé API. Les adresses sur Internet exigent toujours https://.",
  "⚠ Sample documents of your collections are sent.": "⚠ Des documents d'exemple de vos collections sont envoyés.",
  "⚠ Sample rows of your tables are sent.": "⚠ Des lignes d'exemple de vos tables sont envoyées.",
  "⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.": "⚠ Envoie des données : jusqu'à 3 lignes de 5 tables, des documents de 5 collections, ou des clés (noms et valeurs) de 5 motifs concernés par la demande.",

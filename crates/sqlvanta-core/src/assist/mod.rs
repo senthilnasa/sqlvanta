@@ -73,6 +73,8 @@ pub struct AssistConfig {
     pub openai_model: String,
     /// Base URL of the OpenAI-compatible API, up to and including `/v1`.
     pub openai_url: String,
+    /// Allow plain `http://` to a server on the own network.
+    pub own_network_http: bool,
     /// Send table and column names with requests.
     pub share_schema: bool,
     /// Send a few rows of the tables a request is about.
@@ -89,6 +91,7 @@ impl Default for AssistConfig {
             anthropic_model: ANTHROPIC_MODEL.into(),
             openai_model: OPENAI_MODEL.into(),
             openai_url: OPENAI_URL.into(),
+            own_network_http: false,
             share_schema: true,
             share_samples: false,
             schema_chars: 0,
@@ -102,14 +105,15 @@ impl AssistConfig {
             ProviderKind::Anthropic => (ANTHROPIC_URL, &self.anthropic_model),
             ProviderKind::OpenAiCompatible => (self.openai_url.as_str(), &self.openai_model),
         };
-        Endpoint::new(self.provider, url.trim(), model.trim())
+        Endpoint { own_network_http: self.own_network_http, ..Endpoint::new(self.provider, url.trim(), model.trim()) }
     }
 
     /// The vault entry of the key. It is bound to the host, so that changing
-    /// the address never sends a stored key somewhere else.
+    /// the address never sends a stored key somewhere else, and a key saved
+    /// for `https://` is not sent unencrypted.
     pub fn vault_entry(&self) -> String {
-        let endpoint = self.endpoint();
-        let host = http::Url::parse(&endpoint.url).map(|u| u.authority()).unwrap_or_default();
+        let open = |u: &http::Url| if u.tls || u.is_local() { "" } else { "http://" };
+        let host = self.endpoint().address().map(|u| format!("{}{}", open(&u), u.authority())).unwrap_or_default();
         let kind = match self.provider {
             ProviderKind::Anthropic => "anthropic",
             ProviderKind::OpenAiCompatible => "openai",
@@ -117,29 +121,33 @@ impl AssistConfig {
         format!("assistant:{kind}:{host}")
     }
 
-    /// Whether a request cannot be made without a key. Local servers usually
-    /// want none.
+    /// Whether a key is expected. Local servers usually want none.
     pub fn needs_key(&self) -> bool {
-        self.provider == ProviderKind::Anthropic || !http::Url::parse(self.openai_url.trim()).is_ok_and(|u| u.is_local())
+        self.provider == ProviderKind::Anthropic || !self.endpoint().address().is_ok_and(|u| u.is_local() || !u.tls)
+    }
+
+    /// Requests leave this computer unencrypted.
+    pub fn is_open(&self) -> bool {
+        self.endpoint().address().is_ok_and(|u| !u.tls && !u.is_local())
     }
 
     /// The host requests go to, or why the address cannot be used.
     pub fn host(&self) -> Result<String, AssistError> {
-        http::Url::parse(&self.endpoint().url).map(|u| u.authority())
+        self.endpoint().address().map(|u| u.authority())
     }
 
     /// Most characters of schema in a request: more for a hosted model,
     /// which reads far more than a local one.
     pub fn schema_limit(&self) -> usize {
         match self.schema_chars {
-            0 if self.is_local() => MAX_SCHEMA_CHARS,
+            0 if self.is_local() || self.is_open() => MAX_SCHEMA_CHARS,
             0 => 4 * MAX_SCHEMA_CHARS,
             n => n.clamp(2_000, 400_000),
         }
     }
 
     pub fn is_local(&self) -> bool {
-        http::Url::parse(&self.endpoint().url).is_ok_and(|u| u.is_local())
+        self.endpoint().address().is_ok_and(|u| u.is_local())
     }
 }
 
@@ -202,6 +210,13 @@ mod tests {
         c.openai_url = "https://api.example.com/v1".into();
         assert_ne!(c.vault_entry(), local);
         assert!(c.needs_key());
+        c.openai_url = "https://10.0.0.20:11434/v1".into();
+        let encrypted = c.vault_entry();
+        c.openai_url = "http://10.0.0.20:11434/v1".into();
+        assert!(c.host().is_err() && !c.is_open(), "off by default");
+        c.own_network_http = true;
+        assert!(c.host().is_ok() && c.is_open() && !c.is_local() && !c.needs_key());
+        assert_ne!(c.vault_entry(), encrypted, "a key saved for https is not sent over http");
         c.provider = ProviderKind::Anthropic;
         assert_eq!(c.vault_entry(), "assistant:anthropic:api.anthropic.com");
     }

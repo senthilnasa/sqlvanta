@@ -1114,6 +1114,7 @@ impl QueryTab {
         if changes.is_empty() || it.save_task.is_running() {
             return;
         }
+        it.view.saving(true);
         let db = if src.schema.is_empty() { self.database.clone().unwrap_or_default() } else { src.schema.clone() };
         let (t, conn) = (src.table.clone(), self.conn.clone());
         let numeric: Vec<String> = it.rs.columns.iter().filter(|c| c.numeric).map(|c| c.org_name.clone()).collect();
@@ -1188,33 +1189,44 @@ impl QueryTab {
         };
         if let Some(r) = it.page_task.take() {
             match r {
+                // Typing went on after a save: fetched again when done.
+                Ok(_) if it.view.stale && !it.view.idle() => {}
                 Ok(rs) => {
                     it.rs = Arc::new(rs);
                     it.view.reset();
                 }
-                Err(e) => ctx.toasts.error(e),
+                Err(e) => {
+                    it.view.save_failed();
+                    ctx.toasts.error(e);
+                }
             }
         }
-        let mut reload = false;
         if let Some(r) = it.save_task.take() {
             match r {
                 Ok(m) => {
                     // With autocommit off the write opened a transaction.
                     self.txn.open |= !self.txn.autocommit;
                     ctx.toasts.success(m);
-                    let edits = std::mem::take(&mut it.view.edits);
-                    // Show what was saved: fetch the rows again, or else
-                    // change them here.
-                    reload = reload_query(&it.sql, it.paging, it.paged, it.paging, dialect, ctx.settings.result_row_limit).is_some();
-                    if !reload {
-                        apply_edits(Arc::make_mut(&mut it.rs), &edits);
-                        it.view.reset();
+                    // Show what was saved: change the rows here, and fetch
+                    // them again if possible.
+                    let shown = it.view.saved(Arc::make_mut(&mut it.rs));
+                    let edits = if shown { GridEdits::default() } else { std::mem::take(&mut it.view.edits) };
+                    if reload_query(&it.sql, it.paging, it.paged, it.paging, dialect, ctx.settings.result_row_limit).is_none() {
+                        if !shown {
+                            apply_edits(Arc::make_mut(&mut it.rs), &edits);
+                            it.view.reset();
+                        }
+                        it.view.stale = false;
                         ctx.toasts.warn(tr("The grid shows what you saved. Run the query again to see values the server generates."));
                     }
                 }
-                Err(e) => ctx.toasts.error(e),
+                Err(e) => {
+                    it.view.save_failed();
+                    ctx.toasts.error(e);
+                }
             }
         }
+        let reload = it.view.stale && it.view.idle() && !it.page_task.is_running() && !it.save_task.is_running();
         it.view.session = Some(self.server.session.clone());
         let rs = it.rs.clone();
         let editable: Vec<bool> = it.names().iter().map(|n| n.is_some()).collect();
@@ -1279,7 +1291,7 @@ impl QueryTab {
                 DataAct::Filters(_) | DataAct::Sort(_) | DataAct::Stop => {}
             }
         }
-        if reload {
+        if reload && self.results[i].view.idle() {
             self.reload_result(i, paging, ctx, &egui);
         }
         if let Some(t) = &self.preview {

@@ -18,7 +18,7 @@ icons="$work/sqlvanta.iconset"
 mkdir -p "$icons"
 draw() { # pixels, name: up to 32 pixels a simpler drawing
   local from="$root/packaging/macos/icon.png"
-  [ "$1" -gt 32 ] || from="$root/packaging/icon-small.png"
+  [ "$1" -gt 32 ] || from="$root/packaging/macos/icon-small.png"
   sips -z "$1" "$1" "$from" --out "$icons/icon_$2.png" >/dev/null
 }
 for size in 16 32 128 256 512; do
@@ -26,6 +26,20 @@ for size in 16 32 128 256 512; do
   draw $((size * 2)) "${size}x${size}@2x"
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/sqlvanta.icns"
+
+# macOS 26 and later: an icon that follows light and dark mode. It needs
+# Xcode 26; without it the app has the light icon only, as on older systems.
+mkdir "$work/catalog"
+if xcrun actool "$root/packaging/macos/sqlvanta.icon" --compile "$work/catalog" --app-icon sqlvanta \
+    --platform macosx --target-device mac --minimum-deployment-target 11.0 \
+    --output-partial-info-plist "$work/catalog.plist" --errors --warnings &&
+    xcrun assetutil --info "$work/catalog/Assets.car" | grep -qi dark; then
+  cp "$work/catalog/Assets.car" "$app/Contents/Resources/"
+  plutil -insert CFBundleIconName -string sqlvanta "$app/Contents/Info.plist"
+  echo "The icon follows light and dark mode"
+else
+  echo "::warning::No icon for dark mode on macOS: the light one is used"
+fi
 
 # An ad-hoc signature: without any, Apple silicon refuses to start the app.
 # There is no Apple Developer certificate, so Gatekeeper still asks once.

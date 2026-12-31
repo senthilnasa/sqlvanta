@@ -40,12 +40,17 @@ foreach ($key in $values.Keys) {
 [IO.File]::WriteAllText("$Layout\AppxManifest.xml", $text)
 
 Add-Type -AssemblyName System.Drawing
-$icon = [Drawing.Image]::FromFile("$root\packaging\icon.png")
-$small = [Drawing.Image]::FromFile("$root\packaging\icon-small.png")
+# Drawings for light and dark mode, and simpler ones for up to 32 pixels.
+$art = @{}
+foreach ($kind in "icon", "icon-small", "icon-dark", "icon-dark-small") {
+  $art[$kind] = [Drawing.Image]::FromFile("$root\packaging\$kind.png")
+}
 $sizes = [ordered]@{ "StoreLogo" = 50; "Square44x44Logo" = 44; "Square150x150Logo" = 150 }
 foreach ($n in 16, 24, 32, 48, 256) {
   $sizes["Square44x44Logo.targetsize-$n"] = $n
+  # Windows takes the first one in dark mode, the second in light mode.
   $sizes["Square44x44Logo.targetsize-${n}_altform-unplated"] = $n
+  $sizes["Square44x44Logo.targetsize-${n}_altform-lightunplated"] = $n
 }
 foreach ($file in $sizes.Keys) {
   $n = $sizes[$file]
@@ -53,15 +58,14 @@ foreach ($file in $sizes.Keys) {
   $canvas = [Drawing.Graphics]::FromImage($image)
   $canvas.InterpolationMode = "HighQualityBicubic"
   $canvas.PixelOffsetMode = "HighQuality"
-  # Up to 32 pixels a simpler drawing.
-  $from = if ($n -le 32) { $small } else { $icon }
-  $canvas.DrawImage($from, 0, 0, $n, $n)
+  $kind = if ($file.EndsWith("altform-unplated")) { "icon-dark" } else { "icon" }
+  if ($n -le 32) { $kind += "-small" }
+  $canvas.DrawImage($art[$kind], 0, 0, $n, $n)
   $canvas.Dispose()
   $image.Save("$Layout\Assets\$file.png", [Drawing.Imaging.ImageFormat]::Png)
   $image.Dispose()
 }
-$icon.Dispose()
-$small.Dispose()
+$art.Values | ForEach-Object { $_.Dispose() }
 
 $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
 $tools = Get-ChildItem "$kit\10.*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1

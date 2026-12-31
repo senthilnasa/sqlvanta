@@ -184,6 +184,7 @@
  "All tables are locked for reading until you unlock them or close this dialog.": "Todas las tablas quedan bloqueadas para lectura hasta que las desbloquees o cierres este diálogo.",
  "All types": "Todos los tipos",
  "All user data (without mysql), including new databases": "Todos los datos de usuario (sin mysql), incluidas las bases nuevas",
+ "Allow http:// for a server on your own network": "Permitir http:// para un servidor de su propia red",
  "Also delete its users in: {mapped}": "Eliminar también sus usuarios en: {mapped}",
  "Also remove what exists only in the target: objects, columns, indexes, foreign keys and checks. Off: nothing is ever removed.": "Eliminar también lo que solo existe en el destino: objetos, columnas, índices, claves externas y restricciones. Desactivado: nunca se elimina nada.",
  "Alter": "Modificar",
@@ -1441,7 +1442,6 @@
  "New team passphrase": "Nueva frase de contraseña del equipo",
  "New user": "Usuario nuevo",
  "New user…": "Usuario nuevo…",
- "New…": "Nuevo…",
  "Next": "Siguiente",
  "Next >": "Siguiente >",
  "Next bookmark": "Marcador siguiente",
@@ -2951,7 +2951,6 @@
   "one": "{count} fila{else} en {as_secs_f64} ms",
   "other": "{count} filas{else} en {as_secs_f64} ms"
  },
- "{count} saved": "Guardadas: {count}",
  "{count} selected objects. Connect and pick one database to change them.": "{count} objetos seleccionados. Conecta y elige una base de datos para cambiarlos.",
  "{count} statement(s) on the target '{db}' and {count2} on the source '{db2}' will be run in a transaction. This cannot be undone.": "Se ejecutarán en una transacción {count} sentencia(s) en el destino '{db}' y {count2} en el origen '{db2}'. Esto no se puede deshacer.",
  "{count} table(s) failed": {
@@ -3114,6 +3113,7 @@
  "⚠ Confirm destructive statements": "⚠ Confirmar sentencias destructivas",
  "⚠ Names and values of a few keys are sent.": "⚠ Se envían nombres y valores de algunas claves.",
  "⚠ Not encrypted": "⚠ Sin cifrar",
+ "⚠ Not encrypted: others on the network can read the requests, the answers and the API key. Addresses on the internet still need https://.": "⚠ Sin cifrar: otras personas de la red pueden leer las solicitudes, las respuestas y la clave de API. Las direcciones de Internet siguen necesitando https://.",
  "⚠ Sample documents of your collections are sent.": "⚠ Se envían documentos de muestra de tus colecciones.",
  "⚠ Sample rows of your tables are sent.": "⚠ Se envían filas de muestra de tus tablas.",
  "⚠ Sends data: up to 3 rows of up to 5 tables, documents of 5 collections, or keys (names and values) of 5 key patterns a request is about.": "⚠ Envía datos: hasta 3 filas de hasta 5 tablas, documentos de 5 colecciones o claves (nombres y valores) de 5 patrones de claves que trate la petición.",

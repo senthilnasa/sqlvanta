@@ -294,6 +294,7 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
         style.spacing.item_spacing = egui::vec2(6.0, 3.0);
         style.spacing.button_padding = egui::vec2(8.0, 3.0);
         style.spacing.interact_size.y = 20.0;
+        lists(style);
         let fs = font_size;
         style.text_styles = [
             (TextStyle::Small, FontId::new(fs - 2.0, FontFamily::Proportional)),
@@ -304,6 +305,11 @@ pub fn apply(ctx: &egui::Context, theme: Theme, font_size: f32) {
         ]
         .into();
     });
+}
+
+/// Lists stop at their edge instead of being pulled away from it.
+fn lists(style: &mut egui::Style) {
+    style.spacing.scroll.kinetic.rubber_band = false;
 }
 
 /// Fonts of this computer offered in the preferences: name and file.
@@ -550,5 +556,38 @@ mod tests {
                 .collect()
         });
         assert!(missing.is_empty(), "glyphs missing from bundled fonts:\n{}", missing.join("\n"));
+    }
+
+    /// Two fingers on a trackpad cannot pull a list away from its corner.
+    #[test]
+    fn lists_stay_at_their_corner() {
+        use egui::{Event, MouseWheelSource, MouseWheelUnit, TouchPhase};
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(super::lists);
+        let frame = |events: Vec<Event>| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
+            let input = egui::RawInput { events, screen_rect: Some(rect), ..Default::default() };
+            let mut offset = egui::Vec2::ZERO;
+            let mut out = ctx.run_ui(input, |ui| {
+                let area = egui::ScrollArea::both().show(ui, |ui| ui.allocate_space(egui::vec2(900.0, 900.0)));
+                offset = area.state.unclamped_offset();
+            });
+            out.textures_delta.clear();
+            offset
+        };
+        let swipe = |x, y, phase| {
+            let (unit, source) = (MouseWheelUnit::Point, MouseWheelSource::Trackpad);
+            Event::MouseWheel { unit, delta: egui::vec2(x, y), phase, source, modifiers: Default::default() }
+        };
+        frame(vec![Event::PointerMoved(egui::pos2(100.0, 100.0))]);
+        frame(vec![swipe(0.0, 0.0, TouchPhase::Start)]);
+        for _ in 0..5 {
+            let at = frame(vec![swipe(40.0, 40.0, TouchPhase::Move)]);
+            assert_eq!(at, egui::Vec2::ZERO, "pulled away from the corner");
+        }
+        for _ in 0..5 {
+            frame(vec![swipe(-20.0, -20.0, TouchPhase::Move)]);
+        }
+        assert!(frame(vec![]).min_elem() > 0.0, "scrolling itself still works");
     }
 }

@@ -1,6 +1,9 @@
 <div align="center">
 
-  <img src="https://raw.githubusercontent.com/senthilnasa/sqlvanta/main/res/logo_head.png" alt="SQLvanta logo" width="160"/>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/senthilnasa/sqlvanta/main/res/logo_head_dark.png"/>
+    <img src="https://raw.githubusercontent.com/senthilnasa/sqlvanta/main/res/logo_head.png" alt="SQLvanta logo" width="160"/>
+  </picture>
 
   # SQLvanta
 

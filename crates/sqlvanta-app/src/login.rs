@@ -179,7 +179,7 @@ impl Login {
                     // Everything stays in view in a low window too.
                     let low = ui.ctx().content_rect().height() < 640.0;
                     ui.add_space(if low { 12.0 } else { ui.ctx().content_rect().height() * 0.12 });
-                    if let Some(logo) = crate::assets::logo_texture(ui.ctx()) {
+                    if let Some(logo) = crate::assets::logo_texture(ui.ctx(), ui.visuals().dark_mode) {
                         let side = if low { 56.0 } else { 88.0 };
                         ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(side, side)));
                     }

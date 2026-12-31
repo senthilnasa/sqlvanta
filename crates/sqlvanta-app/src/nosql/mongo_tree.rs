@@ -446,6 +446,7 @@ impl MongoTree {
         let mut picked = None;
         let height = ui.text_style_height(&egui::TextStyle::Body) + 5.0;
         ui.spacing_mut().item_spacing.y = 0.0;
+        crate::widgets::scroll_straight(ui);
         egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, height, rows.len(), |ui, range| {
             for (depth, node, open, icon, label, detail) in &rows[range] {
                 let selected = *node != Node::None && self.selected == *node;

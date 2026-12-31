@@ -67,7 +67,7 @@ async fn ask(url: &http::Url, path: &str, headers: &[(&str, String)], body: Opti
 /// itself then says what is wrong.
 pub async fn probe(endpoint: &Endpoint, key: Option<&str>) -> ServerInfo {
     let none = ServerInfo::default();
-    let Ok(url) = http::Url::parse(&endpoint.url) else { return none };
+    let Ok(url) = endpoint.address() else { return none };
     if endpoint.kind != ProviderKind::OpenAiCompatible || hosted(&url.host) {
         return none;
     }
@@ -88,7 +88,7 @@ pub async fn probe(endpoint: &Endpoint, key: Option<&str>) -> ServerInfo {
 /// The models the server offers, for the user to choose from. Sends the key
 /// and nothing else.
 pub async fn list_models(endpoint: &Endpoint, key: Option<&str>) -> Result<Vec<String>, AssistError> {
-    let url = http::Url::parse(&endpoint.url)?;
+    let url = endpoint.address()?;
     let key = key.map(str::trim).filter(|k| !k.is_empty());
     if key.is_none() && endpoint.kind == ProviderKind::Anthropic && !url.is_local() {
         return Err(AssistError::NoKey);

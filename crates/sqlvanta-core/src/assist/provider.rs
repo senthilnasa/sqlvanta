@@ -94,11 +94,29 @@ pub struct Endpoint {
     pub max_tokens: u32,
     /// What a compatible address is; `None` = ask it first.
     pub server: Option<ServerInfo>,
+    /// Plain HTTP may be used on the own network.
+    pub own_network_http: bool,
 }
 
 impl Endpoint {
     pub fn new(kind: ProviderKind, url: &str, model: &str) -> Self {
-        Self { kind, url: url.into(), model: model.into(), idle_timeout: Duration::from_secs(180), max_tokens: 32_000, server: None }
+        Self {
+            kind,
+            url: url.into(),
+            model: model.into(),
+            idle_timeout: Duration::from_secs(180),
+            max_tokens: 32_000,
+            server: None,
+            own_network_http: false,
+        }
+    }
+
+    pub(crate) fn address(&self) -> Result<http::Url, AssistError> {
+        if self.own_network_http {
+            http::Url::parse_own_network(&self.url)
+        } else {
+            http::Url::parse(&self.url)
+        }
     }
 }
 
@@ -398,7 +416,7 @@ async fn run(
     if endpoint.model.is_empty() {
         return Err(AssistError::Invalid("No model is set. Choose one in Preferences, Assistant.".into()));
     }
-    let url = http::Url::parse(&endpoint.url)?;
+    let url = endpoint.address()?;
     if key.is_none() && (endpoint.kind == ProviderKind::Anthropic && !url.is_local()) {
         return Err(AssistError::NoKey);
     }

@@ -59,8 +59,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="icon" type="image/x-icon" href="icon/favicon.ico">
-  <link rel="icon" type="image/png" sizes="32x32" href="icon/favicon-32x32.png">
+  <link rel="icon" href="icon/favicon.ico" sizes="32x32">
+  <link rel="icon" type="image/svg+xml" href="icon/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
   <meta name="theme-color" content="#1565C0">
@@ -211,7 +211,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="connect">
         <h2>Connections</h2>
         <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Open the connection dialog with <kbd>Ctrl+M</kbd> or <strong>File → New connection</strong>, then click <strong>New</strong>. Each connection opens in its own tab.</p>
-        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, HTTP, SSL and Advanced pages, a list of saved connections, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, HTTP, SSL and Advanced pages, the saved connections in a list on the left, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
           <li><strong>TLS modes</strong> — disabled, preferred (may fall back to plain text), required, verify CA or verify identity, with a custom CA file. Token and LDAP sign-in need one of the verify modes, except on this computer.</li>
@@ -248,7 +248,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         <p>Double-click a table in the object browser, or press <kbd>F11</kbd>, to open it in the Table Data tab as a grid, form or text.</p>
         <ul>
           <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
-          <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</li>
+          <li><strong>Editing</strong> — edit cells inline, add and delete rows. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath. The arrow keys, <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> move between cells. To save each row as you leave it, tick <strong>Save when moving to another row</strong> under Tools &gt; Preferences &gt; Others.</li>
           <li><strong>Copy and export</strong> — copy as TSV, CSV, SQL or JSON, and export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX. For spreadsheets, CSV export can keep text that starts with <code>= + - @</code> from running as a formula by putting an apostrophe in front; it is on in the "Excel friendly" preset and in "TSV (for Excel)" copy. The apostrophe is part of the file, so importing it again keeps it.</li>
           <li><strong>Import</strong> — CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite; new tables get detected types.</li>
           <li><strong>Data search</strong> — find a value across databases, tables and columns.</li>
@@ -333,7 +333,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
         </ul>
         <h3>Provider and model</h3>
         <ul>
-          <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer only. A key is sent only to the address it was saved for.</li>
+          <li><strong>Presets</strong> fill in the address of Ollama, LM Studio, OpenAI, Google Gemini or Azure OpenAI (put your resource name in). Plain <code>http://</code> works for this computer, and for a server on your own network after you tick <strong>Allow http:// for a server on your own network</strong>; that traffic is not encrypted. A key is sent only to the address it was saved for.</li>
           <li>The list beside <strong>Model</strong> is read from the server; you can also type a name.</li>
           <li>Ollama is used through its own API, with a context sized to the request and no larger than the model's. When a request does not fit, the schema is shortened and the panel says so. Other servers are asked how many tokens they read, and you are warned when that is far too few.</li>
           <li>Set <code>HTTPS_PROXY</code> and <code>NO_PROXY</code> to use a proxy (<code>http://</code> proxies). Certificates from the operating system's store are trusted, as for an internal gateway.</li>
