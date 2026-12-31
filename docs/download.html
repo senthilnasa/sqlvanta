@@ -169,6 +169,7 @@
         </a>
         <p class="asset-name" style="display:block;">sqlvanta-macos-arm64.dmg</p>
         <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-arm64.tar.gz" rel="noopener" style="color:var(--brand-primary)">.tar.gz</a></p>
+        <p class="asset-name" style="display:block;"><a href="#mac-warning" style="color:var(--brand-primary)">macOS shows a warning?</a></p>
       </div>
       <div class="dl-card" id="card-mac-x64">
         <span class="os-icon">🍏</span>
@@ -179,6 +180,7 @@
         </a>
         <p class="asset-name" style="display:block;">sqlvanta-macos-x64.dmg</p>
         <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-macos-x64.tar.gz" rel="noopener" style="color:var(--brand-primary)">.tar.gz</a></p>
+        <p class="asset-name" style="display:block;"><a href="#mac-warning" style="color:var(--brand-primary)">macOS shows a warning?</a></p>
       </div>
       <div class="dl-card" id="card-lin">
         <span class="os-icon">🐧</span>
@@ -205,7 +207,7 @@
       All releases are published on <a href="https://github.com/senthilnasa/sqlvanta/releases" rel="noopener" target="_blank">GitHub Releases</a>.
     </p>
     <p class="dl-note" style="margin-top:-2rem;">
-      <strong>Not signed yet:</strong> the builds have no code signing certificate (<a href="code-signing.html">details</a>), so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.
+      <strong>Not signed yet:</strong> the builds have no code signing certificate (<a href="code-signing.html">details</a>), so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch. On a Mac, <a href="#mac-warning">follow these steps</a>.
     </p>
 
     <script>
@@ -266,10 +268,19 @@
       <h3>🍎 macOS</h3>
       <pre>1. Download sqlvanta-macos-arm64.dmg (Apple silicon) or sqlvanta-macos-x64.dmg (Intel)
 2. Open it and drag SQLvanta to Applications
-3. Start it once, then allow it under System Settings &gt; Privacy &amp; Security
+3. Start it. The first time, macOS shows a warning: see below
 
 # or with Homebrew
 brew install --cask senthilnasa/tap/sqlvanta</pre>
+      <h4 id="mac-warning" style="margin:1.5rem 0 0.5rem;scroll-margin-top:100px;">"Apple could not verify SQLvanta is free of malware"</h4>
+      <p style="color:var(--text-secondary);font-size:0.9rem;">macOS shows this for every app that Apple has not checked (notarized). SQLvanta is not notarized yet. The message does not mean that malware was found. To open the app:</p>
+      <ol style="color:var(--text-secondary);font-size:0.9rem;padding-left:1.4rem;margin:0.6rem 0;line-height:1.8;">
+        <li>In the message, click <strong>Done</strong>, not "Move to Trash".</li>
+        <li>Open <strong>System Settings &gt; Privacy &amp; Security</strong> and scroll down to <strong>Security</strong>.</li>
+        <li>Next to the line about SQLvanta, click <strong>Open Anyway</strong>.</li>
+        <li>Confirm with your Mac password or Touch ID, and click <strong>Open Anyway</strong> again if asked.</li>
+      </ol>
+      <p style="color:var(--text-secondary);font-size:0.9rem;">If the button is not there, start SQLvanta once more and look again. macOS may ask again after an update. On a work or school Mac, the administrator may not allow it. Only do this for a copy from this page, from <a href="https://github.com/senthilnasa/sqlvanta/releases" rel="noopener" target="_blank" style="color:var(--brand-primary)">our GitHub releases</a> or from our Homebrew tap.</p>
 
       <h3>🐧 Linux</h3>
       <pre>sudo apt install ./sqlvanta-linux-x64.deb    # Debian, Ubuntu

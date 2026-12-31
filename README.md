@@ -144,7 +144,8 @@ Download a build from the [latest release](https://github.com/senthilnasa/sqlvan
 
 Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`. Uninstalling keeps your saved connections and
 settings. Nothing is code-signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper ask for
-confirmation on first launch; on a Mac, allow it under System Settings > Privacy & Security.
+confirmation on first launch; on a Mac, follow
+[these steps](https://sqlvanta.senthilnasa.me/download.html#mac-warning).
 
 The installers are built by the `Build & Release` workflow from the files in [packaging](packaging). Pushing a tag
 that matches the version in `Cargo.toml`, such as `v2.0.0`, publishes them as a release.
