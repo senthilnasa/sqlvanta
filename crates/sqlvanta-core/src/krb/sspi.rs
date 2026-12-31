@@ -1,6 +1,6 @@
 //! SSPI with the logged-on user's credentials.
 
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{SEC_E_OK, SEC_I_CONTINUE_NEEDED};
 use windows_sys::Win32::Security::Authentication::Identity::{
@@ -70,7 +70,8 @@ impl Context {
         let mut new = SecHandle { dwLower: 0, dwUpper: 0 };
         let (mut attributes, mut expiry) = (0u32, 0i64);
         let first = self.context.is_none();
-        let old = self.context.as_ref().map_or(null(), |c| c as *const SecHandle);
+        // Mutable: the call writes the context back through this pointer.
+        let old = self.context.as_mut().map_or(null_mut(), |c| c as *mut SecHandle);
         // SAFETY: every buffer outlives the call and has the length it says.
         let status = unsafe {
             InitializeSecurityContextW(
@@ -82,7 +83,7 @@ impl Context {
                 SECURITY_NATIVE_DREP,
                 if first { null() } else { &in_desc },
                 0,
-                if first { &mut new } else { old.cast_mut() },
+                if first { &mut new } else { old },
                 &mut out_desc,
                 &mut attributes,
                 &mut expiry,

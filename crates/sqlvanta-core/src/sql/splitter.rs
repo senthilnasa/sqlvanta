@@ -220,19 +220,19 @@ pub fn split_statements(script: &str) -> Vec<Statement> {
     let mut executable = false;
     let mut mode = SqlMode::default();
 
-    let push = |out: &mut Vec<Statement>, from: usize, to: usize| {
+    // Lines counted so far, up to `counted`: counting from the start for each
+    // statement takes quadratic time.
+    let (mut counted, mut line) = (0usize, 1usize);
+    let mut push = |out: &mut Vec<Statement>, from: usize, to: usize| {
         let raw = &script[from..to];
         let lead = raw.len() - raw.trim_start().len();
         let text = raw.trim();
         if text.is_empty() {
             return;
         }
-        let s = Statement {
-            sql: text.to_string(),
-            start: from + lead,
-            end: from + lead + text.len(),
-            line: script[..from + lead].matches('\n').count() + 1,
-        };
+        line += script[counted..from + lead].bytes().filter(|&b| b == b'\n').count();
+        counted = from + lead;
+        let s = Statement { sql: text.to_string(), start: from + lead, end: from + lead + text.len(), line };
         if !s.is_comment_only() {
             out.push(s);
         }
@@ -589,6 +589,17 @@ mod tests {
         assert_eq!(&s[st[1].start..st[1].end], "select 2");
         assert_eq!(statement_at(s, 12).unwrap().sql, "select 2");
         assert_eq!(statement_at(s, 3).unwrap().sql, "select 1");
+    }
+
+    #[test]
+    fn many_statements_are_numbered_in_linear_time() {
+        let n = 200_000;
+        let script = "a;\n".repeat(n);
+        let started = std::time::Instant::now();
+        let got = split_statements(&script);
+        // Counting every line again for every statement takes minutes here.
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+        assert_eq!((got.len(), got[n - 1].line), (n, n));
     }
 
     #[test]

@@ -716,7 +716,11 @@ impl Editor {
                 let hint = job.log_path(ctx.data_dir).display().to_string();
                 ui.add(egui::TextEdit::singleline(&mut job.log_file).desired_width(420.0).hint_text(hint));
                 if ui.button(tr("Browse…")).clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter(tr("Log"), &["log", "txt"]).save_file() {
+                    if let Some(mut p) = rfd::FileDialog::new().add_filter(tr("Log"), &["log", "txt"]).save_file() {
+                        // Not every system's dialog adds it, and a name without one is refused.
+                        if p.extension().is_none() {
+                            p.set_extension("log");
+                        }
                         job.log_file = p.display().to_string();
                     }
                 }

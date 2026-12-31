@@ -159,6 +159,47 @@ async fn on_server(var: &str) {
     result.expect("user management cases");
 }
 
+/// A PostgreSQL function name is free text: granting on it must not run what
+/// it holds, and the grant reads back under the same name.
+#[tokio::test]
+async fn postgres_routine_names_are_quoted() {
+    use sqlvanta_core::users::postgres as pg;
+    use sqlvanta_core::users::{Kind, Securable, State};
+
+    let Some(url) = std::env::var("SQLVANTA_TEST_POSTGRES_URL").ok().filter(|s| !s.is_empty()) else { return };
+    let (p, pw) = ConnectionProfile::from_url("users-test", &url).expect("url");
+    let session = Session::connect(p, pw.as_deref()).await.expect("connect");
+    let (schema, role) = (unique("s"), unique("r"));
+    let mut c = session.conn().await.expect("connection");
+    let setup = [
+        format!("CREATE ROLE {role}"),
+        format!("CREATE SCHEMA {schema}"),
+        format!("CREATE TABLE {schema}.keep (n int)"),
+        format!("CREATE FUNCTION {schema}.\"x();DROP TABLE {schema}.keep;--\"() RETURNS int LANGUAGE sql AS 'SELECT 1'"),
+    ];
+    exec(&mut c, &setup).await;
+    let result: sqlvanta_core::Result<_> = async {
+        let server = pg::server(&mut c).await?;
+        let objects = pg::schema_objects(&mut c, &schema).await?;
+        let (kind, name) = objects.into_iter().find(|o| o.0 == Kind::Function).expect("function");
+        let on = Securable::Object { db: String::new(), schema: schema.clone(), name, kind };
+        let old = pg::role(&mut c, &server, &role, false).await?;
+        let mut new = old.clone();
+        new.perms.insert(on.clone(), [("EXECUTE".to_string(), State::Grant)].into());
+        let sql: Vec<String> = pg::changes(&server, &old, &new, None)?.into_iter().map(|s| s.shown).collect();
+        exec(&mut c, &sql).await;
+        let got = pg::role(&mut c, &server, &role, false).await?;
+        exec(&mut c, &[format!("SELECT n FROM {schema}.keep")]).await;
+        Ok((got.perms.get(&on).cloned(), new.perms.get(&on).cloned()))
+    }
+    .await;
+    for sql in [format!("DROP SCHEMA {schema} CASCADE"), format!("DROP ROLE {role}")] {
+        let _ = c.execute_script(&sql, &ExecOptions::default(), &CancelToken::new(), |_, _| {}).await;
+    }
+    let (got, want) = result.expect("grant");
+    assert_eq!(got, want);
+}
+
 #[tokio::test]
 async fn mysql() {
     on_server("SQLVANTA_TEST_MYSQL_URL").await;

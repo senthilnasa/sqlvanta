@@ -61,7 +61,7 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn log(&mut self, text: impl AsRef<str>) {
-        let line = format!("{}  {}", Local::now().format("%Y-%m-%d %H:%M:%S"), text.as_ref());
+        let line = format!("{}  {}", Local::now().format("%Y-%m-%d %H:%M:%S"), one_line(text.as_ref()));
         if let Some(f) = &mut self.log {
             let _ = writeln!(f, "{line}");
         }
@@ -101,9 +101,21 @@ impl Run<'_> {
     }
 }
 
+/// One line per log entry, so that a name or a message from the job file or a
+/// server cannot add lines of its own.
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if (c.is_control() && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
+}
+
 /// Run `job` now. Problems are part of the report, never a panic or an `Err`.
 pub async fn run(job: &Job, data_dir: &Path, opts: RunOptions) -> RunReport {
-    let log_file = opts.log_file.clone().unwrap_or_else(|| job.log_path(data_dir));
+    // A job file may come from someone else: the log it names is only opened
+    // once the job has passed.
+    let checked = job.validate();
+    let log_file = opts.log_file.clone().unwrap_or_else(|| match checked {
+        Ok(()) => job.log_path(data_dir),
+        Err(_) => job.default_log_path(data_dir),
+    });
     let log = log_file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| crate::store::open_private_append(&log_file));
     let mut run = Run { data_dir, abort: job.abort_on_error, opts, log: None, report: RunReport::default(), errors: 0 };
     match log {
@@ -114,7 +126,7 @@ pub async fn run(job: &Job, data_dir: &Path, opts: RunOptions) -> RunReport {
     let started = Instant::now();
     run.log(format!("Job '{}' ({}) started", job.name, job.task.label()));
 
-    let outcome = match job.validate() {
+    let outcome = match checked {
         Err(e) => Err(e),
         Ok(()) => match &job.task {
             // Boxed: a large future, and Windows gives the main thread 1 MB.
@@ -425,6 +437,14 @@ fn html_table(rs: &ResultSet) -> String {
     out
 }
 
+/// A result as a CSV attachment. Whoever gets the mail opens it in a
+/// spreadsheet, so no text in it may run as a formula.
+fn mail_csv(rs: &ResultSet) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    export_result(rs, &ExportOptions { format: ExportFormat::Csv, csv_no_formulas: true, ..Default::default() }, &mut data)?;
+    Ok(data)
+}
+
 async fn query_task(run: &mut Run<'_>, t: &QueryTask) -> Result<()> {
     let sql = if t.file.trim().is_empty() {
         t.sql.clone()
@@ -470,11 +490,51 @@ async fn query_task(run: &mut Run<'_>, t: &QueryTask) -> Result<()> {
                 }
             }
             if t.csv {
-                let mut data = Vec::new();
-                export_result(rs, &ExportOptions { format: ExportFormat::Csv, ..Default::default() }, &mut data)?;
+                let data = mail_csv(rs)?;
                 run.report.attachments.push(Attachment { name: format!("result{n}.csv"), mime: "text/csv; charset=utf-8", data });
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{Cell, ColumnMeta};
+
+    #[test]
+    fn mailed_csv_holds_no_formulas() {
+        let column = ColumnMeta {
+            name: "a".into(),
+            org_name: String::new(),
+            table: String::new(),
+            org_table: String::new(),
+            schema: String::new(),
+            type_name: "VARCHAR".into(),
+            numeric: false,
+            binary: false,
+            primary_key: false,
+            not_null: false,
+            auto_increment: false,
+            unsigned: false,
+        };
+        let rs = ResultSet { columns: vec![column], rows: vec![vec![Cell::Text("=1+1".into())]], ..Default::default() };
+        let csv = String::from_utf8(mail_csv(&rs).unwrap()).unwrap();
+        assert!(csv.contains("'=1+1"), "{csv}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_job_writes_nothing_it_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile.ps1");
+        let task = QueryTask { source: Endpoint::new("Local", ""), sql: "SELECT 1".into(), ..Default::default() };
+        let mut job = Job::new("x\ncalc", Task::Query(Box::new(task)));
+        job.log_file = profile.display().to_string();
+        let report = run(&job, dir.path(), RunOptions::default()).await;
+        assert!(!report.ok);
+        assert!(!profile.exists());
+        assert!(report.log_file.starts_with(dir.path().join("logs")), "{:?}", report.log_file);
+        assert!(report.lines.iter().all(|l| !l.contains('\n')), "{:?}", report.lines);
+    }
 }
