@@ -120,6 +120,7 @@
       .step-num { width: 44px; height: 44px; font-size: 1rem; }
     }
     .policy h2 { font-size: 1.35rem; margin: 2.25rem 0 0.75rem; scroll-margin-top: 6rem; }
+    .policy h3 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; }
     .policy p, .policy li { color: var(--text-secondary); line-height: 1.7; margin-bottom: 0.75rem; }
     .policy ul { padding-left: 1.25rem; }
     .policy a { color: var(--brand-primary); }
@@ -193,15 +194,32 @@
       <p>Changes from other people are reviewed before they are merged.</p>
 
       <h2 id="privacy">Privacy policy</h2>
+      <p>This policy covers the SQLvanta desktop app and its command-line tool on Windows, macOS and Linux. SQLvanta has no servers of its own: its developer receives none of your data. Last changed on 1 January 2027.</p>
+
+      <h3>What SQLvanta sends</h3>
       <p>This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except for the update check:</p>
       <ul>
         <li><strong>Update check:</strong> versions after 2.0.0 ask GitHub for the latest release at start and once a day. The request contains nothing about you or your databases, but GitHub sees your IP address, as with any request. Turn it off in the update popup or under Tools &gt; Preferences &gt; Others. See <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement" target="_blank" rel="noopener">GitHub's privacy statement</a>.</li>
         <li><strong>Your servers:</strong> SQLvanta connects to the databases, SSH hosts and sign-in services that you set up.</li>
         <li><strong>AI assistant:</strong> off by default. When you ask it something, your question, the statement concerned and the names involved (tables, columns, collections, fields, key name patterns) go to the service you chose; sample data only if you allow it. If you choose your ChatGPT plan, you sign in at OpenAI in your browser; SQLvanta keeps the sign-in, with the e-mail address of the account, encrypted on your computer. See <a href="https://openai.com/policies/privacy-policy/" target="_blank" rel="noopener">OpenAI's privacy policy</a>.</li>
         <li><strong>AI apps:</strong> off by default. An app such as ChatGPT or Claude can use only the connections you allow, and what a query returns goes to that app and its AI model.</li>
-        <li>There is no telemetry and no account. Saved passwords are encrypted on your computer.</li>
+        <li>There is no telemetry and no account.</li>
       </ul>
+
+      <h3>What SQLvanta keeps on your computer</h3>
+      <ul>
+        <li><strong>Passwords and keys:</strong> saved passwords for databases and SSH, HTTP tunnel keys, AI service keys and the ChatGPT sign-in are encrypted with your master password, which is never stored. Cloud sign-ins (Microsoft, Google, AWS) are held in memory only, until you lock or close SQLvanta. Passwords for scheduled jobs are kept in the credential store of your operating system.</li>
+        <li><strong>Connections and settings:</strong> names, addresses, user names and options of your connections, without the passwords.</li>
+        <li><strong>Query history:</strong> the statements you run, with the time, connection, database, duration and number of rows. Passwords in account statements are removed first. You choose how many entries are kept, and can clear them with "Clear history".</li>
+        <li><strong>Session:</strong> your open tabs with their text and the conversations with the AI assistant, which may contain data, so they are there again at the next start. Turn it off with "Restore session on startup" in Preferences.</li>
+        <li><strong>Other files:</strong> snippets, scheduled jobs, recently used file names and a log for finding faults. The log names servers and users, never passwords.</li>
+      </ul>
+      <p>Apart from the passwords and keys, these files are not encrypted. They stay in your user account's app-data folder until you delete them; uninstalling does not remove them. "Open log folder" in an error message shows where they are. Files you export or back up are kept where you save them.</p>
+
+      <h3>Other services and this website</h3>
+      <p>Your databases, the AI service and the AI apps you choose handle what they receive under their own policies. Ask them if you want data deleted there.</p>
       <p>This website, unlike the program, uses Microsoft Clarity and Google Analytics to see how its pages are used. See <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener">Microsoft's privacy statement</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's privacy policy</a>.</p>
+      <p>Questions about privacy? Open an <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" rel="noopener">issue</a>; it is public, so leave out private details.</p>
 
       <h2>Report a problem</h2>
       <p>If a file that claims to be SQLvanta looks wrong, open an <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" rel="noopener">issue</a>.</p>
