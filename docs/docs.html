@@ -58,57 +58,13 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="icon" href="icon/favicon.ico" sizes="32x32">
   <link rel="icon" type="image/svg+xml" href="icon/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
-  <meta name="theme-color" content="#1565C0">
+  <meta name="theme-color" content="#2a66a5">
   <link rel="stylesheet" href="styles.css">
-  <style>
-    .docs-layout { display: grid; grid-template-columns: 220px 1fr; gap: 3rem; max-width: 1100px; margin: 0 auto; padding: 6rem 1.5rem 4rem; }
-    @media(max-width:760px){ .docs-layout { grid-template-columns: 1fr; } .docs-sidebar { display: none; } }
-    .docs-sidebar { position: sticky; top: 5rem; align-self: start; }
-    .docs-sidebar nav a {
-      display: block; padding: 0.4rem 0.75rem; border-radius: 7px;
-      text-decoration: none; font-size: 0.85rem; color: var(--text-secondary);
-      transition: color .15s, background .15s;
-    }
-    .docs-sidebar nav a:hover { color: var(--text-primary); background: rgba(255,255,255,0.05); }
-    .docs-sidebar nav a.active { color: var(--brand-primary); background: rgba(59,130,246,0.1); }
-    .docs-sidebar .toc-section { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); padding: 0.75rem 0.75rem 0.25rem; margin-top: 0.5rem; }
-    .docs-content { min-width: 0; }
-    .table-scroll { overflow-x: auto; }
-    .docs-content h1 { font-size: 2rem; margin-bottom: 0.5rem; }
-    .docs-content .lead { color: var(--text-secondary); font-size: 1rem; margin-bottom: 2.5rem; }
-    .docs-content h2 { font-size: 1.4rem; margin: 2.5rem 0 0.75rem; padding-bottom: 0.4rem; border-bottom: 1px solid rgba(255,255,255,0.07); }
-    .docs-content h3 { font-size: 1.05rem; margin: 1.5rem 0 0.4rem; color: var(--text-primary); }
-    .docs-content p { font-size: 0.92rem; color: var(--text-secondary); line-height: 1.75; margin-bottom: 0.75rem; }
-    .docs-content ul, .docs-content ol { font-size: 0.92rem; color: var(--text-secondary); margin: 0.5rem 0 1rem 1.25rem; line-height: 1.8; }
-    .docs-content code {
-      font-family: 'JetBrains Mono', monospace; font-size: 0.82rem;
-      background: rgba(255,255,255,0.07); border-radius: 4px; padding: 0.1rem 0.35rem;
-      color: #93c5fd;
-    }
-    .docs-content pre {
-      background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 10px; padding: 1rem 1.25rem; overflow-x: auto;
-      font-family: 'JetBrains Mono', monospace; font-size: 0.83rem; color: #e2e8f0;
-      margin: 1rem 0 1.5rem;
-    }
-    .shortcut-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin: 1rem 0; }
-    .shortcut-table th { background: rgba(255,255,255,0.05); padding: 0.6rem 1rem; text-align: left; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
-    .shortcut-table td { padding: 0.55rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.05); color: var(--text-secondary); }
-    .shortcut-table td:first-child { color: var(--text-primary); }
-    kbd { font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-bottom-width: 2px; border-radius: 5px; padding: 0.15rem 0.45rem; color: #22d3ee; white-space: nowrap; }
-    .faq details { border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; margin-bottom: 0.75rem; overflow: hidden; }
-    .faq summary { padding: 0.9rem 1rem; cursor: pointer; font-weight: 600; font-size: 0.95rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
-    .faq summary::after { content: '+'; font-size: 1.2rem; color: var(--brand-primary); }
-    .faq details[open] summary::after { content: '−'; }
-    .faq details p { padding: 0 1rem 1rem; margin: 0; }
-    .callout { background: rgba(59,130,246,0.08); border-left: 3px solid var(--brand-primary); border-radius: 0 8px 8px 0; padding: 0.75rem 1rem; margin: 1rem 0; font-size: 0.88rem; color: var(--text-secondary); }
-    .callout strong { color: var(--text-primary); }
-  </style>
 
   <!-- Microsoft Clarity -->
   <script>
@@ -129,25 +85,30 @@
   </script>
 </head>
 <body>
-  <div class="blob blob-1"></div>
-  <div class="blob blob-2"></div>
-  <div class="grid-bg"></div>
 
   <!-- Nav -->
-  <header class="glass-header">
-    <div class="container nav-container">
-      <a href="index.html" class="logo-link">
-        <img src="assets/logo.png" alt="SQLvanta" class="nav-logo">
-      </a>
-      <nav>
+  <header class="site-header">
+    <div class="container">
+      <a href="index.html" class="brand"><img src="icon/favicon.svg" alt="" width="28" height="28">SQLvanta</a>
+      <nav class="wide" aria-label="Main">
         <ul class="nav-links">
           <li><a href="features.html">Features</a></li>
           <li><a href="download.html">Download</a></li>
-          <li><a href="docs.html" class="active">Docs</a></li>
+          <li><a href="docs.html" class="active" aria-current="page">Docs</a></li>
           <li><a href="contribute.html">Contribute</a></li>
-          <li><a href="https://github.com/senthilnasa/sqlvanta" class="btn btn-outline" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
         </ul>
       </nav>
+      <details class="menu">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html" class="active" aria-current="page">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </details>
     </div>
   </header>
 
@@ -155,42 +116,46 @@
 
     <!-- Sidebar -->
     <aside class="docs-sidebar">
-      <nav>
-        <div class="toc-section">Getting Started</div>
+      <details open>
+      <summary>On this page</summary>
+      <nav aria-label="On this page">
+        <div class="toc-section">Getting started</div>
         <a href="#install">Installation</a>
         <a href="#connect">Connections</a>
 
-        <div class="toc-section">User Guide</div>
-        <a href="#editor">SQL Editor</a>
-        <a href="#data">Data Grid</a>
-        <a href="#schema">Schema Tools</a>
-        <a href="#er-diagram">ER Diagram</a>
-        <a href="#query-builder">Query Builder</a>
+        <div class="toc-section">User guide</div>
+        <a href="#editor">SQL editor</a>
+        <a href="#data">Data grid</a>
+        <a href="#schema">Schema tools</a>
+        <a href="#er-diagram">ER diagram</a>
+        <a href="#query-builder">Query builder</a>
         <a href="#admin">Administration</a>
         <a href="#nosql">MongoDB &amp; Redis</a>
-        <a href="#assistant">AI Assistant</a>
-        <a href="#mcp">AI Apps (MCP)</a>
-        <a href="#cli">Command Line</a>
+        <a href="#assistant">AI assistant</a>
+        <a href="#mcp">AI apps (MCP)</a>
+        <a href="#cli">Command line</a>
 
         <div class="toc-section">Reference</div>
         <a href="#shortcuts">Shortcuts</a>
         <a href="#configuration">Configuration</a>
-        <a href="#engines">Engine Support</a>
-        <a href="#limitations">Known Limitations</a>
+        <a href="#engines">Engine support</a>
+        <a href="#limitations">Known limitations</a>
         <a href="#architecture">Architecture</a>
         <a href="#faq">FAQ</a>
       </nav>
+      </details>
+      <script>if (matchMedia('(max-width: 960px)').matches) document.querySelector('.docs-sidebar details').open = false;</script>
     </aside>
 
     <!-- Content -->
     <main class="docs-content">
-      <h1>SQLvanta Documentation</h1>
+      <h1>SQLvanta documentation</h1>
       <p class="lead">A guide to the SQLvanta 2 desktop app and command-line tool — from the first connection to backups, schema compare and Docker.</p>
 
       <!-- Install -->
       <section id="install">
         <h2>Installation</h2>
-        <p>Download the installer for your platform from the <a href="download.html" style="color:var(--brand-primary)">Download page</a>, and run it. It installs <code>sqlvanta</code> (the desktop app) and <code>sqlvanta-cli</code>. Archives that need no installation are there too. On Windows, the <a href="https://apps.microsoft.com/detail/9N1Q00257CWZ" target="_blank" rel="noopener" style="color:var(--brand-primary)">Microsoft Store</a> is recommended: Microsoft signs that version and Windows keeps it up to date. The Windows installer is not signed yet, so SmartScreen asks for confirmation on first launch. Mac versions from 2.5.0 are signed and notarized by Apple; for older ones, <a href="download.html#mac-warning" style="color:var(--brand-primary)">follow these steps</a>.</p>
+        <p>Download the installer for your platform from the <a href="download.html">Download page</a>, and run it. It installs <code>sqlvanta</code> (the desktop app) and <code>sqlvanta-cli</code>. Archives that need no installation are there too. On Windows, the <a href="https://apps.microsoft.com/detail/9N1Q00257CWZ" target="_blank" rel="noopener">Microsoft Store</a> is recommended: Microsoft signs that version and Windows keeps it up to date. The Windows installer is not signed yet, so SmartScreen asks for confirmation on first launch. Mac versions from 2.5.0 are signed and notarized by Apple; for older ones, <a href="download.html#mac-warning">follow these steps</a>.</p>
         <pre>sqlvanta-windows-x64-setup.exe  # Windows, without the Store
 sqlvanta-macos-arm64.dmg        # Apple silicon
 sqlvanta-macos-x64.dmg          # Intel
@@ -202,8 +167,8 @@ sqlvanta-linux-x64.rpm          # Fedora</pre>
 cd sqlvanta
 cargo run --release -p sqlvanta          # desktop app
 cargo run --release -p sqlvanta-cli -- --help</pre>
-        <p>Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>. Docker images are described on the <a href="download.html#docker" style="color:var(--brand-primary)">Download page</a>.</p>
-        <img src="assets/screenshots/login.png" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords, with master password and repeat password fields and a Create vault button" loading="lazy" style="width:100%;max-width:640px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>. Docker images are described on the <a href="download.html#docker">Download page</a>.</p>
+        <img class="shot" src="assets/screenshots/login.png" width="1360" height="860" loading="lazy" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords, with master password and repeat password fields and a Create vault button">
         <div class="callout"><strong>Vault:</strong> saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity. Set the time and change the master password in <strong>Tools → Preferences → Security</strong>. The master password cannot be recovered if you forget it.</div>
       </section>
 
@@ -211,7 +176,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <section id="connect">
         <h2>Connections</h2>
         <p>SQLvanta supports MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey, several open at once. Connect to the same server again to get a second tab, "name (2)", with a connection and transactions of its own. Open the connection dialog with <kbd>Ctrl+M</kbd> or <strong>File → New connection</strong>, then click <strong>New</strong>. Each connection opens in its own tab.</p>
-        <img src="assets/screenshots/connections.png" alt="SQLvanta connection dialog with Server, SSH, HTTP, SSL and Advanced pages, the saved connections in a list on the left, and Connect, Cancel and Test connection buttons" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <img class="shot" src="assets/screenshots/connections.png" width="2046" height="1452" loading="lazy" alt="SQLvanta connection dialog with Server, SSH, HTTP, SSL and Advanced pages, the saved connections in a list on the left, and Connect, Cancel and Test connection buttons">
         <ul>
           <li><strong>Engine, host, port, user, password</strong> — choose the engine, fill in the details, and use <strong>Test connection</strong> to check it before <strong>Save</strong> or <strong>Connect</strong>.</li>
           <li><strong>TLS modes</strong> — disabled, preferred (may fall back to plain text), required, verify CA or verify identity, with a custom CA file. Token and LDAP sign-in need one of the verify modes, except on this computer.</li>
@@ -219,18 +184,18 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
           <li><strong>HTTP tunnel</strong> — for a database whose port is closed, as on shared web hosting. <strong>Save tunnel script…</strong> writes a PHP script (7.4 or later) with a new random key and the database's host and port; upload it and enter its <code>https://</code> address. The script reaches only that database and accepts only signed requests, each once; the key is never sent and is left out of team files and exports. Each open connection holds one PHP process of the web server. On the command line add <code>?http_tunnel=https://…</code> to the URL and give the key in <code>SQLVANTA_TUNNEL_KEY</code>.</li>
           <li><strong>Sign-in methods</strong> — LDAP/PAM, Kerberos (PostgreSQL), Windows accounts and NTLM (SQL Server, on Windows), AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</li>
           <li><strong>Team connections</strong> — share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</li>
-          <li><strong>Oracle</strong> — install the free 64-bit <a href="https://www.oracle.com/database/technologies/instant-client/downloads.html" rel="noopener" target="_blank" style="color:var(--brand-primary)">Oracle Instant Client</a> (Basic or Basic Light) and set its folder in <strong>Tools → Preferences → Others</strong> or in <code>SQLVANTA_ORACLE_CLIENT</code>. No other database needs extra software.</li>
+          <li><strong>Oracle</strong> — install the free 64-bit <a href="https://www.oracle.com/database/technologies/instant-client/downloads.html" rel="noopener" target="_blank">Oracle Instant Client</a> (Basic or Basic Light) and set its folder in <strong>Tools → Preferences → Others</strong> or in <code>SQLVANTA_ORACLE_CLIENT</code>. No other database needs extra software.</li>
           <li><strong>Read-only connections</strong> block statements that modify data or schema.</li>
           <li><strong>Organise</strong> with per-connection colour tags and folders; add init SQL; query tabs reconnect automatically.</li>
-          <li><strong>Environment</strong> — connections can also come from <code>SQLVANTA_CONNECTIONS</code>, for scripts and containers (see <a href="#configuration" style="color:var(--brand-primary)">Configuration</a>).</li>
+          <li><strong>Environment</strong> — connections can also come from <code>SQLVANTA_CONNECTIONS</code>, for scripts and containers (see <a href="#configuration">Configuration</a>).</li>
         </ul>
         <p>The status bar shows the engine, TLS, tunnel and read-only state of the active connection.</p>
       </section>
 
       <!-- Editor -->
       <section id="editor">
-        <h2>SQL Editor</h2>
-        <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, the object browser on the left, and Result, Profiler, Messages, Table Data, Info and History tabs below" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <h2>SQL editor</h2>
+        <img class="shot" src="assets/screenshots/query-editor.png" width="1488" height="1056" loading="lazy" alt="SQLvanta query editor with a query for sales by city, the object browser on the left and the result below">
         <p>Syntax highlighting, line numbers, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         <h3>Running SQL</h3>
         <p>Run the statement at the cursor with <kbd>F9</kbd>, the selection with <kbd>Ctrl+F9</kbd> or everything with <kbd>Shift+F9</kbd>. <kbd>F8</kbd> runs a query and lets you edit its result. Scripts may include <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings, and a failed statement is highlighted in the editor.</p>
@@ -243,8 +208,8 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
 
       <!-- Data -->
       <section id="data">
-        <h2>Data Grid</h2>
-        <img src="assets/screenshots/table-data.png" alt="SQLvanta Table Data tab with the users table in an editable grid below the SQL editor" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <h2>Data grid</h2>
+        <img class="shot" src="assets/screenshots/table-data.png" width="2046" height="1452" loading="lazy" alt="SQLvanta Table Data tab with the customers table of a shop database in an editable grid">
         <p>Double-click a table in the object browser, or press <kbd>F11</kbd>, to open it in the Table Data tab as a grid, form or text.</p>
         <ul>
           <li><strong>Filters</strong> — conditions (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</li>
@@ -258,7 +223,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
 
       <!-- Schema -->
       <section id="schema">
-        <h2>Schema Tools</h2>
+        <h2>Schema tools</h2>
         <ul>
           <li><strong>Object browser</strong> with a filter, multiple selection, drag and drop and right-click menus: databases/schemas, tables, views, procedures, functions, triggers and events.</li>
           <li><strong>Visual table designer</strong> — columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when <code>ALTER TABLE</code> can't make the change.</li>
@@ -268,8 +233,8 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
 
       <!-- ER diagram -->
       <section id="er-diagram">
-        <h2>ER Diagram</h2>
-        <img src="assets/screenshots/er-diagram.png" alt="SQLvanta ER diagram showing the users, teams and team_sizes tables with primary and foreign key badges and a crow's-foot relationship line between users and teams" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <h2>ER diagram</h2>
+        <img class="shot" src="assets/screenshots/er-diagram.png" width="2046" height="1452" loading="lazy" alt="SQLvanta ER diagram in the dark theme: six shop tables joined by their foreign keys">
         <p>The diagram works across databases and across connections. Use <strong>Add tables…</strong> to choose what to show.</p>
         <ul>
           <li><strong>Layout</strong> — drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.</li>
@@ -280,7 +245,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
 
       <!-- Query builder -->
       <section id="query-builder">
-        <h2>Visual Query Builder</h2>
+        <h2>Visual query builder</h2>
         <ul>
           <li>Add tables by drag and drop; joins are suggested from foreign keys.</li>
           <li>Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits.</li>
@@ -291,8 +256,8 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
       <!-- Admin -->
       <section id="admin">
         <h2>Administration</h2>
-        <p>MySQL/MariaDB unless noted (see the <a href="#engines" style="color:var(--brand-primary)">engine support table</a>).</p>
-        <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;max-width:820px;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+        <p>MySQL/MariaDB unless noted (see the <a href="#engines">engine support table</a>).</p>
+        <img class="shot" src="assets/screenshots/dashboard.png" width="1360" height="860" loading="lazy" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts">
         <ul>
           <li><strong>Users and privileges</strong> — create, clone, rename, drop, limits, grant and revoke, down to columns and routines. Users, roles and permissions on PostgreSQL, SQL Server and Oracle too, with the SQL shown first.</li>
           <li><strong>Process list</strong> — auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).</li>
@@ -321,7 +286,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
 
       <!-- Assistant -->
       <section id="assistant">
-        <h2>AI Assistant</h2>
+        <h2>AI assistant</h2>
         <p>Optional and off by default. Turn it on in the preferences with your ChatGPT plan, your own Anthropic key or any OpenAI-compatible endpoint, including local ones, then open it with <kbd>Ctrl+Shift+A</kbd>. It writes, explains and fixes SQL, MongoDB statements and Redis commands, and suggests improvements such as indexes. It works in SQL and MongoDB query tabs and in the Redis console.</p>
         <p>SQLvanta sends a request only when you ask: your question, the SQL concerned, and the names, types, keys, indexes and comments of the tables involved. Sample rows are sent only if you allow it. The assistant never runs anything by itself. <em>Context</em> in the panel shows the exact text before you send it.</p>
         <h3>MongoDB and Redis</h3>
@@ -351,7 +316,7 @@ cargo run --release -p sqlvanta-cli -- --help</pre>
 
       <!-- CLI -->
       <section id="cli">
-        <h2>Command Line</h2>
+        <h2>Command line</h2>
         <p><code>sqlvanta-cli</code> ships next to the app and works on URLs or on saved connections by name.</p>
         <pre>sqlvanta-cli test   "mysql://root@127.0.0.1:3306/"          # version, TLS, latency
 sqlvanta-cli query  "postgres://app@db/shop" -e "select * from orders limit 5" --format csv   # MongoDB: jsonl only; Redis: no --format
@@ -371,7 +336,7 @@ sqlvanta-cli job forget-password "Production"</pre>
 
       <!-- AI apps -->
       <section id="mcp">
-        <h2>AI Apps (MCP)</h2>
+        <h2>AI apps (MCP)</h2>
         <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, in <strong>Preferences &gt; AI apps</strong> or on the command line:</p>
         <pre>sqlvanta-cli mcp allow "Production"            # read only
 sqlvanta-cli mcp allow "Scratch" --write       # read and write
@@ -407,7 +372,7 @@ args = ["mcp"]</pre>
 
       <!-- Shortcuts -->
       <section id="shortcuts">
-        <h2>Keyboard Shortcuts</h2>
+        <h2>Keyboard shortcuts</h2>
         <div class="table-scroll">
         <table class="shortcut-table">
           <thead><tr><th>Action</th><th>Shortcut</th></tr></thead>
@@ -463,7 +428,7 @@ args = ["mcp"]</pre>
 
       <!-- Engines -->
       <section id="engines">
-        <h2>Engine Support</h2>
+        <h2>Engine support</h2>
         <div class="table-scroll">
         <table class="shortcut-table">
           <thead><tr><th>Feature</th><th>MySQL / MariaDB</th><th>PostgreSQL</th><th>SQL Server</th><th>SQLite</th><th>Oracle</th></tr></thead>
@@ -490,7 +455,7 @@ args = ["mcp"]</pre>
 
       <!-- Limitations -->
       <section id="limitations">
-        <h2>Known Limitations</h2>
+        <h2>Known limitations</h2>
         <ul>
           <li>SQL backups leave out owners and privileges on PostgreSQL, permissions on SQL Server and grants on Oracle. Foreign tables (PostgreSQL), CLR and encrypted objects, XML and spatial indexes (SQL Server), and database links and scheduler jobs (Oracle) are not included. For full server backups use the tools of the database.</li>
           <li>Schema synchronization leaves out grants, partitioning and storage settings, and ignores column order on PostgreSQL and SQL Server. Changes it cannot make safely, such as replacing a type that is in use, are refused with a reason. PostgreSQL functions and aggregates that are created again lose their grants. MySQL, MariaDB and Oracle commit each structure change at once, so a failed run is not rolled back there.</li>
@@ -541,12 +506,12 @@ args = ["mcp"]</pre>
   sqlvanta-cli    clap-based command-line tool
   sqlvanta-app    egui/eframe desktop application (tabs/, widgets/, explorer, connections)</pre>
         <p>Every database call is async (Tokio) and runs off the UI thread. The UI polls task handles each frame and never blocks. Statements are built from bound parameters or quoted identifiers, data types, engines and collations are checked against whitelists, and errors and logs never contain passwords.</p>
-        <p>Source: <a href="https://github.com/senthilnasa/sqlvanta" rel="noopener" target="_blank" style="color:var(--brand-primary)">github.com/senthilnasa/sqlvanta</a> · <a href="contribute.html" style="color:var(--brand-primary)">Contributing guide</a></p>
+        <p>Source: <a href="https://github.com/senthilnasa/sqlvanta" rel="noopener" target="_blank">github.com/senthilnasa/sqlvanta</a> · <a href="contribute.html">Contributing guide</a></p>
       </section>
 
       <!-- FAQ -->
       <section id="faq">
-        <h2>Frequently Asked Questions</h2>
+        <h2>Frequently asked questions</h2>
         <div class="faq">
           <details>
             <summary>Is SQLvanta free?</summary>
@@ -554,7 +519,7 @@ args = ["mcp"]</pre>
           </details>
           <details>
             <summary>Which databases are supported?</summary>
-            <p>MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey. See the <a href="#engines" style="color:var(--brand-primary)">engine support table</a> for which features work on which engine.</p>
+            <p>MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey. See the <a href="#engines">engine support table</a> for which features work on which engine.</p>
           </details>
           <details>
             <summary>How are passwords stored?</summary>
@@ -566,7 +531,7 @@ args = ["mcp"]</pre>
           </details>
           <details>
             <summary>How do I report a bug or request a feature?</summary>
-            <p>Open an issue on <a href="https://github.com/senthilnasa/sqlvanta/issues" rel="noopener" target="_blank" style="color:var(--brand-primary)">GitHub Issues</a>. Pull requests are welcome too.</p>
+            <p>Open an issue on <a href="https://github.com/senthilnasa/sqlvanta/issues" rel="noopener" target="_blank">GitHub Issues</a>. Pull requests are welcome too.</p>
           </details>
         </div>
       </section>
@@ -575,8 +540,11 @@ args = ["mcp"]</pre>
   </div>
 
   <!-- Footer -->
-  <footer style="text-align:center;padding:2rem;color:var(--text-secondary);font-size:0.85rem;border-top:1px solid rgba(255,255,255,0.07);">
-    <p>© 2026 SQLvanta by <a href="https://senthilnasa.me" style="color:var(--brand-primary);text-decoration:none;">Senthilnasa</a> · <a href="https://github.com/senthilnasa/sqlvanta" style="color:var(--brand-primary);text-decoration:none;">GitHub</a> · <a href="code-signing.html#privacy" style="color:var(--text-secondary);text-decoration:none;">Privacy</a> · <a href="sitemap.xml" style="color:var(--text-secondary);text-decoration:none;">Sitemap</a></p>
+  <footer class="site-footer">
+    <div class="container">
+      <p>© 2026 SQLvanta by <a href="https://senthilnasa.me">Senthilnasa</a>, MIT license</p>
+      <nav aria-label="Footer"><a href="https://github.com/senthilnasa/sqlvanta">GitHub</a><a href="code-signing.html#privacy">Privacy</a><a href="sitemap.xml">Sitemap</a></nav>
+    </div>
   </footer>
 </body>
 </html>

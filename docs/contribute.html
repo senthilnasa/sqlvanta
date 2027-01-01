@@ -40,105 +40,13 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="icon" href="icon/favicon.ico" sizes="32x32">
   <link rel="icon" type="image/svg+xml" href="icon/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
-  <meta name="theme-color" content="#1565C0">
+  <meta name="theme-color" content="#2a66a5">
   <link rel="stylesheet" href="styles.css">
-  <style>
-    .contrib-page { max-width: 860px; margin: 0 auto; padding: 7rem 1.5rem 5rem; }
-    .page-hero { text-align: center; margin-bottom: 4rem; }
-    .page-hero h1 { font-size: clamp(2rem, 5vw, 3rem); margin-bottom: 1rem; }
-    .page-hero p { font-size: 1.05rem; color: var(--text-secondary); max-width: 580px; margin: 0 auto; }
-
-    /* Steps */
-    .steps { display: flex; flex-direction: column; gap: 2rem; }
-    .step {
-      display: grid;
-      grid-template-columns: 56px 1fr;
-      gap: 1.25rem;
-      align-items: start;
-    }
-    .step-num {
-      width: 56px; height: 56px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1.2rem; font-weight: 800;
-      color: #fff;
-      flex-shrink: 0;
-    }
-    .step-body h3 { font-size: 1.2rem; margin-bottom: 0.4rem; }
-    .step-body p  { color: var(--text-secondary); font-size: 0.95rem; line-height: 1.7; margin-bottom: 0.75rem; }
-
-    /* Code blocks */
-    pre.code-block {
-      background: #0f172a;
-      border: 1px solid rgba(255,255,255,0.07);
-      border-radius: 12px;
-      padding: 1.1rem 1.4rem;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.83rem;
-      color: #e2e8f0;
-      overflow-x: auto;
-      line-height: 1.8;
-      margin-bottom: 0.75rem;
-    }
-    pre.code-block .cmd     { color: #4ec9b0; }
-    pre.code-block .flag    { color: #ce9178; }
-    pre.code-block .comment { color: #6a9955; }
-    pre.code-block .branch  { color: #c084fc; }
-    pre.code-block .string  { color: #ce9178; }
-
-    /* Info callouts */
-    .callout {
-      display: flex; gap: 0.75rem; align-items: flex-start;
-      padding: 1rem 1.25rem;
-      border-radius: 12px;
-      font-size: 0.9rem;
-      line-height: 1.6;
-      margin-bottom: 0.75rem;
-    }
-    .callout-info  { background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.25); color: #93c5fd; }
-    .callout-tip   { background: rgba(34,197,94,0.08);  border: 1px solid rgba(34,197,94,0.25);  color: #86efac; }
-    .callout-warn  { background: rgba(234,179,8,0.08);  border: 1px solid rgba(234,179,8,0.25);  color: #fde047; }
-    .callout-icon  { font-size: 1.1rem; flex-shrink: 0; }
-
-    /* Arch mini-diagram */
-    .arch-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
-    .arch-chip {
-      padding: 0.3rem 0.9rem;
-      border-radius: 20px;
-      font-size: 0.8rem;
-      font-family: 'JetBrains Mono', monospace;
-    }
-    .chip-domain  { background: rgba(59,130,246,0.15); border: 1px solid rgba(59,130,246,0.3); color: #60a5fa; }
-    .chip-data    { background: rgba(34,197,94,0.15);  border: 1px solid rgba(34,197,94,0.3);  color: #4ade80; }
-    .chip-pres    { background: rgba(139,92,246,0.15); border: 1px solid rgba(139,92,246,0.3); color: #c084fc; }
-
-    /* PR checklist */
-    .checklist { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-    .checklist li {
-      display: flex; align-items: center; gap: 0.75rem;
-      padding: 0.65rem 1rem;
-      border-radius: 10px;
-      background: rgba(255,255,255,0.03);
-      border: 1px solid rgba(255,255,255,0.07);
-      font-size: 0.9rem;
-      color: var(--text-secondary);
-    }
-    .checklist li::before { content: '☐'; font-size: 1rem; color: #3b82f6; flex-shrink: 0; }
-
-    /* Divider */
-    .divider { height: 1px; background: rgba(255,255,255,0.07); margin: 3rem 0; }
-
-    @media (max-width: 560px) {
-      .step { grid-template-columns: 1fr; }
-      .step-num { width: 44px; height: 44px; font-size: 1rem; }
-    }
-  </style>
 
   <!-- Microsoft Clarity -->
   <script>
@@ -159,32 +67,37 @@
   </script>
 </head>
 <body>
-  <div class="blob blob-1"></div>
-  <div class="blob blob-2"></div>
-  <div class="grid-bg"></div>
 
   <!-- Nav -->
-  <header class="glass-header">
-    <div class="container nav-container">
-      <a href="index.html" class="logo-link">
-        <img src="assets/logo.png" alt="SQLvanta" class="nav-logo">
-      </a>
-      <nav>
+  <header class="site-header">
+    <div class="container">
+      <a href="index.html" class="brand"><img src="icon/favicon.svg" alt="" width="28" height="28">SQLvanta</a>
+      <nav class="wide" aria-label="Main">
         <ul class="nav-links">
           <li><a href="features.html">Features</a></li>
           <li><a href="download.html">Download</a></li>
           <li><a href="docs.html">Docs</a></li>
-          <li><a href="contribute.html" class="active">Contribute</a></li>
-          <li><a href="https://github.com/senthilnasa/sqlvanta" class="btn btn-outline" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="contribute.html" class="active" aria-current="page">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
         </ul>
       </nav>
+      <details class="menu">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html">Docs</a></li>
+          <li><a href="contribute.html" class="active" aria-current="page">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </details>
     </div>
   </header>
 
-  <main class="contrib-page">
+  <main class="page narrow">
 
     <section class="page-hero">
-      <h1>How to <span style="background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent">Contribute</span></h1>
+      <h1>How to contribute</h1>
       <p>SQLvanta is fully open-source (MIT). Fork, build with Cargo, make your change, run the checks, and open a pull request. Issues and pull requests are welcome.</p>
     </section>
 
@@ -194,10 +107,9 @@
       <div class="step">
         <div class="step-num">1</div>
         <div class="step-body">
-          <h3>Fork the Repository</h3>
+          <h3>Fork the repository</h3>
           <p>Go to the SQLvanta GitHub page and click <strong>Fork</strong> to create a copy under your own account.</p>
           <div class="callout callout-info">
-            <span class="callout-icon">ℹ️</span>
             <span>Keep your fork's <code>main</code> branch in sync with upstream before starting work. This avoids merge conflicts later.</span>
           </div>
           <pre class="code-block"><span class="comment"># After forking, clone your fork</span>
@@ -213,13 +125,12 @@
       <div class="step">
         <div class="step-num">2</div>
         <div class="step-body">
-          <h3>Set Up Your Development Environment</h3>
-          <p>You need a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" target="_blank" style="color:var(--brand-primary)">rustup</a>, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries. On Windows you need the MSVC build tools.</p>
+          <h3>Set up your development environment</h3>
+          <p>You need a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" target="_blank">rustup</a>, 1.85 or newer). On Linux you also need the usual X11/Wayland and OpenGL runtime libraries. On Windows you need the MSVC build tools.</p>
           <pre class="code-block"><span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta          <span class="comment"># desktop app</span>
 <span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta-cli -- --help
 <span class="cmd">cargo</span> test <span class="flag">--workspace</span>                   <span class="comment"># unit tests (integration tests skip without servers)</span></pre>
           <div class="callout callout-tip">
-            <span class="callout-icon">✅</span>
             <span>Release binaries are written to <code>target/release/sqlvanta</code> and <code>target/release/sqlvanta-cli</code>.</span>
           </div>
         </div>
@@ -229,7 +140,7 @@
       <div class="step">
         <div class="step-num">3</div>
         <div class="step-body">
-          <h3>Create a Feature Branch</h3>
+          <h3>Create a feature branch</h3>
           <p>Always branch off <code>main</code>. Use a descriptive name that summarises what you're adding or fixing.</p>
           <pre class="code-block"><span class="comment"># Pull the latest upstream changes first</span>
 <span class="cmd">git</span> fetch upstream
@@ -246,16 +157,11 @@
       <div class="step">
         <div class="step-num">4</div>
         <div class="step-body">
-          <h3>Know the Repository Layout</h3>
-          <p>SQLvanta is a Cargo workspace with three crates under <code>crates/</code>:</p>
+          <h3>Know the repository layout</h3>
+          <p>SQLvanta is a Cargo workspace with three crates under <code>crates/</code>: <code>sqlvanta-core</code>, <code>sqlvanta-cli</code> and <code>sqlvanta-app</code>.</p>
 
-          <div class="arch-chips">
-            <span class="arch-chip chip-domain">sqlvanta-core</span>
-            <span class="arch-chip chip-data">sqlvanta-cli</span>
-            <span class="arch-chip chip-pres">sqlvanta-app</span>
-          </div>
 
-          <pre class="code-block" style="margin-top:1rem;">crates/
+          <pre class="code-block">crates/
   sqlvanta-core   engine-independent library: no UI
     engine/       Session/Connection dispatch over the SQL drivers, capabilities, SQL dialects
       postgres.rs   tokio-postgres + rustls
@@ -275,8 +181,7 @@
   sqlvanta-cli    clap-based command-line tool
   sqlvanta-app    egui/eframe desktop application (tabs/, widgets/, explorer, connections)</pre>
 
-          <div class="callout callout-warn" style="margin-top:1rem;">
-            <span class="callout-icon">⚠️</span>
+          <div class="callout callout-warn">
             <span><strong>Keep <code>sqlvanta-core</code> free of UI code.</strong> Every database call is async (Tokio) and must run off the UI thread; the UI polls task handles each frame and never blocks. Build statements from bound parameters or quoted identifiers, check data types, engines and collations against whitelists, and never put passwords in errors or logs.</span>
           </div>
         </div>
@@ -286,7 +191,7 @@
       <div class="step">
         <div class="step-num">5</div>
         <div class="step-body">
-          <h3>Start Test Servers (Optional)</h3>
+          <h3>Start test servers (optional)</h3>
           <p>Integration tests run against real servers when these variables are set (CI sets all of them with <code>docker compose</code>): <code>SQLVANTA_TEST_MYSQL_URL</code>, <code>SQLVANTA_TEST_MARIADB_URL</code>, <code>SQLVANTA_TEST_POSTGRES_URL</code> and <code>SQLVANTA_TEST_MSSQL_URL</code>. Without them the integration tests are skipped. They only create and drop their own <code>sqlvanta_it_*</code> / <code>sv_t_*</code> objects.</p>
           <p><code>docker-compose.yml</code> starts MySQL 8.4, MariaDB 11.4, PostgreSQL 17 and SQL Server 2022, with every port bound to 127.0.0.1 only:</p>
           <pre class="code-block"><span class="cmd">cp</span> .env.example .env        <span class="comment"># then set your own passwords in .env</span>
@@ -299,7 +204,6 @@
 <span class="cmd">export</span> SQLVANTA_TEST_MSSQL_URL=<span class="string">"&lt;mssql url&gt;"</span>
 <span class="cmd">cargo</span> test <span class="flag">--workspace</span></pre>
           <div class="callout callout-info">
-            <span class="callout-icon">ℹ️</span>
             <span>Never commit your <code>.env</code> file or any real passwords.</span>
           </div>
         </div>
@@ -309,13 +213,12 @@
       <div class="step">
         <div class="step-num">6</div>
         <div class="step-body">
-          <h3>Run the Checks</h3>
+          <h3>Run the checks</h3>
           <p>Before opening a PR, run:</p>
           <pre class="code-block"><span class="cmd">cargo</span> fmt <span class="flag">--all</span>
 <span class="cmd">cargo</span> clippy <span class="flag">--workspace --all-targets -- -D warnings</span>
 <span class="cmd">cargo</span> test <span class="flag">--workspace</span></pre>
           <div class="callout callout-tip">
-            <span class="callout-icon">✅</span>
             <span>Clippy runs with <code>-D warnings</code>, so any warning fails the check.</span>
           </div>
         </div>
@@ -325,7 +228,7 @@
       <div class="step">
         <div class="step-num">7</div>
         <div class="step-body">
-          <h3>Commit and Push</h3>
+          <h3>Commit and push</h3>
           <p>Write clear, focused commit messages. Squash work-in-progress commits before pushing if you prefer a clean history.</p>
           <pre class="code-block"><span class="cmd">git</span> add crates/
 <span class="cmd">git</span> commit <span class="flag">-m</span> <span class="string">"feat: describe your change"</span>
@@ -337,15 +240,14 @@
       <div class="step">
         <div class="step-num">8</div>
         <div class="step-body">
-          <h3>Open a Pull Request</h3>
+          <h3>Open a pull request</h3>
           <p>Go to your fork on GitHub. You'll see a prompt to <strong>Compare &amp; pull request</strong>. Target the <code>main</code> branch of <code>senthilnasa/sqlvanta</code>.</p>
 
           <div class="callout callout-info">
-            <span class="callout-icon">📝</span>
             <span>A good PR description includes: <strong>what</strong> you changed, <strong>why</strong> it's needed, <strong>how</strong> to test it, and a screenshot if it touches the UI.</span>
           </div>
 
-          <p style="margin-top:0.75rem;">Before submitting, run through this checklist:</p>
+          <p>Before submitting, run through this checklist:</p>
           <ul class="checklist">
             <li><code>cargo fmt --all</code> leaves no changes</li>
             <li><code>cargo clippy --workspace --all-targets -- -D warnings</code> passes</li>
@@ -359,42 +261,40 @@
 
     </div><!-- /steps -->
 
-    <div class="divider"></div>
-
     <!-- Good first issues -->
-    <section style="margin-bottom:3rem;">
-      <h2 style="font-size:1.5rem;margin-bottom:0.75rem;">Looking for Something to Work On?</h2>
-      <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Browse open issues on GitHub. The <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a> list is another good source, for example:</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;">
-        <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">👥</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Privilege matrix</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Pre-tick the user manager's matrix from existing grants.</p>
+    <section>
+      <h2>Looking for something to work on?</h2>
+      <p>Browse open issues on GitHub. The <a href="docs.html#limitations">known limitations</a> list is another good source, for example:</p>
+      <div class="feat-grid">
+        <div class="feat-card">
+          <h3>Privilege matrix</h3>
+          <p>Pre-tick the user manager's matrix from existing grants.</p>
         </div>
-        <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">⌨️</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Better autocomplete</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Resolve the columns of CTEs and derived tables.</p>
+        <div class="feat-card">
+          <h3>Better autocomplete</h3>
+          <p>Resolve the columns of CTEs and derived tables.</p>
         </div>
-        <div class="glass-card" style="padding:1.25rem;">
-          <div style="font-size:1.5rem;margin-bottom:0.5rem;">🧩</div>
-          <h3 style="font-size:1rem;margin-bottom:0.3rem;">Redis Cluster</h3>
-          <p style="font-size:0.85rem;color:var(--text-secondary);">Not implemented yet.</p>
+        <div class="feat-card">
+          <h3>Redis Cluster</h3>
+          <p>Not implemented yet.</p>
         </div>
       </div>
     </section>
 
-    <div style="text-align:center;display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;padding-bottom:2rem;">
-      <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" class="btn btn-primary" rel="noopener">Browse Open Issues</a>
+    <div class="actions">
+      <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" class="btn btn-primary" rel="noopener">Browse open issues</a>
       <a href="https://github.com/senthilnasa/sqlvanta/fork" target="_blank" class="btn btn-secondary" rel="noopener">Fork on GitHub</a>
-      <a href="docs.html" class="btn btn-outline">Read the Docs</a>
+      <a href="docs.html" class="btn btn-secondary">Read the docs</a>
     </div>
 
   </main>
 
   <!-- Footer -->
-  <footer style="text-align:center;padding:2rem;color:var(--text-secondary);font-size:0.85rem;border-top:1px solid rgba(255,255,255,0.07);margin-top:2rem;">
-    <p>© 2026 SQLvanta by <a href="https://senthilnasa.me" style="color:var(--brand-primary);text-decoration:none;">Senthilnasa</a> · <a href="https://github.com/senthilnasa/sqlvanta" style="color:var(--brand-primary);text-decoration:none;">GitHub</a> · <a href="code-signing.html#privacy" style="color:var(--text-secondary);text-decoration:none;">Privacy</a> · <a href="sitemap.xml" style="color:var(--text-secondary);text-decoration:none;">Sitemap</a></p>
+  <footer class="site-footer">
+    <div class="container">
+      <p>© 2026 SQLvanta by <a href="https://senthilnasa.me">Senthilnasa</a>, MIT license</p>
+      <nav aria-label="Footer"><a href="https://github.com/senthilnasa/sqlvanta">GitHub</a><a href="code-signing.html#privacy">Privacy</a><a href="sitemap.xml">Sitemap</a></nav>
+    </div>
   </footer>
 </body>
 </html>
