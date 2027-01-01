@@ -50,48 +50,14 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="icon" href="icon/favicon.ico" sizes="32x32">
   <link rel="icon" type="image/svg+xml" href="icon/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
-  <meta name="theme-color" content="#1565C0">
+  <meta name="theme-color" content="#2a66a5">
   <link rel="stylesheet" href="styles.css">
-  <style>
-    .features-page { max-width: 1100px; margin: 0 auto; padding: 6rem 1.5rem 4rem; }
-    .page-hero { text-align: center; margin-bottom: 4rem; }
-    .page-hero h1 { font-size: clamp(2rem, 5vw, 3.2rem); margin-bottom: 1rem; }
-    .page-hero p { font-size: 1.1rem; color: var(--text-secondary); max-width: 620px; margin: 0 auto; }
-    .feature-section { margin-bottom: 4rem; }
-    .feature-section h2 { font-size: 1.6rem; margin-bottom: 0.5rem; }
-    .feature-section .lead { color: var(--text-secondary); margin-bottom: 2rem; font-size: 0.95rem; }
-    .feat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; }
-    .feat-card {
-      background: rgba(255,255,255,0.03);
-      border: 1px solid rgba(255,255,255,0.07);
-      border-radius: 14px;
-      padding: 1.4rem;
-      transition: border-color .2s;
-    }
-    .feat-card:hover { border-color: rgba(59,130,246,0.4); }
-    .feat-card .icon { font-size: 1.8rem; margin-bottom: 0.75rem; }
-    .feat-card h3 { font-size: 1.05rem; margin-bottom: 0.4rem; }
-    .feat-card p { font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; }
-    .feat-card ul { margin: 0.5rem 0 0 1rem; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.8; }
-    .badge-new {
-      display: inline-block; font-size: 0.65rem; font-weight: 700; padding: 0.1rem 0.45rem;
-      border-radius: 10px; background: rgba(59,130,246,0.15); color: #60a5fa;
-      border: 1px solid rgba(59,130,246,0.3); margin-left: 0.4rem; vertical-align: middle;
-      text-transform: uppercase; letter-spacing: 0.05em;
-    }
-    .compare-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    .compare-table th, .compare-table td { padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.07); text-align: left; }
-    .compare-table th { background: rgba(255,255,255,0.05); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
-    .compare-table td:first-child { color: var(--text-primary); font-weight: 500; }
-    .yes { color: #22c55e; font-weight: 700; }
-    .no  { color: #ef4444; }
-    .partial { color: #eab308; }
-  </style>
+    <script src="theme.js"></script>
 
   <!-- Microsoft Clarity -->
   <script>
@@ -112,78 +78,81 @@
   </script>
 </head>
 <body>
-  <div class="blob blob-1"></div>
-  <div class="blob blob-2"></div>
-  <div class="grid-bg"></div>
 
   <!-- Nav -->
-  <header class="glass-header">
-    <div class="container nav-container">
-      <a href="index.html" class="logo-link">
-        <img src="assets/logo.png" alt="SQLvanta" class="nav-logo">
-      </a>
-      <nav>
+  <header class="site-header">
+    <div class="container">
+      <a href="index.html" class="brand"><img src="icon/favicon.svg" alt="" width="28" height="28">SQLvanta</a>
+      <div class="header-tools">
+      <nav class="wide" aria-label="Main">
         <ul class="nav-links">
-          <li><a href="features.html" class="active">Features</a></li>
+          <li><a href="features.html" class="active" aria-current="page">Features</a></li>
           <li><a href="download.html">Download</a></li>
           <li><a href="docs.html">Docs</a></li>
           <li><a href="contribute.html">Contribute</a></li>
-          <li><a href="https://github.com/senthilnasa/sqlvanta" class="btn btn-outline" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
         </ul>
       </nav>
+      <button type="button" class="theme-switch" aria-label="Switch between light and dark mode">
+          <svg class="on-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+          <svg class="on-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
+      <details class="menu">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="features.html" class="active" aria-current="page">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </details>
+      </div>
     </div>
   </header>
 
-  <main class="features-page">
+  <main class="page">
 
     <!-- Hero -->
     <section class="page-hero">
-      <h1>Everything You Need to<br><span style="background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent">Work With Your Databases</span></h1>
+      <h1>Everything SQLvanta does with your databases</h1>
       <p>One native, open-source client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis — plus a command-line tool and Docker images.</p>
     </section>
 
-    <div style="text-align:center;margin-bottom:3.5rem;">
-      <img src="assets/screenshots/table-data.png" alt="SQLvanta table data view with the users table open in a paged grid, a filter bar with a raw WHERE box, and Row, Save, Discard, SQL and Export buttons" style="width:100%;max-width:960px;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.08);">
-    </div>
+    <img class="shot on-light" src="assets/screenshots/table-data.png" width="2046" height="1452" loading="lazy" alt="SQLvanta Table Data tab with the customers table of a shop database in an editable grid">
+<img class="shot on-dark" src="assets/screenshots/table-data-dark.png" width="1488" height="1056" loading="lazy" alt="SQLvanta Table Data tab with the customers table of a shop database in an editable grid">
 
     <!-- Connections -->
     <section class="feature-section" id="connections">
-      <h2>🔌 Connections</h2>
+      <h2>Connections</h2>
       <p class="lead">Several engines and servers open at once, with the security options you expect.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🗄️</div>
-          <h3>Eight Databases</h3>
+          <h3>Eight databases</h3>
           <p>MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey, several open at once.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔒</div>
-          <h3>TLS, SSH &amp; HTTP Tunnels</h3>
+          <h3>TLS, SSH &amp; HTTP tunnels</h3>
           <p>TLS modes (disabled, preferred, required, verify CA, verify identity) with a custom CA file. SSH tunnels with a password, private key or SSH agent, jump hosts, and host keys you confirm on first use. On shared web hosting with a closed database port, an HTTP tunnel through a PHP script you upload.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🏷️</div>
-          <h3>Organise &amp; Protect</h3>
+          <h3>Organise &amp; protect</h3>
           <p>Read-only connections, per-connection colour tags, folders, init SQL, a connection test, and automatic reconnects for query tabs.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔐</div>
-          <h3>Encrypted Vault</h3>
+          <h3>Encrypted vault</h3>
           <p>Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🪪</div>
-          <h3>Company Sign-in</h3>
+          <h3>Company sign-in</h3>
           <p>LDAP/PAM, Kerberos, Windows accounts, AWS IAM, Google Cloud IAM, Microsoft Entra ID and client certificates, where the engine has them.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🤝</div>
-          <h3>Team Connections</h3>
+          <h3>Team connections</h3>
           <p>Share connections through a file. Passwords stay personal, or are encrypted with a team passphrase.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🌱</div>
-          <h3>Environment Connections</h3>
+          <h3>Environment connections</h3>
           <p>Connections can also come from the <code>SQLVANTA_CONNECTIONS</code> environment variable, for scripts and containers.</p>
         </article>
       </div>
@@ -191,32 +160,27 @@
 
     <!-- MongoDB, Redis, assistant -->
     <section class="feature-section" id="nosql">
-      <h2>🍃 MongoDB, Redis &amp; Assistant</h2>
+      <h2>MongoDB, Redis &amp; assistant</h2>
       <p class="lead">Tools made for each database, not SQL screens bent to fit.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🍃</div>
           <h3>MongoDB</h3>
           <p>Documents as a table, tree, JSON or chart; edit with types kept. A subset of mongosh queries, indexes, validation rules, users, import/export, backup and restore.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔑</div>
           <h3>Redis / Valkey</h3>
           <p>Key browser with <code>SCAN</code>, editors for every basic type, expiry times, and a console that asks before dangerous commands. Slow log, clients and pub/sub.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📊</div>
           <h3>Charts</h3>
           <p>Turn any result or table page into a column, bar, line, area, scatter, pie or donut chart, and export it as PNG or SVG.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">💬</div>
-          <h3>AI Assistant (Optional)</h3>
+          <h3>AI assistant (optional)</h3>
           <p>Off by default. With your own key or a local model it writes, explains and fixes SQL, MongoDB statements and Redis commands. It never runs anything by itself, and sends data only if you allow it.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔌</div>
-          <h3>AI Apps (MCP)</h3>
+          <h3>AI apps (MCP)</h3>
           <p><code>sqlvanta-cli mcp</code> lets Claude, Cursor, VS Code and other apps use the connections you allow, read only unless you say otherwise, with a log of what they ran. <a href="docs.html#mcp">Set it up</a>.</p>
         </article>
       </div>
@@ -224,40 +188,33 @@
 
     <!-- Editor -->
     <section class="feature-section" id="editor">
-      <h2>🖊️ SQL Editor</h2>
+      <h2>SQL editor</h2>
       <p class="lead">Write, run, format and explain SQL — with guard rails.</p>
-      <div style="margin-bottom:1.5rem;">
-        <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, the object browser on the left, and Result, Profiler, Messages, Table Data, Info and History tabs below" loading="lazy" style="width:100%;max-width:960px;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.08);display:block;margin:0 auto;">
-      </div>
+      <img class="shot on-light" src="assets/screenshots/query-editor.png" width="1488" height="1056" loading="lazy" alt="SQLvanta query editor with a query for sales by city, the object browser on the left and the result below">
+<img class="shot on-dark" src="assets/screenshots/query-editor-dark.png" width="1488" height="1056" loading="lazy" alt="SQLvanta query editor with a query for sales by city, the object browser on the left and the result below">
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">⌨️</div>
-          <h3>Highlighting, Autocomplete &amp; Formatting</h3>
+          <h3>Highlighting, autocomplete &amp; formatting</h3>
           <p>Syntax highlighting, line numbers and formatting (F12). Schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">▶️</div>
-          <h3>Statement or Script</h3>
+          <h3>Statement or script</h3>
           <p>Run the statement at the cursor (F9), the selection (Ctrl+F9) or everything (Shift+F9), including <code>DELIMITER</code> blocks and <code>GO</code> batches. Each statement gets its timing, row count and warnings; a failed statement is highlighted.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🛑</div>
-          <h3>Cancel, Timeout &amp; Confirmations</h3>
+          <h3>Cancel, timeout &amp; confirmations</h3>
           <p>Cancel a running query with Esc; set a statement timeout (on every SQL engine) and row limit. Confirmation before <code>DROP</code>/<code>TRUNCATE</code> and <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔎</div>
           <h3>EXPLAIN</h3>
           <p>A plan tree that flags full table scans; JSON plans on MySQL and PostgreSQL.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🕒</div>
-          <h3>History, Files &amp; Tabs</h3>
+          <h3>History, files &amp; tabs</h3>
           <p>Query history with search, <code>.sql</code> file open/save, and multiple tabs. Tabs warn before closing with unsaved changes.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🧩</div>
-          <h3>Snippet Library</h3>
+          <h3>Snippet library</h3>
           <p>Built-in snippets for every SQL engine, plus your own with <code>${variables}</code>.</p>
         </article>
       </div>
@@ -265,32 +222,27 @@
 
     <!-- Data -->
     <section class="feature-section" id="data">
-      <h2>📊 Data</h2>
+      <h2>Data</h2>
       <p class="lead">Browse, edit, import, export and generate data.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🔢</div>
-          <h3>Paged, Filterable Grid</h3>
+          <h3>Paged, filterable grid</h3>
           <p>A paged, sortable grid with filters (=, ≠, &lt;, &gt;, LIKE, IN, IS NULL…) or a raw <code>WHERE</code>.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">✏️</div>
-          <h3>Safe Inline Editing</h3>
+          <h3>Safe inline editing</h3>
           <p>Edit, add and delete rows inline. Changes are saved in one transaction, can be previewed as SQL first, and roll back if a row changed underneath.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📤</div>
-          <h3>Copy &amp; Export</h3>
+          <h3>Copy &amp; export</h3>
           <p>Copy as TSV, CSV, SQL or JSON; a viewer for text, JSON, images and hex; export to CSV, TSV, fixed width, JSON, JSON Lines, XML, SQL <code>INSERT</code>, Markdown, HTML or XLSX.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📥</div>
           <h3>Import</h3>
           <p>CSV, JSON, XML and Excel files, another connection, or an ODBC source (Windows), into any engine. Column mapping, a preview, and insert, insert-new-rows-only and upsert modes, plus replace on MySQL, MariaDB and SQLite.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🎲</div>
-          <h3>Test-Data Generator</h3>
+          <h3>Test-data generator</h3>
           <p>Names, emails, addresses, dates, patterns, foreign-key-aware values and more, with a preview, a seed and batched inserts.</p>
         </article>
       </div>
@@ -298,108 +250,91 @@
 
     <!-- Schema -->
     <section class="feature-section" id="schema">
-      <h2>🗺️ Schema Tools</h2>
+      <h2>Schema tools</h2>
       <p class="lead">Explore, design and visualise your schema.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🌲</div>
-          <h3>Object Browser</h3>
+          <h3>Object browser</h3>
           <p>With a filter, multiple selection, drag and drop and right-click menus: databases/schemas, tables, views, procedures, functions, triggers and events.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🛠️</div>
-          <h3>Visual Table Designer</h3>
+          <h3>Visual table designer</h3>
           <p>Columns, indexes, foreign keys and check constraints, with a SQL preview before applying. On SQLite it rebuilds the table safely when <code>ALTER TABLE</code> can't make the change.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🧱</div>
-          <h3>Create, Alter &amp; Drop</h3>
+          <h3>Create, alter &amp; drop</h3>
           <p>Create, alter, rename, duplicate, truncate and drop tables; rename, truncate, empty and drop databases on MySQL/MariaDB and SQL Server and schemas on PostgreSQL (altering a database is MySQL/MariaDB only); create and edit views, routines, triggers and events as SQL.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🏗️</div>
-          <h3>Visual Query Builder</h3>
+          <h3>Visual query builder</h3>
           <p>Add tables by drag and drop; joins are suggested from foreign keys. Pick columns, aggregates, WHERE/HAVING, ORDER BY, GROUP BY and limits. Generates SQL in each engine's dialect.</p>
         </article>
       </div>
-      <div class="feat-grid" style="margin-top:1.25rem;">
-        <article class="feat-card" style="grid-column:1 / -1;">
-          <div class="icon">🧩</div>
-          <h3>ER Diagram</h3>
+      <div class="feat-grid">
+        <article class="feat-card wide">
+          <h3>ER diagram</h3>
           <p>Across databases and across connections.</p>
           <ul>
             <li><strong>Layout:</strong> drag nodes, or use automatic layered, force-directed or grid layout, with clusters per database.</li>
             <li><strong>Relationships:</strong> foreign-key edges with crow's-foot ends, plus virtual relations you draw yourself.</li>
             <li><strong>Export</strong> to SVG and PNG; save and load layouts.</li>
           </ul>
-          <img src="assets/screenshots/er-diagram.png" alt="SQLvanta ER diagram showing the users, teams and team_sizes tables with primary and foreign key badges and a crow's-foot relationship line between users and teams" loading="lazy" style="width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,0.08);margin-top:1rem;">
         </article>
       </div>
+      <img class="shot" src="assets/screenshots/er-diagram.png" width="2046" height="1452" loading="lazy" alt="SQLvanta ER diagram in the dark theme: six shop tables joined by their foreign keys">
     </section>
 
     <!-- Admin -->
     <section class="feature-section" id="admin">
-      <h2>🛡️ Administration</h2>
+      <h2>Administration</h2>
       <p class="lead">MySQL/MariaDB unless noted.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">👥</div>
-          <h3>Users &amp; Privileges</h3>
+          <h3>Users &amp; privileges</h3>
           <p>Create, clone, rename, drop, limits, grant and revoke, down to columns and routines. Users, roles and permissions on PostgreSQL, SQL Server and Oracle too.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📋</div>
-          <h3>Process List</h3>
+          <h3>Process list</h3>
           <p>Auto-refresh and kill query/connection (also PostgreSQL, SQL Server and Oracle).</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📈</div>
-          <h3>Server Dashboard</h3>
+          <h3>Server dashboard</h3>
           <p>Live connections, queries or transactions per second and buffer-pool hit-ratio charts, plus status and variables. Traffic: bytes on MySQL, MariaDB and Oracle, network packets on SQL Server; PostgreSQL counts no network traffic, so it charts rows and data read, found in buffers and written to temporary files (for the current database). Works on all engines, with fewer metrics on SQLite.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">💾</div>
-          <h3>Backup &amp; Restore</h3>
+          <h3>Backup &amp; restore</h3>
           <p>Dump to <code>.sql</code> / <code>.sql.gz</code> covering structure, data, views, routines, triggers and events, with DEFINER stripping and consistent snapshots, on every SQL engine. Restore with progress and a report of failed statements.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">⏰</div>
-          <h3>Scheduled Jobs</h3>
+          <h3>Scheduled jobs</h3>
           <p>Backups with retention, data synchronization, imports, and queries mailed as reports (also only when they return rows); in the app or through Windows Task Scheduler. SQLite: online file backup and restore.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔄</div>
-          <h3>Compare &amp; Sync</h3>
+          <h3>Compare &amp; sync</h3>
           <p>Schema synchronization, data synchronization and visual data compare between servers of the same type.</p>
         </article>
       </div>
-      <div style="margin-top:1.5rem;">
-        <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;max-width:960px;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.08);display:block;margin:0 auto;">
-      </div>
+      <img class="shot" src="assets/screenshots/dashboard.png" width="1360" height="860" loading="lazy" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts">
     </section>
 
     <!-- CLI -->
     <section class="feature-section" id="cli">
-      <h2>⌨️ Command Line</h2>
+      <h2>Command line</h2>
       <p class="lead"><code>sqlvanta-cli</code> is included with every download.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🧪</div>
           <h3>test &amp; query</h3>
           <p><code>test</code> reports version, TLS and latency. <code>query</code> runs SQL from <code>-e</code> or <code>-f</code> and prints CSV or JSON, against a URL or a saved connection by name.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">⏰</div>
           <h3>job</h3>
           <p><code>job run</code> runs a saved job. <code>job set-password</code>, <code>set-mail-password</code> and <code>forget-password</code> manage the passwords unattended jobs take from the credential store.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">📦</div>
           <h3>dump &amp; restore</h3>
           <p>Dump databases to <code>.sql.gz</code> and restore them, optionally into a different database name.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">⚖️</div>
           <h3>schema-diff &amp; data-diff</h3>
           <p>Produce a sync script between two databases, or compare the data of tables, on every SQL engine. <code>--exit-code</code> reports differences to scripts.</p>
         </article>
@@ -408,22 +343,19 @@
 
     <!-- Interface -->
     <section class="feature-section" id="interface">
-      <h2>🎨 Interface</h2>
+      <h2>Interface</h2>
       <p class="lead">Native, no web view.</p>
       <div class="feat-grid">
         <article class="feat-card">
-          <div class="icon">🌗</div>
-          <h3>Familiar Layout</h3>
+          <h3>Familiar layout</h3>
           <p>The classic three-pane layout and function keys of SQLyog. Dark, light or system theme, adjustable font size, and keyboard shortcuts (Help → Keyboard shortcuts). The interface is in English, Spanish, French, German, Portuguese (Brazil), Hindi or Tamil, following the system or your choice; the translations are not yet reviewed by native speakers.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">🔔</div>
-          <h3>Status Bar &amp; Toasts</h3>
+          <h3>Status bar &amp; toasts</h3>
           <p>Toasts, and a status bar showing the engine, TLS, tunnel and read-only state.</p>
         </article>
         <article class="feat-card">
-          <div class="icon">⚡</div>
-          <h3>Single Native Binary</h3>
+          <h3>Single native binary</h3>
           <p>Built with egui; starts in well under a second. Every database call is async and runs off the UI thread.</p>
         </article>
       </div>
@@ -431,9 +363,9 @@
 
     <!-- Engine support -->
     <section class="feature-section" id="engines">
-      <h2>🧭 Engine Support</h2>
-      <p class="lead">Features an engine doesn't support are hidden or show a short note, rather than failing. See the <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a>.</p>
-      <div style="overflow-x:auto;">
+      <h2>Engine support</h2>
+      <p class="lead">Features an engine doesn't support are hidden or show a short note, rather than failing. See the <a href="docs.html#limitations">known limitations</a>.</p>
+      <div class="table-scroll">
         <table class="compare-table">
           <thead>
             <tr>
@@ -446,34 +378,37 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td>Browse, edit, query, charts, export</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-            <tr><td>Table designer</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓ (rebuilds when needed)</td><td class="yes">✓</td></tr>
-            <tr><td>ER diagram, query builder, autocomplete, test data</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+            <tr><td>Browse, edit, query, charts, export</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Table designer</td><td>✓</td><td>✓</td><td>✓</td><td>✓ (rebuilds when needed)</td><td>✓</td></tr>
+            <tr><td>ER diagram, query builder, autocomplete, test data</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
             <tr><td>EXPLAIN</td><td>JSON tree</td><td>JSON tree</td><td>estimated plan (text)</td><td>query plan</td><td>estimated plan (text)</td></tr>
-            <tr><td>Procedures / functions / triggers</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td>triggers</td><td class="yes">✓, and packages</td></tr>
-            <tr><td>Events</td><td class="yes">✓</td><td class="no">–</td><td class="no">–</td><td class="no">–</td><td class="no">–</td></tr>
-            <tr><td>Process list / kill</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓ (kill ends the session)</td><td class="no">–</td><td class="yes">✓ (kill ends the session)</td></tr>
-            <tr><td>Dashboard</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td>basic</td><td class="yes">✓</td></tr>
-            <tr><td>Users &amp; privileges</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="no">–</td><td class="yes">✓</td></tr>
-            <tr><td>SQL dump / restore, scheduled backups</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓, and file backup</td><td class="yes">✓</td></tr>
-            <tr><td>Schema synchronization</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-            <tr><td>Data synchronization, visual data compare</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-            <tr><td>Import (files, other connections, ODBC)</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+            <tr><td>Procedures / functions / triggers</td><td>✓</td><td>✓</td><td>✓</td><td>triggers</td><td>✓, and packages</td></tr>
+            <tr><td>Events</td><td>✓</td><td class="no">–</td><td class="no">–</td><td class="no">–</td><td class="no">–</td></tr>
+            <tr><td>Process list / kill</td><td>✓</td><td>✓</td><td>✓ (kill ends the session)</td><td class="no">–</td><td>✓ (kill ends the session)</td></tr>
+            <tr><td>Dashboard</td><td>✓</td><td>✓</td><td>✓</td><td>basic</td><td>✓</td></tr>
+            <tr><td>Users &amp; privileges</td><td>✓</td><td>✓</td><td>✓</td><td class="no">–</td><td>✓</td></tr>
+            <tr><td>SQL dump / restore, scheduled backups</td><td>✓</td><td>✓</td><td>✓</td><td>✓, and file backup</td><td>✓</td></tr>
+            <tr><td>Schema synchronization</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Data synchronization, visual data compare</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Import (files, other connections, ODBC)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <div style="text-align:center;display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;padding-bottom:1rem;">
-      <a href="download.html" class="btn btn-primary">Download Free</a>
-      <a href="docs.html" class="btn btn-outline">Read the Docs</a>
+    <div class="actions">
+      <a href="download.html" class="btn btn-primary">Download free</a>
+      <a href="docs.html" class="btn btn-secondary">Read the docs</a>
     </div>
 
   </main>
 
   <!-- Footer -->
-  <footer style="text-align:center;padding:2rem;color:var(--text-secondary);font-size:0.85rem;border-top:1px solid rgba(255,255,255,0.07);">
-    <p>© 2026 SQLvanta by <a href="https://senthilnasa.me" style="color:var(--brand-primary);text-decoration:none;">Senthilnasa</a> · <a href="https://github.com/senthilnasa/sqlvanta" style="color:var(--brand-primary);text-decoration:none;">GitHub</a> · <a href="code-signing.html#privacy" style="color:var(--text-secondary);text-decoration:none;">Privacy</a> · <a href="sitemap.xml" style="color:var(--text-secondary);text-decoration:none;">Sitemap</a></p>
+  <footer class="site-footer">
+    <div class="container">
+      <p>© 2026 SQLvanta by <a href="https://senthilnasa.me">Senthilnasa</a>, MIT license</p>
+      <nav aria-label="Footer"><a href="https://github.com/senthilnasa/sqlvanta">GitHub</a><a href="code-signing.html#privacy">Privacy</a><a href="sitemap.xml">Sitemap</a></nav>
+    </div>
   </footer>
 </body>
 </html>

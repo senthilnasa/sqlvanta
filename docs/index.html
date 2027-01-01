@@ -124,266 +124,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <!-- font-display:swap added to prevent invisible text during font load (CLS fix) -->
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="icon" href="icon/favicon.ico" sizes="32x32">
     <link rel="icon" type="image/svg+xml" href="icon/favicon.svg">
     <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
     <link rel="manifest" href="site.webmanifest">
-    <meta name="theme-color" content="#1565C0">
+    <meta name="theme-color" content="#2a66a5">
     <link rel="stylesheet" href="styles.css">
-    <style>
-        /* ── Extended doc styles ─────────────────────────────────── */
-        :root {
-            --green:  #22c55e;
-            --yellow: #eab308;
-            --red:    #ef4444;
-            --cyan:   #22d3ee;
-            --orange: #f97316;
-        }
-
-        /* Nav active */
-        .nav-links a.active { color: var(--brand-primary); }
-
-        /* ── Feature grid (6-up) ─────────────────────────────────── */
-        .features-grid-6 {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 1.5rem;
-        }
-        .feature-card-sm {
-            display: flex;
-            gap: 1rem;
-            align-items: flex-start;
-        }
-        .feature-card-sm .feature-icon {
-            flex-shrink: 0;
-            width: 48px;
-            height: 48px;
-            font-size: 1.5rem;
-            margin-bottom: 0;
-        }
-        .feature-card-sm h3 { font-size: 1.1rem; margin-bottom: 0.25rem; }
-        .feature-card-sm p  { font-size: 0.9rem; color: var(--text-secondary); }
-
-        /* ── Shortcut table ──────────────────────────────────────── */
-        .shortcut-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-            gap: 1rem;
-        }
-        .shortcut-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 0.6rem 1rem;
-            border-radius: 10px;
-            background: rgba(255,255,255,0.03);
-            border: 1px solid var(--glass-border);
-            gap: 1rem;
-        }
-        .shortcut-row span { color: var(--text-secondary); font-size: 0.9rem; }
-        kbd {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.75rem;
-            background: rgba(255,255,255,0.08);
-            border: 1px solid rgba(255,255,255,0.15);
-            border-bottom-width: 2px;
-            border-radius: 5px;
-            padding: 0.2rem 0.5rem;
-            white-space: nowrap;
-            color: var(--cyan);
-        }
-
-        /* ── Roadmap timeline ────────────────────────────────────── */
-        .timeline { position: relative; padding-left: 2rem; }
-        .timeline::before {
-            content: '';
-            position: absolute;
-            left: 0; top: 0; bottom: 0;
-            width: 2px;
-            background: linear-gradient(to bottom, var(--brand-primary), transparent);
-        }
-        .timeline-item { position: relative; margin-bottom: 2rem; }
-        .timeline-dot {
-            position: absolute;
-            left: -2.45rem;
-            top: 0.25rem;
-            width: 14px; height: 14px;
-            border-radius: 50%;
-            border: 2px solid var(--brand-primary);
-            background: var(--bg-color);
-        }
-        .timeline-dot.done  { background: var(--green); border-color: var(--green); }
-        .timeline-dot.next  { background: var(--brand-primary); border-color: var(--brand-primary); box-shadow: 0 0 8px var(--brand-primary); }
-        .timeline-dot.later { background: transparent; border-color: var(--text-secondary); }
-        .phase-badge {
-            display: inline-block;
-            font-size: 0.7rem;
-            font-weight: 700;
-            letter-spacing: 0.05em;
-            padding: 0.15rem 0.6rem;
-            border-radius: 20px;
-            margin-bottom: 0.5rem;
-            text-transform: uppercase;
-        }
-        .badge-done  { background: rgba(34,197,94,0.15);  color: var(--green);  border: 1px solid rgba(34,197,94,0.3); }
-        .badge-next  { background: rgba(59,130,246,0.15); color: #60a5fa;        border: 1px solid rgba(59,130,246,0.3); }
-        .badge-later { background: rgba(148,163,184,0.1); color: var(--text-secondary); border: 1px solid var(--glass-border); }
-        .timeline-item h3 { font-size: 1.2rem; margin-bottom: 0.4rem; }
-        .timeline-item ul {
-            list-style: none;
-            padding: 0;
-            margin-top: 0.5rem;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.4rem;
-        }
-        .timeline-item ul li {
-            font-size: 0.8rem;
-            padding: 0.2rem 0.65rem;
-            border-radius: 20px;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid var(--glass-border);
-            color: var(--text-secondary);
-        }
-
-        /* ── Tech stack chips ────────────────────────────────────── */
-        .stack-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-            gap: 1rem;
-        }
-        .stack-chip {
-            display: flex;
-            flex-direction: column;
-            gap: 0.3rem;
-            padding: 1rem 1.25rem;
-            border-radius: 14px;
-            background: rgba(255,255,255,0.03);
-            border: 1px solid var(--glass-border);
-            transition: border-color 0.2s;
-        }
-        .stack-chip:hover { border-color: rgba(255,255,255,0.15); }
-        .stack-chip .concern {
-            font-size: 0.7rem;
-            color: var(--text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-        }
-        .stack-chip .package {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.85rem;
-            color: var(--cyan);
-        }
-
-        /* ── Architecture diagram ─────────────────────────────────── */
-        .arch-row {
-            display: flex;
-            gap: 1rem;
-            justify-content: center;
-            flex-wrap: wrap;
-            margin: 1.5rem 0;
-        }
-        .arch-box {
-            padding: 0.75rem 1.5rem;
-            border-radius: 12px;
-            text-align: center;
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.9rem;
-            font-weight: 600;
-        }
-        .arch-box.presentation { background: rgba(139,92,246,0.2); border: 1px solid rgba(139,92,246,0.4); color: #c084fc; }
-        .arch-box.domain       { background: rgba(59,130,246,0.2); border: 1px solid rgba(59,130,246,0.4); color: #60a5fa; }
-        .arch-box.data         { background: rgba(34,197,94,0.2);  border: 1px solid rgba(34,197,94,0.4);  color: var(--green); }
-        .arch-arrow { align-self: center; color: var(--text-secondary); font-size: 1.2rem; }
-        .arch-note {
-            text-align: center;
-            font-size: 0.85rem;
-            color: var(--text-secondary);
-            margin-top: 0.5rem;
-        }
-
-        /* ── Autocomplete demo block ─────────────────────────────── */
-        .ac-demo {
-            background: #0f172a;
-            border-radius: 12px;
-            border: 1px solid rgba(255,255,255,0.06);
-            overflow: hidden;
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.875rem;
-        }
-        .ac-demo-bar {
-            background: rgba(255,255,255,0.04);
-            padding: 0.5rem 1rem;
-            font-size: 0.75rem;
-            color: var(--text-secondary);
-            border-bottom: 1px solid rgba(255,255,255,0.05);
-        }
-        .ac-demo-body { padding: 1rem 1.25rem; line-height: 1.8; }
-        .ac-kw    { color: #569cd6; font-weight: 600; }
-        .ac-table { color: #4ec9b0; }
-        .ac-col   { color: #9cdcfe; }
-        .ac-str   { color: #ce9178; }
-        .ac-popup {
-            display: inline-block;
-            background: #1e293b;
-            border: 1px solid rgba(255,255,255,0.12);
-            border-radius: 6px;
-            margin-left: 1rem;
-            vertical-align: top;
-            min-width: 180px;
-            font-size: 0.8rem;
-        }
-        .ac-popup-hdr {
-            padding: 0.3rem 0.75rem;
-            background: rgba(255,255,255,0.06);
-            color: #94a3b8;
-            border-bottom: 1px solid rgba(255,255,255,0.08);
-            font-size: 0.7rem;
-        }
-        .ac-popup-item { padding: 0.25rem 0.75rem; color: #94a3b8; }
-        .ac-popup-item.selected { background: rgba(59,130,246,0.2); color: #e2e8f0; }
-        .ac-popup-item .match { color: #60a5fa; font-weight: 700; }
-
-        /* ── Section divider ─────────────────────────────────────── */
-        .section-heading h2 { font-size: 2.25rem; }
-
-        /* ── Inline code ─────────────────────────────────────────── */
-        code {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.85em;
-            background: rgba(255,255,255,0.07);
-            border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 4px;
-            padding: 0.1em 0.4em;
-            color: var(--cyan);
-        }
-
-        /* ── Install block ───────────────────────────────────────── */
-        .install-block {
-            background: #0f172a;
-            border-radius: 12px;
-            border: 1px solid rgba(255,255,255,0.07);
-            overflow: hidden;
-        }
-        .install-block pre {
-            padding: 1.25rem 1.5rem;
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.875rem;
-            color: #e2e8f0;
-            overflow-x: auto;
-            line-height: 1.8;
-        }
-        .install-block pre .comment { color: #6a9955; }
-        .install-block pre .cmd    { color: #4ec9b0; }
-        .install-block pre .flag   { color: #ce9178; }
-
-        /* ── Responsive extras ───────────────────────────────────── */
-        @media (max-width: 600px) {
-            .arch-row { flex-direction: column; align-items: center; }
-            .arch-arrow { transform: rotate(90deg); }
-        }
-    </style>
+    <script src="theme.js"></script>
 
   <!-- Microsoft Clarity -->
   <script>
@@ -405,379 +153,274 @@
 </head>
 <body>
 
-    <div class="blob blob-1"></div>
-    <div class="blob blob-2"></div>
-    <div class="grid-bg"></div>
 
     <!-- ── Navigation ──────────────────────────────────────────────── -->
-    <header class="glass-header">
-        <div class="container nav-container">
-            <a href="index.html" class="logo-link">
-                <img src="assets/logo.png" alt="SQLvanta" class="nav-logo">
-            </a>
-            <nav>
-                <ul class="nav-links">
-                    <li><a href="features.html">Features</a></li>
-                    <li><a href="download.html">Download</a></li>
-                    <li><a href="docs.html">Docs</a></li>
-                    <li><a href="contribute.html">Contribute</a></li>
-                    <li><a href="https://github.com/senthilnasa/sqlvanta" class="btn btn-outline" target="_blank" rel="noopener">GitHub</a></li>
-                </ul>
-            </nav>
-        </div>
-    </header>
+    <header class="site-header">
+    <div class="container">
+      <a href="index.html" class="brand"><img src="icon/favicon.svg" alt="" width="28" height="28">SQLvanta</a>
+      <div class="header-tools">
+      <nav class="wide" aria-label="Main">
+        <ul class="nav-links">
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme-switch" aria-label="Switch between light and dark mode">
+          <svg class="on-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+          <svg class="on-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
+      <details class="menu">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </details>
+      </div>
+    </div>
+  </header>
 
     <main>
 
-        <!-- ── Hero ─────────────────────────────────────────────────── -->
-        <section class="hero container">
-            <div class="hero-content">
-                <div class="phase-badge badge-done" style="margin-bottom:1rem;">Version 2 — Rewritten in Rust</div>
-                <h1 class="hero-title">
-                    Free Open-Source<br><span class="gradient-text">Database Client in Rust</span>
-                </h1>
-                <p class="hero-subtitle">
-                    A fast, native client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis.
-                    SQL editor with schema-aware autocomplete, ER diagram, visual query builder,
-                    table designer and backups — a free alternative to SQLyog, Navicat and TablePlus.
-                </p>
-                <div class="hero-cta">
-                    <a href="download.html" class="btn btn-primary">Download Free</a>
-                    <a href="#install" class="btn btn-secondary">Build from Source</a>
+        <section class="hero">
+            <div class="container hero-text">
+                <h1>One desktop app for eight databases</h1>
+                <div>
+                    <p>SQLvanta is a free, open-source database client written in Rust. Write queries, edit data, draw ER diagrams, design tables and run backups, without paying for SQLyog, Navicat or TablePlus.</p>
+                    <div class="actions">
+                        <a href="download.html" class="btn btn-primary">Download</a>
+                        <a href="#install" class="btn btn-secondary">Build from source</a>
+                    </div>
                 </div>
             </div>
-            <div class="hero-visual">
-                <div class="glass-card visual-card">
-                    <img src="assets/screenshots/table-data.png" alt="SQLvanta table data view: the explorer lists a MySQL and a PostgreSQL connection, and the users table is open in a paged grid with filter, Row, Save, Discard and Export controls" style="width:100%;height:auto;border-radius:10px;display:block;">
-                </div>
+            <div class="container hero-shot">
+                <img class="on-light" src="assets/screenshots/query-editor.png" width="1488" height="1056" loading="lazy" alt="SQLvanta with a shop database open: tables on the left, a query for sales by city in the editor, and the result with Chennai, Bengaluru and Hyderabad below">
+<img class="on-dark" src="assets/screenshots/query-editor-dark.png" width="1488" height="1056" loading="lazy" alt="SQLvanta with a shop database open: tables on the left, a query for sales by city in the editor, and the result with Chennai, Bengaluru and Hyderabad below">
             </div>
         </section>
 
-        <!-- ── Core Features ─────────────────────────────────────────── -->
         <section id="features" class="section container">
             <div class="section-heading">
-                <h2>Everything You <span class="gradient-text">Need</span></h2>
-                <p>A single native binary built with egui — no web view, and it starts in well under a second.</p>
+                <h2>The daily database work, in one native program</h2>
+                <p>A single binary built with egui. No web view, and it starts in well under a second.</p>
             </div>
-
-            <div class="features-grid-6">
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">🔌</div>
-                    <div>
-                        <h3>Connections</h3>
-                        <p>MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, several open at once. TLS modes, SSH tunnels, read-only connections, colour tags, folders and init SQL.</p>
-                    </div>
+            <div class="feat-grid">
+                <div class="feat-card">
+                    <h3>Connections</h3>
+                    <p>Several servers and engines open at once. TLS modes, SSH tunnels, read-only connections, colour tags, folders and init SQL.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">🔐</div>
-                    <div>
-                        <h3>Encrypted Vault</h3>
-                        <p>Saved passwords live in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>Encrypted vault</h3>
+                    <p>Saved passwords live in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, with auto-lock after inactivity.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">✍️</div>
-                    <div>
-                        <h3>SQL Editor</h3>
-                        <p>Syntax highlighting, formatting (<kbd>F12</kbd>) and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>SQL editor</h3>
+                    <p>Syntax highlighting, formatting and schema-aware autocomplete for databases, tables, columns, aliases, functions, keywords and snippets.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">▶️</div>
-                    <div>
-                        <h3>Run Safely</h3>
-                        <p>Run the statement at the cursor or the whole script, including <code>DELIMITER</code> blocks and <code>GO</code> batches. Confirmation before <code>DROP</code>/<code>TRUNCATE</code> and <code>DELETE</code>/<code>UPDATE</code> without <code>WHERE</code>.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>Safe runs</h3>
+                    <p>Run one statement or the whole script, including <code>DELIMITER</code> blocks and <code>GO</code> batches. It asks before <code>DROP</code>, <code>TRUNCATE</code>, and <code>DELETE</code> or <code>UPDATE</code> without <code>WHERE</code>.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">📊</div>
-                    <div>
-                        <h3>Data Grid</h3>
-                        <p>Paged, sortable grid with filters or a raw <code>WHERE</code>. Inline edit, add and delete rows — saved in one transaction, with a SQL preview first.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>Data grid</h3>
+                    <p>Paged and sortable, with filters or a raw <code>WHERE</code>. Edit, add and delete rows inline. Changes are saved in one transaction, with a SQL preview first.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">🗺️</div>
-                    <div>
-                        <h3>ER Diagram</h3>
-                        <p>Across databases and across connections. Layered, force-directed or grid layout, crow's-foot edges, virtual relations, export to SVG and PNG.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>ER diagram</h3>
+                    <p>Across databases and connections. Layered, force-directed or grid layout, crow's-foot edges, virtual relations, export to SVG and PNG.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">🏗️</div>
-                    <div>
-                        <h3>Query Builder &amp; Table Designer</h3>
-                        <p>Drag tables in, get joins suggested from foreign keys, and generate SQL in each engine's dialect. A visual designer previews the SQL before applying.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>Query builder and table designer</h3>
+                    <p>Drag tables in, get joins suggested from foreign keys, and generate SQL in each engine's dialect. The designer shows the SQL before applying it.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">💾</div>
-                    <div>
-                        <h3>Backup, Import &amp; Export</h3>
-                        <p>Dump and restore of every SQL database to <code>.sql</code> / <code>.sql.gz</code>, scheduled backups, CSV/JSON import, and export to CSV, JSON, SQL, Markdown, HTML or XLSX.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>Backup, import and export</h3>
+                    <p>Dump and restore every SQL database to <code>.sql</code> or <code>.sql.gz</code>, on a schedule if you like. Import CSV and JSON, export to CSV, JSON, SQL, Markdown, HTML or XLSX.</p>
                 </div>
-
-                <div class="glass-card feature-card-sm">
-                    <div class="feature-icon">⌨️</div>
-                    <div>
-                        <h3>Command Line</h3>
-                        <p><code>sqlvanta-cli</code> ships next to the app: test, query, dump, restore, schema-diff and data-diff — handy for scripts and containers.</p>
-                    </div>
+                <div class="feat-card">
+                    <h3>Command line</h3>
+                    <p><code>sqlvanta-cli</code> ships next to the app: test, query, dump, restore, schema-diff and data-diff, for scripts and containers.</p>
                 </div>
-
             </div>
+            <p class="section-note"><a href="features.html">See every feature</a></p>
         </section>
 
-        <!-- ── Screenshots ───────────────────────────────────────────── -->
         <section id="screenshots" class="section container">
             <div class="section-heading">
-                <h2>See It <span class="gradient-text">In Action</span></h2>
-                <p>Dark theme shown; light and system themes are also available.</p>
+                <h2>What it looks like at work</h2>
+                <p>Dark, light and system themes are included.</p>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1.5rem;">
-                <figure class="glass-card" style="margin:0;padding:1rem;">
-                    <img src="assets/screenshots/query-editor.png" alt="SQLvanta query editor with a highlighted SELECT joining users and teams, a toolbar with Run, Run all, Stop, Format, Explain and History, and Messages, Plan and History tabs below" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
-                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Query editor — run the statement at the cursor or the whole script.</figcaption>
+            <div class="shots">
+                <figure>
+                    <img class="shot" src="assets/screenshots/er-diagram.png" width="2046" height="1452" loading="lazy" alt="SQLvanta ER diagram in the dark theme: order_items, payments, products, orders, categories and customers joined by their foreign keys">
+                    <figcaption>ER diagram with layouts, clusters per database and virtual relations</figcaption>
                 </figure>
-                <figure class="glass-card" style="margin:0;padding:1rem;">
-                    <img src="assets/screenshots/er-diagram.png" alt="SQLvanta ER diagram showing the users, teams and team_sizes tables with primary and foreign key badges and a crow's-foot relationship line between users and teams" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
-                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">ER diagram — layouts, clusters per database, virtual relations.</figcaption>
+                <figure>
+                    <img class="shot on-light" src="assets/screenshots/table-data.png" width="2046" height="1452" loading="lazy" alt="SQLvanta Table Data tab with the customers table in an editable grid">
+<img class="shot on-dark" src="assets/screenshots/table-data-dark.png" width="1488" height="1056" loading="lazy" alt="SQLvanta Table Data tab with the customers table in an editable grid">
+                    <figcaption>Table data, editable in place</figcaption>
                 </figure>
-                <figure class="glass-card" style="margin:0;padding:1rem;">
-                    <img src="assets/screenshots/dashboard.png" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
-                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Server dashboard — live queries/s, connections and hit-ratio charts.</figcaption>
+                <figure>
+                    <img class="shot on-light" src="assets/screenshots/connections.png" width="2046" height="1452" loading="lazy" alt="SQLvanta connection window with saved servers in folders on the left and Server, SSH, HTTP, SSL and Advanced pages on the right">
+<img class="shot on-dark" src="assets/screenshots/connections-dark.png" width="1488" height="1056" loading="lazy" alt="SQLvanta connection window with saved servers in folders on the left and Server, SSH, HTTP, SSL and Advanced pages on the right">
+                    <figcaption>Connection manager with folders and colour tags</figcaption>
                 </figure>
-                <figure class="glass-card" style="margin:0;padding:1rem;">
-                    <img src="assets/screenshots/connections.png" alt="SQLvanta Connections dialog with a list of saved connections and a form for engine, host, port, user, password saved in the vault, SSL/TLS mode, timeout, read-only, colour tag, SSH tunnel and advanced options" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
-                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Connection manager — saved connections, folders and colour tags.</figcaption>
+                <figure>
+                    <img class="shot" src="assets/screenshots/dashboard.png" width="1360" height="860" loading="lazy" alt="SQLvanta server dashboard for a MySQL connection with tiles for connections, running threads, queries per second, uptime and buffer pool hit ratio, plus live charts">
+                    <figcaption>Server dashboard with live queries, connections and hit ratio</figcaption>
                 </figure>
-                <figure class="glass-card" style="margin:0;padding:1rem;">
-                    <img src="assets/screenshots/login.png" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords, with master password and repeat password fields and a Create vault button" loading="lazy" style="width:100%;height:auto;border-radius:8px;display:block;">
-                    <figcaption style="margin-top:0.6rem;font-size:0.85rem;color:var(--text-secondary);">Vault — a master password encrypts saved passwords.</figcaption>
+                <figure>
+                    <img class="shot" src="assets/screenshots/login.png" width="1360" height="860" loading="lazy" alt="SQLvanta start screen asking to create a master password that encrypts saved passwords">
+                    <figcaption>Vault: one master password encrypts the saved ones</figcaption>
                 </figure>
             </div>
         </section>
 
-        <!-- ── Engines ────────────────────────────────────────────────── -->
         <section id="engines" class="section container">
             <div class="section-heading">
-                <h2>Eight Databases, <span class="gradient-text">One Client</span></h2>
+                <h2>Eight databases, one client</h2>
                 <p>Features an engine doesn't support are hidden or show a short note, rather than failing.</p>
             </div>
-            <div class="stack-grid">
-                <div class="stack-chip"><span class="concern">MySQL</span><span class="package">5.7+ / 8.x</span></div>
-                <div class="stack-chip"><span class="concern">MariaDB</span><span class="package">10.x / 11.x</span></div>
-                <div class="stack-chip"><span class="concern">PostgreSQL</span><span class="package">12+</span></div>
-                <div class="stack-chip"><span class="concern">SQL Server</span><span class="package">2017+</span></div>
-                <div class="stack-chip"><span class="concern">SQLite</span><span class="package">3</span></div>
-                <div class="stack-chip"><span class="concern">Oracle</span><span class="package">21c / 23ai</span></div>
-                <div class="stack-chip"><span class="concern">MongoDB</span><span class="package">8</span></div>
-                <div class="stack-chip"><span class="concern">Redis / Valkey</span><span class="package">8</span></div>
-            </div>
-            <p style="text-align:center;margin-top:1.5rem;font-size:0.9rem;color:var(--text-secondary);">See the full <a href="docs.html#engines" style="color:var(--brand-primary)">per-engine support table</a> and <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a>.</p>
+            <ul class="engines">
+                <li><b class="e-my" aria-hidden="true">My</b><strong>MySQL</strong><span>5.7+ / 8.x</span></li>
+                <li><b class="e-my" aria-hidden="true">My</b><strong>MariaDB</strong><span>10.x / 11.x</span></li>
+                <li><b class="e-pg" aria-hidden="true">Pg</b><strong>PostgreSQL</strong><span>12+</span></li>
+                <li><b class="e-ms" aria-hidden="true">MS</b><strong>SQL Server</strong><span>2017+</span></li>
+                <li><b class="e-li" aria-hidden="true">Li</b><strong>SQLite</strong><span>3</span></li>
+                <li><b class="e-or" aria-hidden="true">Or</b><strong>Oracle</strong><span>21c / 23ai</span></li>
+                <li><b class="e-mo" aria-hidden="true">Mo</b><strong>MongoDB</strong><span>8</span></li>
+                <li><b class="e-re" aria-hidden="true">Re</b><strong>Redis / Valkey</strong><span>8</span></li>
+            </ul>
+            <p class="section-note">See the full <a href="docs.html#engines">per-engine support table</a> and the <a href="docs.html#limitations">known limitations</a>.</p>
         </section>
 
-        <!-- ── Keyboard Shortcuts ─────────────────────────────────────── -->
-        <section id="shortcuts" class="section container">
+        <section id="shortcuts" class="section container two-col">
             <div class="section-heading">
-                <h2>Keyboard <span class="gradient-text">Shortcuts</span></h2>
-                <p>More are listed in Help → Keyboard shortcuts.</p>
+                <h2>The keys SQLyog users already know</h2>
+                <p>More are listed under Help → Keyboard shortcuts.</p>
             </div>
-
-            <div class="shortcut-grid">
-                <div class="shortcut-row"><span>Run statement at cursor</span> <kbd>F9</kbd></div>
-                <div class="shortcut-row"><span>Run whole script</span>        <kbd>Shift + F9</kbd></div>
-                <div class="shortcut-row"><span>Cancel running query</span>   <kbd>Esc</kbd></div>
-                <div class="shortcut-row"><span>Format SQL</span>             <kbd>F12</kbd></div>
-            </div>
+            <dl class="pairs">
+                <div><dt>Run statement at cursor</dt><dd><kbd>F9</kbd></dd></div>
+                <div><dt>Run whole script</dt><dd><kbd>Shift + F9</kbd></dd></div>
+                <div><dt>Cancel running query</dt><dd><kbd>Esc</kbd></dd></div>
+                <div><dt>Format SQL</dt><dd><kbd>F12</kbd></dd></div>
+            </dl>
         </section>
 
-        <!-- ── Architecture ───────────────────────────────────────────── -->
         <section id="architecture" class="section container">
             <div class="section-heading">
-                <h2>A Rust <span class="gradient-text">Workspace</span></h2>
-                <p>An engine-independent core library with two front ends.</p>
+                <h2>One Rust core, two front ends</h2>
+                <p>Every database call is async (Tokio) and runs off the UI thread, so the window never blocks.</p>
             </div>
-
-            <div class="glass-card" style="max-width:700px;margin:0 auto;">
-                <div class="arch-row">
-                    <div class="arch-box presentation">sqlvanta-app<br><small style="font-weight:400;font-size:0.75rem;">egui / eframe desktop UI</small></div>
-                    <div class="arch-arrow">→</div>
-                    <div class="arch-box domain">sqlvanta-core<br><small style="font-weight:400;font-size:0.75rem;">engines · SQL · backup · compare</small></div>
-                    <div class="arch-arrow">←</div>
-                    <div class="arch-box data">sqlvanta-cli<br><small style="font-weight:400;font-size:0.75rem;">clap command-line tool</small></div>
-                </div>
-                <p class="arch-note">Every database call is async (Tokio) and runs off the UI thread. The UI polls task handles each frame and never blocks.</p>
+            <div class="arch">
+                <div><b>sqlvanta-app</b><span>egui / eframe desktop app</span></div>
+                <i aria-hidden="true">→</i>
+                <div class="core"><b>sqlvanta-core</b><span>engines, SQL, backup, compare</span></div>
+                <i aria-hidden="true">←</i>
+                <div><b>sqlvanta-cli</b><span>command-line tool</span></div>
             </div>
         </section>
 
-        <!-- ── Tech Stack ─────────────────────────────────────────────── -->
-        <section class="section container">
+        <section id="built-with" class="section container two-col">
             <div class="section-heading">
-                <h2>Built <span class="gradient-text">With</span></h2>
+                <h2>Built with</h2>
                 <p>The drivers and libraries behind each engine.</p>
             </div>
-            <div class="stack-grid">
-                <div class="stack-chip"><span class="concern">UI</span><span class="package">egui / eframe</span></div>
-                <div class="stack-chip"><span class="concern">Async runtime</span><span class="package">Tokio</span></div>
-                <div class="stack-chip"><span class="concern">MySQL / MariaDB</span><span class="package">mysql_async</span></div>
-                <div class="stack-chip"><span class="concern">PostgreSQL</span><span class="package">tokio-postgres + rustls</span></div>
-                <div class="stack-chip"><span class="concern">SQL Server</span><span class="package">tiberius + rustls</span></div>
-                <div class="stack-chip"><span class="concern">SQLite</span><span class="package">rusqlite (bundled)</span></div>
-                <div class="stack-chip"><span class="concern">Oracle</span><span class="package">ODPI-C</span></div>
-                <div class="stack-chip"><span class="concern">MongoDB</span><span class="package">mongodb</span></div>
-                <div class="stack-chip"><span class="concern">Redis</span><span class="package">redis-rs</span></div>
-                <div class="stack-chip"><span class="concern">SSH tunnels</span><span class="package">russh</span></div>
-                <div class="stack-chip"><span class="concern">CLI</span><span class="package">clap</span></div>
-            </div>
+            <dl class="pairs">
+                <div><dt>UI</dt><dd>egui / eframe</dd></div>
+                <div><dt>Async runtime</dt><dd>Tokio</dd></div>
+                <div><dt>MySQL / MariaDB</dt><dd>mysql_async</dd></div>
+                <div><dt>PostgreSQL</dt><dd>tokio-postgres + rustls</dd></div>
+                <div><dt>SQL Server</dt><dd>tiberius + rustls</dd></div>
+                <div><dt>SQLite</dt><dd>rusqlite (bundled)</dd></div>
+                <div><dt>Oracle</dt><dd>ODPI-C</dd></div>
+                <div><dt>MongoDB</dt><dd>mongodb</dd></div>
+                <div><dt>Redis</dt><dd>redis-rs</dd></div>
+                <div><dt>SSH tunnels</dt><dd>russh</dd></div>
+                <div><dt>CLI</dt><dd>clap</dd></div>
+            </dl>
         </section>
 
-        <!-- ── Install / Build ───────────────────────────────────────── -->
-        <section id="install" class="section container">
+        <section id="install" class="section container install-section">
             <div class="section-heading">
-                <h2>Build from <span class="gradient-text">Source</span></h2>
-                <p>Needs a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener" style="color:var(--brand-primary)">rustup</a>, 1.85 or newer).</p>
+                <h2>Build from source</h2>
+                <p>Needs a stable Rust toolchain (<a href="https://rustup.rs" rel="noopener">rustup</a>, 1.85 or newer).</p>
             </div>
+            <h3>Clone and run</h3>
+            <pre>git clone https://github.com/senthilnasa/sqlvanta.git
+cd sqlvanta
+cargo run --release -p sqlvanta               <span class="comment"># desktop app</span>
+cargo run --release -p sqlvanta-cli -- --help</pre>
+            <h3>Tests</h3>
+            <pre>cargo test --workspace   <span class="comment"># integration tests skip without servers</span></pre>
+            <p>On Linux you also need the usual X11/Wayland and OpenGL runtime libraries; on Windows, the MSVC build tools. Prefer a container? See the <a href="download.html#docker">Docker instructions</a>.</p>
+            <div class="actions">
+                <a href="https://github.com/senthilnasa/sqlvanta" target="_blank" class="btn btn-secondary" rel="noopener">View on GitHub</a>
+                <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" class="btn btn-secondary" rel="noopener">Report an issue</a>
+            </div>
+        </section>
 
-            <div style="max-width:700px;margin:0 auto;display:flex;flex-direction:column;gap:1.5rem;">
-
-                <div>
-                    <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.08em;">Clone &amp; Run</p>
-                    <div class="install-block">
-                        <pre><span class="cmd">git</span> clone https://github.com/senthilnasa/sqlvanta.git
-<span class="cmd">cd</span> sqlvanta
-<span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta               <span class="comment"># desktop app</span>
-<span class="cmd">cargo</span> run <span class="flag">--release</span> -p sqlvanta-cli -- --help</pre>
-                    </div>
-                </div>
-
-                <div>
-                    <p style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.08em;">Tests</p>
-                    <div class="install-block">
-                        <pre><span class="cmd">cargo</span> test <span class="flag">--workspace</span>   <span class="comment"># integration tests skip without servers</span></pre>
-                    </div>
-                </div>
-
-                <p style="color:var(--text-secondary);font-size:0.9rem;text-align:center;">On Linux you also need the usual X11/Wayland and OpenGL runtime libraries; on Windows, the MSVC build tools. Prefer a container? See the <a href="download.html#docker" style="color:var(--brand-primary)">Docker instructions</a>.</p>
-
-                <div style="text-align:center;padding-top:1rem;display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;">
-                    <a href="https://github.com/senthilnasa/sqlvanta" target="_blank" class="btn btn-primary" rel="noopener">View on GitHub</a>
-                    <a href="contribute.html" class="btn btn-secondary">How to Contribute</a>
-                    <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" class="btn btn-outline" rel="noopener">Report an Issue</a>
+        <section id="contribute" class="section container">
+            <div class="cta">
+                <h2>Want to add a feature?</h2>
+                <p>SQLvanta is open source under the MIT license. Fork the repo, run <code>cargo fmt</code>, <code>clippy</code> and the tests, then open a pull request. Every contribution is welcome.</p>
+                <div class="actions">
+                    <a href="contribute.html" class="btn btn-primary">How to contribute</a>
+                    <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" class="btn btn-secondary" rel="noopener">Browse open issues</a>
                 </div>
             </div>
         </section>
 
-        <!-- ── Contribute CTA ────────────────────────────────────────── -->
-        <section class="section container text-center">
-            <div class="glass-card" style="max-width:640px;margin:0 auto;padding:3rem 2.5rem;">
-                <div style="font-size:2.5rem;margin-bottom:1rem;">🤝</div>
-                <h2 style="font-size:1.8rem;margin-bottom:0.75rem;">Want to Add a Feature?</h2>
-                <p style="color:var(--text-secondary);margin-bottom:2rem;line-height:1.7;">
-                    SQLvanta is fully open-source under the MIT license. Fork the repo, run <code>cargo fmt</code>, <code>clippy</code> and the tests, then open a pull request. Every contribution is welcome.
-                </p>
-                <div style="display:flex;gap:1rem;flex-wrap:wrap;justify-content:center;">
-                    <a href="contribute.html" class="btn btn-primary">How to Create a Pull Request</a>
-                    <a href="https://github.com/senthilnasa/sqlvanta/issues" target="_blank" class="btn btn-outline" rel="noopener">Browse Open Issues</a>
-                </div>
-            </div>
-        </section>
-
-        <!-- ── Alternatives ──────────────────────────────────────────── -->
         <section class="section container" id="alternatives" aria-labelledby="alt-heading">
             <div class="section-heading">
-                <h2 id="alt-heading">A Free Alternative to <span class="gradient-text">SQLyog, Navicat &amp; TablePlus</span></h2>
-                <p>SQLvanta is a free, open-source alternative to SQLyog, Navicat and TablePlus, with no telemetry and no account.</p>
+                <h2 id="alt-heading">A free alternative to SQLyog, Navicat and TablePlus</h2>
+                <p>No telemetry and no account, on Windows, macOS and Linux. It also has charts, sharing of connections in a team, company sign-in methods and an optional AI assistant that is off by default. See the <a href="docs.html#limitations">known limitations</a> for details.</p>
             </div>
-            <p style="font-size:0.9rem;color:var(--text-secondary);text-align:center;max-width:760px;margin:0 auto;line-height:1.8;">
-                It covers MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis on Windows, macOS and Linux.
-                It also has charts, sharing of connections in a team, company sign-in methods and an optional AI assistant that is off by default.
-                See the <a href="docs.html#limitations" style="color:var(--brand-primary)">known limitations</a> for details.
-            </p>
         </section>
 
-        <!-- ── Visible FAQ (feeds schema + on-page content) ──────────── -->
-        <section class="section container" id="faq" aria-labelledby="faq-heading">
+        <section class="section container last two-col" id="faq" aria-labelledby="faq-heading">
             <div class="section-heading">
-                <h2 id="faq-heading">Frequently Asked <span class="gradient-text">Questions</span></h2>
+                <h2 id="faq-heading">Frequently asked questions</h2>
             </div>
-            <div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:1rem;">
-
-                <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;" open>
-                    <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Is SQLvanta free? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
-                    </summary>
-                    <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        Yes. SQLvanta is free and open-source under the MIT license. There is no subscription, no account and no telemetry.
-                    </p>
+            <div class="faq">
+                <details open>
+                    <summary>Is SQLvanta free?</summary>
+                    <p>Yes. SQLvanta is free and open-source under the MIT license. There is no subscription, no account and no telemetry.</p>
                 </details>
-
-                <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
-                    <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Which databases does SQLvanta support? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
-                    </summary>
-                    <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey. Oracle needs the free Oracle Instant Client — see the <a href="docs.html#engines" style="color:var(--brand-primary)">engine support table</a>.
-                    </p>
+                <details>
+                    <summary>Which databases does SQLvanta support?</summary>
+                    <p>MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle 21c and 23ai, MongoDB and Redis / Valkey. Oracle needs the free Oracle Instant Client; see the <a href="docs.html#engines">engine support table</a>.</p>
                 </details>
-
-                <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
-                    <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Which platforms does SQLvanta run on? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
-                    </summary>
-                    <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        Windows x64, macOS (Apple silicon and Intel) and Linux x64, as a native desktop app. A command-line tool and Docker images are included too.
-                    </p>
+                <details>
+                    <summary>Which platforms does SQLvanta run on?</summary>
+                    <p>Windows x64, macOS (Apple silicon and Intel) and Linux x64, as a native desktop app. A command-line tool and Docker images are included too.</p>
                 </details>
-
-                <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
-                    <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        How are saved passwords protected? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
-                    </summary>
-                    <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, and the vault auto-locks after inactivity. Errors and logs never contain passwords.
-                    </p>
+                <details>
+                    <summary>How are saved passwords protected?</summary>
+                    <p>Saved passwords are encrypted in a local vault (Argon2id + XChaCha20-Poly1305) behind a master password, and the vault auto-locks after inactivity. Errors and logs never contain passwords.</p>
                 </details>
-
-                <details class="glass-card" style="padding:1.25rem 1.5rem;cursor:pointer;">
-                    <summary style="font-weight:600;font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center;">
-                        Is it the same app as the earlier version? <span style="color:var(--brand-primary);font-size:1.2rem;">&#x25BE;</span>
-                    </summary>
-                    <p style="margin-top:0.75rem;color:var(--text-secondary);line-height:1.7;">
-                        No. Version 2 is a full rewrite in Rust. The earlier client is only available in the git history.
-                    </p>
+                <details>
+                    <summary>Is it the same app as the earlier version?</summary>
+                    <p>No. Version 2 is a full rewrite in Rust. The earlier client is only available in the git history.</p>
                 </details>
-
             </div>
         </section>
 
     </main>
 
     <!-- ── Footer ─────────────────────────────────────────────────────── -->
-    <footer class="footer">
-        <div class="container footer-content">
-            <div class="footer-logo">
-                <img src="assets/logo.png" alt="SQLvanta — Free Open-Source Database Client" width="120" height="30" loading="lazy">
-                <p>&copy; 2026 SQLvanta Contributors. MIT License.</p>
-                <p><a href="code-signing.html#privacy" style="color:inherit;">Privacy</a></p>
-            </div>
-            <div class="footer-credits">
-                <p>Built with Rust &amp; ❤️</p>
-                <div class="special-thanks">
-                    <p>Special thanks to <span class="highlight-credit">GitHub</span> for helping build this app!</p>
-                </div>
-            </div>
-        </div>
-    </footer>
+    <footer class="site-footer">
+    <div class="container">
+      <p>© 2026 SQLvanta by <a href="https://senthilnasa.me">Senthilnasa</a>, MIT license. Special thanks to GitHub for helping build this app</p>
+      <nav aria-label="Footer"><a href="https://github.com/senthilnasa/sqlvanta">GitHub</a><a href="code-signing.html#privacy">Privacy</a><a href="sitemap.xml">Sitemap</a></nav>
+    </div>
+  </footer>
 
     <script>
         // Smooth scroll for in-page anchor links
@@ -786,7 +429,7 @@
                 const target = document.querySelector(this.getAttribute('href'));
                 if (!target) return;
                 e.preventDefault();
-                target.scrollIntoView({ behavior: 'smooth' });
+                target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
             });
         });
     </script>
