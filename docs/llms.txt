@@ -77,7 +77,8 @@
 
 Base URL: https://github.com/senthilnasa/sqlvanta/releases/latest/download/
 
-- Windows x64: sqlvanta-windows-x64-setup.exe (installer) or sqlvanta-windows-x64.zip
+- Windows x64 (recommended): Microsoft Store, https://apps.microsoft.com/detail/9N1Q00257CWZ
+- Windows x64 without the Store: sqlvanta-windows-x64-setup.exe (installer) or sqlvanta-windows-x64.zip
 - macOS Apple silicon: sqlvanta-macos-arm64.dmg or sqlvanta-macos-arm64.tar.gz
 - macOS Intel: sqlvanta-macos-x64.dmg or sqlvanta-macos-x64.tar.gz
 - macOS with Homebrew: `brew install --cask senthilnasa/tap/sqlvanta`

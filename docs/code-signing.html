@@ -176,7 +176,7 @@
 
     <section class="policy">
       <h2>Signing</h2>
-      <p><strong>macOS:</strong> from version 2.5.0 releases are signed with an Apple Developer ID certificate and notarized by Apple. Its keys are used only in the packaging step on GitHub, never where other code is built. <strong>Windows:</strong> the installer is not signed yet, so Windows shows "Unknown publisher" when you start it.</p>
+      <p><strong>macOS:</strong> from version 2.5.0 releases are signed with an Apple Developer ID certificate and notarized by Apple. Its keys are used only in the packaging step on GitHub, never where other code is built. <strong>Windows:</strong> the <a href="https://apps.microsoft.com/detail/9N1Q00257CWZ" target="_blank" rel="noopener">Microsoft Store</a> version is signed by Microsoft. The installer is not signed yet, so Windows shows "Unknown publisher" when you start it.</p>
       <p>To check a download, compare its SHA-256 checksum with the one shown next to the file on <a href="https://github.com/senthilnasa/sqlvanta/releases" target="_blank" rel="noopener">GitHub Releases</a>.</p>
 
       <h2>How a release is made</h2>
@@ -214,7 +214,7 @@
         <li><strong>Session:</strong> your open tabs with their text and the conversations with the AI assistant, which may contain data, so they are there again at the next start. Turn it off with "Restore session on startup" in Preferences.</li>
         <li><strong>Other files:</strong> snippets, scheduled jobs, recently used file names and a log for finding faults. The log names servers and users, never passwords.</li>
       </ul>
-      <p>Apart from the passwords and keys, these files are not encrypted. They stay in your user account's app-data folder until you delete them; uninstalling does not remove them. "Open log folder" in an error message shows where they are. Files you export or back up are kept where you save them.</p>
+      <p>Apart from the passwords and keys, these files are not encrypted. They stay in your user account's app-data folder until you delete them; uninstalling does not remove them, except with the Microsoft Store version, where Windows removes them with the app. "Open log folder" in an error message shows where they are. Files you export or back up are kept where you save them.</p>
 
       <h3>Other services and this website</h3>
       <p>Your databases, the AI service and the AI apps you choose handle what they receive under their own policies. Ask them if you want data deleted there.</p>

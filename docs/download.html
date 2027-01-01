@@ -154,11 +154,11 @@
         <span class="os-icon">🪟</span>
         <h2>Windows</h2>
         <p class="req">Windows x64</p>
-        <a class="btn btn-win" id="btn-win" href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64-setup.exe" rel="noopener">
-          ⬇ Download installer
+        <a class="btn btn-win" id="btn-win" href="https://apps.microsoft.com/detail/9N1Q00257CWZ" rel="noopener" target="_blank">
+          Microsoft Store
         </a>
-        <p class="asset-name" style="display:block;">sqlvanta-windows-x64-setup.exe</p>
-        <p class="asset-name" style="display:block;">Also: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip" rel="noopener" style="color:var(--brand-primary)">.zip</a></p>
+        <p class="asset-name" style="display:block;"><strong>Recommended:</strong> no warning, updates by itself</p>
+        <p class="asset-name" style="display:block;">Or download: <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64-setup.exe" rel="noopener" style="color:var(--brand-primary)">installer (.exe)</a> · <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip" rel="noopener" style="color:var(--brand-primary)">.zip</a></p>
       </div>
       <div class="dl-card" id="card-mac-arm">
         <span class="os-icon">🍎</span>
@@ -207,7 +207,7 @@
       All releases are published on <a href="https://github.com/senthilnasa/sqlvanta/releases" rel="noopener" target="_blank">GitHub Releases</a>.
     </p>
     <p class="dl-note" style="margin-top:-2rem;">
-      <strong>Mac:</strong> from version 2.5.0 the app is signed and notarized by Apple. For older versions, <a href="#mac-warning">follow these steps</a>. <strong>Windows:</strong> the installer has no code signing certificate yet (<a href="code-signing.html">details</a>), so Windows SmartScreen will ask for confirmation on first launch.
+      <strong>Mac:</strong> from version 2.5.0 the app is signed and notarized by Apple. For older versions, <a href="#mac-warning">follow these steps</a>. <strong>Windows:</strong> the Microsoft Store version is checked and signed by Microsoft. New versions can reach the Store a little later than this page. The installer is not signed yet (<a href="code-signing.html">details</a>), so Windows SmartScreen asks for confirmation on first launch.
     </p>
 
     <script>
@@ -261,10 +261,12 @@
     <!-- Install instructions -->
     <section class="install-section" id="install">
       <h2>📋 Installation</h2>
-      <p style="color:var(--text-secondary);font-size:0.9rem;">Each installer contains <code>sqlvanta</code> (desktop app) and <code>sqlvanta-cli</code>. Uninstalling keeps your saved connections and settings. The archives need no installation: extract one anywhere and run <code>sqlvanta</code>.</p>
+      <p style="color:var(--text-secondary);font-size:0.9rem;">Each installer contains <code>sqlvanta</code> (desktop app) and <code>sqlvanta-cli</code>. Uninstalling keeps your saved connections and settings, except with the Microsoft Store version: Windows removes them with the app. The archives need no installation: extract one anywhere and run <code>sqlvanta</code>.</p>
       <p style="color:var(--text-secondary);font-size:0.9rem;">After 2.0.0, SQLvanta tells you when a newer version is out and links the right download. It asks GitHub at start and once a day, and sends nothing about you. Turn it off under Tools &gt; Preferences &gt; Others.</p>
 
       <h3>🪟 Windows</h3>
+      <p style="color:var(--text-secondary);font-size:0.9rem;"><strong>Microsoft Store (recommended):</strong> open <a href="https://apps.microsoft.com/detail/9N1Q00257CWZ" target="_blank" rel="noopener" style="color:var(--brand-primary)">SQLvanta in the Microsoft Store</a> and choose Get or Install. Windows keeps it up to date.</p>
+      <p style="color:var(--text-secondary);font-size:0.9rem;"><strong>Installer:</strong> if you can't or don't want to use the Store.</p>
       <pre>1. Download and run sqlvanta-windows-x64-setup.exe
 2. SmartScreen asks for confirmation, because the installer is unsigned: More info, Run anyway
 3. Start SQLvanta from the Start menu (no administrator rights needed)</pre>
