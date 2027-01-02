@@ -27,3 +27,6 @@
 
 # Claude Code local state and worktrees
 .claude/
+
+# SpannerCG: built on each computer with `spannercg index`
+.spannercg/
