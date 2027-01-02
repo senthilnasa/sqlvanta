@@ -267,7 +267,7 @@ impl SqlVantaApp {
             ui.menu_button(tr("Help"), |ui| {
                 add(ui, true, None, tr("Help for this screen"), Do::Help);
                 add(ui, true, None, tr("Keyboard shortcuts"), Do::Shortcuts);
-                add(ui, true, None, tr("Documentation"), Do::Website("https://sqlvanta.senthilnasa.me"));
+                add(ui, true, None, tr("Documentation"), Do::Website("https://sqlvanta.com"));
                 ui.separator();
                 add(ui, true, None, tr("Check for updates…"), Do::CheckUpdates);
                 add(ui, true, None, tr("Open log folder"), Do::OpenLog);

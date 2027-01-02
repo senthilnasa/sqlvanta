@@ -14,7 +14,7 @@ use crate::icons::Icon;
 use crate::runtime::{self, Task};
 use crate::theme;
 
-pub const DOCS: &str = "https://sqlvanta.senthilnasa.me/docs.html";
+pub const DOCS: &str = "https://sqlvanta.com/docs.html";
 
 /// The documentation page for the screen in front: the connection dialog, or
 /// the current tab by its icon.

@@ -3,56 +3,56 @@
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/</loc>
+    <loc>https://sqlvanta.com/</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/features.html</loc>
+    <loc>https://sqlvanta.com/features.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/download.html</loc>
+    <loc>https://sqlvanta.com/download.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/docs.html</loc>
+    <loc>https://sqlvanta.com/docs.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/mcp.html</loc>
+    <loc>https://sqlvanta.com/mcp.html</loc>
     <lastmod>2027-01-02</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/contribute.html</loc>
+    <loc>https://sqlvanta.com/contribute.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/code-signing.html</loc>
+    <loc>https://sqlvanta.com/code-signing.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.4</priority>
   </url>
 
   <url>
-    <loc>https://sqlvanta.senthilnasa.me/sqlyog-alternative.html</loc>
+    <loc>https://sqlvanta.com/sqlyog-alternative.html</loc>
     <lastmod>2027-01-02</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
