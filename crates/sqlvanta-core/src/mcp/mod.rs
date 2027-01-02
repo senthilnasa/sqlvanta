@@ -5,6 +5,7 @@
 
 pub mod access;
 pub mod activity;
+pub mod connect;
 pub mod guard;
 mod nosql;
 mod run;

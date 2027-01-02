@@ -4,9 +4,11 @@
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use clap::Subcommand;
 use sqlvanta_core::config;
+use sqlvanta_core::mcp::access::Rights;
+use sqlvanta_core::mcp::connect::{App, Places, Server};
 use sqlvanta_core::mcp::{access, activity, server};
 use tokio::sync::mpsc;
 
@@ -18,26 +20,44 @@ pub enum McpCommand {
     /// Let AI apps use a connection: read only, unless --write.
     Allow {
         connection: String,
-        /// Also let them change data and schema.
+        /// Also let them change everything: edit, delete, create and drop.
         #[arg(long)]
         write: bool,
+        /// Also let them do some of it, for example --can edit,create.
+        #[arg(long, value_name = "WHAT", conflicts_with = "write", value_parser = Rights::parse)]
+        can: Option<Rights>,
     },
     /// Take a connection away from AI apps.
     Deny { connection: String },
     /// List the connections and what AI apps may do with them.
     List,
+    /// Add SQLvanta to an AI app on this computer. No API key is needed.
+    Connect {
+        /// claude-desktop, claude-code, chatgpt (also Codex), cursor or vscode.
+        #[arg(value_parser = app)]
+        app: App,
+    },
+    /// Take SQLvanta away from an AI app.
+    Disconnect {
+        #[arg(value_parser = app)]
+        app: App,
+    },
     /// Print what to add to the configuration of AI apps.
     Config,
+}
+
+fn app(name: &str) -> Result<App, String> {
+    App::from_name(name).ok_or_else(|| "use claude-desktop, claude-code, chatgpt, cursor or vscode".into())
 }
 
 pub async fn run(command: Option<McpCommand>) -> Result<()> {
     let dir = config::data_dir()?;
     match command {
         None => serve(&dir).await?,
-        Some(McpCommand::Allow { connection, write }) => {
-            let p = access::allow(&dir, &connection, write)?;
-            let what = if write { "read and change" } else { "read" };
-            println!("AI apps may now {what} '{}' ({}).", p.name, p.engine.label());
+        Some(McpCommand::Allow { connection, write, can }) => {
+            let rights = if write { Rights::ALL } else { can.unwrap_or_default() };
+            let p = access::allow(&dir, &connection, rights)?;
+            println!("AI apps now have this access to '{}' ({}): {}.", p.name, p.engine.label(), rights.describe());
             println!("What the database user may do, they may do: a user with few rights is the safest.");
         }
         Some(McpCommand::Deny { connection }) => {
@@ -47,20 +67,28 @@ pub async fn run(command: Option<McpCommand>) -> Result<()> {
         Some(McpCommand::List) => {
             let allowed = access::allowed(&dir)?;
             for c in access::candidates(&dir)? {
-                let level = match allowed.iter().find(|a| a.0.profile.id == c.profile.id) {
-                    None => "off",
-                    Some((_, true)) => "read and write",
-                    Some(_) => "read only",
-                };
+                let level = allowed.iter().find(|a| a.0.profile.id == c.profile.id).map_or("off".into(), |a| a.1.describe());
                 let origin = if c.origin.is_empty() { String::new() } else { format!(" ({})", c.origin) };
                 println!("{:<24} {:<10} {level}{origin}", c.profile.name, c.profile.engine.label());
             }
             println!("Activity log: {}", activity::path(&dir).display());
         }
+        Some(McpCommand::Connect { app }) => {
+            let places = Places::current().ok_or_else(|| anyhow!("there is no home folder"))?;
+            app.connect(&places, &Server::current())?;
+            println!("{} is connected. Close it completely and start it again.", app.label());
+            if access::allowed(&dir)?.is_empty() {
+                println!("It cannot use any connection yet: sqlvanta-cli mcp allow \"name of a connection\"");
+            }
+        }
+        Some(McpCommand::Disconnect { app }) => {
+            let places = Places::current().ok_or_else(|| anyhow!("there is no home folder"))?;
+            app.disconnect(&places)?;
+            println!("{} is disconnected. It notices this after a restart.", app.label());
+        }
         Some(McpCommand::Config) => {
-            let cli = std::env::current_exe().map(|e| access::cli_path(&e)).unwrap_or_else(|_| "sqlvanta-cli".into());
-            let variable = std::env::var(config::ENV_DATA_DIR).ok().filter(|v| !v.trim().is_empty());
-            for (app, text) in access::client_configs(&cli, variable.as_deref()) {
+            let Server { cli, data_dir } = Server::current();
+            for (app, text) in access::client_configs(&cli, data_dir.as_deref()) {
                 println!("# {app}\n{text}\n");
             }
         }

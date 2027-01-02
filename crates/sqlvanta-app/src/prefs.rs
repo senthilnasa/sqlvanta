@@ -25,6 +25,8 @@ const TABS: [&str; 8] = [
 ];
 /// Index of the assistant's page.
 pub const ASSISTANT_TAB: usize = 5;
+/// Index of the page for AI apps.
+const AI_APPS_TAB: usize = 7;
 
 #[derive(Default)]
 pub struct Preferences {
@@ -107,6 +109,13 @@ impl Security {
 }
 
 impl Preferences {
+    /// Open the page that connects AI apps.
+    pub fn show_ai_apps(&mut self) {
+        self.ai_apps.refresh();
+        self.tab = AI_APPS_TAB;
+        self.open = true;
+    }
+
     /// Draw the dialog; true when a setting changed.
     pub fn ui(&mut self, ctx: &egui::Context, s: &mut Settings, data_dir: &Path, vault: Option<&mut Vault>) -> bool {
         if !self.open {
@@ -136,9 +145,12 @@ impl Preferences {
                 3 => editor(ui, s),
                 ASSISTANT_TAB => self.assistant.ui(ui, &mut s.assistant, vault),
                 6 => self.security.ui(ui, s, data_dir, vault),
-                7 => self.ai_apps.ui(ui, data_dir),
+                AI_APPS_TAB => self.ai_apps.ui(ui, data_dir, vault),
                 _ => others(ui, s),
             });
+            if std::mem::take(&mut self.assistant.to_ai_apps) {
+                self.tab = AI_APPS_TAB;
+            }
             ui.separator();
             ui.label(RichText::new(tr!("Data folder: {path}", path = data_dir.display())).small().color(theme::muted(ui)));
         });

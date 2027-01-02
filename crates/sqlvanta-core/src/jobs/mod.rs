@@ -644,6 +644,43 @@ pub fn check_password_env(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Copy the passwords of `profile` from the open vault to the credential
+/// store, so that it can be used unattended. False when the vault has none.
+pub fn store_secrets(data_dir: &Path, profile: &ConnectionProfile, vault: &Vault) -> Result<bool> {
+    let id = profile.id.to_string();
+    let theirs = team_secrets(data_dir, profile.id, vault);
+    let find =
+        |key: &str| -> Result<Option<Zeroizing<String>>> { Ok(vault.get(key)?.or_else(|| theirs.get(key.strip_prefix(&id)?).cloned())) };
+    let password = find(&id)?;
+    if let Some(p) = &password {
+        secret::set(&secret_key(profile), p)?;
+    }
+    if profile.tunnelled() {
+        if let Some(s) = find(&format!("{id}{}", profile.tunnel_suffix()))? {
+            secret::set(&profile.tunnel_store_key(), &s)?;
+        }
+        for j in &profile.ssh.jumps {
+            let key = format!("{id}:ssh:{}", j.id);
+            if let Some(s) = find(&key)? {
+                secret::set(&format!("ssh:{key}"), &s)?;
+            }
+        }
+    }
+    Ok(password.is_some())
+}
+
+/// Remove what [`store_secrets`] saved.
+pub fn forget_secrets(profile: &ConnectionProfile) -> Result<()> {
+    secret::delete(&secret_key(profile))?;
+    if profile.tunnelled() {
+        secret::delete(&profile.tunnel_store_key())?;
+        for j in &profile.ssh.jumps {
+            secret::delete(&format!("ssh:{}:ssh:{}", profile.id, j.id))?;
+        }
+    }
+    Ok(())
+}
+
 /// Everything needed to connect without asking: the password comes from the
 /// endpoint's environment variable, the operating system's credential store,
 /// the connection's environment definition, `SQLVANTA_PASSWORD`, or the vault

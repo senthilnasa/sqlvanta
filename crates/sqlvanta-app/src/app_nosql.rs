@@ -245,6 +245,7 @@ impl SqlVantaApp {
                 ui.separator();
                 add(ui, true, None, tr("Export connection details…"), Do::ExportConnections);
                 add(ui, true, None, tr("Import connection details…"), Do::ImportConnections);
+                add(ui, true, None, tr("Connect an AI app…"), Do::AiApps);
                 add(ui, true, None, tr("Preferences…"), Do::Settings);
             });
             ui.menu_button(tr("Window"), |ui| {
