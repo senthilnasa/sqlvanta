@@ -94,6 +94,13 @@ pub struct Places {
 
 impl Places {
     pub fn current() -> Option<Self> {
+        // Tests of the app must not reach the real settings of other apps.
+        #[cfg(debug_assertions)]
+        if let Some(home) = std::env::var_os("SQLVANTA_DEV_HOME").map(PathBuf::from) {
+            let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+            let (settings, claude_home) = (home.join("settings"), Some(home.clone()));
+            return Some(Self { settings, claude_home, path, home, ..Self::default() });
+        }
         let dirs = directories::BaseDirs::new()?;
         let home = dirs.home_dir().to_path_buf();
         let var = |name| std::env::var_os(name).filter(|v: &OsString| !v.is_empty()).map(PathBuf::from);

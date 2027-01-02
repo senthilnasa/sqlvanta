@@ -748,6 +748,26 @@ mod tests {
         assert!(list(dir.path()).unwrap().0.is_empty());
     }
 
+    /// Only where a test can count on a credential store.
+    #[cfg(windows)]
+    #[test]
+    fn passwords_of_the_vault_are_stored_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = ConnectionProfile { id: uuid::Uuid::new_v4(), ..Default::default() };
+        p.ssh.enabled = true;
+        let mut vault = Vault::create(dir.path(), "a master password", crate::vault::Cost::default()).unwrap();
+        assert!(!store_secrets(dir.path(), &p, &vault).unwrap());
+        vault.set(&p.id.to_string(), "one").unwrap();
+        vault.set(&format!("{}:ssh", p.id), "two").unwrap();
+        assert!(store_secrets(dir.path(), &p, &vault).unwrap());
+        let stored = || [secret_key(&p), p.tunnel_store_key()].map(|k| secret::get(&k).unwrap().map(|s| s.to_string()));
+        let found = stored();
+        forget_secrets(&p).unwrap();
+        assert_eq!(found, [Some("one".to_string()), Some("two".to_string())]);
+        assert_eq!(stored(), [None, None]);
+        assert!(vault.contains(&p.id.to_string()));
+    }
+
     #[test]
     fn a_job_file_holds_no_password() {
         let dir = tempfile::tempdir().unwrap();

@@ -255,11 +255,14 @@ connection is refused unless you pass `--accept-new-host-key`.
 
 `sqlvanta-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over standard input and output,
 so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you
-allow it, in **Preferences > AI apps** or on the command line:
+allow it, under **Tools > Connect an AI app** or on the command line. The same page connects Claude Desktop, Claude Code,
+ChatGPT with Codex, Cursor and VS Code with one click, and so does `sqlvanta-cli mcp connect claude-desktop` (or
+`claude-code`, `chatgpt`, `cursor`, `vscode`). No API key is needed.
 
 ```bash
 sqlvanta-cli mcp allow "Production"            # read only
-sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp allow "Scratch" --can edit    # also edit, delete, create or drop, separated by commas
+sqlvanta-cli mcp allow "Scratch" --write       # all changes
 sqlvanta-cli mcp deny "Scratch"                # stops working at once
 sqlvanta-cli mcp list
 sqlvanta-cli job set-password "Production"     # the server never asks for a password
@@ -284,7 +287,7 @@ codex mcp add sqlvanta -- sqlvanta-cli mcp
 Claude Code:
 
 ```bash
-claude mcp add sqlvanta -- sqlvanta-cli mcp
+claude mcp add --scope user sqlvanta -- sqlvanta-cli mcp
 ```
 
 Claude Desktop (`claude_desktop_config.json`) and Cursor (`mcp.json`); use the full path of `sqlvanta-cli` if the app
@@ -314,8 +317,9 @@ explain them, and (only for connections with write access) change data or schema
   so everything runs in a transaction that is rolled back; that does not undo what leaves the transaction, such as
   sequence values or what a linked server does. A function with side effects outside the database can get past any of
   this. The strongest protection is a database user that may only read.
-- A connection marked read-only in SQLvanta is never writable. Write access is as wide as the database user's rights,
-  except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.
+- A connection marked read-only in SQLvanta is never writable. Changes need the permission for their kind: edit, delete,
+  create or drop. Triggers, functions and cascading keys can change more than the statement says. Otherwise access is as
+  wide as the database user's rights, except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.
 - Passwords come from the credential store (`job set-password`), the vault through `SQLVANTA_MASTER_PASSWORD`, or the
   environment. Passwords, host names and connection strings are not put into results or errors, except where they are
   data in your tables. SSH servers with unknown keys are refused.
