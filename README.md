@@ -23,6 +23,16 @@
 
 ![SQLvanta in 20 seconds: write a query with autocomplete, run it, chart the result, edit a row, open the ER diagram](docs/assets/demo.gif)
 
+## Quick start
+
+1. **Install it.** Windows: [Microsoft Store](https://apps.microsoft.com/detail/9N1Q00257CWZ). macOS: `brew install --cask senthilnasa/tap/sqlvanta`.
+   Linux and everything else: [Install](#install).
+2. **Connect.** Start SQLvanta, choose your database type, fill in the host, user and password, and press **Test connection**, then
+   **Connect**. For SQLite, just choose the file.
+3. **Run a query.** Click a database on the left, type `SELECT`, pick a table from the suggestions and press **F9**.
+
+Something unclear? [Tell us where you got stuck](https://github.com/senthilnasa/sqlvanta/discussions), it helps the next person.
+
 ## What it is
 
 SQLvanta is a free, open-source alternative to SQLyog, Navicat and TablePlus. Version 2 is a full rewrite
@@ -37,6 +47,20 @@ starts in well under a second.
 | ![Dashboard](docs/assets/screenshots/dashboard.png) | ![Connections](docs/assets/screenshots/connections.png) |
 
 ## Features
+
+- **Eight databases in one app:** MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, with TLS, SSH and HTTP tunnels.
+- **SQL editor** with autocomplete, formatting, history, query plans, and a question before a dangerous statement runs.
+- **Data grid** with editing, filters, charts, and import and export (CSV, Excel, JSON, SQL and more).
+- **ER diagram, query builder and table designer.**
+- **Backups, scheduled jobs, and schema and data synchronization** between servers.
+- **Users, process list and a live dashboard.**
+- **AI, if you want it:** an assistant that works with your ChatGPT plan, and [one-click connection](#ai-apps-mcp) for Claude, ChatGPT,
+  Cursor and VS Code, read only unless you allow more.
+- **Passwords in an encrypted vault.** No telemetry.
+- **Seven languages**, and a light and a dark theme.
+
+<details>
+<summary><b>All features in detail</b></summary>
 
 **Connections**
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once, and the same server more than once, each time in a tab of its own. Oracle needs the free [Oracle Instant Client](#oracle).
@@ -127,6 +151,8 @@ starts in well under a second.
   native speakers yet; [corrections are welcome](CONTRIBUTING.md#translating).
 - Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, tunnel and read-only state.
 - A popup when a newer version is out, with the right download for your system. It asks GitHub for the latest release at start and once a day, and sends nothing about you; turn it off in the popup or in Tools > Preferences > Others.
+
+</details>
 
 ## Install
 
@@ -255,11 +281,14 @@ connection is refused unless you pass `--accept-new-host-key`.
 
 `sqlvanta-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over standard input and output,
 so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you
-allow it, in **Preferences > AI apps** or on the command line:
+allow it, under **Tools > Connect an AI app** or on the command line. The same page connects Claude Desktop, Claude Code,
+ChatGPT with Codex, Cursor and VS Code with one click, and so does `sqlvanta-cli mcp connect claude-desktop` (or
+`claude-code`, `chatgpt`, `cursor`, `vscode`). No API key is needed.
 
 ```bash
 sqlvanta-cli mcp allow "Production"            # read only
-sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp allow "Scratch" --can edit    # also edit, delete, create or drop, separated by commas
+sqlvanta-cli mcp allow "Scratch" --write       # all changes
 sqlvanta-cli mcp deny "Scratch"                # stops working at once
 sqlvanta-cli mcp list
 sqlvanta-cli job set-password "Production"     # the server never asks for a password
@@ -284,7 +313,7 @@ codex mcp add sqlvanta -- sqlvanta-cli mcp
 Claude Code:
 
 ```bash
-claude mcp add sqlvanta -- sqlvanta-cli mcp
+claude mcp add --scope user sqlvanta -- sqlvanta-cli mcp
 ```
 
 Claude Desktop (`claude_desktop_config.json`) and Cursor (`mcp.json`); use the full path of `sqlvanta-cli` if the app
@@ -314,8 +343,9 @@ explain them, and (only for connections with write access) change data or schema
   so everything runs in a transaction that is rolled back; that does not undo what leaves the transaction, such as
   sequence values or what a linked server does. A function with side effects outside the database can get past any of
   this. The strongest protection is a database user that may only read.
-- A connection marked read-only in SQLvanta is never writable. Write access is as wide as the database user's rights,
-  except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.
+- A connection marked read-only in SQLvanta is never writable. Changes need the permission for their kind: edit, delete,
+  create or drop. Triggers, functions and cascading keys can change more than the statement says. Otherwise access is as
+  wide as the database user's rights, except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.
 - Passwords come from the credential store (`job set-password`), the vault through `SQLVANTA_MASTER_PASSWORD`, or the
   environment. Passwords, host names and connection strings are not put into results or errors, except where they are
   data in your tables. SSH servers with unknown keys are refused.
@@ -497,7 +527,8 @@ Mac releases are signed and notarized by Apple from version 2.5.0. The Windows i
 - Only files that the public [Build & Release](https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml) workflow
   builds from this repository are published.
 - Privacy: SQLvanta connects only to the servers you set up. The exception is the update check, which asks GitHub for the latest
-  release and can be turned off. The AI assistant is off by default and sends data only to the service you choose, when you ask.
+  release and can be turned off. The AI assistant is off by default and sends data only to the service you choose, when you ask. AI apps
+  that you connect see only the connections you turn on.
 
 ## License
 

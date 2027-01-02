@@ -322,6 +322,17 @@ fn sqlite_end_to_end() {
     assert_eq!(s.query("shop", "select count(*) from people").unwrap()["rows"][0][0], 3);
     assert!(!outside.exists());
 
+    // Some changes only.
+    home.cli(&["mcp", "allow", "shop", "--can", "edit"]);
+    assert_eq!(s.call("list_connections", json!({})).unwrap()["connections"][0]["access"], "read, edit");
+    let execute = |sql: &str| json!({ "connection": "shop", "sql": sql });
+    s.call("execute", execute("update people set name = name")).unwrap();
+    for (sql, missing) in [("delete from people", "delete"), ("create table x (a)", "create"), ("drop table people", "drop")] {
+        let e = s.call("execute", execute(sql)).unwrap_err();
+        assert!(e.contains(&format!("permission to {missing},")), "{sql}: {e}");
+    }
+    assert!(!home.command(&["mcp", "allow", "shop", "--can", "everything"]).output().unwrap().status.success());
+
     // Write access, which only the person can give.
     home.cli(&["mcp", "allow", "shop", "--write"]);
     let tools = s.tools();

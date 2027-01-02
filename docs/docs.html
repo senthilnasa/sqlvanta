@@ -347,14 +347,15 @@ sqlvanta-cli job forget-password "Production"</pre>
       <!-- AI apps -->
       <section id="mcp">
         <h2>AI apps (MCP)</h2>
-        <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, in <strong>Preferences &gt; AI apps</strong> or on the command line:</p>
+        <p><code>sqlvanta-cli mcp</code> is a Model Context Protocol server over standard input and output, so that ChatGPT (desktop app), Codex, Claude, Cursor, VS Code and other apps can use your databases. Nothing is exposed until you allow it, under <strong>Tools &gt; Connect an AI app</strong> or on the command line. The <a href="mcp.html">step-by-step guide</a> shows the setup with pictures.</p>
         <pre>sqlvanta-cli mcp allow "Production"            # read only
-sqlvanta-cli mcp allow "Scratch" --write       # read and write
+sqlvanta-cli mcp allow "Scratch" --can edit    # also edit, delete, create or drop, separated by commas
+sqlvanta-cli mcp allow "Scratch" --write       # all changes
 sqlvanta-cli mcp deny "Scratch"                # stops working at once
 sqlvanta-cli mcp list
 sqlvanta-cli job set-password "Production"     # the server never asks for a password</pre>
         <h3>Setting up an app</h3>
-        <p><code>sqlvanta-cli mcp config</code> and the preferences page give the text with the right path.</p>
+        <p>The page connects Claude Desktop, Claude Code, ChatGPT with Codex, Cursor and VS Code with one click; <code>sqlvanta-cli mcp connect claude-desktop</code> (or <code>claude-code</code>, <code>chatgpt</code>, <code>cursor</code>, <code>vscode</code>) does the same. For other apps, <code>sqlvanta-cli mcp config</code> and the page give the text with the right path.</p>
         <p>The ChatGPT desktop app, the Codex CLI and its IDE extension share <code>~/.codex/config.toml</code>. Add this and restart the app, or enter the command in ChatGPT under <strong>Settings &gt; MCP servers &gt; Add server</strong> (STDIO). ChatGPT in the browser cannot reach programs on your computer.</p>
         <pre>[mcp_servers.sqlvanta]
 command = "sqlvanta-cli"
@@ -362,7 +363,7 @@ args = ["mcp"]</pre>
         <p>Codex CLI, instead of editing the file:</p>
         <pre>codex mcp add sqlvanta -- sqlvanta-cli mcp</pre>
         <p>Claude Code:</p>
-        <pre>claude mcp add sqlvanta -- sqlvanta-cli mcp</pre>
+        <pre>claude mcp add --scope user sqlvanta -- sqlvanta-cli mcp</pre>
         <p>Claude Desktop (<code>claude_desktop_config.json</code>) and Cursor (<code>mcp.json</code>):</p>
         <pre>{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
         <p>VS Code (<code>.vscode/mcp.json</code>):</p>
@@ -373,7 +374,7 @@ args = ["mcp"]</pre>
           <li>What a tool returns goes to the AI app and its model. Allow only connections whose data may go there.</li>
           <li>Text stored in a database can try to instruct the model. Results are marked as data, but keep your app's confirmation of tool calls on, above all for <code>execute</code>.</li>
           <li>Queries are one checked statement, run in a read-only transaction on the server (MySQL, MariaDB, PostgreSQL, Oracle) that is rolled back; SQLite files are opened read only. SQL Server has no read-only transaction, so everything is rolled back, which does not undo what leaves the transaction. A database user that may only read is the strongest protection.</li>
-          <li>A connection marked read-only is never writable. Write access is as wide as the database user's rights, except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.</li>
+          <li>A connection marked read-only is never writable. Changes need the permission for their kind: edit, delete, create or drop. Triggers, functions and cascading keys can change more than the statement says. Otherwise access is as wide as the database user's rights, except that users, rights, server settings, functions, procedures, triggers (but SQLite's) and events are left to you.</li>
           <li>Passwords, host names and connection strings are not put into results or errors, except where they are data in your tables. SSH servers with unknown keys are refused.</li>
           <li>An AI app that can also run commands or edit files on your computer could change the list of allowed connections (<code>mcp.json</code> in the data folder), as you could.</li>
           <li>What was run is kept in <code>mcp-activity.jsonl</code> in the data folder, without passwords. No network port is opened.</li>

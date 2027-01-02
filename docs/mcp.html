@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connect Claude, ChatGPT and other AI apps to your database — SQLvanta MCP server</title>
+  <meta name="description" content="Use Claude, ChatGPT, Codex, Cursor or VS Code with MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis. SQLvanta has a built-in local MCP server: one click to connect, no API key, read only unless you allow more.">
+  <meta name="keywords" content="SQLvanta MCP server, database MCP server, Claude database, ChatGPT database, Codex MCP, Cursor MCP database, VS Code MCP SQL, MySQL MCP, PostgreSQL MCP, SQL Server MCP, read-only MCP">
+  <meta name="author" content="Senthilnasa">
+  <link rel="canonical" href="https://sqlvanta.senthilnasa.me/mcp.html">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://sqlvanta.senthilnasa.me/mcp.html">
+  <meta property="og:title" content="Connect AI apps to your database with SQLvanta">
+  <meta property="og:description" content="A local MCP server for Claude, ChatGPT, Codex, Cursor and VS Code. No API key, read only unless you allow more.">
+  <meta property="og:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Connect AI apps to your database with SQLvanta">
+  <meta name="twitter:description" content="A local MCP server for Claude, ChatGPT, Codex, Cursor and VS Code. No API key, read only unless you allow more.">
+  <meta name="twitter:image" content="https://sqlvanta.senthilnasa.me/icon/android-chrome-512x512.png">
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "HowTo",
+    "name": "How to connect an AI app to your database with SQLvanta",
+    "description": "Use Claude, ChatGPT, Codex, Cursor or VS Code with MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis. SQLvanta has a built-in local MCP server: one click to connect, no API key, read only unless you allow more.",
+    "step": [
+      {
+        "@type": "HowToStep",
+        "name": "Connect the app",
+        "text": "In SQLvanta open Tools, Connect an AI app, and press Connect next to the app."
+      },
+      {
+        "@type": "HowToStep",
+        "name": "Choose the connections",
+        "text": "Turn on the connections the app may use. Read only is the safe choice."
+      },
+      {
+        "@type": "HowToStep",
+        "name": "Allow the saved password",
+        "text": "Press Allow saved password where it appears."
+      },
+      {
+        "@type": "HowToStep",
+        "name": "Restart the app and ask",
+        "text": "Close the AI app completely, start it again and ask about your database."
+      }
+    ]
+  }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="icon" href="icon/favicon.ico" sizes="32x32">
+  <link rel="icon" type="image/svg+xml" href="icon/favicon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="icon/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="theme-color" content="#2a66a5">
+  <link rel="stylesheet" href="styles.css">
+    <script src="theme.js"></script>
+
+  <!-- Microsoft Clarity -->
+  <script>
+    (function(c,l,a,r,i,t,y){
+      c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+      t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i+"?ref=bwt";
+      y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    })(window, document, "clarity", "script", "w6bocbwf8q");
+  </script>
+
+  <!-- Google Analytics -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-5L4DY990VP"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-5L4DY990VP');
+  </script>
+</head>
+<body>
+
+  <!-- Nav -->
+  <header class="site-header">
+    <div class="container">
+      <a href="index.html" class="brand"><img src="icon/favicon.svg" alt="" width="28" height="28">SQLvanta</a>
+      <div class="header-tools">
+      <nav class="wide" aria-label="Main">
+        <ul class="nav-links">
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html" class="active">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </nav>
+      <button type="button" class="theme-switch" aria-label="Switch between light and dark mode">
+          <svg class="on-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+          <svg class="on-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
+      <details class="menu">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="download.html">Download</a></li>
+          <li><a href="docs.html" class="active">Docs</a></li>
+          <li><a href="contribute.html">Contribute</a></li>
+          <li><a href="https://github.com/senthilnasa/sqlvanta" target="_blank" rel="noopener">GitHub</a></li>
+        </ul>
+      </details>
+      </div>
+    </div>
+  </header>
+
+  <main class="page narrow">
+
+    <section class="page-hero">
+      <h1>Connect AI apps to your database</h1>
+      <p>Ask Claude, ChatGPT, Codex, Cursor or VS Code about your tables in plain words. SQLvanta connects them through a built-in MCP server on your own computer. You use the AI plan you already have: no API key is needed.</p>
+    </section>
+
+    <img class="shot on-light" src="assets/screenshots/ai-apps.png" width="1046" height="866" alt="SQLvanta preferences, page AI apps: Claude Desktop is connected, and a connection is set to Read and change with only Edit rows ticked">
+    <img class="shot on-dark" src="assets/screenshots/ai-apps-dark.png" width="1046" height="866" alt="SQLvanta preferences, page AI apps: Claude Desktop is connected, and a connection is set to Read and change with only Edit rows ticked">
+
+    <section class="install-section" id="start">
+      <h2>Set it up</h2>
+      <p>You need SQLvanta 2.6.0 or newer, and a connection that you have saved in it.</p>
+      <div class="steps">
+        <div class="step"><div class="step-num">1</div><div class="step-body">
+          <h3>Connect the app</h3>
+          <p>In SQLvanta open <strong>Tools &gt; Connect an AI app</strong> and press <strong>Connect</strong> next to your app. SQLvanta adds itself to that app's settings and leaves everything else in them as it was.</p>
+        </div></div>
+        <div class="step"><div class="step-num">2</div><div class="step-body">
+          <h3>Choose what it may use</h3>
+          <p>Every connection is <strong>Off</strong> until you change it. <strong>Read only</strong> is enough for questions and reports.</p>
+        </div></div>
+        <div class="step"><div class="step-num">3</div><div class="step-body">
+          <h3>Allow the saved password</h3>
+          <p>If <strong>Allow saved password</strong> appears under a connection, press it. SQLvanta copies the password to your system's credential store, so that it can connect while its window is closed. The AI app never sees it.</p>
+        </div></div>
+        <div class="step"><div class="step-num">4</div><div class="step-body">
+          <h3>Restart the app and ask</h3>
+          <p>Close the AI app completely, start it again and try: <em>"Which tables are in my Shop database?"</em></p>
+        </div></div>
+      </div>
+    </section>
+
+    <section class="install-section" id="permissions">
+      <h2>Permissions</h2>
+      <p>You decide for each connection. SQLvanta checks every statement before it connects to the database, and refuses what you have not allowed.</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Setting</th><th>What the AI app can do</th></tr></thead>
+        <tbody>
+          <tr><td>Off</td><td>Nothing. The app is not told that the connection exists.</td></tr>
+          <tr><td>Read only</td><td>Look at tables and run queries. No edit, no delete, no create, no drop.</td></tr>
+          <tr><td>Edit rows</td><td>Also add rows and change them: <code>INSERT</code>, <code>UPDATE</code>.</td></tr>
+          <tr><td>Delete rows</td><td>Also delete rows and empty tables: <code>DELETE</code>, <code>TRUNCATE</code>.</td></tr>
+          <tr><td>Create tables</td><td>Also create tables, views and indexes, and change their structure: <code>CREATE</code>, <code>ALTER</code>.</td></tr>
+          <tr><td>Drop tables</td><td>Also remove tables, views, indexes and columns: <code>DROP</code>.</td></tr>
+        </tbody>
+      </table></div>
+      <p>The last four are under <strong>Read and change</strong>, and each has its own tick. A statement that does several things needs all of them: <code>REPLACE</code> needs edit and delete. Calling a procedure needs all four, because nobody can see from outside what it does.</p>
+      <p>MongoDB, Redis, and connections marked read-only in SQLvanta can only be read. Users, rights and server settings are never available to AI apps.</p>
+    </section>
+
+    <section class="install-section" id="apps">
+      <h2>Supported apps</h2>
+      <div class="table-scroll"><table>
+        <thead><tr><th>App</th><th>Plan it uses</th><th>Connect from a terminal</th></tr></thead>
+        <tbody>
+          <tr><td>Claude Desktop</td><td>Your Claude plan</td><td><code>sqlvanta-cli mcp connect claude-desktop</code></td></tr>
+          <tr><td>Claude Code</td><td>Your Claude plan</td><td><code>sqlvanta-cli mcp connect claude-code</code></td></tr>
+          <tr><td>ChatGPT desktop app, Codex</td><td>Your ChatGPT plan</td><td><code>sqlvanta-cli mcp connect chatgpt</code></td></tr>
+          <tr><td>Cursor</td><td>Your Cursor plan</td><td><code>sqlvanta-cli mcp connect cursor</code></td></tr>
+          <tr><td>VS Code</td><td>Your GitHub Copilot plan</td><td><code>sqlvanta-cli mcp connect vscode</code></td></tr>
+        </tbody>
+      </table></div>
+      <p>Claude and ChatGPT in the browser cannot reach programs on your computer, so use their desktop apps. Which features a plan includes is decided by its company.</p>
+    </section>
+
+    <section class="install-section" id="by-hand">
+      <h2>Set up by hand</h2>
+      <p>Any other app that can start a local MCP server works too. <code>sqlvanta-cli mcp config</code> prints these texts with the right path for your computer.</p>
+      <h3>Claude Desktop, Cursor and most others</h3>
+      <pre>{ "mcpServers": { "sqlvanta": { "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
+      <h3>ChatGPT and Codex</h3>
+      <p>In <code>.codex/config.toml</code> in your home folder:</p>
+      <pre>[mcp_servers.sqlvanta]
+command = "sqlvanta-cli"
+args = ["mcp"]</pre>
+      <h3>Claude Code</h3>
+      <pre>claude mcp add --scope user sqlvanta -- sqlvanta-cli mcp</pre>
+      <h3>VS Code</h3>
+      <pre>{ "servers": { "sqlvanta": { "type": "stdio", "command": "sqlvanta-cli", "args": ["mcp"] } } }</pre>
+      <h3>Permissions from a terminal</h3>
+      <pre>sqlvanta-cli mcp allow "Shop"                      # read only
+sqlvanta-cli mcp allow "Shop" --can edit,create    # some changes
+sqlvanta-cli mcp allow "Shop" --write              # all changes
+sqlvanta-cli mcp deny "Shop"                       # stops at once
+sqlvanta-cli mcp list</pre>
+    </section>
+
+    <section class="install-section" id="tools">
+      <h2>What the AI app can call</h2>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Tool</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>list_connections</code></td><td>Names of the connections you allowed, and what may be done with each.</td></tr>
+          <tr><td><code>list_databases</code></td><td>Databases of a connection.</td></tr>
+          <tr><td><code>list_tables</code></td><td>Tables, views and collections.</td></tr>
+          <tr><td><code>describe_table</code></td><td>Columns, keys and indexes of a table.</td></tr>
+          <tr><td><code>get_definition</code></td><td>The SQL that creates a table, view or routine.</td></tr>
+          <tr><td><code>search_schema</code></td><td>Finds tables and columns by name.</td></tr>
+          <tr><td><code>query</code></td><td>Runs one query that only reads.</td></tr>
+          <tr><td><code>explain</code></td><td>Shows how the database would run a query.</td></tr>
+          <tr><td><code>execute</code></td><td>Runs one change. It only exists when you allowed changes somewhere.</td></tr>
+        </tbody>
+      </table></div>
+      <p>A result holds 200 rows unless the app asks for more, and 5,000 at most. A call stops after 30 seconds unless the app asks for longer, and after 5 minutes at most.</p>
+    </section>
+
+    <section class="install-section" id="safety">
+      <h2>Keep your data safe</h2>
+      <ul>
+        <li><strong>Query results go to the AI.</strong> What a query returns is sent to the app and to the company behind its model. Turn on only connections whose data may go there.</li>
+        <li><strong>Keep confirmations on.</strong> Text stored in a table can try to give the AI orders. Let your app ask you before it runs a tool, above all <code>execute</code>.</li>
+        <li><strong>Use a database user with few rights.</strong> Triggers and functions in the database can change more than a statement says. A user that may only read is the strongest protection.</li>
+        <li><strong>Look at what was run.</strong> The same page in SQLvanta lists the recent statements, without passwords.</li>
+        <li><strong>No network port is opened.</strong> The AI app starts SQLvanta's server itself and talks to it directly.</li>
+      </ul>
+      <p>More details are in the <a href="docs.html#mcp">documentation</a>.</p>
+    </section>
+
+    <section class="install-section" id="problems">
+      <h2>If it does not work</h2>
+      <ul>
+        <li><strong>The app does not know SQLvanta:</strong> closing the window is often not enough. Quit the app from the tray or menu bar and start it again.</li>
+        <li><strong>"No password is stored":</strong> press <strong>Allow saved password</strong> under the connection.</li>
+        <li><strong>"This needs the permission to …":</strong> the connection does not allow that change. Tick it if you want to allow it.</li>
+        <li><strong>macOS asks about the keychain:</strong> choose <strong>Always Allow</strong>, so that SQLvanta's server can read the password you allowed.</li>
+        <li><strong>SQLvanta from the Microsoft Store cannot create the settings file:</strong> create it once from the app itself. In Claude: <strong>Settings &gt; Developer &gt; Edit Config</strong>. In VS Code: run <strong>MCP: Open User Configuration</strong>. Then connect again.</li>
+      </ul>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <p>© 2026 SQLvanta by <a href="https://senthilnasa.me">Senthilnasa</a>, MIT license</p>
+      <nav aria-label="Footer"><a href="https://github.com/senthilnasa/sqlvanta">GitHub</a><a href="code-signing.html#privacy">Privacy</a><a href="sitemap.xml">Sitemap</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -4,6 +4,9 @@ Bug reports, ideas, documentation and code are all welcome.
 
 - **Questions and ideas:** [Discussions](https://github.com/senthilnasa/sqlvanta/discussions)
 - **Bugs and requests:** [Issues](https://github.com/senthilnasa/sqlvanta/issues). Leave out passwords, host names and private data.
+- **Security problems:** report them privately, see [SECURITY.md](SECURITY.md).
+
+Please follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 You can help without writing code: try SQLvanta with your database and report what breaks. Oracle from Windows or macOS,
 sign-in with AWS, Google Cloud or Microsoft Entra ID, and Windows sign-in to SQL Server need testing most.

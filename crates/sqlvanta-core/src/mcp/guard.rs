@@ -2,6 +2,7 @@
 //! this computer; reads are also run in a read-only transaction on the server.
 //! It refuses when in doubt: a rejected harmless statement costs little.
 
+use super::access::Rights;
 use crate::engine::Dialect;
 use crate::{Error, Result};
 
@@ -540,7 +541,68 @@ fn write_one(tokens: &[Token], dialect: Dialect) -> Result<()> {
     Ok(())
 }
 
-fn check(sql: &str, dialect: Dialect, one: fn(&[Token], Dialect) -> Result<()>) -> Result<()> {
+/// What a statement that passed [`write_one`] changes, wherever in it the words
+/// are. In doubt it is everything, so that it takes all rights.
+fn needs(tokens: &[Token], dialect: Dialect) -> Rights {
+    let mut n = Rights::NONE;
+    // `GLUED` keywords count one by one, as everywhere here.
+    let words: Vec<(usize, &str)> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| match t {
+            Token::Word(w) => Some((i, w.as_str())),
+            _ => None,
+        })
+        .flat_map(|(i, w)| keywords(w, dialect).map(move |w| (i, w)))
+        .collect();
+    let first = words.first().map_or("", |w| w.1);
+    let has = |word: &str| words.iter().any(|w| w.1 == word);
+    for (k, &(i, w)) in words.iter().enumerate() {
+        let before = if k > 0 { words[k - 1].1 } else { "" };
+        match w {
+            // `ON DELETE CASCADE` only says what a key does.
+            "DELETE" | "UPDATE" if before == "ON" => {}
+            "DELETE" | "TRUNCATE" | "DISCARD" | "SWITCH" | "EXCHANGE" => n.delete = true,
+            "INSERT" | "UPDATE" | "MERGE" => n.edit = true,
+            // The function is no change; the statement deletes what it replaces.
+            "REPLACE" if k == 0 || tokens.get(i + 1) != Some(&Token::Open) => {
+                n.delete = true;
+                if first == "CREATE" {
+                    n.drop = true;
+                } else {
+                    n.edit = true;
+                }
+            }
+            // `SELECT … INTO` makes a table, also next to an INSERT.
+            "INTO" => {
+                let adjacent = matches!(dialect, Dialect::SqlServer | Dialect::Postgres);
+                let inserts =
+                    if adjacent { matches!(before, "INSERT" | "MERGE") } else { ["INSERT", "MERGE", "REPLACE"].into_iter().any(has) };
+                n.create |= !inserts;
+            }
+            "DROP" | "UNUSED" => n.drop = true,
+            "CREATE" | "ALTER" | "RENAME" => n.create = true,
+            _ => {}
+        }
+    }
+    match first {
+        "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE" | "TRUNCATE" | "DROP" | "WITH" => {}
+        // What a trigger or rule does later is not visible here.
+        "CREATE" | "ALTER" if has("TRIGGER") || has("RULE") => return Rights::ALL,
+        "CREATE" | "ALTER" | "RENAME" => {}
+        "COMMENT" | "ANALYZE" | "OPTIMIZE" | "REINDEX" | "REFRESH" => n.create = true,
+        // A routine can do anything; a query belongs to the other tool, and the
+        // functions in it could change something here.
+        _ => return Rights::ALL,
+    }
+    if n.any() {
+        n
+    } else {
+        Rights::ALL
+    }
+}
+
+fn check(sql: &str, dialect: Dialect, one: impl Fn(&[Token], Dialect) -> Result<()>) -> Result<()> {
     if sql.len() > LONGEST {
         return Err(refused(format!("the statement is longer than {LONGEST} characters")));
     }
@@ -566,9 +628,26 @@ pub fn check_read(sql: &str, dialect: Dialect) -> Result<()> {
     check(sql, dialect, read_one)
 }
 
-/// A statement for a connection that AI apps may write to.
-pub fn check_write(sql: &str, dialect: Dialect) -> Result<()> {
-    check(sql, dialect, write_one)
+/// A statement for a connection where AI apps have `rights`.
+pub fn check_write(sql: &str, dialect: Dialect, rights: Rights) -> Result<()> {
+    check(sql, dialect, |tokens, dialect| {
+        write_one(tokens, dialect)?;
+        let n = needs(tokens, dialect);
+        let missing = Rights {
+            edit: n.edit && !rights.edit,
+            delete: n.delete && !rights.delete,
+            create: n.create && !rights.create,
+            drop: n.drop && !rights.drop,
+        };
+        if missing.any() {
+            return Err(refused(format!(
+                "this needs the permission to {}, which the user has not given for this connection. They can change it in SQLvanta \
+                 under Tools > Connect an AI app. Queries go to the query tool",
+                missing.names().join(", ")
+            )));
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -577,6 +656,71 @@ mod tests {
     use Dialect::{MySql, Oracle, Postgres, SqlServer, Sqlite};
 
     const ALL: [Dialect; 5] = [MySql, Postgres, SqlServer, Sqlite, Oracle];
+
+    #[test]
+    fn each_change_needs_its_permission() {
+        let needed = |sql: &str, d: Dialect| {
+            check_write(sql, d, Rights::ALL).unwrap_or_else(|e| panic!("{d:?} {sql}: {e}"));
+            // The rights without which it is refused.
+            let all = Rights::ALL;
+            let without = [
+                ("edit", Rights { edit: false, ..all }),
+                ("delete", Rights { delete: false, ..all }),
+                ("create", Rights { create: false, ..all }),
+                ("drop", Rights { drop: false, ..all }),
+            ];
+            without.into_iter().filter(|(_, r)| check_write(sql, d, *r).is_err()).map(|w| w.0).collect::<Vec<_>>().join(" ")
+        };
+        for d in ALL {
+            for (sql, rights) in [
+                ("insert into t values ('delete', 'drop')", "edit"),
+                ("update t set a = replace(a, 'x', 'y') -- drop", "edit"),
+                ("delete from t where a = 1", "delete"),
+                ("create table t (a int references u (a) on delete cascade)", "create"),
+                ("create index i on t (a)", "create"),
+                ("alter table t add b int", "create"),
+                ("alter table t drop column b", "create drop"),
+                ("drop table t", "drop"),
+            ] {
+                assert_eq!(needed(sql, d), rights, "{d:?} {sql}");
+            }
+        }
+        let everything = "edit delete create drop";
+        for (d, sql, rights) in [
+            (MySql, "truncate table t", "delete"),
+            (MySql, "replace into t values (1)", "edit delete"),
+            (MySql, "replace (select 1)", "edit delete"),
+            (MySql, "insert into t values (1) on duplicate key update a = 2", "edit"),
+            (MySql, "create or replace table t (a int)", "delete create drop"),
+            (MySql, "create table t replace select 1 a", "delete create drop"),
+            (MySql, "alter table t truncate partition p", "delete create"),
+            (MySql, "call wipe()", everything),
+            (MySql, "select 1", everything),
+            (Postgres, "with d as (delete from t returning *) insert into u select * from d", "edit delete"),
+            (Postgres, "with d as (delete from t returning *) select * from d", "delete"),
+            (Postgres, "with i as (insert into t values (1) returning *) select * into n from i", "edit create"),
+            (Postgres, "select * into n from t", everything),
+            (Postgres, "explain analyze delete from t", everything),
+            (Postgres, "create rule r as on delete to t do instead delete from u", everything),
+            (SqlServer, "merge t using u on t.a = u.a when matched then delete;", "edit delete"),
+            (SqlServer, "insert into t values (1) delete from u", "edit delete"),
+            (SqlServer, "insert into t values (1) select * into n from u", "edit create"),
+            (SqlServer, "update t set a = 1delete from t", "edit delete"),
+            (Sqlite, "insert or replace into t values (1)", "edit delete"),
+            (Sqlite, "create trigger x after insert on t begin delete from t; end", everything),
+            (Oracle, "alter table t set unused (a)", "create drop"),
+        ] {
+            if check_write(sql, d, Rights::ALL).is_err() {
+                continue; // refused whatever the rights are
+            }
+            assert_eq!(needed(sql, d), rights, "{d:?} {sql}");
+        }
+        for d in ALL {
+            for sql in ["insert into t values (1)", "delete from t", "create table t (a int)", "drop table t"] {
+                assert!(check_write(sql, d, Rights::NONE).is_err());
+            }
+        }
+    }
 
     #[test]
     fn ordinary_queries_pass() {
@@ -734,11 +878,11 @@ mod tests {
             "alter default privileges grant select on tables to x",
         ] {
             for d in ALL {
-                assert!(check_write(q, d).is_err(), "{d:?}: {q}");
+                assert!(check_write(q, d, Rights::ALL).is_err(), "{d:?}: {q}");
             }
         }
         for q in ["create table user_x (role int)", "alter table t add login int", "drop table if exists users"] {
-            check_write(q, Postgres).unwrap();
+            check_write(q, Postgres, Rights::ALL).unwrap();
         }
     }
 
@@ -755,7 +899,7 @@ mod tests {
     fn writes_stay_inside_the_database() {
         for d in ALL {
             for q in ["insert into t values (1)", "update t set a = 1 where id = 2", "delete from t", "create table u (a int)"] {
-                check_write(q, d).unwrap_or_else(|e| panic!("{d:?} {q}: {e}"));
+                check_write(q, d, Rights::ALL).unwrap_or_else(|e| panic!("{d:?} {q}: {e}"));
             }
             for q in [
                 "delete from t; drop table t",
@@ -770,12 +914,12 @@ mod tests {
                 "shutdown",
                 "create function f returns int soname 'x.so'",
             ] {
-                assert!(check_write(q, d).is_err(), "{d:?}: {q}");
+                assert!(check_write(q, d, Rights::ALL).is_err(), "{d:?}: {q}");
             }
         }
-        assert!(check_write("vacuum into '/tmp/x'", Sqlite).is_err());
-        assert!(check_write("update t set a = 1 exec xp_cmdshell 'x'", SqlServer).is_err());
-        assert!(check_write("EXEC('xp_' + 'cmdshell')", SqlServer).is_err());
+        assert!(check_write("vacuum into '/tmp/x'", Sqlite, Rights::ALL).is_err());
+        assert!(check_write("update t set a = 1 exec xp_cmdshell 'x'", SqlServer, Rights::ALL).is_err());
+        assert!(check_write("EXEC('xp_' + 'cmdshell')", SqlServer, Rights::ALL).is_err());
     }
 
     #[test]
@@ -787,7 +931,7 @@ mod tests {
             "[sys].[sp_addlogin] 'x'",
             "sp_who",
         ] {
-            assert!(check_write(q, SqlServer).is_err() && check_read(q, SqlServer).is_err(), "{q}");
+            assert!(check_write(q, SqlServer, Rights::ALL).is_err() && check_read(q, SqlServer).is_err(), "{q}");
         }
     }
 
@@ -798,7 +942,7 @@ mod tests {
         {
             for number in ["1", "1.", "1.e", "1.E", "12.5e", "1e", "$", "0x"] {
                 let write = format!("update t set a={number}{more}");
-                assert!(check_write(&write, SqlServer).is_err(), "{write}");
+                assert!(check_write(&write, SqlServer, Rights::ALL).is_err(), "{write}");
                 let read = format!("select {number}{more}");
                 assert!(check_read(&read, SqlServer).is_err(), "{read}");
             }
@@ -826,13 +970,13 @@ mod tests {
                 if start.starts_with("alter") && more == "drop table u" {
                     continue;
                 }
-                assert!(check_write(&q, SqlServer).is_err(), "{q}");
+                assert!(check_write(&q, SqlServer, Rights::ALL).is_err(), "{q}");
             }
         }
         for q in
             ["alter table t drop column b", "alter table t alter column b bigint", "alter index i on t rebuild", "drop table if exists t"]
         {
-            check_write(q, SqlServer).unwrap_or_else(|e| panic!("{q}: {e}"));
+            check_write(q, SqlServer, Rights::ALL).unwrap_or_else(|e| panic!("{q}: {e}"));
         }
     }
 
@@ -849,7 +993,7 @@ mod tests {
             "create definer=view@localhost event e on schedule every 1 day do delete from t",
             "create trigger a before insert on t for each row set global x = 1",
         ] {
-            assert!(check_write(q, MySql).is_err(), "{q}");
+            assert!(check_write(q, MySql, Rights::ALL).is_err(), "{q}");
         }
         for q in [
             "create function f() returns void language plpgsql as $$ begin copy (select 1) to program 'id'; end $$",
@@ -862,10 +1006,10 @@ mod tests {
             "reset all",
             "do $$ begin end $$",
         ] {
-            assert!(check_write(q, Postgres).is_err(), "{q}");
+            assert!(check_write(q, Postgres, Rights::ALL).is_err(), "{q}");
         }
-        assert!(check_write("alter session set events 'x'", Oracle).is_err());
-        assert!(check_write("create or replace editionable procedure p as begin null; end", Oracle).is_err());
+        assert!(check_write("alter session set events 'x'", Oracle, Rights::ALL).is_err());
+        assert!(check_write("create or replace editionable procedure p as begin null; end", Oracle, Rights::ALL).is_err());
         for q in [
             "create table event (id int)",
             "create unique index i on trigger_log (a)",
@@ -874,10 +1018,10 @@ mod tests {
             "comment on table t is 'x'",
             "with a as (select 1) insert into t select * from a",
         ] {
-            check_write(q, Postgres).unwrap_or_else(|e| panic!("{q}: {e}"));
+            check_write(q, Postgres, Rights::ALL).unwrap_or_else(|e| panic!("{q}: {e}"));
         }
         for q in ["replace into t values (1)", "rename table a to b", "call p(1)", "optimize table t"] {
-            check_write(q, MySql).unwrap_or_else(|e| panic!("{q}: {e}"));
+            check_write(q, MySql, Rights::ALL).unwrap_or_else(|e| panic!("{q}: {e}"));
         }
     }
 }

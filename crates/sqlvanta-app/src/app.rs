@@ -189,6 +189,7 @@ enum Do {
     NextTab(isize),
     RenameTab,
     Settings,
+    AiApps,
     Lock,
     Quit,
     Schedules,
@@ -1186,6 +1187,7 @@ impl SqlVantaApp {
                 }
             }
             Do::Settings => self.prefs.open = true,
+            Do::AiApps => self.prefs.show_ai_apps(),
             Do::Lock => self.request_close(Closing::Lock, ctx),
             Do::Help => {
                 let tab = self.spaces.get(self.cur).and_then(|w| w.tabs.get(w.active)).map(|t| t.icon());
@@ -1556,6 +1558,7 @@ impl SqlVantaApp {
                 ui.separator();
                 add(ui, true, None, tr("Export connection details…"), Do::ExportConnections);
                 add(ui, true, None, tr("Import connection details…"), Do::ImportConnections);
+                add(ui, true, None, tr("Connect an AI app…"), Do::AiApps);
                 add(ui, true, None, tr("Preferences…"), Do::Settings);
             });
             ui.menu_button(tr("Powertools"), |ui| {

@@ -12,7 +12,7 @@ use crate::engine::{Connection, Dialect};
 use crate::profile::EngineKind;
 use crate::sql::text::redact_secrets;
 
-use super::access::{self, Candidate};
+use super::access::{self, Candidate, Rights};
 use super::activity::{self, Entry};
 use super::run::{self, cut_text, interruptible, unless_stopped, Mode, Open, Statement, REPLY_LIMIT, STOPPED};
 use super::{guard, nosql};
@@ -35,7 +35,7 @@ pub fn exists(name: &str) -> bool {
 /// The tools as `tools/list` returns them. The write tool only exists while a
 /// connection may be written to.
 pub fn list(data_dir: &Path) -> Vec<Value> {
-    let writable = access::allowed(data_dir).is_ok_and(|a| a.iter().any(|c| c.1));
+    let writable = access::allowed(data_dir).is_ok_and(|a| a.iter().any(|c| c.1.any()));
     definitions(writable)
 }
 
@@ -144,7 +144,8 @@ fn definitions(writable: bool) -> Vec<Value> {
         tools.push(tool(
             "execute",
             "Change data or schema",
-            "Run one statement that changes data or schema, on a connection with \"read and write\" access. It takes effect at once \
+            "Run one statement that changes data or schema, on a connection whose access in list_connections \
+             names that kind of change: edit, delete, create or drop, or \"read and write\" for all of them. It takes effect at once \
              and cannot be undone. Ask the user before destructive changes.",
             target(json!({ "sql": text("One SQL statement"), "timeout_seconds": timeout() })),
             &["connection", "sql"],
@@ -218,13 +219,13 @@ fn list_connections(data_dir: &Path) -> Result<Value, String> {
     let allowed = access::allowed(data_dir).map_err(|e| e.to_string())?;
     let connections: Vec<Value> = allowed
         .iter()
-        .map(|(c, write)| {
+        .map(|(c, rights)| {
             // The file of a SQLite connection is its "database"; its path is not told.
             let database = if c.profile.engine == EngineKind::Sqlite { String::new() } else { c.profile.start_database() };
             json!({
                 "name": c.profile.name,
                 "engine": c.profile.engine.label(),
-                "access": if *write { "read and write" } else { "read only" },
+                "access": rights.describe(),
                 "database": database,
             })
         })
@@ -239,7 +240,7 @@ fn list_connections(data_dir: &Path) -> Result<Value, String> {
 }
 
 /// The allowed connection of this name. Unknown and not allowed look the same.
-fn find(data_dir: &Path, name: &str) -> Result<(Candidate, bool), String> {
+fn find(data_dir: &Path, name: &str) -> Result<(Candidate, Rights), String> {
     let allowed = access::allowed(data_dir).map_err(|e| format!("The access list cannot be read, so nothing is allowed: {e}"))?;
     allowed.into_iter().find(|(c, _)| c.profile.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
         format!(
@@ -256,9 +257,9 @@ async fn on_connection(
     timeout: u64,
     stop: &CancellationToken,
 ) -> Result<Value, String> {
-    let (c, write) = find(data_dir, wanted)?;
+    let (c, rights) = find(data_dir, wanted)?;
     let writes = tool == "execute";
-    if writes && !write {
+    if writes && !rights.any() {
         return Err(format!("'{}' is read only for AI apps", c.profile.name));
     }
     let engine = c.profile.engine;
@@ -275,7 +276,7 @@ async fn on_connection(
                     return Err("Refused: give the query itself to explain".into());
                 }
             }
-            "execute" => guard::check_write(args.text("sql")?, dialect).map_err(|e| e.to_string())?,
+            "execute" => guard::check_write(args.text("sql")?, dialect, rights).map_err(|e| e.to_string())?,
             _ => {}
         }
     } else if !matches!(tool, "list_databases" | "list_tables" | "query" | "explain") || engine == EngineKind::Redis && tool == "explain" {

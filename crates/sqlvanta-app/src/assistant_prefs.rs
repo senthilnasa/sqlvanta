@@ -21,6 +21,8 @@ pub struct AssistantPage {
     /// What the last test or save said; true = an error.
     said: Option<(String, bool)>,
     chatgpt: crate::chatgpt::Page,
+    /// The person asked for the page for AI apps.
+    pub to_ai_apps: bool,
 }
 
 impl AssistantPage {
@@ -140,6 +142,12 @@ impl AssistantPage {
             });
             ui.end_row();
         });
+        if config.provider == ProviderKind::Anthropic {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("A Claude plan instead of an API key?")).small().color(theme::muted(ui)));
+                self.to_ai_apps |= ui.link(RichText::new(tr("Connect the Claude app")).small()).clicked();
+            });
+        }
         let plan = config.provider == ProviderKind::ChatGpt;
         if plan && self.chatgpt.ui(ui, vault.as_deref_mut()) {
             self.models = None;

@@ -644,6 +644,43 @@ pub fn check_password_env(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Copy the passwords of `profile` from the open vault to the credential
+/// store, so that it can be used unattended. False when the vault has none.
+pub fn store_secrets(data_dir: &Path, profile: &ConnectionProfile, vault: &Vault) -> Result<bool> {
+    let id = profile.id.to_string();
+    let theirs = team_secrets(data_dir, profile.id, vault);
+    let find =
+        |key: &str| -> Result<Option<Zeroizing<String>>> { Ok(vault.get(key)?.or_else(|| theirs.get(key.strip_prefix(&id)?).cloned())) };
+    let password = find(&id)?;
+    if let Some(p) = &password {
+        secret::set(&secret_key(profile), p)?;
+    }
+    if profile.tunnelled() {
+        if let Some(s) = find(&format!("{id}{}", profile.tunnel_suffix()))? {
+            secret::set(&profile.tunnel_store_key(), &s)?;
+        }
+        for j in &profile.ssh.jumps {
+            let key = format!("{id}:ssh:{}", j.id);
+            if let Some(s) = find(&key)? {
+                secret::set(&format!("ssh:{key}"), &s)?;
+            }
+        }
+    }
+    Ok(password.is_some())
+}
+
+/// Remove what [`store_secrets`] saved.
+pub fn forget_secrets(profile: &ConnectionProfile) -> Result<()> {
+    secret::delete(&secret_key(profile))?;
+    if profile.tunnelled() {
+        secret::delete(&profile.tunnel_store_key())?;
+        for j in &profile.ssh.jumps {
+            secret::delete(&format!("ssh:{}:ssh:{}", profile.id, j.id))?;
+        }
+    }
+    Ok(())
+}
+
 /// Everything needed to connect without asking: the password comes from the
 /// endpoint's environment variable, the operating system's credential store,
 /// the connection's environment definition, `SQLVANTA_PASSWORD`, or the vault
@@ -709,6 +746,26 @@ mod tests {
         assert_eq!(find(dir.path(), "nightly shop").unwrap(), path);
         delete(&path).unwrap();
         assert!(list(dir.path()).unwrap().0.is_empty());
+    }
+
+    /// Only where a test can count on a credential store.
+    #[cfg(windows)]
+    #[test]
+    fn passwords_of_the_vault_are_stored_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = ConnectionProfile { id: uuid::Uuid::new_v4(), ..Default::default() };
+        p.ssh.enabled = true;
+        let mut vault = Vault::create(dir.path(), "a master password", crate::vault::Cost::default()).unwrap();
+        assert!(!store_secrets(dir.path(), &p, &vault).unwrap());
+        vault.set(&p.id.to_string(), "one").unwrap();
+        vault.set(&format!("{}:ssh", p.id), "two").unwrap();
+        assert!(store_secrets(dir.path(), &p, &vault).unwrap());
+        let stored = || [secret_key(&p), p.tunnel_store_key()].map(|k| secret::get(&k).unwrap().map(|s| s.to_string()));
+        let found = stored();
+        forget_secrets(&p).unwrap();
+        assert_eq!(found, [Some("one".to_string()), Some("two".to_string())]);
+        assert_eq!(stored(), [None, None]);
+        assert!(vault.contains(&p.id.to_string()));
     }
 
     #[test]

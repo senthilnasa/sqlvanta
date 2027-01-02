@@ -82,7 +82,7 @@ pub(super) async fn open(data_dir: &Path, c: &Candidate, writable: bool, stop: &
         let mut why = format!("Cannot connect to '{}': {}", c.profile.name, redact_secrets(&redactor.clean(&e.to_string())));
         if missing {
             why.push_str(&format!(
-                "\nNo password is stored for unattended use. The user can save one with: sqlvanta-cli job set-password \"{}\"",
+                "\nNo password is stored for unattended use. The user can allow the saved one in SQLvanta under Tools > Connect an AI app, or save one with: sqlvanta-cli job set-password \"{}\"",
                 c.profile.name
             ));
         }
