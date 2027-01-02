@@ -38,7 +38,7 @@ You need a database server or an SQLite file to connect to. Oracle connections a
 - Backups, and scheduled jobs for SQL databases
 - SSH tunnels and TLS connections
 - Saved passwords encrypted behind a master password
-- Optional AI assistant, off by default, using the service you choose
+- Optional AI, off by default: an assistant, and one-click access for Claude, ChatGPT and other AI apps with permissions you choose
 - Command-line tool included
 - Light and dark theme
 
@@ -55,7 +55,7 @@ SQL client, database client, SQL editor, ER diagram, database manager, database 
 
 ## Restricted capability: runFullTrust
 
-SQLvanta is a classic Win32 desktop program (written in Rust), packaged as MSIX. It needs full trust to run as a normal desktop process: it opens network connections to the database servers the user enters, reads and writes the SQL, CSV and backup files the user picks, uses the Windows credential store, starts the Windows Task Scheduler command when the user schedules a job, and includes a command-line tool. It does not ask for administrator rights and installs no services or drivers.
+SQLvanta is a Win32 desktop program in Rust, packaged as MSIX. It runs as a normal desktop process: connects to database servers the user enters, reads and writes SQL, CSV and backup files the user picks, uses the Windows credential store and Task Scheduler (jobs the user sets up), and includes a command-line tool. When the user presses Connect next to an installed AI app, it adds its entry to that app's MCP settings; Disconnect removes it. No administrator rights, services or drivers.
 
 ## Notes for certification
 
