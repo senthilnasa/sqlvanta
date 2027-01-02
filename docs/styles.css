@@ -322,8 +322,8 @@ pre + h3 { margin-top: 32px; }
 .install-section h2 { margin-bottom: 16px; }
 .install-section h3 { margin: 40px 0 12px; }
 .install-section h4 { margin: 24px 0 8px; }
-.install-section p, .install-section ol { margin: 12px 0; color: var(--text-2); }
-.install-section ol { padding-left: 24px; }
+.install-section p, .install-section ol, .install-section ul { margin: 12px 0; color: var(--text-2); }
+.install-section ol, .install-section ul { padding-left: 24px; }
 .req-list { columns: 2; column-gap: 32px; margin-top: 24px; list-style: none; }
 .req-list li { padding: 8px 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
 

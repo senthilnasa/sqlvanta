@@ -118,6 +118,7 @@
         <div class="dl-more">
           <p class="asset-name">Recommended: no warning, updates by itself</p>
           <p class="asset-name">Or download the <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64-setup.exe" rel="noopener">installer (.exe)</a> or <a href="https://github.com/senthilnasa/sqlvanta/releases/latest/download/sqlvanta-windows-x64.zip" rel="noopener">.zip</a></p>
+          <p class="asset-name"><a href="#chrome-warning">Chrome shows a warning?</a></p>
         </div>
         <a class="btn btn-secondary" id="btn-win" href="https://apps.microsoft.com/detail/9N1Q00257CWZ" rel="noopener" target="_blank">Microsoft Store</a>
       </div>
@@ -218,6 +219,14 @@
       <pre>1. Download and run sqlvanta-windows-x64-setup.exe
 2. SmartScreen asks for confirmation, because the installer is unsigned: More info, Run anyway
 3. Start SQLvanta from the Start menu (no administrator rights needed)</pre>
+      <h4 id="chrome-warning">Chrome says "unverified" or "suspicious" download</h4>
+      <p>The Microsoft Store version avoids this, because it does not download through Chrome. For the installer, it depends on the word Chrome uses:</p>
+      <ul>
+        <li><strong>Unverified:</strong> Safe Browsing is turned off in Chrome, so Chrome did not check the file. Open <strong>Settings &gt; Privacy and security &gt; Security</strong>, choose <strong>Standard protection</strong> and download again.</li>
+        <li><strong>Suspicious or uncommon:</strong> Chrome does not know the file well yet. The installer is not signed, and each new version is a new file. Use the Store version if you are unsure.</li>
+        <li><strong>Dangerous:</strong> do not open the file. <a href="https://github.com/senthilnasa/sqlvanta/issues" rel="noopener" target="_blank">Tell us on GitHub</a>.</li>
+      </ul>
+      <p>Keep Safe Browsing on. <a href="https://support.google.com/chrome/answer/6261569" rel="noopener" target="_blank">Google explains the warnings here</a>.</p>
 
       <h3>macOS</h3>
       <pre>1. Download sqlvanta-macos-arm64.dmg (Apple silicon) or sqlvanta-macos-x64.dmg (Intel)
