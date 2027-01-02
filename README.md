@@ -23,6 +23,16 @@
 
 ![SQLvanta in 20 seconds: write a query with autocomplete, run it, chart the result, edit a row, open the ER diagram](docs/assets/demo.gif)
 
+## Quick start
+
+1. **Install it.** Windows: [Microsoft Store](https://apps.microsoft.com/detail/9N1Q00257CWZ). macOS: `brew install --cask senthilnasa/tap/sqlvanta`.
+   Linux and everything else: [Install](#install).
+2. **Connect.** Start SQLvanta, choose your database type, fill in the host, user and password, and press **Test connection**, then
+   **Connect**. For SQLite, just choose the file.
+3. **Run a query.** Click a database on the left, type `SELECT`, pick a table from the suggestions and press **F9**.
+
+Something unclear? [Tell us where you got stuck](https://github.com/senthilnasa/sqlvanta/discussions), it helps the next person.
+
 ## What it is
 
 SQLvanta is a free, open-source alternative to SQLyog, Navicat and TablePlus. Version 2 is a full rewrite
@@ -37,6 +47,20 @@ starts in well under a second.
 | ![Dashboard](docs/assets/screenshots/dashboard.png) | ![Connections](docs/assets/screenshots/connections.png) |
 
 ## Features
+
+- **Eight databases in one app:** MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis, with TLS, SSH and HTTP tunnels.
+- **SQL editor** with autocomplete, formatting, history, query plans, and a question before a dangerous statement runs.
+- **Data grid** with editing, filters, charts, and import and export (CSV, Excel, JSON, SQL and more).
+- **ER diagram, query builder and table designer.**
+- **Backups, scheduled jobs, and schema and data synchronization** between servers.
+- **Users, process list and a live dashboard.**
+- **AI, if you want it:** an assistant that works with your ChatGPT plan, and [one-click connection](#ai-apps-mcp) for Claude, ChatGPT,
+  Cursor and VS Code, read only unless you allow more.
+- **Passwords in an encrypted vault.** No telemetry.
+- **Seven languages**, and a light and a dark theme.
+
+<details>
+<summary><b>All features in detail</b></summary>
 
 **Connections**
 - MySQL 5.7+/8.x, MariaDB 10.x/11.x, PostgreSQL 12+, SQL Server 2017+, SQLite 3, Oracle Database 21c and 23ai, MongoDB and Redis / Valkey, several open at once, and the same server more than once, each time in a tab of its own. Oracle needs the free [Oracle Instant Client](#oracle).
@@ -127,6 +151,8 @@ starts in well under a second.
   native speakers yet; [corrections are welcome](CONTRIBUTING.md#translating).
 - Tabs that warn before closing with unsaved changes, toasts, and a status bar showing the engine, TLS, tunnel and read-only state.
 - A popup when a newer version is out, with the right download for your system. It asks GitHub for the latest release at start and once a day, and sends nothing about you; turn it off in the popup or in Tools > Preferences > Others.
+
+</details>
 
 ## Install
 
@@ -501,7 +527,8 @@ Mac releases are signed and notarized by Apple from version 2.5.0. The Windows i
 - Only files that the public [Build & Release](https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml) workflow
   builds from this repository are published.
 - Privacy: SQLvanta connects only to the servers you set up. The exception is the update check, which asks GitHub for the latest
-  release and can be turned off. The AI assistant is off by default and sends data only to the service you choose, when you ask.
+  release and can be turned off. The AI assistant is off by default and sends data only to the service you choose, when you ask. AI apps
+  that you connect see only the connections you turn on.
 
 ## License
 
