@@ -19,6 +19,7 @@
 - [Download](https://sqlvanta.senthilnasa.me/download.html): Release archives, build from source with Cargo, Docker
 - [Docs](https://sqlvanta.senthilnasa.me/docs.html): User guide, CLI usage, configuration variables, engine support, known limitations
 - [Connect AI apps](https://sqlvanta.senthilnasa.me/mcp.html): Local MCP server for Claude, ChatGPT, Codex, Cursor and VS Code, permissions, setup, tools
+- [SQLyog alternative](https://sqlvanta.senthilnasa.me/sqlyog-alternative.html): Differences from SQLyog, importing SQLyog connections
 - [Contribute](https://sqlvanta.senthilnasa.me/contribute.html): cargo fmt / clippy / test workflow, integration tests, repository layout
 
 ## Core Features
