@@ -2,10 +2,10 @@ User-agent: *
 Allow: /
 
 # Sitemap location
-Sitemap: https://sqlvanta.senthilnasa.me/sitemap.xml
+Sitemap: https://sqlvanta.com/sitemap.xml
 
 # LLMs.txt — machine-readable site summary for AI assistants
-# https://sqlvanta.senthilnasa.me/llms.txt
+# https://sqlvanta.com/llms.txt
 
 # Block build artifacts if any
 Disallow: /assets/*.map

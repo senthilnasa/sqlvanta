@@ -11,7 +11,7 @@
 
   <p>
     <a href="https://github.com/senthilnasa/sqlvanta/stargazers"><img src="https://img.shields.io/github/stars/senthilnasa/sqlvanta?style=social" alt="Stars"/></a>
-    <a href="https://sqlvanta.senthilnasa.me"><img src="https://img.shields.io/badge/Website-Live-brightgreen?style=flat&logo=google-chrome" alt="Website"/></a>
+    <a href="https://sqlvanta.com"><img src="https://img.shields.io/badge/Website-Live-brightgreen?style=flat&logo=google-chrome" alt="Website"/></a>
     <a href="https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml"><img src="https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml/badge.svg" alt="Build"/></a>
     <a href="https://github.com/senthilnasa/sqlvanta/issues"><img src="https://img.shields.io/github/issues/senthilnasa/sqlvanta" alt="Issues"/></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT license"/></a>
@@ -175,7 +175,7 @@ Download a build from the [latest release](https://github.com/senthilnasa/sqlvan
 
 Every download contains `sqlvanta` (desktop app) and `sqlvanta-cli`. Uninstalling keeps your saved connections and
 settings. From version 2.5.0 the Mac app is signed and notarized by Apple; for older versions follow
-[these steps](https://sqlvanta.senthilnasa.me/download.html#mac-warning). The Windows installer is not signed yet, so
+[these steps](https://sqlvanta.com/download.html#mac-warning). The Windows installer is not signed yet, so
 Windows SmartScreen asks for confirmation on first launch.
 
 The installers are built by the `Build & Release` workflow from the files in [packaging](packaging). Pushing a tag
@@ -521,7 +521,7 @@ that Partner Center shows under "Product identity"; without them the package is 
 Mac releases are signed and notarized by Apple from version 2.5.0. The Windows installer is not signed yet, so Windows shows
 "Unknown publisher". To check a download, compare its SHA-256 checksum with the one shown on
 [GitHub Releases](https://github.com/senthilnasa/sqlvanta/releases). See the full
-[code signing and privacy policy](https://sqlvanta.senthilnasa.me/code-signing.html).
+[code signing and privacy policy](https://sqlvanta.com/code-signing.html).
 
 - Committer, reviewer and approver: [senthilnasa](https://github.com/senthilnasa)
 - Only files that the public [Build & Release](https://github.com/senthilnasa/sqlvanta/actions/workflows/build.yml) workflow

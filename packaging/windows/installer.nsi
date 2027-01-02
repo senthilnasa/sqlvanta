@@ -13,7 +13,7 @@ SetCompressor /SOLID lzma
 
 !define APP "SQLvanta"
 !define DEVELOPER "Senthil Nasa"
-!define SITE "https://sqlvanta.senthilnasa.me"
+!define SITE "https://sqlvanta.com"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 
 Name "${APP}"

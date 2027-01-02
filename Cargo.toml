@@ -9,7 +9,7 @@ version = "2.6.0"
 edition = "2021"
 license = "MIT"
 authors = ["Senthil Nasa <senthilnasa@users.noreply.github.com>"]
-homepage = "https://sqlvanta.senthilnasa.me"
+homepage = "https://sqlvanta.com"
 repository = "https://github.com/senthilnasa/sqlvanta"
 
 rust-version = "1.85"

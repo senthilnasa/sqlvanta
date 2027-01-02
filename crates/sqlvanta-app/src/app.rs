@@ -1597,7 +1597,7 @@ impl SqlVantaApp {
             ui.menu_button(tr("Help"), |ui| {
                 add(ui, true, None, tr("Help for this screen"), Do::Help);
                 add(ui, true, None, tr("Keyboard shortcuts"), Do::Shortcuts);
-                add(ui, true, None, tr("Documentation"), Do::Website("https://sqlvanta.senthilnasa.me"));
+                add(ui, true, None, tr("Documentation"), Do::Website("https://sqlvanta.com"));
                 ui.separator();
                 add(ui, true, None, tr("Check for updates…"), Do::CheckUpdates);
                 add(ui, true, None, tr("Open log folder"), Do::OpenLog);
@@ -2092,7 +2092,7 @@ impl SqlVantaApp {
                 ui.label(tr!("Version {env}", env = env!("CARGO_PKG_VERSION")));
                 ui.label(tr("A fast, native database client for MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, Oracle, MongoDB and Redis / Valkey, written in Rust."));
                 ui.label(tr("Developed by Senthil Nasa. MIT licensed."));
-                ui.hyperlink("https://sqlvanta.senthilnasa.me");
+                ui.hyperlink("https://sqlvanta.com");
             });
         }
     }

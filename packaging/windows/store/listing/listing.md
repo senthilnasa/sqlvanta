@@ -6,8 +6,8 @@ Text for Partner Center. Screenshots are next to this file (1600 x 900).
 
 - Category: Developer tools > Database
 - Price: Free
-- Privacy policy: https://sqlvanta.senthilnasa.me/code-signing.html#privacy
-- Website: https://sqlvanta.senthilnasa.me/
+- Privacy policy: https://sqlvanta.com/code-signing.html#privacy
+- Website: https://sqlvanta.com/
 - Support: https://github.com/senthilnasa/sqlvanta/issues
 - Declarations: uses generative AI (yes), data in OneDrive backups (no)
 

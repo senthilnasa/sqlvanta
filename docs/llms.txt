@@ -14,13 +14,13 @@
 
 ## Pages
 
-- [Home](https://sqlvanta.senthilnasa.me/): Overview, screenshots, supported engines, shortcuts, build from source, FAQ
-- [Features](https://sqlvanta.senthilnasa.me/features.html): Connections, SQL editor, data tools, schema tools, administration, CLI, engine support table
-- [Download](https://sqlvanta.senthilnasa.me/download.html): Release archives, build from source with Cargo, Docker
-- [Docs](https://sqlvanta.senthilnasa.me/docs.html): User guide, CLI usage, configuration variables, engine support, known limitations
-- [Connect AI apps](https://sqlvanta.senthilnasa.me/mcp.html): Local MCP server for Claude, ChatGPT, Codex, Cursor and VS Code, permissions, setup, tools
-- [SQLyog alternative](https://sqlvanta.senthilnasa.me/sqlyog-alternative.html): Differences from SQLyog, importing SQLyog connections
-- [Contribute](https://sqlvanta.senthilnasa.me/contribute.html): cargo fmt / clippy / test workflow, integration tests, repository layout
+- [Home](https://sqlvanta.com/): Overview, screenshots, supported engines, shortcuts, build from source, FAQ
+- [Features](https://sqlvanta.com/features.html): Connections, SQL editor, data tools, schema tools, administration, CLI, engine support table
+- [Download](https://sqlvanta.com/download.html): Release archives, build from source with Cargo, Docker
+- [Docs](https://sqlvanta.com/docs.html): User guide, CLI usage, configuration variables, engine support, known limitations
+- [Connect AI apps](https://sqlvanta.com/mcp.html): Local MCP server for Claude, ChatGPT, Codex, Cursor and VS Code, permissions, setup, tools
+- [SQLyog alternative](https://sqlvanta.com/sqlyog-alternative.html): Differences from SQLyog, importing SQLyog connections
+- [Contribute](https://sqlvanta.com/contribute.html): cargo fmt / clippy / test workflow, integration tests, repository layout
 
 ## Core Features
 
